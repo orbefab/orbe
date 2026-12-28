@@ -24,6 +24,10 @@ const LIT = 1;
 /** How long the marks take to bloom once as the scene opens, and one pulse of the first button. */
 const HELLO_S = 1.4;
 const PULSE_S = 2;
+/** How long after a picture a wave asks for its next, in ms. A 60 Hz screen draws that at its third
+ * turn, 50 ms after the last, for 20 pictures a second. This is midway between its second and third
+ * turn, so a picture that starts a little late does not slip to the fourth. */
+const WAVE_MS = 42;
 /** How long the first button pulses before it rests, until the pointer moves or a finger lands. */
 const CALL_S = 10;
 
@@ -207,6 +211,9 @@ export function Marks({
   const motion = useMemo(lessMotion, []);
   const since = useRef<number | null>(null);
   const invalidate = useThree((state) => state.invalidate);
+  /** The wave's next picture. Any picture before it shows the wave too, and puts it off. */
+  const next = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(next.current), []);
   /** When the first button's pulses began, and after when no further one begins, in seconds. */
   const call = useRef({ from: 0, until: 0 });
   /** How far the pulse at `now` has gone, from 0 to 1, or -1 while the button rests. */
@@ -245,6 +252,7 @@ export function Marks({
     const { elements } = camera.projectionMatrix;
     const scale = ((elements[5] as number) * size.height) / 2;
     const flat = elements[15] === 1;
+    let waves = false;
     for (const { mesh, place, control, shy, channel, open, under } of marks) {
       const uniforms = mesh.material.uniforms as Record<string, { value: never }> & { [name: string]: { value: unknown } };
       const down = channel >= 0 && switches?.[channel] === 1;
@@ -284,7 +292,7 @@ export function Marks({
       set("uShow", lit || calls ? LIT : used ? USED : FRESH);
       const halo = motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? pulse(now) : -1;
       set("uHalo", halo);
-      if (halo >= 0) invalidate();
+      if (halo >= 0) waves = true;
       const filled = uniforms.uFilled as { value: Vector2 };
       filled.value.set(0, 0);
       if (lit && open > 0 && control?.kind === "dial") {
@@ -299,6 +307,8 @@ export function Marks({
         filled.value.set(from + (rises * share * sweep) / 2, Math.max(0.01, (share * sweep) / 2));
       }
     }
+    clearTimeout(next.current);
+    if (waves) next.current = setTimeout(invalidate, WAVE_MS);
   });
   return (
     <group name="marks">
