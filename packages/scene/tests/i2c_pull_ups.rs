@@ -577,6 +577,31 @@ fn a_nano_on_a_battery_sends_whole_bytes() {
     }
 }
 
+/// A sleeping OLED on a Nano's `3V3`, whose rail the chip's 5 V pull-ups lift over its regulator's
+/// input, has its supply all the same, so its whole run is as records.
+#[test]
+fn a_rail_the_chips_pull_ups_lift_is_no_lost_supply() {
+    let oled = r#""m": { "type": "oled-ssd1306-128x64" }"#;
+    let wire = r#"["b.3V3", "m.VCC"]"#;
+    let (json, blobs) = module_json("nano", oled, wire, "i2c_display_and_sensor");
+    let steps = |edges: bool| {
+        let mut json = json.clone();
+        if edges {
+            keep_on_edges(&mut json, ["b__A4", "b__A5"]);
+        }
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let mut steps = 0;
+        while let Some(at) = (session.next_at()).filter(|at| at.as_ps() < 69_000_000_000) {
+            session.advance_to(at);
+            steps += 1;
+        }
+        steps
+    };
+    let (records, edges) = (steps(false), steps(true));
+    assert!(records * 3 < edges, "{records} steps against {edges}");
+}
+
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could
 /// pass the sensor's own supply rating. That bus keeps its edges. One with 38 kohm to ground there
 /// draws what the lines push, and runs as records, unless 10 kohm from 5 V pushes into it too.

@@ -180,7 +180,11 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 gates.extend(lifts);
                 continue;
             }
-            let forward = feeds().map(Feed::forward);
+            // A source or another regulator can't lose its output to a switch. A sleeping module's
+            // rail, lifted by the chip's pull-ups, would pass for a lost supply there.
+            let forward = feeds()
+                .filter(|feed| set_volts(netlist, feed.input).is_none())
+                .map(Feed::forward);
             let mut fed = lifts.map(|(_, form)| form).chain(forward);
             // Those two read whether a bus has a supply after their own watches, and an ESP32-S3 its
             // targets' supplies too.
