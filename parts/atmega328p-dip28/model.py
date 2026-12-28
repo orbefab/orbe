@@ -26,7 +26,7 @@ DIP_BELOW = 3.3
 
 
 def _parts():
-    return ic.dip(28, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW)
+    return ic.dip(28, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW, words=("ATMEL", "ATMEGA328P-PU"))
 
 
 def atmega328p_dip28_shape():

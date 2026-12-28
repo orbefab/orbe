@@ -17,9 +17,9 @@
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.b14", "bb.b20"], // GND
-    ["bb.b12", "bb.b21"], // 5V to VCC
-    ["bb.b9", "bb.b22"], // A5 to SCL
-    ["bb.b8", "bb.b23"], // A4 to SDA
+    ["bb.a14", "bb.b20", { "color": "#161616" }], // GND
+    ["bb.b12", "bb.c21", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.c9", "bb.d22", { "color": "#f1c40f" }], // A5 to SCL
+    ["bb.c8", "bb.e23", { "color": "#2980b9" }], // A4 to SDA
   ],
 }

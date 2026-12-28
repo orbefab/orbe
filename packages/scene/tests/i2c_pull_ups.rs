@@ -923,17 +923,17 @@ fn an_uno_runs_its_bus_as_records_and_an_unfed_module_stays_off() {
             r#"{ "on": { "D13": "bb.d1" } }"#,
             r#"{ "at": [-110, 0, 0] }"#,
         ),
-        (r#""bb.b14""#, r#""nano.GND""#),
+        (r#""bb.a14""#, r#""nano.GND""#),
         (r#""bb.b12""#, r#""nano.5V""#),
-        (r#""bb.b9""#, r#""nano.A5""#),
-        (r#""bb.b8""#, r#""nano.A4""#),
+        (r#""bb.c9""#, r#""nano.A5""#),
+        (r#""bb.c8""#, r#""nano.A4""#),
     ] {
         assert!(uno.contains(nano), "{nano}");
         uno = uno.replace(nano, uno_has);
     }
-    let wire = r#"["nano.5V", "bb.b21"],"#;
+    let wire = r##"["nano.5V", "bb.c21", { "color": "#d12b2b" }],"##;
     let button = uno
-        .replace(wire, r#"["nano.5V", "k.a"], ["k.b", "bb.b21"],"#)
+        .replace(wire, r#"["nano.5V", "k.a"], ["k.b", "bb.c21"],"#)
         .replacen(
             r#""parts": {"#,
             r#""parts": { "k": { "type": "tactile-switch-6mm" },"#,

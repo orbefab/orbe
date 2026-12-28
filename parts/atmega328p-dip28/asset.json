@@ -2,13 +2,13 @@
   "part": "atmega328p-dip28",
   "source": {
     "script": "model.py",
-    "sha256": "1e50a885a7c31db0cb0c1d89fcec37c1290158afea21527ee21470dac8af9345",
-    "bytes": 1451
+    "sha256": "ccb13668950755ef730dedacbd467670d1eedfce533cfe0473e4bd41a0cc12ab",
+    "bytes": 1485
   },
   "files": {
     "atmega328p-dip28.glb": {
-      "sha256": "48bc49448a62e9b6908894cbfd24f1a7c391cf5c2efa09ac266b5a9934b23b6d",
-      "bytes": 32900
+      "sha256": "da59c833935ddf7cb97278d87369a765d2bbeb0a50e25517a2ab73f3e7fb48f4",
+      "bytes": 44216
     },
     "atmega328p-dip28.anchors.json": {
       "sha256": "eb3f2e2d14a02937f4962100f526dad3699c92125f478e56b64a4c647e0c9ab2",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-17.335, -3.935, -3.3],
-    "max": [17.335, 3.935, 3.808]
+    "max": [17.335, 3.935, 3.828]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-15", "lead-16", "lead-17", "lead-18", "lead-19", "lead-2", "lead-20", "lead-21", "lead-22", "lead-23", "lead-24", "lead-25", "lead-26", "lead-27", "lead-28", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
-  "draw_calls": 29,
+  "draw_calls": 30,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 29,
-      "primitives_out": 29
+      "primitives_in": 30,
+      "primitives_out": 30
     }
   }
 }

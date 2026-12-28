@@ -211,6 +211,8 @@ A part's body model is `<id>.glb`, built from `model.py` in its folder. Users ne
 - `<id>.anchors.json`, copied unchanged. A part with no leads of its own, such as `nano-board`, has none.
 - `asset.json`, with the source, the SHA-256 and size of each file written, the box in mm, the kept nodes, the draw calls and what each check measured. `source.script` is `model.py`, and `source.sha256` is that file's SHA-256.
 
+`model.py` itself stops, with no files written, when two names printed with `mark.lines` touch or are too close to read as two, and `glb.write` says which two and where. The gap must be 0.4 of the smaller name's height on one line, and 0.2 between two lines. A chip's own lines, which `ic.label` draws, don't count.
+
 A part that fails a check gets no files. The step prints the check and the reason, goes on to the next part, and exits 1 at the end. Files from an earlier run stay as they were. An input the step cannot read, such as an anchors file with no `also` list, fails its part the same way. The same bytes on every run are proven on Linux x86_64.
 
 ### The checks
@@ -226,6 +228,7 @@ A lead is the mesh of the node an anchor names. The anchors check takes a lead's
 | seating | No node reaches more than 0.01 mm below z = 0, except the nodes an anchor names. |
 | names | Each node that `view` and `joints` name exists once. A joint's `<child>/<node>` exists once in that child's merged GLB. |
 | merge | The merge keeps the nodes that `view` and `joints` name, other than a child's, and the `node` and `also` of each anchor. A socket with no node keeps none. Every other node loses its name and joins one mesh per material, and identical meshes are shared. Each kept node exists once afterwards, and the scene still has nodes to draw. |
+| size | The model has at most 8,000 triangles and 250 kB, and at most 25,000 triangles with the parts on it. `packages/asset-step/limits.mjs` lists the parts that are over, at their size, and each of those may only shrink. |
 | composition | Only for a part with children. The part's model, each child's model and each model below those, placed by each parent's `layout` with its full rotation, stay within 0.01 mm of z = 0 or above, except at the nodes their anchors name. An `at` of two numbers sits at z = 0. A child is the merged GLB in its folder, where pads have no names, so a pad of such a child that reaches below z = 0 fails composition by name. A part that holds itself fails. |
 
 Composition needs each child's `asset.json`. A part with children and no body of its own has none, so a part that holds one fails composition, and the children below it are not placed. `part.jsonc` does not say whether a part has a body, so the step cannot tell such a part from one whose model has not been brought in yet.

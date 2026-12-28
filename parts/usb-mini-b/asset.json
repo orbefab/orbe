@@ -2,13 +2,13 @@
   "part": "usb-mini-b",
   "source": {
     "script": "model.py",
-    "sha256": "2e91390080febefa2c892ad04a2988309000c29f6427b1b12cfd2b18f0ecfd00",
-    "bytes": 2116
+    "sha256": "2183b1a27e42e78d4d4e4926f8f63f8be9f1dcaab9d905d4f564b51ad260ba2b",
+    "bytes": 2573
   },
   "files": {
     "usb-mini-b.glb": {
-      "sha256": "e260a989750cd34719496028deba867b63b7367557f5f2c1779f065cd8845187",
-      "bytes": 9396
+      "sha256": "653ef38998ea0a92955928e3c53ffc4ed2c4e32015cef5770d7dc971cd7ae8ee",
+      "bytes": 12760
     },
     "usb-mini-b.anchors.json": {
       "sha256": "375aadddc8cf9d09cd9cb422c3769ab74f5f5f021005b12435048016c1c8b42d",

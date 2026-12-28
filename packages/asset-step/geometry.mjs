@@ -5,6 +5,9 @@ export const GLTF_TURN = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
 
 export const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+/** glTF's number for a primitive drawn as triangles. */
+const TRIANGLES = 4;
+
 /** How far behind the furthest vertex along a lead's axis a vertex still counts as its tip, in mm. */
 const TIP_BAND = 1e-3;
 
@@ -45,7 +48,7 @@ export function placement({ at: [x, y, z = 0] = [0, 0], rotate = [0, 0, 0] }) {
 }
 
 /**
- * Every node under the scene root as `{name, points, primitives}`, with its own vertices in the
+ * Every node under the scene root as `{name, points, primitives, triangles}`, with its own vertices in the
  * part frame in mm. Each node holds only its own mesh's vertices, not its children's.
  */
 export function partNodes(doc) {
@@ -55,11 +58,13 @@ export function partNodes(doc) {
     const world = multiply(matrix, node.getMatrix());
     const points = [];
     let primitives = 0;
+    let triangles = 0;
     const mesh = node.getMesh();
     if (mesh) {
       for (const prim of mesh.listPrimitives()) {
         primitives++;
         const positions = prim.getAttribute('POSITION');
+        if (prim.getMode() === TRIANGLES) triangles += (prim.getIndices() ?? positions).getCount() / 3;
         const p = [0, 0, 0];
         for (let i = 0; i < positions.getCount(); i++) {
           positions.getElement(i, p);
@@ -67,7 +72,7 @@ export function partNodes(doc) {
         }
       }
     }
-    nodes.push({ name: node.getName(), points, primitives });
+    nodes.push({ name: node.getName(), points, primitives, triangles });
     for (const child of node.listChildren()) walk(child, world);
   };
   for (const child of root.listChildren()) walk(child, IDENTITY);

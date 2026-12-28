@@ -121,7 +121,7 @@ fn the_pins_each_wire_end_reaches_are_the_build_sheet_s_from_the_scene_open() {
         assert_eq!(pins.get(&wire.from), Some(&wire.from_pins), "{}", wire.from);
         assert_eq!(pins.get(&wire.to), Some(&wire.to_pins), "{}", wire.to);
     }
-    assert_eq!(pins["bb.c1"], ["nano.D13"]);
+    assert_eq!(pins["bb.a1"], ["nano.D13"]);
     assert_eq!(pins["bb.W11"], Vec::<String>::new());
     let reply = live.run(&command("close"));
     assert!(reply.ok(), "{}", reply.text());

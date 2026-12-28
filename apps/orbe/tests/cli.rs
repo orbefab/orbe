@@ -651,7 +651,7 @@ fn add_writes_into_the_project_above_or_starts_one_here() {
     // No orbe.jsonc above: `orbe add` starts a project in the folder it runs in.
     let (output, stdout, stderr) = orbe_in(&build, &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote orbe.jsonc\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.5\nwrote orbe.jsonc\n");
     assert!(build.join("parts/led-5mm/part.jsonc").is_file());
     assert!(build.join("orbe.jsonc").is_file());
     fs::remove_dir_all(build.join("parts")).unwrap();
@@ -661,12 +661,12 @@ fn add_writes_into_the_project_above_or_starts_one_here() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     let (output, stdout, stderr) = orbe_in(&build, &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote ../orbe.jsonc\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.5\nwrote ../orbe.jsonc\n");
     assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
     assert!(!build.join("parts").exists());
     let recorded = fs::read_to_string(proj.join("orbe.jsonc")).unwrap();
     assert!(
-        recorded.contains("\"led-5mm\": { \"version\": \"0.3.4\", \"hash\": \"sha256:"),
+        recorded.contains("\"led-5mm\": { \"version\": \"0.3.5\", \"hash\": \"sha256:"),
         "{recorded}"
     );
     assert!(recorded.contains("\"resistor-axial\""), "{recorded}");
@@ -698,7 +698,7 @@ fn add_writes_into_the_project_above_or_starts_one_here() {
 
     let (output, stdout, stderr) = orbe_in(lonely.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.contains("wrote parts/led-5mm 0.3.4\n"), "{stdout}");
+    assert!(stdout.contains("wrote parts/led-5mm 0.3.5\n"), "{stdout}");
     assert!(lonely.path().join("parts/led-5mm/part.jsonc").is_file());
     assert!(!lonely.path().join("scene.jsonc").exists());
 
@@ -894,6 +894,6 @@ fn a_user_folder_at_the_old_add_trash_is_left_in_place() {
     .unwrap();
     let (output, stdout, stderr) = orbe_in(project.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote orbe.jsonc\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.5\nwrote orbe.jsonc\n");
     assert_eq!(fs::read(&note).unwrap(), b"KEEP-ME\n");
 }

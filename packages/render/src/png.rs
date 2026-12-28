@@ -65,7 +65,7 @@ fn filter(kind: u8, line: &[u8], prev: &[u8], bpp: usize, out: &mut [u8]) {
     }
 }
 
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
+pub(crate) fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
     let (pa, pb, pc) = (
         (p - i16::from(a)).abs(),

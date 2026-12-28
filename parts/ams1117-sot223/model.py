@@ -4,7 +4,7 @@
 Part frame: on the board at z = 0, upright, the body centred on the
 origin. The tab is at -X and the three leads at +X. Seen from the top,
 lead 1 (GND) is at -Y, lead 2 (OUT) in the middle and lead 3 (IN) at +Y;
-the tab is lead 4, OUT again. On the Nano it hangs under the board,
+the tab is lead 4, OUT again. The print reads upright with the leads below it. On the Nano it hangs under the board,
 turned half a turn about X.
 """
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, ic, paint
 from cad.color import plastic, tin
 from cad.geom import box, formed_foot
 
@@ -36,7 +36,10 @@ def _pads():
 
 def ams1117_sot223_shape():
     bx, by, bh = SOT223_BODY
-    children = [paint(box(0, 0, SOT223_BODY_Z + bh / 2.0, bx, by, bh), "body", _BLACK)]
+    children = [
+        paint(box(0, 0, SOT223_BODY_Z + bh / 2.0, bx, by, bh), "body", _BLACK),
+        ic.label(("AMS1117", "5.0"), 0, 0, SOT223_BODY_Z + bh, 4.6, 2.3, rotation=90),
+    ]
     for lead, (x, y, z), (sx, sy, sz) in _pads():
         # The foot stays the pad. The bend is at the end that meets the body.
         children.append(

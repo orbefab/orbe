@@ -2,21 +2,21 @@
   "part": "esp32s3-n16r8-board",
   "source": {
     "script": "model.py",
-    "sha256": "c1185946d7ca6c141418a80f01749f75145a5ddc7473e92fc8e2a800d98dead2",
-    "bytes": 1849
+    "sha256": "e95362364cfd21d6cae246a995953ef68fdcfa5c6c547942d8adcff9875877f4",
+    "bytes": 9460
   },
   "files": {
     "esp32s3-n16r8-board.glb": {
-      "sha256": "62c49cb4c75eac1bb58c69661f883b0835f7a435dd7dd5262bbfc73c7ce87e49",
-      "bytes": 163276
+      "sha256": "9b874c0eca5a1dee6678d13b295ee6f3b18e478002295ddfe6964561907cc471",
+      "bytes": 236784
     }
   },
   "box": {
-    "min": [-13.97, -28.574999, 2.54],
-    "max": [13.97, 28.574999, 4.19]
+    "min": [-13.97, -28.574999, 2.5],
+    "max": [13.97, 28.574999, 5.84]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 8,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "silk",
+      "z_mm": 2.5
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 2
+      "primitives_in": 8,
+      "primitives_out": 8
     },
     "composition": {
       "children": 35,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 194
+      "lowest_node": "silk",
+      "z_mm": 2.5,
+      "draw_calls": 202
     }
   }
 }

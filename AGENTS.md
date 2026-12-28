@@ -18,6 +18,7 @@ Load the skill for the task before you start.
 | --- | --- |
 | Writing or editing any skill | [write-skill](.agents/skills/write-skill/SKILL.md) |
 | A release | [release](.agents/skills/release/SKILL.md) |
-| A part or its 3D model | [write-part](.agents/skills/write-part/SKILL.md) |
+| A part | [write-part](.agents/skills/write-part/SKILL.md) |
+| How a part looks, its 3D model | [draw-part](.agents/skills/draw-part/SKILL.md) |
 | A Block | [write-block](.agents/skills/write-block/SKILL.md) |
 | An engine model, a chip, a core, a network protocol or speed work | [engine-model](.agents/skills/engine-model/SKILL.md) |

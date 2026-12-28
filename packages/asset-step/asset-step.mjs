@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { parse } from 'jsonc-parser';
 import { partNodes } from './geometry.mjs';
-import { CheckFailed, anchorCheck, composition, frame, merge, names, seating } from './checks.mjs';
+import { CheckFailed, anchorCheck, composition, frame, merge, names, seating, size } from './checks.mjs';
 
 const quiet = new Logger(Logger.Verbosity.WARN);
 const io = new NodeIO().setLogger(quiet);
@@ -140,9 +140,11 @@ async function step(part, src, partsDir) {
     const models = await childModels(partsDir, part);
     childJointNodes(part, models);
     const composed = composition(model, models);
+    size(part, { with_parts: composed.triangles });
     checks.composition = { ...composed.detail, draw_calls: composed.drawCalls };
   }
   const glb = stampFactors(Buffer.from(await io.writeBinary(doc)), doc);
+  size(part, { triangles: merged.triangles, bytes: glb.length });
   const files = { [`${part.id}.glb`]: digest(glb) };
   if (src.anchors) files[`${part.id}.anchors.json`] = digest(src.anchors);
   const asset = {

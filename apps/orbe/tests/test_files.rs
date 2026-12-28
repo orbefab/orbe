@@ -672,7 +672,7 @@ fn slow_oled_project(tests: &[(&str, &str)]) -> tempfile::TempDir {
         ),
         (
             "// A4 to SDA\n",
-            "    [\"bb.a14\", \"bb.W10\"], // GND to the rail under r_keep\n",
+            "    [\"bb.b14\", \"bb.W10\"], // GND to the rail under r_keep\n",
         ),
     ] {
         let at = text.find(after).expect(after) + after.len();

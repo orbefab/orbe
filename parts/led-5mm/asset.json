@@ -2,12 +2,12 @@
   "part": "led-5mm",
   "source": {
     "script": "model.py",
-    "sha256": "c4dba470571422e844933e944bdc0aee3cbf2bc4f99652fc1beb0e3a913b656e",
-    "bytes": 619
+    "sha256": "a0e016dc53968a0602ecf99571ce7160cd9da593b41e25b81a6b3b58a5df52a0",
+    "bytes": 634
   },
   "files": {
     "led-5mm.glb": {
-      "sha256": "28e3ee344bc12fe934605abc115a2c90309036210333c87c0516eecf0a9bced7",
+      "sha256": "fdae1bc95cac786039bb9391f7d088a9195d2136468ab260a663aad18b21fa2d",
       "bytes": 20956
     },
     "led-5mm.anchors.json": {
