@@ -67,7 +67,7 @@ pub use crate::serial::SerialByte;
 pub use inputs::{FLOAT_HOLD_PS, banded_pins, output_pins};
 pub use ratings::{power_refs, rated, rated_quantities};
 pub use session::{
-    Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
+    Applied, Card, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };

@@ -60,6 +60,8 @@ pub(super) enum Role {
     Sound,
     /// A contact it closes.
     Contact,
+    /// The files on an SD card.
+    Files,
     /// It shows nothing itself: a person moves it, or only other parts see what it does.
     Quiet,
 }
@@ -77,13 +79,15 @@ pub(super) fn role(kind: &str) -> Option<Role> {
         "sg90" => Role::Angle,
         "dc_motor" => Role::Speed,
         "relay" => Role::Contact,
+        "sd_card" => Role::Files,
         "resistor" | "capacitor" | "inductor" | "diode" | "zener" | "npn" | "pnp" | "nmos"
         | "pmos" | "switch" | "changeover_switch" | "potentiometer" | "voltage_source"
         | "current_source" | "linear_regulator" | "op_amp" | "analog_temp_sensor" | "ne555"
         | "atmega328p" | "esp32" | "esp32s3" | "hc595" | "ahct125" | "cst816" | "dht22"
         | "ds18b20" | "hc_sr04" | "hc_sr501" | "bmp280" | "bme280" | "mpu6050"
-        | "quadrature_encoder" | "detent_knob" | "sd_card" | "spi_replay" | "pulses_replay"
-        | "test_live" => Role::Quiet,
+        | "quadrature_encoder" | "detent_knob" | "spi_replay" | "pulses_replay" | "test_live" => {
+            Role::Quiet
+        }
         _ => return None,
     })
 }
@@ -230,6 +234,9 @@ impl Open {
                 Some(now) => at_open != Some(now),
                 None => self.screen(&output.engine).lit > 0,
             },
+            Role::Files => {
+                (self.engine.card(&engine_name(&output.engine))).is_some_and(|card| card.written())
+            }
             _ => true,
         }
     }
@@ -330,8 +337,10 @@ impl Open {
                 }
                 Command::Press(r) | Command::Release(r) => self.moved_by(r),
                 Command::Touch(touch) => self.moved_by(&touch.target),
-                Command::SetParam(set) => (self.live_param(&set.target, Code::NotSettable).ok())
-                    .and_then(|(_, engine, spec)| Some(param_key(&engine, &spec.field?))),
+                Command::SetParam(set) => (self
+                    .live_param(&self.card_moved(set).target, Code::NotSettable)
+                    .ok())
+                .and_then(|(_, engine, spec)| Some(param_key(&engine, &spec.field?))),
                 Command::Set(set) => Some(format!("world.{}", set.quantity.name())),
                 _ => None,
             };
@@ -399,6 +408,7 @@ impl Open {
             },
             Bound::Angle { engine, .. }
             | Bound::Color { engine, .. }
+            | Bound::CardFile { engine, .. }
             | Bound::TextContains { engine, .. }
             | Bound::TextLine { engine, .. }
             | Bound::TextBlank { engine, .. } => vec![engine.clone()],

@@ -371,6 +371,7 @@ const HIDDEN: &[&str] = &[
     "mic5205-sot23-5",
     "mpu6050",
     "max7219-8x8",
+    "microsd-card",
     "npn-l8050-sot23",
     "nmos-bss138-sot23",
     "pmos-fdn340p-sot23",

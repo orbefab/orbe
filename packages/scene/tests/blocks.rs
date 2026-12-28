@@ -326,7 +326,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-md-max72xx"
         | "LICENSE-md-parola" => Some("LGPL-2.1-or-later"),
         "LICENSE-neopixel" => Some("LGPL-3.0-or-later"),
-        "LICENSE-keypad" => Some("GPL-3.0-only"),
+        "LICENSE-keypad" | "LICENSE-sd" => Some("GPL-3.0-only"),
         "LICENSE-libc"
         | "LICENSE-bme280"
         | "LICENSE-tlsf"

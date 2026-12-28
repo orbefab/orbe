@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-sd-logger` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-sd-logger",
+  "version": "0.1.0",
+  "title": "Temperature logger on a microSD card, on a Nano",
+  "summary": "The Nano reads a TMP36 once a second and adds a line to log.csv on a microSD card. It keeps trying while the card is out. Read the file with `orbe get @sd.card log.csv`.",
+  "board": "nano-board",
+  "tags": ["sd-card", "microsd", "logger", "data-logger", "csv", "file", "storage", "temperature", "tmp36", "spi", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND GPL-3.0-only AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

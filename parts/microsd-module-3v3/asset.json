@@ -1,0 +1,46 @@
+{
+  "part": "microsd-module-3v3",
+  "source": {
+    "script": "model.py",
+    "sha256": "ee87eeab55dc8833da7d571881a0295d5630d93bec677ff0a3972dfdea30ffc6",
+    "bytes": 2433
+  },
+  "files": {
+    "microsd-module-3v3.glb": {
+      "sha256": "7343aa123e54e5d7a8547f68a8c42beb5b571f6a5ee925f0572e7bb1f8c2c9b2",
+      "bytes": 90356
+    }
+  },
+  "box": {
+    "min": [-9, -10, 2.54],
+    "max": [9, 10, 4.97]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 13,
+      "primitives_out": 4
+    },
+    "composition": {
+      "children": 6,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 29
+    }
+  }
+}
