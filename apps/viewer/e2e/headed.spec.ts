@@ -310,6 +310,8 @@ test.describe("live session", () => {
   test("`orbe open` drops a button held on the board or in the list, and the lift sends nothing", async () => {
     const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
     await openInputs(page);
+    // The list opening moves the picture, and the button on the board with it.
+    await viewSettled(page);
     const line = await page.getByTestId("hold-to-press").boundingBox();
     if (line === null) throw new Error("no button in the list");
     const board = await pointOn(page, "@btn1", "stem");
