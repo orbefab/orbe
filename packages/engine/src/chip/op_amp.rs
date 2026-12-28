@@ -38,6 +38,10 @@ const INPUT_HEADROOM: f64 = 0.8;
 const INPUT_KNEE: f64 = 0.05;
 /// The supply at which the supply conductance draws `supply_current`, volt.
 const SUPPLY_NOMINAL: f64 = 5.0;
+/// How far the integrator moves past mid-supply to turn an open collector on or off, volt.
+const SINK_KNEE: f64 = 0.05;
+/// An open collector sinks nothing while its supply is under this, volt.
+const SINK_SUPPLY: f64 = 1.0;
 
 const IN_P: usize = 0;
 const IN_N: usize = 1;
@@ -85,6 +89,8 @@ pub struct OpAmp {
     pub input_headroom: Value,
     /// Which inputs must sit in the input range for the output to be the comparison.
     pub inputs_in_range: InputsInRange,
+    /// The output only sinks, as a comparator's open collector does. The swings are then unread.
+    pub open_collector: bool,
     /// Ohm, greater than 0. Joins the two inputs. `None` leaves them apart.
     pub differential_resistance: Option<Value>,
     /// Ohm, greater than 0. Joins each input to `gnd`. `None` leaves them apart.
@@ -145,6 +151,9 @@ pub(crate) struct WireOpAmp {
     input_headroom: WireValue,
     #[serde(default)]
     inputs_in_range: InputsInRange,
+    /// Absent on an output that also sources.
+    #[serde(default)]
+    open_collector: bool,
     /// Absent, as `common_mode_resistance` is, on a part whose sheet gives none.
     #[serde(default)]
     differential_resistance: Option<WireValue>,
@@ -232,6 +241,7 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
         supply_current: supply_current?,
         input_headroom: input_headroom?,
         inputs_in_range: wire.inputs_in_range,
+        open_collector: wire.open_collector,
         differential_resistance: differential_resistance?,
         common_mode_resistance: common_mode_resistance?,
         max_supply: max_supply?,
@@ -269,18 +279,37 @@ fn output(op: &OpAmp, u: f64, s: f64, i: f64) -> Output {
     let hi = s - op.swing_high.si.get();
     let k = SWING_KNEE;
     let t = lo + k * softplus((u - lo) / k) - k * softplus((u - hi) / k);
+    let (drop, di) = output_drop(op, i);
+    Output {
+        vo: t - drop,
+        du: sigmoid((u - lo) / k) - sigmoid((u - hi) / k),
+        ds: sigmoid((u - hi) / k),
+        di,
+    }
+}
+
+/// How far the output falls at output current `i`, with the limit past it, and the output's slope.
+fn output_drop(op: &OpAmp, i: f64) -> (f64, f64) {
     let ro = op.output_resistance.si.get();
     let isc = op.short_circuit_current.si.get();
     let d = LIMIT_FRACTION * isc;
     let rl = LIMIT_HEADROOM / isc;
     let over = (i - isc) / d;
     let under = (-i - isc) / d;
-    Output {
-        vo: t - ro * i - rl * d * softplus(over) + rl * d * softplus(under),
-        du: sigmoid((u - lo) / k) - sigmoid((u - hi) / k),
-        ds: sigmoid((u - hi) / k),
-        di: -ro - rl * sigmoid(over) - rl * sigmoid(under),
-    }
+    (
+        ro * i + rl * d * softplus(over) - rl * d * softplus(under),
+        -ro - rl * sigmoid(over) - rl * sigmoid(under),
+    )
+}
+
+/// How far an open collector is on, 0 to 1, with its slopes. It is on with the integrator below
+/// mid-supply.
+fn sink(u: f64, s: f64) -> (f64, f64, f64) {
+    let low = sigmoid((s / 2.0 - u) / SINK_KNEE);
+    let fed = sigmoid((s - SINK_SUPPLY) / SINK_KNEE);
+    let q = low * fed;
+    let du = -q * (1.0 - low) / SINK_KNEE;
+    (q, du, -du / 2.0 + q * (1.0 - fed) / SINK_KNEE)
 }
 
 /// A current `i0 + sum(c * (V(node) - V0(node)))` from `from` through the part to `to`,
@@ -332,10 +361,11 @@ impl Kind for OpAmp {
             None,
         );
 
-        let (vp, vn, vx, vs, vg, i_prev) = {
+        let (vp, vn, vx, vs, vg, vo, i_prev) = {
             let prior = stamp.prior();
             let v = |n: Node| prior.v(n);
-            (v(inp), v(inn), v(x), v(vcc), v(gnd), prior.branch(1))
+            let vo = v(out) - v(gnd);
+            (v(inp), v(inn), v(x), v(vcc), v(gnd), vo, prior.branch(1))
         };
         let u = vx - vg;
         let s = vs - vg;
@@ -386,8 +416,21 @@ impl Kind for OpAmp {
             &[(x, du, vx), (vcc, ds, vs), (gnd, -du - ds, vg)],
         );
 
-        let law = output(self, u, s, i_prev);
         let row = Node::Row(stamp.layout.branch_row(stamp.part, 1));
+        if self.open_collector {
+            // `q * vo = -drop(i)`, so an output that is off carries nothing at any voltage.
+            let (q, du, ds) = sink(u, s);
+            let (drop, di) = output_drop(self, i_prev);
+            let (du, ds) = (du * vo, ds * vo);
+            stamp.branch_row(out, gnd, 1, -di, q, du * u + ds * s - drop - di * i_prev);
+            stamp.add(row, x, du);
+            stamp.add(row, vcc, ds);
+            stamp.add(row, gnd, -du - ds);
+            stamp.add(gnd, row, 1.0);
+            stamp.add(out, row, -1.0);
+            return;
+        }
+        let law = output(self, u, s, i_prev);
         stamp.branch_row(
             out,
             gnd,
@@ -427,13 +470,17 @@ impl Kind for OpAmp {
         let u = probe.internal(0) - pin(GND);
         let s = pin(VCC) - pin(GND);
         let vo = pin(OUT) - pin(GND);
-        let law = output(self, u, s, probe.branch(1));
-        let finite = vo.is_finite() && law.vo.is_finite();
-        let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
+        let (vo, law) = if self.open_collector {
+            (sink(u, s).0 * vo, -output_drop(self, probe.branch(1)).0)
+        } else {
+            (vo, output(self, u, s, probe.branch(1)).vo)
+        };
+        let finite = vo.is_finite() && law.is_finite();
+        let scale = RELTOL * vo.abs().max(law.abs()) + VNTOL;
         Update {
             limited,
             mismatch: if finite {
-                (vo - law.vo).abs() / scale
+                (vo - law).abs() / scale
             } else {
                 f64::INFINITY
             },
@@ -455,8 +502,14 @@ impl Kind for OpAmp {
             let vn = probe.v(self.pins[IN_N]);
             let vx = probe.internal(0);
             let vs = probe.v(self.pins[VCC]);
+            // Only an open collector's row reads the output's voltage.
+            let vo = if self.open_collector {
+                probe.v(self.pins[OUT]) - vg
+            } else {
+                0.0
+            };
             (
-                vg,
+                (vg, vo),
                 vp - vn,
                 vp - vg,
                 vn - vg,
@@ -465,9 +518,10 @@ impl Kind for OpAmp {
                 probe.branch(1),
             )
         };
-        let (g0, d0, p0, n0, u0, s0, i0) = read(before);
-        let (g1, d1, p1, n1, u1, s1, i1) = read(after);
+        let ((g0, o0), d0, p0, n0, u0, s0, i0) = read(before);
+        let ((g1, o1), d1, p1, n1, u1, s1, i1) = read(after);
         crate::newton::voltage_settled(g0, g1)
+            && crate::newton::voltage_settled(o0, o1)
             && crate::newton::voltage_settled(d0, d1)
             && crate::newton::voltage_settled(p0, p1)
             && crate::newton::voltage_settled(n0, n1)
@@ -475,10 +529,14 @@ impl Kind for OpAmp {
             && crate::newton::voltage_settled(s0, s1)
             && crate::newton::current_settled(i0, i1)
     }
-    /// `out` reaches `vcc` and `gnd`, and the supply conductance joins those two. An input
-    /// carries only its bias current.
+    /// `out` reaches `vcc` and `gnd`, an open collector's only `gnd`, and the supply conductance
+    /// joins those two. An input carries only its bias current.
     fn dc_paths(&self) -> &'static [(usize, usize)] {
-        &[(OUT, VCC), (OUT, GND), (VCC, GND)]
+        if self.open_collector {
+            &[(OUT, GND), (VCC, GND)]
+        } else {
+            &[(OUT, VCC), (OUT, GND), (VCC, GND)]
+        }
     }
     fn quantities(&self) -> &'static [Quantity] {
         &[]
@@ -626,5 +684,62 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 50, "{checked}");
+    }
+
+    /// A comparator on `supply` with 0.1 V between its inputs, `in_p` the higher when `high`, and
+    /// 10 kohm from `out` up to `pull`. Its `out` and the current its supply gives.
+    fn comparator(supply: f64, pull: f64, ohm: f64, high: bool) -> (f64, f64) {
+        let (p, n) = if high { (1.1, 1.0) } else { (1.0, 1.1) };
+        let json = format!(
+            r#"{{ "version": 1, "seed": 0, "analysis": {{ "op": {{}} }}, "ground": "gnd",
+              "nets": ["gnd", "vcc", "pull", "p", "n", "out"],
+              "parts": [
+                {{ "name": "vs", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }}, "voltage": {{ "value": {supply:?}, "unit": "V" }} }},
+                {{ "name": "vu", "kind": "voltage_source", "pins": {{ "p": "pull", "n": "gnd" }}, "voltage": {{ "value": {pull:?}, "unit": "V" }} }},
+                {{ "name": "vp", "kind": "voltage_source", "pins": {{ "p": "p", "n": "gnd" }}, "voltage": {{ "value": {p:?}, "unit": "V" }} }},
+                {{ "name": "vn", "kind": "voltage_source", "pins": {{ "p": "n", "n": "gnd" }}, "voltage": {{ "value": {n:?}, "unit": "V" }} }},
+                {{ "name": "r1", "kind": "resistor", "pins": {{ "a": "pull", "b": "out" }}, "resistance": {{ "value": {ohm:?}, "unit": "ohm" }}, "ratings": {{ "power": null }} }},
+                {{ "name": "u1", "kind": "op_amp", "open_collector": true,
+                  "pins": {{ "in_p": "p", "in_n": "n", "out": "out", "vcc": "vcc", "gnd": "gnd" }},
+                  "gain_bandwidth": {{ "value": 1e8, "unit": "Hz" }}, "slew_rate": {{ "value": 2e6, "unit": "V/s" }},
+                  "open_loop_gain": {{ "value": 2e5, "unit": "1" }}, "input_bias_current": {{ "value": 0.0, "unit": "A" }},
+                  "swing_high": {{ "value": 0.0, "unit": "V" }}, "swing_low": {{ "value": 0.0, "unit": "V" }},
+                  "output_resistance": {{ "value": 32.5, "unit": "ohm" }}, "short_circuit_current": {{ "value": 0.016, "unit": "A" }},
+                  "supply_current": {{ "value": 0.0, "unit": "A" }}, "input_headroom": {{ "value": 0.0, "unit": "V" }} }} ] }}"#,
+        );
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        let op = results.observations().op().expect("an operating point");
+        let read = |name: &str| op.values[&name.parse::<Ref>().unwrap()].get();
+        (read("#net.out"), read("#vs.i"))
+    }
+
+    /// Low is `output_resistance` to `gnd`, and high is the pull-up alone, even above the supply.
+    /// Neither takes a current from the supply.
+    #[test]
+    fn an_open_collector_only_sinks() {
+        for (supply, pull) in [(5.0, 5.0), (3.3, 5.0), (3.3, 3.3)] {
+            let (low, from_supply) = comparator(supply, pull, 1e3, false);
+            let want = pull * 32.5 / 1032.5;
+            assert!((low - want).abs() < 1e-3, "{supply} V: {low}, not {want}");
+            assert!(from_supply.abs() < 1e-6, "{from_supply}");
+            let (high, from_supply) = comparator(supply, pull, 1e4, true);
+            assert!((high - pull).abs() < 1e-3, "{supply} V: {high}");
+            assert!(from_supply.abs() < 1e-6, "{from_supply}");
+        }
+    }
+
+    #[test]
+    fn an_open_collector_holds_its_current_limit() {
+        let (out, _) = comparator(5.0, 5.0, 100.0, false);
+        assert!((out - (5.0 - 0.016 * 100.0)).abs() < 0.05, "{out}");
+    }
+
+    #[test]
+    fn an_open_collector_without_a_supply_sinks_nothing() {
+        for high in [false, true] {
+            let (out, _) = comparator(0.0, 5.0, 1e4, high);
+            assert!((out - 5.0).abs() < 1e-3, "{out}");
+        }
     }
 }
