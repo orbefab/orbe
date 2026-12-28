@@ -30,6 +30,7 @@ import type { NumberNode } from "./current-numbers";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import { CameraRig, createFramingStore } from "./camera-rig";
+import { MotionPixels } from "./motion-pixels";
 import { Card, NetworkBody, PartBody, SerialBody, useProbeRead, streamPx } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, deskReducer, EMPTY_DESK, readDesk, type Side, type Surface, without } from "./desk";
 import { Bar, ChipRow, MoreMenu, Rule, type ViewProps } from "./desk-view";
@@ -363,6 +364,7 @@ const Picture = memo(function Picture({
           <SceneView {...shown} scene={scene} />
         </Suspense>
       )}
+      {(globalThis as { orbeTry?: { motion?: boolean } }).orbeTry?.motion ? <MotionPixels /> : null}
       <Redraw />
     </Canvas>
   );
