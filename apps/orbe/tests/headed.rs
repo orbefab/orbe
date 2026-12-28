@@ -675,6 +675,84 @@ fn what_queued_during_a_slow_tick_all_runs_before_the_next() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// A tick far longer than its 16 ms lets a press in after 16 ms of wall time, and the button shows
+/// before the tick ends. A page that joins, the CLI's commands and `pause` land in it too, and the
+/// means and the list lose nothing.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows a command waited for a part of a tick, not for its end"
+)]
+fn a_press_is_answered_and_shown_in_the_middle_of_a_slow_tick() {
+    let (runtime, dir, page) = (Runtime::new(), project("open\n"), page());
+    let mut open = runtime.command(dir.path(), &["open"]);
+    // A tick of 16 to 20 slices takes 2 s, and a part of one 100 ms.
+    let open = open.env("ORBE_TEST_SLICE_WALL", "100ms").output().unwrap();
+    Run::new(open).ok();
+    let url = url(&runtime, dir.path(), page.path());
+    let mut one = Viewer::connect(&url);
+    let seen = &mut Vec::new();
+    let button = one.until("scene", seen)["channels"]["switches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|switch| switch == "@btn1")
+        .unwrap();
+    let down = |frame: &Value| frame["switches"][button] == 1;
+
+    one.run(1, "play", None, seen);
+    let first = loop {
+        let frame = one.until("frame", seen);
+        if !frame["ratio"].is_null() {
+            break frame["t_ps"].as_u64().unwrap();
+        }
+    };
+    let sent = Instant::now();
+    let pressed = one.run(2, "press", Some("@btn1"), seen);
+    assert_eq!(pressed["ok"], true, "{pressed}");
+    let shown = loop {
+        let frame = one.until("frame", seen);
+        if down(&frame) {
+            break frame;
+        }
+    };
+    let waited = sent.elapsed();
+    assert!(waited < Duration::from_millis(1000), "{waited:?}");
+    assert!(shown["ratio"].is_null(), "the tick has not ended: {shown}");
+    let read = runtime.orbe(dir.path(), &["get", "@btn1", "--json"]).ok();
+    let read_at = ps(&read.json()["t_ms"]);
+    assert!(read_at < first + 16_000_000_000, "{read_at}");
+
+    // It joins once the tick has ended, so the first page's means are those of whole ticks.
+    let mut two = Viewer::connect(&url);
+    let joined = two.until("frame", &mut Vec::new());
+    assert!(joined["t_ps"].as_u64().unwrap() >= first + 16_000_000_000);
+    assert!(down(&joined));
+    while one.until("frame", seen)["t_ps"] != joined["t_ps"] {}
+
+    let sent = Instant::now();
+    let paused = runtime
+        .orbe(dir.path(), &["pause", "--json", "--edges"])
+        .ok()
+        .json();
+    let waited = sent.elapsed();
+    assert!(waited < Duration::from_millis(1000), "{waited:?}");
+    let t_ps = ps(&paused["t_ms"]);
+    let into = t_ps - joined["t_ps"].as_u64().unwrap();
+    assert!(into < 16_000_000_000, "{into}");
+    assert_eq!(ps(&paused["data"]["from_ms"]), 0);
+    let edges = paused["data"]["edges"].as_array().unwrap();
+    // The contact bounces, so the press is the first edge.
+    assert_eq!(edges[0]["refs"][0], "nano.D2", "{paused}");
+    let pressed_at = ps(&pressed["t_ms"]);
+    let landed = ps(&edges[0]["at_ms"]);
+    assert!(
+        (pressed_at..read_at).contains(&landed),
+        "{pressed_at} {paused}"
+    );
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
 /// Presses `@btn1` for 500 ms, then steps 50 ms past its release, and returns `get @led1`.
 fn pulse(runtime: &Runtime, dir: &Path) -> Value {
     for args in [

@@ -769,6 +769,10 @@ impl Open {
         glass
     }
 
+    pub(super) fn mid_tick(&self) -> bool {
+        self.playing && self.broken_off.is_some()
+    }
+
     /// 1 for closed, 0 for open, per `channels.switches`.
     fn switches(&self) -> Vec<u8> {
         (self.channels.switches.iter())
@@ -831,7 +835,7 @@ impl Open {
                 Status::Stopped => FrameState::Stopped,
                 Status::Faulted => FrameState::Faulted,
             },
-            mid_tick: self.playing && self.broken_off.is_some(),
+            mid_tick: self.mid_tick(),
             pins: bound
                 .pins
                 .iter()
