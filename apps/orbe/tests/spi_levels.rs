@@ -37,9 +37,9 @@ fn project(scene: &str) -> tempfile::TempDir {
 fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let block = common::repo().join("blocks/nano-lcd-st7789");
     let scene = fs::read_to_string(block.join("scene.jsonc")).unwrap();
-    let five_volt = r#"["bb.b12", "bb.f20""#;
+    let five_volt = r#"["bb.b12", "bb.b17""#;
     assert!(scene.contains(five_volt), "the Block wires 5V to VCC");
-    let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.f20""#));
+    let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.b17""#));
     let test = "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n\
 expect warning chip.link_levels @lcd.DIN\nexpect warning chip.link_levels @lcd.CLK\n\
 expect warning regulator.current_limit @nano.3V3\n\
@@ -67,7 +67,7 @@ fn a_link_levels_accept_covers_the_taker_it_names() {
         )
     };
     let scene = scene
-        .replace(r#"["bb.b12", "bb.f20""#, r#"["bb.b2", "bb.f20""#)
+        .replace(r#"["bb.b12", "bb.b17""#, r#"["bb.b2", "bb.b17""#)
         .replace(
             r#""firmware": "build/hello.ino.hex" }"#,
             &format!(r#""firmware": "build/hello.ino.hex", {}"#, accept("D11")),
