@@ -22,12 +22,13 @@ A screen that differs from its file prints `CHANGED`, or `NEW` when none is save
 - `@nano.D13 high`, `@nano.D13 low`.
 - `@relay closed`, `@relay open`, a relay contact.
 - `@disp.digit 8` on a 7-segment display, or `blank` when none of a to g glows. A dim segment counts, and the decimal point stays out. A new digit reads within 1 ms. Another pattern names the glowing segments.
-- `@led1 rgb(255,0,0)` or `off`, an addressable LED's latched colour. `#` starts a comment, so a colour is never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
+- `@led1 rgb(255,0,0)` or `off`, an addressable LED's latched colour. Never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
 - `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each dot with that file. `shows one of tests/a.screen tests/b.screen` passes when any fits.
 - `@lcd.display.screen pixel 30 30 rgb(255,0,0)`, the colour of the glass pixel at column 30 and row 30, counted from 0 at the top left as the page shows it.
 - `@lcd.display.screen shows tests/hello.rgb565` compares each pixel's colour. A `.screen` holds only lit and dark dots.
-- `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
-- `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
+- `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`.
+- `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix.
+- `@sd.card file log.csv contains "3,9"`, a file on an SD card. `orbe get @sd.card --out saved/` copies them out.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`.
 - `serial contains "text"`, in the last 64 KiB one port sent. `serial not contains "text"` holds while no port sent it. `@left.serial contains "text"` and `orbe get @left.serial` read one board.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
@@ -91,7 +92,7 @@ From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.
 
 The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
 
-`orbe set @pot1.position 0.8` turns a knob or another live param, and the next `step` solves with it.
+`orbe set @pot1.position 0.8` turns a knob or another live param, and `orbe set @sd.card out` pulls a card. The next `step` sees it.
 
 ## Errors
 

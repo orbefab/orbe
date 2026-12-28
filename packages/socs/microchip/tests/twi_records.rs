@@ -298,3 +298,56 @@ fn a_cut_in_a_read_byte_tells_where_the_target_holds_sda() {
         }
     }
 }
+
+/// A target loses its supply at each cycle of the byte it sends, 0x5A, and lets go of `SDA`. The
+/// bits left read as ones, and with `SCL` high its low ends as a STOP inside the byte.
+#[test]
+fn a_target_that_loses_its_supply_in_a_byte_ends_it_as_on_the_edges() {
+    let start = |cpu: &mut Cpu, run: &mut dyn FnMut(&mut Cpu, u64)| {
+        for (twdr, flags, cycles) in [(0, TWSTA, 2 * T), ((8 << 1) | 1, 0, 10 * T), (0, 0, 0)] {
+            cpu.poke(TWDR, twdr);
+            let at = cpu.cycles();
+            cpu.poke(TWCR, TWEN | TWINT | flags);
+            run(cpu, at + cycles);
+        }
+    };
+    let notes = |cpu: &mut Cpu| {
+        std::iter::from_fn(|| cpu.take_i2c())
+            .map(|stamp| (stamp.at, stamp.note))
+            .collect::<Vec<_>>()
+    };
+    let mut errors = 0;
+    for lost in 1..9 * T {
+        let mut edges = machine();
+        let mut peer = Peer::at(&mut edges, 8);
+        peer.reads.push_back(0x5A);
+        start(&mut edges, &mut |cpu, cycle| peer.run(cpu, cycle));
+        let from = edges.cycles();
+        peer.run(&mut edges, from + lost);
+        peer.lose_supply(&mut edges);
+        peer.run(&mut edges, from + 11 * T);
+
+        let mut records = machine();
+        records.hold_i2c(Some(HOLD));
+        let mut idle = Peer::new(&mut records);
+        let mut target = Target {
+            ops: Vec::new(),
+            edges: Vec::new(),
+            reads: vec![0x5A],
+            addressed: false,
+        };
+        start(&mut records, &mut |cpu, cycle| {
+            target.run(cpu, &mut idle, cycle)
+        });
+        target.run(&mut records, &mut idle, from + lost);
+        if test_hooks::lose_i2c_target(&mut records, 8) {
+            idle.drive(&mut records, Line::Sda, true);
+            idle.drive(&mut records, Line::Sda, false);
+        }
+        target.run(&mut records, &mut idle, from + 11 * T);
+        let on_edges = notes(&mut edges);
+        assert_eq!(notes(&mut records), on_edges, "lost at {lost}");
+        errors += usize::from(on_edges.iter().any(|(_, note)| *note == I2cNote::BusError));
+    }
+    assert!(errors > 0);
+}

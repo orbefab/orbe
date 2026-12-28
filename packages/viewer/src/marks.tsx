@@ -166,16 +166,14 @@ const eye = new Vector3();
 /** Whether the person asks for less motion, which may change while the page is open. */
 const lessMotion = () => (typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);
 
-/** The marks of `controls`. The one under the pointer and the one the bar holds turn to the
- * brand's colour, and a switch that is closed fills its own. */
+/** The marks of `controls`. The one under the pointer turns to the brand's colour, and a
+ * switch that is closed fills its own. */
 export function Marks({
   controls,
   channels,
   frame,
   hover,
   first,
-  active,
-  chosen: named,
   used,
 }: {
   controls: readonly Control[];
@@ -185,10 +183,6 @@ export function Marks({
   hover: HoverStore;
   /** The button that asks for a hand until there is one, or null for the first thing to touch. */
   first: Ref | null;
-  /** The button the bar holds, when it could hold another. */
-  active: Ref | null;
-  /** A person chose that button, by a press or in the bar. */
-  chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
 }) {
@@ -256,8 +250,7 @@ export function Marks({
       const down = channel >= 0 && switches?.[channel] === 1;
       const lit = control !== null && (control.ref === hot || down);
       const calls = !used && asks !== undefined && (control?.press === asks || control?.ref === asks);
-      const chosen = control?.press !== undefined && control.press === active;
-      mesh.visible = !shy || lit || (chosen && (used || named));
+      mesh.visible = !shy || lit;
       if (!mesh.visible) continue;
       if (under !== undefined && control?.kind === "stick") {
         control.stick.node.updateWorldMatrix(true, false);
@@ -284,11 +277,11 @@ export function Marks({
       set("uCorner", corner);
       set("uOpen", open);
       set("uAccent", orange);
-      set("uInk", open === 0 && (lit || chosen || calls) ? orange : LIGHT);
+      set("uInk", open === 0 && (lit || calls) ? orange : LIGHT);
       set("uLine", lit ? 1.1 : 0.8);
       // A cap as big as a stick's stays its own colour under the fill.
       set("uFill", !down ? 0 : control?.kind === "button" ? 0.6 : 0.3);
-      set("uShow", lit || chosen || calls ? LIT : used ? USED : FRESH);
+      set("uShow", lit || calls ? LIT : used ? USED : FRESH);
       const halo = motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? pulse(now) : -1;
       set("uHalo", halo);
       if (halo >= 0) invalidate();

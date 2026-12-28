@@ -183,8 +183,13 @@ fn catalog(blobs: &mut Blobs) -> Vec<(String, Value, Start)> {
                 let (Some(field), default) = (field, &param["default"]) else {
                     continue;
                 };
-                if default.is_boolean() {
-                    chip[field] = default.clone();
+                if let Some(on) = default.as_bool() {
+                    // A live one is an input that may change as time runs, on from the start here.
+                    chip[field] = if param["live"] == true {
+                        json!({ "value": f64::from(on), "unit": "1" })
+                    } else {
+                        default.clone()
+                    };
                 } else if let Some(number) = default.as_f64() {
                     chip[field] = if param["unit"] == "s" {
                         json!({ "value": (number * 1e12) as u64, "unit": "ps" })

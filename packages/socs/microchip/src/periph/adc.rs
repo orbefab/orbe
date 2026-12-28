@@ -171,6 +171,12 @@ impl Adc {
         self.busy && !self.sampled && self.sample_at == at
     }
 
+    /// Whether a conversion waits for its sample, or an auto trigger or an interrupt may start one
+    /// at any time.
+    pub(crate) fn measures(&self) -> bool {
+        self.aden() && (self.adate() || self.adie() || self.busy && !self.sampled)
+    }
+
     /// Channel and `REFS` locked at the start of this conversion.
     pub(crate) fn latched_sense(&self) -> (Sense, u8) {
         (sense_of(self.latched & 0x0F, &self.pin), self.latched >> 6)

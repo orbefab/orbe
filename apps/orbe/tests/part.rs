@@ -221,6 +221,7 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
 fn search_with_no_words_lists_the_parts_a_scene_can_place() {
     let (code, stdout, stderr) = orbe(&["search"]);
     assert_eq!(code, 0, "{stderr}");
+    let stdout = whole(stdout);
     assert!(stdout.contains("\nldr-5mm  "), "{stdout}");
     assert!(stdout.contains("\nresistor-axial  "), "{stdout}");
     assert!(stdout.contains("atmega328p-dip28"), "{stdout}");

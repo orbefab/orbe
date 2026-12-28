@@ -300,8 +300,6 @@ export function SceneView({
   claim,
   marked,
   first,
-  active,
-  chosen,
   used,
   current,
 }: {
@@ -334,10 +332,6 @@ export function SceneView({
   marked: boolean;
   /** The button that asks for a hand until there is one, or null for the first thing to touch. */
   first: Ref | null;
-  /** The button the bar holds when it could hold another, whose mark stands out. */
-  active: Ref | null;
-  /** A person chose that button, by a press or in the bar. */
-  chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
   /** The current over the board, or null while nobody asked for it. */
@@ -910,7 +904,7 @@ export function SceneView({
       </group>
       <StageFloor boxes={built.boxes} on={on} shade={shade} />
       {current}
-      {marked && !probing ? <Marks active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
+      {marked && !probing ? <Marks channels={scene.channels.switches} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}
         leds={blooms.leds}

@@ -127,6 +127,6 @@ test("a Block page draws in WebKit", async ({ page }, info) => {
   }
   expect(info.project.name).toBe("firefox");
   await expect(page.getByTestId("live-circuit")).toContainText("Your browser can't show 3D here, so this is a picture.");
-  await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
+  await expect(page.getByTestId("chip-inputs")).toHaveCount(0);
   expect(errors, JSON.stringify(errors)).toEqual([]);
 });

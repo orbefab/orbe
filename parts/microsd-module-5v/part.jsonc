@@ -1,0 +1,85 @@
+// The blue 5 V microSD module sold as "Catalex" and by many others: an AMS1117-3.3, a 74LVC125A
+// and a socket on a 41 x 24 mm board. Two versions look the same. On the usual one the buffer that
+// drives MISO is always on, since pin 13 of the 74LVC125A is on ground. On the corrected one pin
+// 13 follows CS. This is the usual one. `microsd-module-5v-shared-bus` is the corrected one.
+//
+// To tell them apart, power the module from 5 V with CS on 5 V too. Join MISO to 5 V through 1 kohm
+// and to GND through 1 kohm, and measure MISO. About 2.5 V means it lets go. Near 0 V or 3.3 V means
+// it holds.
+//
+// Parts and nets are CircuitState's schematic of the board. The four 3.3 kohm resistors sit in
+// front of the 74LVC125A's inputs. They and that chip are drawn on the board and stood in for by the
+// card's `buffer`.
+{
+  "format": 14,
+  "part": "microsd-module-5v",
+  "version": "0.1.0",
+  "title": "microSD module, blue, 5 V, the usual one, holds MISO",
+  "summary": "Blue 5 V microSD module, FAT32 from a project folder. It drives MISO even with CS high, so nothing else can answer on its bus. VCC takes 5 V.",
+  "tags": ["microsd", "micro-sd", "sd-card", "sd", "tf", "catalex", "storage", "logger", "data-logger", "file", "fat32", "spi", "5v", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ProtoSupplies MicroSD Card Module with Level Shifter": "https://protosupplies.com/product/microsd-card-module-with-level-shifter/",
+    "CircuitState, Interfacing Catalex Micro-SD Card Module with Arduino": "https://www.circuitstate.com/tutorials/interfacing-catalex-micro-sd-card-module-with-arduino/",
+  },
+  "real": { "generic": true, "maker": "Catalex", "number": "MicroSD Card Adapter", "datasheet": "CircuitState, Interfacing Catalex Micro-SD Card Module with Arduino" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/microsd-card-module-with-level-shifter/", "checked": "2026-12-27" }
+  ],
+  "uses": {
+    "ams1117-3v3-sot223": "0.1.0",
+    "capacitor-0603": "0.2.0",
+    "microsd-card": "0.1.0",
+  },
+  "params": {
+    // A folder of the project, whose files are on the card at the start of each run. A run never
+    // changes the folder. With none the card is formatted and empty.
+    "card": { "default": null },
+    // How long the card is busy after each block of 512 bytes. A real card pauses now and then, up
+    // to 250 ms, so run a logger with "250ms" too and see whether it still takes every reading.
+    "write_time": { "default": "4ms" },
+  },
+  "parts": {
+    "card": { "type": "microsd-card", "card": { "param": "card" }, "write_time": { "param": "write_time" }, "buffer": "holds_miso" },
+    "u": { "type": "ams1117-3v3-sot223" },
+    "c1": { "type": "capacitor-0603", "capacitance": "100n" }, // the 74LVC125A's
+    "c2": { "type": "capacitor-0603", "capacitance": "100n" }, // VCC
+    "c3": { "type": "capacitor-0603", "capacitance": "10u" }, // 3.3 V
+    "c4": { "type": "capacitor-0603", "capacitance": "100n" }, // 3.3 V
+  },
+  "wires": [
+    ["VCC", "u.IN", { "kind": "trace" }],
+    ["GND", "u.GND", { "kind": "trace" }],
+    ["VCC", "c2.a", { "kind": "trace" }],
+    ["GND", "c2.b", { "kind": "trace" }],
+    ["u.OUT", "card.VCC", { "kind": "trace" }],
+    ["GND", "card.GND", { "kind": "trace" }],
+    ["u.OUT", "c1.a", { "kind": "trace" }],
+    ["GND", "c1.b", { "kind": "trace" }],
+    ["u.OUT", "c3.a", { "kind": "trace" }],
+    ["GND", "c3.b", { "kind": "trace" }],
+    ["u.OUT", "c4.a", { "kind": "trace" }],
+    ["GND", "c4.b", { "kind": "trace" }],
+    ["CS", "card.CS", { "kind": "trace" }],
+    ["SCK", "card.SCLK", { "kind": "trace" }],
+    ["MOSI", "card.DI", { "kind": "trace" }],
+    ["MISO", "card.DO", { "kind": "trace" }],
+  ],
+  "layout": {
+    "card": { "at": [-11.1, 0, 1.6] },
+    "u": { "at": [7.3, -4.9, 1.6], "rotate": [0, 0, -90] },
+    "c1": { "at": [13.0, 8.8, 1.6] },
+    "c2": { "at": [13.0, -9.6, 1.6] },
+    "c3": { "at": [0.9, -7.4, 1.6] },
+    "c4": { "at": [0.9, -5.0, 1.6] },
+  },
+  "pins": { "GND": [1], "VCC": [2], "MISO": [3], "MOSI": [4], "SCK": [5], "CS": [6] },
+  "not_simulated": [
+    { "what": "which blue module you have", "why": "No photo shows it. If your parts include a second chip that answers on SPI, test the module, or use this one.", "look": true },
+    { "what": "the test", "why": "Feed 5 V to VCC and CS. Join MISO to 5 V and to GND, 1k each, and measure it. About 2.5 V: it lets go. Near 0 or 3.3 V: it holds.", "look": true },
+    { "what": "the level it holds", "why": "A real one holds MISO at whatever its open buffer input reads, and the simulated one always holds it low." },
+    { "what": "the 74LVC125A and its resistors", "why": "The card stands in for them: its pins take 5 V, and MISO comes straight from the card, with no delay." },
+    { "what": "write pauses", "why": "A real card pauses now and then, up to 250 ms. The simulated one takes `write_time` each block, so try a logger with 250ms too." },
+    { "what": "other cards", "why": "A real card may be 2 GB or less, or over 32 GB with exFAT. The simulated one is always 8 GB SDHC with FAT32." },
+  ],
+}

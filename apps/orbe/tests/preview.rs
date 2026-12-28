@@ -6,8 +6,6 @@
 use crate::common;
 use crate::files::{SUPPLY, project};
 
-mod sd_card;
-
 use std::fs;
 use std::path::Path;
 use std::process::Command;

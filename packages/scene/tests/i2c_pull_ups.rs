@@ -83,31 +83,20 @@ fn assert_edges(found: &[(String, u64, f64)], edges: &[(&str, u64, f64)]) {
     }
 }
 
+/// The display's lines sit at 5 V, clearly over its limit whatever its own rail does.
 #[test]
-fn five_volt_pull_ups_on_a_3v3_display_keep_the_bus_on_its_edges() {
-    assert!(armed(&nano_oled(|_| {})));
-    let five_volt = nano_oled(|part| {
+fn five_volt_pull_ups_on_a_3v3_display_warn_as_on_its_edges() {
+    let scene = common::repo().join("blocks/nano-oled/scene.jsonc");
+    let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
+    let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
+    for part in json["parts"].as_array_mut().unwrap() {
         if part["name"] == "oled__r1" || part["name"] == "oled__r2" {
             assert_eq!(part["pins"]["a"], "oled__display__BS1");
             part["pins"]["a"] = "nano__5V".into();
         }
-    });
-    assert!(!armed(&five_volt));
-    let found: Vec<(String, f64)> = (over(&five_volt).into_iter())
-        .map(|(found, _, over)| (found, over))
-        .collect();
-    let edges = [
-        ("#oled__display.pin.SCL", 280_032_375_000.0),
-        ("#oled__display.pin.SDA", 277_294_125_000.0),
-    ];
-    assert_eq!(found.len(), edges.len(), "{found:?}");
-    for ((found_ref, found), (want_ref, want)) in found.iter().zip(edges) {
-        assert_eq!(found_ref, want_ref);
-        assert!(
-            (found - want).abs() <= 0.004 * want,
-            "{found_ref} {found} against {want}"
-        );
     }
+    json["analysis"]["transient"]["stop_ps"] = 300_000_000_000u64.into();
+    told_as_on_the_edges_of(json, &read.blobs, ["nano__A4", "nano__A5"]);
 }
 
 /// The `nano-oled` Block with its module's pull-ups at 10 kohm and the bus at 800 kHz while the
@@ -185,6 +174,15 @@ pub(crate) type Told = (String, Vec<(String, serde_json::Value, u64, Option<f64>
 
 /// What the run of `json` tells, and whether its bus sent records.
 pub(crate) fn told(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs) -> (Told, bool) {
+    let (told, records, _) = told_and_ended(json, blobs);
+    (told, records)
+}
+
+/// As [`told`], with what ended the run early.
+pub(crate) fn told_and_ended(
+    json: &serde_json::Value,
+    blobs: &orbe_engine::blob::Blobs,
+) -> (Told, bool, Option<serde_json::Value>) {
     let netlist =
         parse_with(json.to_string().as_bytes(), blobs).unwrap_or_else(|e| panic!("{e:?}"));
     let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
@@ -201,13 +199,14 @@ pub(crate) fn told(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs) -
             (code, d["refs"].clone(), start, over)
         })
         .collect();
-    ((printed, warned), session.sent_i2c_records())
+    let ended = session.fault().map(|d| serde_json::to_value(d).unwrap());
+    ((printed, warned), session.sent_i2c_records(), ended)
 }
 
-/// Keeps the bus of `json` on its edges, by 1 Gohm to ground on each line.
-pub(crate) fn keep_on_edges(json: &mut serde_json::Value) {
+/// Keeps the bus of `json` on its edges, by 10 Tohm to ground on each of `lines`.
+pub(crate) fn keep_on_edges(json: &mut serde_json::Value, lines: [&str; 2]) {
     let parts = json["parts"].as_array_mut().unwrap();
-    parts.extend(["b__A4", "b__A5"].map(|line| resistor(line, "GND", 1e9)));
+    parts.extend(lines.map(|line| resistor(line, "GND", 1e13)));
 }
 
 /// How two runs differ, past the bars [`assert_edges`] keeps.
@@ -225,10 +224,18 @@ pub(crate) fn differ(found: &Told, edges: &Told) -> Option<String> {
 
 /// `json` run as records, and again on its edges. Both print and warn the same, within the bars
 /// [`assert_edges`] keeps. Gives what they print.
-fn told_as_on_edges(mut json: serde_json::Value, blobs: &orbe_engine::blob::Blobs) -> String {
+fn told_as_on_edges(json: serde_json::Value, blobs: &orbe_engine::blob::Blobs) -> String {
+    told_as_on_the_edges_of(json, blobs, ["b__A4", "b__A5"])
+}
+
+fn told_as_on_the_edges_of(
+    mut json: serde_json::Value,
+    blobs: &orbe_engine::blob::Blobs,
+    lines: [&str; 2],
+) -> String {
     let (found, records) = told(&json, blobs);
     assert!(records);
-    keep_on_edges(&mut json);
+    keep_on_edges(&mut json, lines);
     let (edges, records) = told(&json, blobs);
     assert!(!records);
     if let Some(apart) = differ(&found, &edges) {
@@ -264,14 +271,37 @@ fn a_reset_button_in_a_transfer_warns_as_on_the_edges() {
         let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
         json["analysis"]["transient"]["stop_ps"] = 66_700_000_000u64.into();
         let parts = json["parts"].as_array_mut().unwrap();
-        parts.push(serde_json::json!({ "name": "press", "kind": "switch",
-            "pins": { "a": "b__RESET", "b": "GND" },
-            "on_resistance": { "value": 0.1, "unit": "ohm" },
-            "off_resistance": { "value": 1e9, "unit": "ohm" },
-            "initial": "open", "bounce": null,
-            "events": [{ "t_ps": us * 1_000_000, "state": "closed" }] }));
+        parts.push(press("b__RESET", us * 1000));
         told_as_on_edges(json, &blobs);
     }
+}
+
+/// The same on an ESP32-S3. In two of these the sensor is inside a byte and holds `SDA`, and what it
+/// does with the lines the reset let go is a `chip.protocol` warning.
+#[test]
+fn a_reset_button_in_an_esp32s3s_transfer_warns_as_on_the_edges() {
+    let (json, blobs) = two_buses_json(
+        &[("m", "gy-521")],
+        "b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
+    );
+    for ns in [9_396_400, 9_440_000, 9_486_400] {
+        let mut json = json.clone();
+        json["analysis"]["transient"]["stop_ps"] = 10_000_000_000u64.into();
+        json["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(press("b__RST", ns));
+        told_as_on_the_edges_of(json, &blobs, ["b__GPIO8", "b__GPIO9"]);
+    }
+}
+
+/// A button to ground on `net`, pressed at `ns`.
+fn press(net: &str, ns: u64) -> serde_json::Value {
+    serde_json::json!({ "name": "press", "kind": "switch", "pins": { "a": net, "b": "GND" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" },
+        "initial": "open", "bounce": null,
+        "events": [{ "t_ps": ns * 1000, "state": "closed" }] })
 }
 
 /// A resistor of `ohms` from `a` to `b`.
@@ -285,6 +315,12 @@ pub(crate) fn resistor(a: &str, b: &str, ohms: f64) -> serde_json::Value {
 fn nano_beside(parts: &[serde_json::Value]) -> orbe_engine::netlist::Netlist {
     let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "bmp280");
     json["analysis"]["transient"]["stop_ps"] = 70_000_000_000u64.into();
+    add(&mut json, parts);
+    parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+}
+
+/// Puts `parts` in `json`, and the nets they are on.
+fn add(json: &mut serde_json::Value, parts: &[serde_json::Value]) {
     for part in parts {
         for net in part["pins"].as_object().unwrap().values() {
             let nets = json["nets"].as_array_mut().unwrap();
@@ -294,7 +330,104 @@ fn nano_beside(parts: &[serde_json::Value]) -> orbe_engine::netlist::Netlist {
         }
         json["parts"].as_array_mut().unwrap().push(part.clone());
     }
-    parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+}
+
+/// A Nano on `volts` at its `VIN` with 60 ohm on its 5 V, and two modules on its bus. At 9 V its
+/// regulator turns half a watt to heat, and at 24 V twice the 1.1 W it may. No whole byte shows what
+/// each low adds, which decides whether and when the warning comes, so there the bus keeps its edges.
+#[test]
+fn a_regulator_near_its_power_keeps_the_bus_on_its_edges_and_warns() {
+    let (json, blobs) = module_json(
+        "nano",
+        r#""m": { "type": "lcd1602-i2c" }, "n": { "type": "gy-521" }"#,
+        r#"["b.5V", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+        "i2c_display_and_sensor",
+    );
+    for (volts, warns) in [(9.0, false), (24.0, true)] {
+        let mut json = json.clone();
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.retain(|part| part["name"] != "usb__host");
+        add(&mut json, &[battery(volts), resistor("b__5V", "GND", 60.0)]);
+        json["analysis"]["transient"]["stop_ps"] = 67_000_000_000u64.into();
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        assert_eq!(armed(&netlist), !warns);
+        let ((_, warned), _) = told(&json, &blobs);
+        let power = warned.iter().any(|(code, ..)| code == "rating.power");
+        assert_eq!(power, warns, "{warned:?}");
+    }
+}
+
+/// A battery of `volts` on the Nano's `VIN`.
+fn battery(volts: f64) -> serde_json::Value {
+    serde_json::json!({ "name": "battery", "kind": "voltage_source",
+        "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": volts, "unit": "V" },
+        "series_resistance": { "value": 1.7, "unit": "ohm" } })
+}
+
+/// A resistor on `3V3` that may take 0.1 W does nothing to the bus, and one that may take 0.2 mW
+/// passes that at 0.2 mW. The limits come from the parts, so the bus keeps its edges there.
+#[test]
+fn any_part_near_its_own_limit_keeps_the_bus_on_its_edges() {
+    let rated = |watts: f64| {
+        let mut part = resistor("b__3V3", "GND", 47e3);
+        part["ratings"]["power"] = serde_json::json!({ "value": watts, "unit": "W" });
+        part
+    };
+    assert!(armed(&nano_beside(&[rated(0.1)])));
+    assert!(!armed(&nano_beside(&[rated(0.2e-3)])));
+}
+
+/// A module behind a switch that opens in the middle of a transfer and closes again. While it has
+/// no supply its lines hang between the levels, and what the sketch reads there and the warnings
+/// come from the pads. With the switch closed for good the bus sends whole bytes.
+#[test]
+fn a_switch_in_a_modules_supply_tells_the_same_as_on_the_edges() {
+    let (mut json, blobs) = module_json(
+        "nano",
+        r#""m": { "type": "gy-521" }, "k": { "type": "tactile-switch-6mm", "bounce": null }"#,
+        r#"["b.5V", "k.a"], ["k.b", "m.VCC"]"#,
+        "i2c_display_and_sensor",
+    );
+    json["analysis"]["transient"]["stop_ps"] = 95_000_000_000u64.into();
+    turn(&mut json, "closed", &[]);
+    assert!(told(&json, &blobs).1);
+    turn(
+        &mut json,
+        "closed",
+        &[(72_037_300, "open"), (81_013_000, "closed")],
+    );
+    told_as_on_edges(json, &blobs);
+}
+
+/// A supply that falls in the run leaves the lines weak, so the bus keeps its edges.
+#[test]
+fn a_falling_supply_keeps_the_bus_on_its_edges() {
+    let module = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
+    let (mut json, blobs) = module_json("nano", module.0, module.1, "bmp280");
+    let parts = json["parts"].as_array_mut().unwrap();
+    parts.retain(|part| part["name"] != "usb__host");
+    let mut vin = battery(9.0);
+    let armed_on = |vin: &serde_json::Value| {
+        let mut json = json.clone();
+        add(&mut json, std::slice::from_ref(vin));
+        armed(&parse_with(json.to_string().as_bytes(), &blobs).unwrap())
+    };
+    assert!(armed_on(&vin));
+    let volts = |volts: f64| serde_json::json!({ "value": volts, "unit": "V" });
+    vin["voltage"] = serde_json::json!({ "kind": "steps", "initial": volts(9.0),
+        "events": [{ "t_ps": 72_000_000_000u64, "level": volts(0.0) }] });
+    assert!(!armed_on(&vin));
+}
+
+/// Sets the switch `k` of `json`: how it starts, and each move, in nanoseconds.
+pub(crate) fn turn(json: &mut serde_json::Value, initial: &str, moves: &[(u64, &str)]) {
+    let parts = json["parts"].as_array_mut().unwrap().iter_mut();
+    for part in parts.filter(|part| part["name"] == "k" && part["kind"] == "switch") {
+        let event =
+            |&(ns, state): &(u64, &str)| serde_json::json!({ "t_ps": ns * 1000, "state": state });
+        part["initial"] = initial.into();
+        part["events"] = moves.iter().map(event).collect();
+    }
 }
 
 fn capacitor(net: &str, farads: f64) -> serde_json::Value {
@@ -303,21 +436,53 @@ fn capacitor(net: &str, farads: f64) -> serde_json::Value {
         "capacitance": { "value": farads, "unit": "F" } })
 }
 
-/// Capacitors and resistors from a rail to ground may stand beside the module, up to half of what
-/// the rail's regulator gives. Anything on a pin, or behind a resistor, keeps the bus on its edges.
+/// 100 uF on the 5 V beside a display and a sensor holds what a transfer's lows took until the
+/// sketch reads an analog voltage against it, 0.8 mV off. 1 uF gives it back in time.
 #[test]
-fn only_capacitors_and_resistors_to_ground_may_share_the_rails() {
+fn a_large_capacitor_beside_two_modules_keeps_the_bus_on_its_edges() {
+    let (json, blobs) = module_json(
+        "nano",
+        r#""m": { "type": "oled-ssd1306-128x64" }, "n": { "type": "gy-521" }"#,
+        r#"["b.5V", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+        "i2c_then_analog",
+    );
+    for (farads, records) in [(1e-6, true), (100e-6, false)] {
+        let mut json = json.clone();
+        add(&mut json, &[capacitor("b__5V", farads)]);
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        assert_eq!(armed(&netlist), records, "{farads} F");
+    }
+}
+
+/// A timer starts conversions of the 1.1 V reference against the 5 V supply at any moment of a
+/// transfer. Each low takes about 1 mV from that supply, which at 4.771 V turns some codes over, so
+/// the bus moves its pads while the chip may measure.
+#[test]
+fn an_analog_reading_inside_a_transfer_is_the_one_the_edges_give() {
+    let module = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
+    let (mut json, blobs) = module_json("nano", module.0, module.1, "i2c_while_analog");
+    json["analysis"]["transient"]["stop_ps"] = 85_000_000_000u64.into();
+    let mut parts = json["parts"].as_array_mut().unwrap().iter_mut();
+    let host = parts.find(|part| part["name"] == "usb__host").unwrap();
+    host["voltage"]["value"] = 4.771.into();
+    told_as_on_edges(json, &blobs);
+}
+
+/// Capacitors and resistors on a rail or a pin may stand beside the module, up to what the rail's
+/// regulator gives.
+#[test]
+fn capacitors_and_resistors_may_share_the_rails() {
     let on = |parts: &[serde_json::Value]| armed(&nano_beside(parts));
     // The CH340G behind a Nano's `3V3` gives 34.8 mA.
     assert!(on(&[resistor("b__3V3", "GND", 1000.0)]));
     assert!(!on(&[resistor("b__3V3", "GND", 100.0)]));
     assert!(on(&[capacitor("b__3V3", 100e-6), capacitor("b__5V", 1e-6)]));
-    assert!(!on(&[
+    assert!(on(&[
         resistor("b__5V", "out", 47e3),
         capacitor("out", 470e-6)
     ]));
-    for net in ["b__D9", "b__A0", "b__D0", "b__D13", "b__VIN", "b__3V3"] {
-        assert!(!on(&[resistor(net, "b__5V", 100e3)]), "{net}");
+    for net in ["b__D9", "b__A0"] {
+        assert!(on(&[resistor(net, "b__5V", 100e3)]), "{net}");
     }
 }
 
@@ -358,10 +523,10 @@ fn a_part_whose_draw_the_build_cannot_name_keeps_the_bus_on_its_edges() {
     assert!(!armed(&module_on("nano", &parts, &wires, "bmp280", 100)));
 }
 
-/// A second supply keeps the bus on its edges, wherever it is: behind a resistor or a diode, far
-/// below ground, or hung from the 5 V rail.
+/// With a second supply the bus tells what its edges do, wherever that supply is: behind a resistor
+/// or a diode, far below ground, or hung from the 5 V rail.
 #[test]
-fn a_second_supply_keeps_the_bus_on_its_edges() {
+fn a_second_supply_tells_the_same_as_on_the_edges() {
     let source = |n: &str, volts: f64, ohms: f64| {
         serde_json::json!({ "name": "battery", "kind": "voltage_source",
             "pins": { "p": "pack", "n": n }, "voltage": { "value": volts, "unit": "V" },
@@ -389,23 +554,52 @@ fn a_second_supply_keeps_the_bus_on_its_edges() {
             diode,
         ],
     ] {
-        assert!(!armed(&nano_beside(&parts)), "{parts:?}");
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
+        json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
+        add(&mut json, &parts);
+        let (found, records) = told(&json, &blobs);
+        println!("{records} {parts:?}");
+        keep_on_edges(&mut json, ["b__A4", "b__A5"]);
+        assert_eq!(differ(&found, &told(&json, &blobs).0), None, "{parts:?}");
     }
 }
 
-/// A 9 V battery on the Nano's `VIN`, and nothing in its USB socket, feeds the board as well.
+/// A 9 V battery on the Nano's `VIN` feeds the board, with nothing in its USB socket or beside it.
 #[test]
-fn a_nano_on_a_battery_sends_whole_bytes_and_one_on_both_supplies_does_not() {
-    let battery = serde_json::json!({ "name": "battery", "kind": "voltage_source",
-        "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": 9.0, "unit": "V" },
-        "series_resistance": { "value": 1.7, "unit": "ohm" } });
-    assert!(!armed(&nano_beside(std::slice::from_ref(&battery))));
-    let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
-    json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
-    let parts = json["parts"].as_array_mut().unwrap();
-    parts.retain(|part| part["name"] != "usb__host");
-    parts.push(battery);
-    told_as_on_edges(json, &blobs);
+fn a_nano_on_a_battery_sends_whole_bytes() {
+    for usb in [false, true] {
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
+        json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.retain(|part| usb || part["name"] != "usb__host");
+        parts.push(battery(9.0));
+        told_as_on_edges(json, &blobs);
+    }
+}
+
+/// A sleeping OLED on a Nano's `3V3`, whose rail the chip's 5 V pull-ups lift over its regulator's
+/// input, has its supply all the same, so its whole run is as records.
+#[test]
+fn a_rail_the_chips_pull_ups_lift_is_no_lost_supply() {
+    let oled = r#""m": { "type": "oled-ssd1306-128x64" }"#;
+    let wire = r#"["b.3V3", "m.VCC"]"#;
+    let (json, blobs) = module_json("nano", oled, wire, "i2c_display_and_sensor");
+    let steps = |edges: bool| {
+        let mut json = json.clone();
+        if edges {
+            keep_on_edges(&mut json, ["b__A4", "b__A5"]);
+        }
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let mut steps = 0;
+        while let Some(at) = (session.next_at()).filter(|at| at.as_ps() < 69_000_000_000) {
+            session.advance_to(at);
+            steps += 1;
+        }
+        steps
+    };
+    let (records, edges) = (steps(false), steps(true));
+    assert!(records * 3 < edges, "{records} steps against {edges}");
 }
 
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could
@@ -544,10 +738,10 @@ fn devkitc_switched(initial: &str, events: &[(u64, &str)], stop_us: u64) -> (Vec
     json["nets"].as_array_mut().unwrap().push("vcc".into());
     let stop = stop_us * 1_000_000;
     json["analysis"]["transient"]["stop_ps"] = stop.into();
-    let mut session = Session::open_json(json.to_string().as_bytes(), &read.blobs)
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    let netlist = parse_with(json.to_string().as_bytes(), &read.blobs).unwrap();
+    assert!(armed(&netlist));
+    let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
     session.advance_to(Time::from_ps(stop));
-    assert!(session.sent_i2c_records());
     let ended = (session.diagnostics().iter())
         .map(|d| serde_json::to_value(d).unwrap()["code"].to_string())
         .filter(|code| code.contains("unsupported"))
@@ -579,16 +773,12 @@ fn a_supply_lost_while_an_esp32s3_draws_gives_the_sketch_errors() {
     assert!(!lit);
 }
 
-/// How often in a row `wiresupply.ino` prints each read of the module at `address` in 60 ms. It
-/// reads an MPU-6050 at 0x68 and one at 0x69 on one bus, and at the same time a BME280 at 0x76 on
-/// another. The first is on 5 V. The other two each sit behind a 3.3 V regulator of their own, and
-/// the one the switch `off` feeds loses its supply for 8 ms at each of `at`, in microseconds. What
-/// the tests expect is what both buses gave on their edges, kept there by a 1 Gohm pull-down.
-fn two_buses<const N: usize>(
-    off: &str,
-    at: &[u64],
-    addresses: [&str; N],
-) -> [Vec<(String, usize)>; N] {
+/// A DevKitC with `parts` beside it, each a name and a type or a switch, and `wires`, whose sketch
+/// reads four modules on two buses, `GPIO9` and `GPIO8`, and `GPIO11` and `GPIO10`.
+pub(crate) fn two_buses_json(
+    beside: &[(&str, &str)],
+    wires: &str,
+) -> (serde_json::Value, orbe_engine::blob::Blobs) {
     let dir = tempfile::tempdir().unwrap();
     common::link_parts(dir.path());
     let block = dir.path().join("blocks/two-buses");
@@ -599,19 +789,16 @@ fn two_buses<const N: usize>(
     std::fs::write(block.join("app.bin"), app).unwrap();
     let table = common::fixture("esp32s3-stock-blink/partitions.bin");
     std::fs::copy(table, block.join("partitions.bin")).unwrap();
-    let part = |id: &str| serde_json::json!({ "type": id });
-    let switch = || serde_json::json!({ "type": "tactile-switch-6mm", "bounce": null });
-    let parts = serde_json::json!({
+    let mut parts = serde_json::json!({
         "b": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": part("usb-cable-micro-b"), "fed": part("gy-521"), "imu": part("mpu6050"),
-        "bme": part("gy-bme280"), "imu_reg": part("xc6206-sot23"),
-        "bme_reg": part("xc6206-sot23"), "imu_k": switch(), "bme_k": switch(),
+        "usb": { "type": "usb-cable-micro-b" },
     });
-    let wires = "b.GPIO9-fed.SCL b.GPIO8-fed.SDA b.5V-fed.VCC b.GND-fed.GND \
-        b.GPIO9-imu.SCL b.GPIO8-imu.SDA imu_reg.VOUT-imu.VDD imu_reg.VOUT-imu.VLOGIC \
-        imu_reg.VOUT-imu.AD0 b.GND-imu.GND b.GPIO11-bme.SCL b.GPIO10-bme.SDA \
-        bme_reg.VOUT-bme.VCC b.GND-bme.GND b.5V-imu_k.a imu_k.b-imu_reg.VIN \
-        imu_reg.VSS-b.GND b.5V-bme_k.a bme_k.b-bme_reg.VIN bme_reg.VSS-b.GND";
+    for &(name, id) in beside {
+        parts[name] = serde_json::json!({ "type": id });
+        if id.starts_with("tactile-switch") {
+            parts[name]["bounce"] = serde_json::Value::Null;
+        }
+    }
     let wires: Vec<[&str; 2]> = (wires.split_whitespace())
         .map(|wire| wire.split_once('-').unwrap().into())
         .collect();
@@ -621,7 +808,35 @@ fn two_buses<const N: usize>(
     let path = block.join("scene.jsonc");
     std::fs::write(&path, scene.to_string()).unwrap();
     let read = orbe_scene::read(&Files::disk(), &path).unwrap_or_else(|e| panic!("{e:#?}"));
-    let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
+    (serde_json::from_str(&read.json).unwrap(), read.blobs)
+}
+
+/// How often in a row `wiresupply.ino` prints each read of the module at `address` in 60 ms. It
+/// reads an MPU-6050 at 0x68 and one at 0x69 on one bus, and at the same time a BME280 at 0x76 on
+/// another. The first is on 5 V. The other two each sit behind a 3.3 V regulator of their own, and
+/// the one the switch `off` feeds loses its supply for 8 ms at each of `at`, in microseconds. What
+/// the tests expect is what both buses gave on their edges, kept there by a 1 Gohm pull-down.
+fn two_buses<const N: usize>(
+    off: &str,
+    at: &[u64],
+    addresses: [&str; N],
+) -> [Vec<(String, usize)>; N] {
+    let switch = "tactile-switch-6mm";
+    let beside = [
+        ("fed", "gy-521"),
+        ("imu", "mpu6050"),
+        ("bme", "gy-bme280"),
+        ("imu_reg", "xc6206-sot23"),
+        ("bme_reg", "xc6206-sot23"),
+        ("imu_k", switch),
+        ("bme_k", switch),
+    ];
+    let wires = "b.GPIO9-fed.SCL b.GPIO8-fed.SDA b.5V-fed.VCC b.GND-fed.GND \
+        b.GPIO9-imu.SCL b.GPIO8-imu.SDA imu_reg.VOUT-imu.VDD imu_reg.VOUT-imu.VLOGIC \
+        imu_reg.VOUT-imu.AD0 b.GND-imu.GND b.GPIO11-bme.SCL b.GPIO10-bme.SDA \
+        bme_reg.VOUT-bme.VCC b.GND-bme.GND b.5V-imu_k.a imu_k.b-imu_reg.VIN \
+        imu_reg.VSS-b.GND b.5V-bme_k.a bme_k.b-bme_reg.VIN bme_reg.VSS-b.GND";
+    let (mut json, blobs) = two_buses_json(&beside, wires);
     for part in json["parts"].as_array_mut().unwrap() {
         let name = part["name"].as_str().unwrap().to_string();
         if ["imu_k", "bme_k"].contains(&name.as_str()) {
@@ -638,8 +853,8 @@ fn two_buses<const N: usize>(
     }
     let stop = 60_000_000_000_u64;
     json["analysis"]["transient"]["stop_ps"] = stop.into();
-    let mut session = Session::open_json(json.to_string().as_bytes(), &read.blobs)
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut session =
+        Session::open_json(json.to_string().as_bytes(), &blobs).unwrap_or_else(|e| panic!("{e:?}"));
     session.advance_to(Time::from_ps(stop));
     assert!(session.sent_i2c_records());
     let (bytes, _) = session.serial_since(Default::default()).unwrap();

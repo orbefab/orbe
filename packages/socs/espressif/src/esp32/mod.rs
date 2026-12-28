@@ -351,8 +351,7 @@ impl Esp32 {
     /// use the pads move as ever.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
         // Its pads read an unfed line low themselves.
-        let unfed = Vec::new();
-        self.soc.hold_i2c(Armed { pads, hold, unfed });
+        self.soc.hold_i2c(Armed::new(pads, hold));
     }
 
     /// The pads of each bus [`Esp32::hold_i2c`] armed.

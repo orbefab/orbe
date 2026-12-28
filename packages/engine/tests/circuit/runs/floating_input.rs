@@ -88,9 +88,9 @@ fn a_read_input_with_its_pull_up_off_and_its_button_open_warns_once_naming_its_p
     assert_eq!(found.len(), 1, "{found:?}");
     let refs: Vec<String> = found[0].refs().iter().map(ToString::to_string).collect();
     assert_eq!(refs, ["#u1.pin.PD2", "#net.pd2"]);
-    // The loop's first `IN PIND` is at cycle 6 at 16 MHz; the warning names the step after it.
+    // The loop's first `IN PIND` is at cycle 6 at 16 MHz.
     let at = found[0].at().unwrap().as_ps();
-    assert!((375_000..100_000_000).contains(&at), "at {at} ps");
+    assert_eq!(at, 6 * 62_500);
     let json = serde_json::to_value(&found[0]).unwrap();
     assert_eq!(json["severity"], "warning");
     let message = json["message"].as_str().unwrap();
@@ -114,12 +114,9 @@ fn a_read_long_after_the_last_drive_change_warns_at_that_read() {
     netlist["analysis"]["transient"]["max_step_ps"] = 1_000_000_000u64.into();
     let found = floating(&netlist);
     assert_eq!(found.len(), 1, "{found:?}");
-    let first_read = 262_148 * 62_500;
-    let at = found[0].at().unwrap().as_ps();
-    assert!(
-        (first_read..first_read + 1_000_000_000).contains(&at),
-        "at {at} ps"
-    );
+    // Two `LDI`, then 65,536 passes of four cycles but the last, which is three.
+    let first_read = (2 + 65_535 * 4 + 3) * 62_500;
+    assert_eq!(found[0].at().unwrap().as_ps(), first_read);
 }
 
 /// `button.S` drives PB5 low from cycle 6, so a resistor from PD2 to PB5 pulls PD2 down.

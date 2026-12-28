@@ -732,6 +732,11 @@ fn is_plain_name(name: &str) -> bool {
 /// an editor reads differently from what a compiler reads.
 pub fn is_control(c: char) -> bool {
     use unicode_general_category::{GeneralCategory, get_general_category};
+    // ASCII holds control characters and none of the other three. Asking the table for each
+    // character is slow without optimisation, where every call copies its 50 KB to the stack.
+    if c.is_ascii() {
+        return c.is_ascii_control();
+    }
     matches!(
         get_general_category(c),
         GeneralCategory::Control

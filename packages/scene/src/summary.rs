@@ -693,6 +693,8 @@ pub fn param_sentence(param: &Param) -> String {
     } else if let Some(ext) = &param.file {
         if ext.is_empty() {
             "the path of a file".to_string()
+        } else if ext == "folder" {
+            "the path of a folder".to_string()
         } else {
             format!("the path of a `.{ext}` file")
         }

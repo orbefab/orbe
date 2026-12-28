@@ -25,6 +25,8 @@ pub enum Condition {
     Pixel(Ref, u16, u16, Rgb),
     /// `@lcd.text contains "Hello"`: the visible LCD text contains `Needle`.
     TextContains(Ref, Needle),
+    /// `@sd.card file log.csv contains "3,9"`: the file on the SD card contains `Needle`.
+    CardFile(Ref, String, Needle),
     /// `@lcd.text line 0 "Hello"`: visible LCD line `0` or `1` matches (trailing spaces trimmed).
     TextLine(Ref, u8, String),
     /// `@lcd.text blank`: every visible LCD line is blank.
@@ -364,6 +366,7 @@ impl Condition {
             | Condition::Shows(r, _)
             | Condition::Pixel(r, ..)
             | Condition::TextContains(r, _)
+            | Condition::CardFile(r, ..)
             | Condition::TextLine(r, ..)
             | Condition::TextBlank(r)
             | Condition::Digit(r, _)
@@ -497,6 +500,14 @@ impl Condition {
                 let files = files.iter().map(|file| one_spelling(file)).collect();
                 Ok(Condition::Shows(Ref::parse(r)?, files))
             }
+            [r, "file", file, "contains", text] if r.starts_with('@') => Ok(Condition::CardFile(
+                Ref::parse(r)?,
+                (*file).to_string(),
+                Needle::parse(text)?,
+            )),
+            [r, "file", ..] if r.starts_with('@') => Err(format!(
+                "`{r} file` takes a file on the card and what it holds, such as `{r} file log.csv contains \"3,9\"`"
+            )),
             [r, "contains", text] if r.starts_with('@') => Ok(Condition::TextContains(
                 Ref::parse(r)?,
                 Needle::parse(text)?,
@@ -566,6 +577,14 @@ impl fmt::Display for Condition {
             },
             Condition::Pixel(r, x, y, rgb) => write!(f, "{r} pixel {x} {y} {rgb}"),
             Condition::TextContains(r, text) => write!(f, "{r} contains {:?}", text.as_str()),
+            Condition::CardFile(r, file, text) => {
+                let text = text.as_str();
+                if file.contains([' ', '"', '\'', '#']) {
+                    write!(f, "{r} file {file:?} contains {text:?}")
+                } else {
+                    write!(f, "{r} file {file} contains {text:?}")
+                }
+            }
             Condition::TextLine(r, row, text) => write!(f, "{r} line {row} {text:?}"),
             Condition::TextBlank(r) => write!(f, "{r} blank"),
             Condition::Digit(r, digit) => write!(f, "{r} {digit}"),

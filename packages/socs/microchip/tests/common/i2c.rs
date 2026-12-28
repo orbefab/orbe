@@ -137,6 +137,12 @@ impl Peer {
         }
     }
 
+    /// Lets go of both lines and answers nothing from now on.
+    pub fn lose_supply(&mut self, cpu: &mut Cpu) {
+        (self.address, self.target, self.release_sda) = (None, Target::Idle, None);
+        self.pull(cpu, Line::Sda, false);
+    }
+
     /// Whether the TWI drives `pin` low now.
     pub fn twi_pulls(cpu: &Cpu, pin: u32) -> bool {
         cpu.pin_levels().drive(pin) == Some(PinDrive::Low)

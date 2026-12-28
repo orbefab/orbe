@@ -275,10 +275,8 @@ export async function pickBackground(page: Page, id: string, back: string): Prom
 }
 
 /** The viewer's cards: a page of `context` that has not saved its own layout starts with the
- * cards `open` open and every other card closed, so a test clicks on the scene it expects. The
- * site's stage keeps its layout under `site`, the CLI page under `cli`. */
+ * cards `open` open, the last one latest, and every other card closed, so a test clicks on the scene it expects. The site's stage keeps its layout under `site`, the CLI page under `cli`. */
 export async function startCards(context: BrowserContext, open: readonly string[], surface: "cli" | "site" = "cli"): Promise<void> {
-  const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, open.includes(card) ? "open" : "closed"]));
   await context.addInitScript(
     ([key, value]) => {
       try {
@@ -287,7 +285,7 @@ export async function startCards(context: BrowserContext, open: readonly string[
         // A page with no storage starts with the surface's own layout.
       }
     },
-    [`orbe-viewer-desk-${surface}`, JSON.stringify({ cards, raised: open })] as const,
+    [`orbe-viewer-desk-${surface}`, JSON.stringify({ open })] as const,
   );
 }
 
@@ -322,12 +320,32 @@ export function twoFrames(page: Page): Promise<unknown> {
   return page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-/** Opens a card from its chip, unless it shows already. */
+/** Opens a card from its chip, or from its row in More, unless it shows already. */
 export async function openCard(page: Page, card: string): Promise<void> {
+  const more = page.getByTestId("more");
+  if (card === "network") await more.click();
   const chip = page.locator(`[data-testid="chip-${card}"]`);
   await chip.waitFor({ timeout: 30_000 });
   if ((await chip.getAttribute("aria-pressed")) !== "true") await chip.click();
+  else if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
   await page.locator(`[data-card="${card}"]`).waitFor();
+}
+
+/** Opens the list of inputs over the bar, unless it is open. */
+export async function openInputs(page: Page): Promise<void> {
+  await openCard(page, "inputs");
+}
+
+/** The values the light's slider goes through. */
+export const ROUND_LUX = [0, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 10_000, 20_000, 30_000, 50_000, 100_000];
+
+/** Sets the light to `lux`, one of {@link ROUND_LUX}, with the keys of its slider. */
+export async function setLight(page: Page, lux: number): Promise<void> {
+  await openInputs(page);
+  await page.getByRole("slider", { name: "Light" }).focus();
+  await page.keyboard.press("Home");
+  for (let k = 0; k < ROUND_LUX.indexOf(lux); k += 1) await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("world-light-value")).toHaveAttribute("data-frame", String(lux), { timeout: 15_000 });
 }
 
 export function textOf(page: Page, id: string): Promise<string | null> {
@@ -440,6 +458,7 @@ const NETWORK_WAIT_MS = 150_000;
 
 /** A Wi-Fi Block: the sketch prints the address DHCP gave it, then what it did on the network. */
 async function showNetwork(page: Page, block: RepoBlock, shotName: string | null): Promise<void> {
+  await openCard(page, "serial");
   const strip = page.locator(SERIAL);
   await expect(strip, `${block.id} lease`).toContainText("192.168.1.100", { timeout: NETWORK_WAIT_MS });
   await expect(strip, `${block.id} network`).toContainText(NETWORK_DONE, { timeout: NETWORK_WAIT_MS });

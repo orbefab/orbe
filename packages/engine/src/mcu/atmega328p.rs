@@ -342,11 +342,13 @@ fn keep_edges(netlist: &Netlist, chip: &mut Chip) {
 /// Has each SD card with its clock on the line of `clock`, a port pin that sends it no records,
 /// read its pins.
 fn card_edges(netlist: &Netlist, lines: &NetLines, actives: &mut [Chip], clock: NetId) {
-    for chip in actives {
+    for k in 0..actives.len() {
+        let chip = &actives[k];
         if (chip.takes.spi).is_some_and(|bus| lines.same(bus.sclk, clock))
             && let Some((part, card)) = sd_card::card(netlist, chip)
         {
-            *chip = sd_card::chip(part, card, true);
+            let shared = sd_card::shares_do(actives, part, card);
+            actives[k] = sd_card::chip(part, card, sd_card::On::Edges { shared });
         }
     }
 }

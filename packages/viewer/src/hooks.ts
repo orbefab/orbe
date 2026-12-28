@@ -96,19 +96,6 @@ export function useGets(
   return got;
 }
 
-/** How many scenes the session has sent: a value that changes on every `open`. */
-export function useScenes(source: SessionSource): number {
-  const [scenes, setScenes] = useState(0);
-  useEffect(
-    () =>
-      source.subscribe((message) => {
-        if (message.type === "scene") setScenes((n) => n + 1);
-      }),
-    [source],
-  );
-  return scenes;
-}
-
 /** What `get` reads of `refs`, and the trace of each numeric field in `fields`, kept as the
  * replies arrive, under `<ref>#<field>`. */
 export function useTraced(source: SessionSource, refs: readonly Ref[], fields: readonly string[], period: number) {

@@ -1496,10 +1496,14 @@ impl Cpu {
         self.bus.set_twi_records(rec);
     }
 
-    /// Has the TWI armed by [`Cpu::hold_i2c`] send a record with no event at each START's SDA
-    /// fall, and where a store clears `TWEN` with a line low, so a host sees its lows from there.
-    pub(crate) fn mark_i2c_starts(&mut self) {
-        self.bus.mark_i2c_starts();
+    /// The records of the TWI [`Cpu::hold_i2c`] armed.
+    pub(crate) fn i2c_records_mut(&mut self) -> &mut crate::periph::twi::Records {
+        self.bus.i2c_records_mut()
+    }
+
+    /// See [`Twi::lose_target`](crate::periph::twi::Twi::lose_target).
+    pub(crate) fn lose_i2c_target(&mut self, at: u64, address: u8) -> bool {
+        (self.bus.twi_mut()).is_some_and(|twi| twi.lose_target(at, address))
     }
 
     /// The TWI.

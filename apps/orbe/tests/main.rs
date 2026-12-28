@@ -37,6 +37,7 @@ mod power_wires;
 mod preview;
 mod registry;
 mod screens;
+mod sd_card;
 mod session;
 mod sheet;
 mod skills;

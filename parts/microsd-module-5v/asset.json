@@ -1,0 +1,50 @@
+{
+  "part": "microsd-module-5v",
+  "source": {
+    "script": "model.py",
+    "sha256": "098e72099edbc5cee317f6b75ed89bcb1ca319cfeb9b2e2921027c06bac203dd",
+    "bytes": 515
+  },
+  "files": {
+    "microsd-module-5v.glb": {
+      "sha256": "b093a45a0e10fe521d9a98f62b68867d0f0520b9c16f54d36e1f6a8f2e1d5a4f",
+      "bytes": 107892
+    },
+    "microsd-module-5v.anchors.json": {
+      "sha256": "f7776cf0ff42ce179eb1d63d511a8e8fc88832186e45c976d65926509951fd96",
+      "bytes": 811
+    }
+  },
+  "box": {
+    "min": [-20.500001, -12, 0],
+    "max": [25.599999, 12, 4.14]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "housing-6", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5", "pin-6"],
+  "draw_calls": 17,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 6,
+      "largest_miss_mm": 0.000001
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 47,
+      "primitives_out": 17
+    },
+    "composition": {
+      "children": 6,
+      "lowest_node": "pcb",
+      "z_mm": 0,
+      "draw_calls": 32
+    }
+  }
+}

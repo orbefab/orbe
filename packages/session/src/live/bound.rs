@@ -124,6 +124,13 @@ pub(super) enum Bound {
         engine: String,
         needle: String,
     },
+    /// `@sd.card file log.csv contains "3,9"`.
+    CardFile {
+        label: String,
+        engine: String,
+        file: String,
+        needle: String,
+    },
     /// `@lcd.text line 0 "Hello"`.
     TextLine {
         label: String,
@@ -383,6 +390,15 @@ impl Open {
                 Bound::TextContains {
                     label,
                     engine,
+                    needle: needle.as_str().to_string(),
+                }
+            }
+            Condition::CardFile(r, file, needle) => {
+                let (label, engine) = self.card_target(r)?;
+                Bound::CardFile {
+                    label,
+                    engine,
+                    file: file.clone(),
                     needle: needle.as_str().to_string(),
                 }
             }
@@ -1029,6 +1045,12 @@ impl Open {
                     format!("{label} is {}", lcd.brief()),
                 )
             }
+            Bound::CardFile {
+                label,
+                engine,
+                file,
+                needle,
+            } => self.card_file_contains(label, engine, file, needle),
             Bound::TextLine {
                 label,
                 engine,

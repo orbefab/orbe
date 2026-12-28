@@ -32,6 +32,13 @@ export function instanceAt(scene: SceneMessage, path: readonly string[]): Placed
   return found === undefined ? undefined : { path, instance: found, part: partOf(scene, found) };
 }
 
+/** The part `ref` names, itself or through a pin or a reading of it, such as `@led9` for `@led9.i`. */
+export function partNamed(scene: SceneMessage, ref: string): Ref | undefined {
+  const path = ref.replace(/^@/, "").split(".");
+  while (path.length > 0 && instanceAt(scene, path) === undefined) path.pop();
+  return path.length === 0 ? undefined : refOf(path);
+}
+
 /** Half the 2.54 mm pitch: a point further than this from every hole is over none. */
 const HOLE_REACH_MM = 1.27;
 

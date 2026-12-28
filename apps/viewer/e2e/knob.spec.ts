@@ -2,7 +2,6 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { cameraOf, collectLogs, expect, headedSession, moved, orbeJson, shot, startCards, test, waitGlow, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
-const ROW = '[data-testid="param-pot1-position"]';
 const FIELD = '[data-testid="param-pot1-position-value"]';
 
 /** The turn of `@pot1`'s shaft from where the model draws it, in whole degrees clockwise seen from
@@ -47,7 +46,7 @@ test.describe("knob", () => {
       degrees,
       { timeout: 10_000 },
     );
-    return { field: await page.locator(FIELD).inputValue(), knob: await knobDegrees(page) };
+    return { field: await page.locator(FIELD).textContent(), knob: await knobDegrees(page) };
   }
 
   test.beforeAll(async ({ browser }) => {
@@ -71,33 +70,32 @@ test.describe("knob", () => {
     await context?.close();
   });
 
-  test("the page opens paused with the Inputs card at the scene's position and the knob turned to it", async () => {
+  test("the page opens paused with the list of inputs at the scene's position and the knob turned to it", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@pot1") !== undefined, null, { timeout: 30_000 });
-    await page.waitForSelector(ROW, { timeout: 30_000 });
+    await page.waitForSelector(FIELD, { timeout: 30_000 });
     await waitState(page, "paused");
-    expect({ label: await page.locator('label[for="param-pot1-position-value"]').textContent(), ...(await shown(0.2)) }).toEqual({
-      label: "pot1.position",
-      field: "0.2",
+    expect({ inputs: await page.getByTestId("input").allInnerTexts(), ...(await shown(0.2)) }).toEqual({
+      inputs: ["Knob\n20 %"],
+      field: "20 %",
       knob: -90,
     });
     await shot(page, "knob-opened");
   });
 
-  test("typing 0.8 sends one set like `orbe set @pot1.position 0.8`, the knob turns and the LED lights", async () => {
+  test("the slider set to 80 % ends like `orbe set @pot1.position 0.8`, the knob turns and the LED lights", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");
     const from = sets.length;
-    const field = page.locator(FIELD);
-    await field.click();
-    await field.fill("0.8");
-    await field.press("Enter");
+    await page.getByRole("slider", { name: "Knob" }).focus();
+    // Ten steps each.
+    for (let k = 0; k < 6; k += 1) await page.keyboard.press("PageUp");
     const turned = await shown(0.8);
     await waitGlow(page, true);
-    expect({ sent: sets.slice(from), ...turned, cli: value(orbe("get", "@pot1.position")) }).toEqual({
-      sent: [{ ref: "@pot1.position", value: "0.8" }],
-      field: "0.8",
+    expect({ sent: sets.slice(from).at(-1), ...turned, cli: value(orbe("get", "@pot1.position")) }).toEqual({
+      sent: { ref: "@pot1.position", value: 0.8 },
+      field: "80 %",
       knob: 90,
       cli: 0.8,
     });
@@ -123,7 +121,7 @@ test.describe("knob", () => {
     const turned = await shown(0.3);
     expect(orbe("step", "100ms").ok).toBe(true);
     await waitGlow(page, false);
-    expect({ ok: set.ok, sent: sets.slice(from), ...turned }).toEqual({ ok: true, sent: [], field: "0.3", knob: -60 });
+    expect({ ok: set.ok, sent: sets.slice(from), ...turned }).toEqual({ ok: true, sent: [], field: "30 %", knob: -60 });
   });
 
   /** Where the page draws the middle of the knob's mark. */
@@ -146,10 +144,10 @@ test.describe("knob", () => {
     await page.mouse.move(top.x + 56, top.y, { steps: 8 });
     // 50 px past the click, at 1.5 degrees a px, are 75 of its 300 degrees.
     await expect(page.getByTestId("drag-value")).toHaveText("pot10.55");
-    expect(await shown(0.55)).toEqual({ field: "0.55", knob: 15 });
+    expect(await shown(0.55)).toEqual({ field: "55 %", knob: 15 });
     await page.mouse.move(top.x + 400, top.y, { steps: 8 });
     await page.mouse.up();
-    expect(await shown(0.99)).toEqual({ field: "0.99", knob: 147 });
+    expect(await shown(0.99)).toEqual({ field: "99 %", knob: 147 });
     expect(sets.slice(from).every(({ ref }) => ref === "@pot1.position")).toBe(true);
     expect(moved(camera, await cameraOf(page))).toBeLessThan(1e-6);
     await expect(page.getByTestId("hover-label")).toHaveCount(0);
@@ -193,23 +191,6 @@ test.describe("knob", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await expect.poll(async () => moved(held, await cameraOf(page))).toBeGreaterThan(1);
     await page.mouse.up();
-  });
-
-  test("a position out of range goes to the session and shows its exact reply, as orbe set does", async () => {
-    const from = sets.length;
-    const field = page.locator(FIELD);
-    await field.click();
-    await field.fill("1.5");
-    await field.press("Enter");
-    const why = await page.locator('[data-testid="param-pot1-position-error"]').textContent();
-    const cli = orbe("set", "@pot1.position", "1.5");
-    await field.press("Escape");
-    expect({ why, sent: sets.slice(from), code: cli.error?.code, message: cli.error?.message }).toEqual({
-      why: "pot1.position is above 0 and below 1, not 1.5",
-      sent: [{ ref: "@pot1.position", value: "1.5" }],
-      code: "value",
-      message: "pot1.position is above 0 and below 1, not 1.5",
-    });
   });
 
   test("the page refused no set", async () => {
