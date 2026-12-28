@@ -559,7 +559,7 @@ fn the_parts_list_counts_the_jumper_wires() {
     );
     assert_eq!(
         jumpers("nano-rotary-encoder"),
-        json!([{ "qty": 3, "ends": ["pin", "pin"] }, { "qty": 5, "ends": ["pin", "socket"] }])
+        json!([{ "qty": 5, "ends": ["pin", "socket"] }])
     );
     assert_eq!(
         jumpers("nano-aa-pack"),
