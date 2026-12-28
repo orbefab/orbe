@@ -6,8 +6,8 @@
 // U1 stands for the 555 and the blade together: a voltage that falls in a straight line from the
 // regulator's 3.3 V in air to 1.8 V in the wettest soil. The diode, R1, R4 and C4 are the board's
 // own. AOUT then reads 2.8 V dry and 1.3 V wet, as Figure 7a and the Cave Pearl Project measured.
-// `low` and `load` have no place on the real board, so they lie inside the blade: `low` sets the
-// wettest level and `load` is the 555's 5 mA.
+//
+// `load` has no place on the real board, so it lies inside the blade. It is the 555's 5 mA.
 {
   "format": 14,
   "part": "soil-moisture-capacitive",
@@ -45,9 +45,8 @@
   "parts": {
     "u2": { "type": "xc6206-sot23" },
     "c5": { "type": "capacitor-0603", "capacitance": "10uF" },
-    "load": { "type": "resistor-0603", "resistance": 680 },
+    "load": { "type": "resistor-0603", "resistance": 750 },
     "u1": { "type": "soil-moisture-capacitive-timer", "position": { "param": "moisture" } },
-    "low": { "type": "resistor-0603", "resistance": 12000 },
     "r1": { "type": "resistor-0603", "resistance": 10000 },
     "t4": { "type": "diode-cd1206" },
     "r4": { "type": "resistor-0603", "resistance": 1000000 },
@@ -61,8 +60,7 @@
     ["u2.VOUT", "load.a", { "kind": "trace" }],
     ["GND", "load.b", { "kind": "trace" }],
     ["u2.VOUT", "u1.VDD", { "kind": "trace" }],
-    ["u1.DISCH", "low.a", { "kind": "trace" }],
-    ["GND", "low.b", { "kind": "trace" }],
+    ["GND", "u1.GND", { "kind": "trace" }],
     ["u1.OUT", "r1.a", { "kind": "trace" }],
     ["r1.b", "t4.anode", { "kind": "trace" }],
     ["t4.cathode", "AOUT", { "kind": "trace" }],
@@ -79,7 +77,6 @@
     "t4": { "at": [28.3, 0.2, 1.2] },
     "c4": { "at": [33.5, -6.7, 1.2] },
     "r4": { "at": [38.0, -6.4, 1.2] },
-    "low": { "at": [35.6, 2.5, 0.4] },
     "load": { "at": [35.6, -1.0, 0.4] },
   },
   "not_simulated": [

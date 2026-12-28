@@ -1,6 +1,6 @@
 // Unlisted timer inside soil-moisture-capacitive. The real TLC555 swings at about 1.5 MHz through
 // 10k into the blade, and wetter soil lowers the voltage that reaches the blade. This part gives
-// that voltage straight from OUT, as a potentiometer from VDD, so no high-frequency edge is run.
+// that voltage straight from OUT, a divider from VDD to GND, so no high-frequency edge is run.
 {
   "format": 14,
   "part": "soil-moisture-capacitive-timer",
@@ -16,12 +16,13 @@
   "real": { "maker": "Texas Instruments", "number": "TLC555CDR", "datasheet": "TI TLC555 SLFS043" },
   "pins": { "GND": [1], "TRIG": [2], "OUT": [3], "RESET": [4], "CONT": [5], "THRES": [6], "DISCH": [7], "VDD": [8] },
   "params": {
-    "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },
+    "position": { "unit": "1", "default": 0.5, "min": 0, "max": 1, "sets": "/position", "live": true },
   },
   "model": {
     "kind": "potentiometer",
-    "resistance": { "value": 10000, "unit": "ohm", "source": { "estimate": { "note": "With 12 kohm under DISCH on 3.3 V, OUT runs from 3.3 V to 1.8 V. After the board's diode that is the 2.8 V in air and 1.3 V in water of Placidi et al. 2020, Figure 7a." } } },
-    "pins": { "a": "VDD", "wiper": "OUT", "b": "DISCH" },
+    "resistance": { "value": 2000, "unit": "ohm", "source": { "estimate": { "note": "Small beside the board's 10 kohm R1, as the real output is." } } },
+    "span": { "value": 0.4545, "unit": "1", "source": { "estimate": { "note": "OUT runs from 3.3 V to 1.8 V. After the board's diode that is the 2.8 V in air and 1.3 V in water of Placidi et al. 2020, Figure 7a." } } },
+    "pins": { "a": "VDD", "wiper": "OUT", "b": "GND" },
     "ratings": { "voltage": { "value": 18.0, "unit": "V", "source": { "datasheet": { "doc": "TI TLC555 SLFS043", "at": "Absolute Maximum Ratings, supply voltage VDD 18 V", "basis": "absolute_max" } } } },
   },
   "not_simulated": [
