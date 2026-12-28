@@ -263,7 +263,8 @@ impl Open {
         let mut found: Vec<Driven> = Vec::new();
         for top in &self.refs.top {
             if let [e] = self.refs.parts[top].engine.as_slice()
-                && (e.kind == "switch" || TOUCH_KINDS.contains(&e.kind.as_str()))
+                && ((e.kind == "switch" && !self.refs.parts[top].params.values().any(|p| p.live))
+                    || TOUCH_KINDS.contains(&e.kind.as_str()))
             {
                 found.push(Driven {
                     name: top.clone(),

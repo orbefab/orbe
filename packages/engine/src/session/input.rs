@@ -466,12 +466,25 @@ fn decision(
     from: Time,
 ) -> Result<(Appended, Option<Time>, bool), Rejected> {
     match (model, setting) {
-        (Model::Switch(switch), Setting::Contact(to)) => Ok((
+        (Model::Switch(switch), Setting::Contact(to)) if switch.closed.is_none() => Ok((
             Appended::Contact(*to),
             switch.earliest(from),
             *switch.schedule.after_last() == *to,
         )),
-        (Model::Switch(_), Setting::Level { .. }) => Err(Rejected::WrongSetting),
+        (Model::Switch(switch), Setting::Level { field, value }) => {
+            let Some(closed) = switch
+                .closed
+                .as_ref()
+                .filter(|_| field == crate::passive::Switch::LEVEL)
+            else {
+                return Err(Rejected::WrongSetting);
+            };
+            if let Some(rule) = crate::passive::switch::closed_rule(value.get()) {
+                return Err(Rejected::Value(rule));
+            }
+            let (appended, _, same) = level_decision(closed, field, *value, from);
+            Ok((appended, switch.earliest(from), same))
+        }
         (Model::Potentiometer(pot), Setting::Level { field, value }) => {
             if field != crate::passive::Potentiometer::LEVEL {
                 return Err(Rejected::WrongSetting);
