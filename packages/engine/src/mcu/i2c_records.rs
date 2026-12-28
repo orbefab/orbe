@@ -197,8 +197,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let forward = feeds()
                 .filter(|feed| set_volts(netlist, feed.input).is_none())
                 .map(Feed::forward);
-            let mut fed = (lifts.map(|(_, form)| form).chain(forward))
-                .chain(held);
+            let mut fed = (lifts.map(|(_, form)| form).chain(forward)).chain(held);
             // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);

@@ -72,13 +72,11 @@ pub(super) fn lows_decide_nothing(
     // As few regulators as will do, since the bus runs on its edges while one of them is off.
     let none = std::iter::once(Vec::new());
     let one = regulators.iter().map(|held| vec![held.clone()]);
-    let all = (regulators.len() > 1).then(|| regulators.to_vec());
+    let all = (!regulators.is_empty()).then(|| regulators.to_vec());
     for held in none.chain(one).chain(all) {
         extremes.held = held;
         extremes.tops = vec![f64::MIN; extremes.rails.len()];
-        let same = extremes.tell_the_same();
-        if std::env::var_os("WHY").is_some() { eprintln!("why: {} regulators held: {same}", extremes.held.len()); } // WHY
-        if same {
+        if extremes.tell_the_same() {
             return Some((inputs, extremes.forms(regulators)));
         }
     }
@@ -606,7 +604,6 @@ impl Extremes {
                     .collect();
                 let heats = warned.iter().any(|(code, _)| HEATS.contains(code));
                 if heats || self.passes_a_pin(round, x) || self.reads_between(round, x) {
-                    if std::env::var_os("WHY").is_some() { eprintln!("why: held {} round {round} pull_ups {pull_ups} low {low:?} {warned:?} pin {} between {}", self.held.len(), self.passes_a_pin(round, x), self.reads_between(round, x)); } // WHY
                     return Some(false);
                 }
                 for ((_, part), most) in circuit.netlist.parts().zip(&mut regulated) {
@@ -639,7 +636,6 @@ impl Extremes {
                     }
                 }
                 if first != told {
-                    if std::env::var_os("WHY").is_some() { eprintln!("why: held {} round {round} pull_ups {pull_ups} low {low:?} now {:?} first {:?} levels {}", self.held.len(), told.0, first.0, first.1 != told.1); for (id, net) in circuit.netlist.nets() { let n = format!("{net:?}"); if ["b__3V3", "A4", "A5", "BS1", "VBAT"].iter().any(|k| n.contains(k)) { eprint!("   {n} {:.4}", x.voltage(id)); } } eprintln!(); } // WHY
                     return Some(false);
                 }
             }
@@ -670,11 +666,10 @@ impl Extremes {
                     (k, extra(nets, CLAMP, -CLAMP * volts))
                 })
                 .collect();
-            if std::env::var_os("WHY").is_some() { for (k, h) in self.held.iter().enumerate() { eprintln!("why: hold {k} V {:.6} form {:.6} clamps {:?}", x.voltage(h.rail), h.form.at(&x), off.iter().map(|(o, c)| (*o, c.siemens, c.amps, c.current(&x))).collect::<Vec<_>>()); } } // WHY
             if more.is_empty() {
-                let draws = off.iter().map(|&(_, clamp)| {
-                    extra([clamp.a, clamp.b], 0.0, clamp.current(&x).max(0.0))
-                });
+                let draws = off
+                    .iter()
+                    .map(|&(_, clamp)| extra([clamp.a, clamp.b], 0.0, clamp.current(&x).max(0.0)));
                 return Some(draws.collect());
             }
             off.extend(more);
