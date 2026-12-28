@@ -1,7 +1,9 @@
 // A Nano drives a 1.3 inch SH1106 OLED module over I2C. The Nano straddles the centre channel
-// over columns 1 to 15. On the a to e side A4 (SDA) is column 8, A5 (SCL) column 9, 5V column 12
-// and GND column 14. The module's header, GND, VCC, SCL, SDA, plugs into a20 to a23. Its own
-// regulator makes 3.3 V, and its pull-ups and reset circuit sit on that rail.
+// over columns 1 to 15, in rows e and i, so rows a to d are free below it. On that side A4 (SDA)
+// is column 8, A5 (SCL) column 9, 5V column 12 and GND column 14. The module's header, GND, VCC,
+// SCL, SDA, plugs into a27 to a30, and each of the four wires has its own row at both ends, so
+// none crosses another or a board. The module's own regulator makes 3.3 V, and its pull-ups and
+// reset circuit sit on that rail.
 {
   "format": 4,
   "parts": {
@@ -12,15 +14,15 @@
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
-    "nano": { "on": { "D13": "bb.d1" } },
+    "nano": { "on": { "D13": "bb.e1" } },
     "usb": { "mate": "nano.usb" },
-    "oled": { "on": { "GND": "bb.a20" } }, // VCC in a21, SCL in a22, SDA in a23
+    "oled": { "on": { "GND": "bb.a27" } }, // VCC in a28, SCL in a29, SDA in a30
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.b14", "bb.b20"], // GND
-    ["bb.b12", "bb.b21"], // 5V to VCC
-    ["bb.b9", "bb.b22"], // A5 to SCL
-    ["bb.b8", "bb.b23"], // A4 to SDA
+    ["bb.a14", "bb.b27", { "color": "#161616" }], // GND
+    ["bb.b12", "bb.c28", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.c9", "bb.d29", { "color": "#f1c40f" }], // A5 to SCL
+    ["bb.d8", "bb.e30", { "color": "#2980b9" }], // A4 to SDA
   ],
 }
