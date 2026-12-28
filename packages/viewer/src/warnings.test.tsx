@@ -3,9 +3,9 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
-import type { FrameMessage, Reply, ToViewer } from "./protocol";
+import type { FrameMessage, Reply, SceneMessage, ToViewer } from "./protocol";
 import type { SessionSource } from "./session";
-import { shortWarning, Warnings } from "./warnings";
+import { linesOf, shortWarning, Warnings } from "./warnings";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -45,10 +45,26 @@ test("a warning that is not a rating stays whole", () => {
 const BURNS = "led9.i averages 0.0541 A with a 10.2ms time constant, over its 0.03 A rating for 1s";
 const HEATS = "led9.p averages 0.118 W with a 10.2ms time constant, over its 0.075 W rating for 1s";
 
-test("the first warning opens the list, × makes it a number that alone follows new ones, and a press opens it again", async () => {
+const part = (name: string, ...children: object[]) => ({ name, part: "any", children });
+const SCENE = { instances: [part("led9"), part("led8"), part("lamp", part("led9"))], parts: { any: {} } } as unknown as SceneMessage;
+
+test("each part has one line with its warnings in the order they came, read from their refs and never their text", () => {
+  const said = [
+    { message: "led9 is hot", ref: "led9.i" },
+    { message: "led9 is what this says", ref: "led8" },
+    { message: "led9 again", ref: "@led9.p" },
+    { message: "led9 inside the lamp", ref: "lamp.led9.i" },
+    { message: "led9 has no ref" },
+    { message: "a net", ref: "vcc" },
+    { message: "led9 has no ref" },
+  ];
+  expect(linesOf(SCENE, said).map(({ messages }) => messages)).toEqual([["led9 is hot", "led9 again"], ["led9 is what this says"], ["led9 inside the lamp"], ["led9 has no ref"], ["a net"], ["led9 has no ref"]]);
+});
+
+test("the first warning opens the list, × makes it a number of lines that alone follows new ones, and a press opens it again", async () => {
   const listeners = new Set<(message: ToViewer) => void>();
   const diagnostics: object[] = [
-    { severity: "warning", message: BURNS },
+    { severity: "warning", message: BURNS, refs: ["led9"] },
     { severity: "warning", message: "the board's own", accepted: { by: "part" } },
     { severity: "warning", message: "over for now", data: { now: true } },
   ];
@@ -63,7 +79,7 @@ test("the first warning opens the list, × makes it a number that alone follows 
   const Page = () => {
     const [small, setSmall] = useState(false);
     return (
-      <Warnings height={600} setSmall={setSmall} small={small} source={source}>
+      <Warnings height={600} scene={SCENE} setSmall={setSmall} small={small} source={source}>
         <span>clock</span>
       </Warnings>
     );
@@ -86,10 +102,15 @@ test("the first warning opens the list, × makes it a number that alone follows 
 
   act(() => host.querySelector<HTMLElement>('[aria-label="Close Warnings"]')?.click());
   expect([at("warnings"), at("warnings-mark")?.textContent]).toEqual([null, "!1"]);
-  diagnostics.push({ severity: "warning", message: HEATS });
+  diagnostics.push({ severity: "warning", message: HEATS, refs: ["led9"] });
   await say(2, HEATS);
+  expect([at("warnings"), at("warnings-mark")?.textContent]).toEqual([null, "!1"]);
+  diagnostics.push({ severity: "warning", message: "led8 is dark", refs: ["led8"] });
+  await say(3, "led8 is dark");
   expect([at("warnings"), at("warnings-mark")?.textContent]).toEqual([null, "!2"]);
   await act(async () => at("warnings-mark")?.click());
   expect(at("warnings-mark")).toBeNull();
-  expect(lines()).toHaveLength(2);
+  expect(lines().map((line) => line.textContent)).toEqual(["!led9 averages 54.1 mA, over its 30 mA rating1 more", "!led8 is dark"]);
+  act(() => lines()[0]?.click());
+  expect(lines()[0]?.textContent).toBe(`!${BURNS}${HEATS}`);
 });

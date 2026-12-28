@@ -541,7 +541,7 @@ test.describe("live session", () => {
       await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
       await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
       await expect(late.getByTestId("project")).toHaveText("headed-burning");
-      await expect(late.getByTestId("warning")).toHaveText([/led9 averages 5\d.* mA, over its 30 mA rating$/, /led9 averages .* W, over its 0.075 W rating$/]);
+      await expect(late.getByTestId("warning")).toHaveText([/led9 averages 5\d.* mA, over its 30 mA rating1 more$/]);
       await expect(late.getByTestId("warnings")).toBeInViewport({ ratio: 1 });
       await expect(late.getByTestId("more")).toBeInViewport({ ratio: 1 });
       // The mark stands around the LED it names, wherever the camera draws it.
@@ -568,10 +568,10 @@ test.describe("live session", () => {
       await late.getByTestId("chip-inputs").click();
       await late.getByRole("button", { name: "Close Warnings" }).click();
       await expect(late.getByTestId("warnings")).toHaveCount(0);
-      await expect(late.getByTestId("warnings-mark")).toContainText("2");
+      await expect(late.getByTestId("warnings-mark")).toHaveText("!1");
       await late.getByTestId("warnings-mark").click();
       await late.getByTestId("warning").first().click();
-      await expect(late.getByTestId("warning").first()).toContainText("time constant");
+      await expect(late.getByTestId("warning").first()).toHaveText(/led9\.i averages .* time constant.*led9\.p averages .* W rating/);
       expect(orbe("pause").ok).toBe(true);
     } finally {
       await context.close();

@@ -11,17 +11,15 @@ export type Surface = "cli" | "site";
 
 export interface CardInfo {
   readonly title: string;
-  /** A stream of text, whose body keeps one height however much text has come. */
-  readonly stream: boolean;
 }
 
 /** Every card. A new panel is one row here and one case in the card body's switch. */
 export const CARDS: Readonly<Record<CardId, CardInfo>> = {
-  inputs: { title: "Inputs", stream: false },
-  part: { title: "Part", stream: false },
-  serial: { title: "Serial", stream: true },
-  network: { title: "Network", stream: true },
-  test: { title: "Last test", stream: false },
+  inputs: { title: "Inputs" },
+  part: { title: "Part" },
+  serial: { title: "Serial" },
+  network: { title: "Network" },
+  test: { title: "Last test" },
 };
 
 export interface Desk {

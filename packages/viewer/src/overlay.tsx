@@ -102,7 +102,7 @@ export function Overlay({ size, phone, head, inputs = null, card = null, side = 
   const atRight = inputs !== null || (card !== null && side === "right");
   // Beside the bar where that leaves room, else over it and the cards on it.
   const beside = size.width >= WIDE_PX;
-  const turnBottom = beside ? edge : onBar + (stack.length > 0 && phone ? most - spareHeight : atRight && rowHeight > 0 ? rowHeight + GAP : 0);
+  const turnBottom = beside ? edge : onBar + (stack.length > 0 && phone ? most - spareHeight + GAP : atRight && rowHeight > 0 ? rowHeight + GAP : 0);
   // The inputs stand in the middle of the view, unless the card reaches that far.
   const toMiddle = Math.max(0, (size.width - INPUTS_PX) / 2 - edge - (card === null ? 0 : width + GAP));
 
@@ -149,6 +149,21 @@ export function Overlay({ size, phone, head, inputs = null, card = null, side = 
     return () => observer.disconnect();
   });
 
+  // The inputs end on the bar, so when text makes the card over them taller, what shows of the list
+  // stays where it is and its top goes out of sight. Nothing moves under a finger. A card that opens
+  // or a new size starts the list over from what it shows then.
+  useEffect(() => {
+    const list = phone ? root.current?.querySelector('[data-testid="inputs"]')?.parentElement : undefined;
+    if (list == null) return;
+    let was: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (was !== null && list.clientHeight < was) list.scrollTop += was - list.clientHeight;
+      was = list.clientHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, now);
+
   return (
     <div className="contents" ref={root}>
       <div className="pointer-events-none absolute z-10 flex flex-col items-start gap-2 empty:hidden" ref={setTop} style={{ top: edge, left: edge, right: edge }}>
@@ -177,10 +192,10 @@ export function Overlay({ size, phone, head, inputs = null, card = null, side = 
         {!phone || stack.length === 0 ? null : (
           // Two cards share the height evenly, and one that needs less leaves the rest to the other. What
           // neither needs is the spare row on top.
-          <div className="grid w-full shrink-0 auto-rows-[minmax(0,max-content)] gap-2" style={{ height: most, gridTemplateRows: `minmax(0, 1fr)${stream && stack.length > 1 ? " fit-content(40%)" : ""}` }}>
+          <div className="grid w-full shrink-0 auto-rows-[minmax(0,max-content)]" style={{ height: most, gridTemplateRows: `minmax(0, 1fr)${stream && stack.length > 1 ? " fit-content(40%)" : ""}` }}>
             <span ref={setSpare} />
             {stack.map((each, k) => (
-              <div className="flex min-h-0 flex-col" data-covers key={k}>
+              <div className={`flex min-h-0 flex-col ${k === 0 ? "" : "pt-2"}`} data-covers key={k}>
                 {each}
               </div>
             ))}

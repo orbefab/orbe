@@ -388,6 +388,10 @@ function ProbingNote({ touch, end }: { touch: boolean; end: () => void }) {
   );
 }
 
+/** On a view lower than this, in CSS px, Serial starts with one line, so a keypad's four rows fit
+ * under it in half the view. */
+const LOW_VIEW_PX = 640;
+
 interface DeskProps {
   /** The view's own box. */
   stage: HTMLElement;
@@ -478,7 +482,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
       case "part":
         return <PartBody part={part} pin={pin} pinList={pinList} reads={reads} scene={scene} source={source} />;
       case "serial":
-        return <SerialBody source={source} />;
+        return <SerialBody lines={size.height < LOW_VIEW_PX ? 1 : 2} source={source} />;
       case "network":
         return <NetworkBody source={source} />;
       case "test":
@@ -545,7 +549,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
         head={
           <>
             {hide ? null : (
-              <Warnings height={size.height} setSmall={(small) => setQuiet(small ? scene : null)} small={quiet === scene} source={source}>
+              <Warnings height={size.height} scene={scene} setSmall={(small) => setQuiet(small ? scene : null)} small={quiet === scene} source={source}>
                 {own ? (
                   <div className="flex min-w-0 items-center gap-3">
                     {/* A name that leaves the word no room has its line to itself. */}

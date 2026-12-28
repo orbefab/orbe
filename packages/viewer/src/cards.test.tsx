@@ -136,7 +136,7 @@ test("the serial card names each port once two have printed", () => {
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(<SerialBody source={source} />));
+  act(() => root.render(<SerialBody lines={2} source={source} />));
   expect(host.textContent).toBe("No serial output yet.");
   say([{ ref: "left", port: "USART0", from: 0, text: "hello from left" }]);
   expect(host.textContent).toBe("hello from left");
@@ -145,4 +145,27 @@ test("the serial card names each port once two have printed", () => {
     ["left USART0", "hello from left"],
     ["right USART0", "hello from right"],
   ]);
+});
+
+test("Serial starts at its first lines, grows with its text and never shrinks while it stays open", () => {
+  // One line of text is 20 px tall here, and happy-dom lays nothing out.
+  const real = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight") as PropertyDescriptor;
+  Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: function (this: Element) { return 20 * (this.textContent ?? "").split("\n").length + 4; } });
+  try {
+    let say: (message: ToViewer) => void = () => {};
+    const source = { subscribe: (listener: typeof say) => ((say = listener), () => {}) } as unknown as SessionSource;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<SerialBody lines={2} source={source} />));
+    const tall = (text?: string) => {
+      if (text !== undefined) act(() => say({ type: "frame", serial: [{ ref: "nano", port: "USART0", from: 0, text, replace: true }] } as unknown as FrameMessage));
+      return host.querySelector<HTMLElement>("[data-testid=serial]")?.style.height;
+    };
+    expect([tall(), tall("ready"), tall("a\nb\nc\nd"), tall("ready")]).toEqual(["44px", "44px", "84px", "84px"]);
+    act(() => say({ type: "scene" } as ToViewer));
+    expect(tall()).toBe("84px");
+  } finally {
+    Object.defineProperty(Element.prototype, "scrollHeight", real);
+  }
 });

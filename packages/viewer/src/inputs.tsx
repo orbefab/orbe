@@ -4,7 +4,7 @@
 
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { ChevronDown, Hand, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp, Hand, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
 import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { SET_MS } from "./dial";
 import { Figures } from "./figures";
@@ -292,12 +292,14 @@ export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: S
     return moved.length === 0 ? undefined : () => moved.forEach(({ control }) => void send(control.command(control.start)));
   };
   const list = useRef<HTMLDivElement>(null);
+  const start = useRef<HTMLSpanElement>(null);
   const end = useRef<HTMLSpanElement>(null);
-  /** The list goes on below what shows. */
+  /** The list goes on above or below what shows. */
+  const [above, setAbove] = useState(false);
   const [more, setMore] = useState(false);
   useEffect(() => {
-    const seen = new IntersectionObserver(([entry]) => setMore(entry?.isIntersecting === false), { root: list.current?.parentElement });
-    seen.observe(end.current as HTMLElement);
+    const seen = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => (target === end.current ? setMore : setAbove)(!isIntersecting)), { root: list.current?.parentElement });
+    for (const { current } of [start, end]) seen.observe(current as HTMLElement);
     return () => seen.disconnect();
   }, []);
   const { switches } = scene.channels;
@@ -314,6 +316,12 @@ export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: S
       onPointerDownCapture={({ nativeEvent }) => void Object.defineProperty(nativeEvent, "isPrimary", { value: true })}
       ref={list}
     >
+      <span className="absolute top-0 h-px w-full" ref={start} />
+      {above ? (
+        <span aria-hidden="true" className="pointer-events-none sticky top-0 z-10 col-span-4 -mb-7 -ml-3.5 -mr-1 grid h-7 place-items-start justify-center bg-linear-to-b from-orbe-panel from-35% to-transparent" data-testid="inputs-above">
+          <ChevronUp className="size-4" />
+        </span>
+      ) : null}
       {inputs.filter(({ keys }) => !off || keys === undefined).map((input) => {
         const { ref, name, settings = [], keys, tilt } = input;
         const back = off ? undefined : reset(input);

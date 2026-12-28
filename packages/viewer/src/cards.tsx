@@ -2,7 +2,7 @@
 // frame's field or the reply to `get`, and "missing" where neither has one.
 
 import { ArrowLeftRight, Crosshair, X } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
 import { Figures } from "./figures";
 import { type Traced, useGets, useLatest } from "./hooks";
@@ -26,6 +26,13 @@ export function Badge({ count }: { count: number }) {
 
 /** How far a title must move before the card moves with it, in CSS px. */
 export const DRAG_PX = 6;
+
+/** How tall a stream's body is. Network keeps one height, and Serial takes what its text needs up to
+ * the same. The body of any other card is as tall as what it holds. */
+const STREAMS: Partial<Record<CardId, string>> = {
+  network: "flex-[0_1_10rem] max-sm:flex-[0_1_7rem]",
+  serial: "flex max-h-40 shrink flex-col max-sm:max-h-28",
+};
 
 /** Every panel: one row with its name and the × that closes it, and a body that scrolls. With `move`, a
  * drag on the row past {@link DRAG_PX} moves the card, which goes to the side it is dropped on, and a
@@ -83,8 +90,7 @@ export function Card({ id, title, move, onClose, children }: {
           <X aria-hidden="true" className="size-4" />
         </button>
       </header>
-      {/* A stream keeps one height whatever text has come, so new lines never move the board. */}
-      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem] max-sm:flex-[0_1_7rem]" : "flex-1"}`}>{children}</div>
+      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${STREAMS[id] ?? "flex-1"}`}>{children}</div>
     </section>
   );
 }
@@ -261,11 +267,24 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
   );
 }
 
+/** A line of serial text and the room under the last one, in CSS px. */
+const LINE_PX = 20;
+const UNDER_PX = 4;
+
 /** What the firmware printed, the text of each serial port on its own. A port is named once a
- * second one has sent. */
-export function SerialBody({ source }: { source: SessionSource }) {
+ * second one has sent. It starts `lines` tall and grows with its text, and never shrinks while it
+ * stays open, so nothing beside it jumps. */
+export function SerialBody({ source, lines }: { source: SessionSource; lines: number }) {
   const [views, setViews] = useState<SerialViews>(EMPTY_VIEWS);
-  useEffect(
+  const body = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(0);
+  useLayoutEffect(() => {
+    let need = 0;
+    for (const each of body.current?.querySelectorAll("h3, pre") ?? []) need += each.scrollHeight;
+    setTall((now) => Math.max(now, need));
+  }, [views]);
+  // What it missed while closed is there from the first paint.
+  useLayoutEffect(
     () =>
       source.subscribe((message) => {
         if (message.type === "scene") setViews(EMPTY_VIEWS);
@@ -278,8 +297,14 @@ export function SerialBody({ source }: { source: SessionSource }) {
   );
   const sent = [...views].filter(([, view]) => view.text !== "");
   return (
-    <div className="flex h-full flex-col text-[0.8125rem] leading-normal text-orbe-fg" data-testid="serial">
-      {sent.length === 0 ? <p className="m-0 px-3.5 pb-3 pt-1 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
+    // The ports share the height evenly, and one that needs less leaves the rest to the others.
+    <div
+      className="grid min-h-0 shrink auto-rows-[minmax(0,max-content)] text-[0.8125rem] leading-5 text-orbe-fg"
+      data-testid="serial"
+      ref={body}
+      style={{ height: Math.max(lines * LINE_PX + UNDER_PX, tall) }}
+    >
+      {sent.length === 0 ? <p className="m-0 px-3.5 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
       {sent.map(([port, view]) => (
         <SerialPort key={port} name={sent.length > 1 ? port : null} view={view} />
       ))}
@@ -295,9 +320,9 @@ function SerialPort({ name, view }: { name: string | null; view: SerialView }) {
     if (node !== null) node.scrollTop = node.scrollHeight;
   }, [view.text, view.trimmed]);
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label={name ?? undefined}>
-      {name === null ? null : <h3 className="m-0 px-3.5 pt-1 font-orbe-mono text-xs font-normal text-orbe-muted">{name}</h3>}
-      <pre className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-3.5 pb-3 pt-1 font-orbe-mono" ref={box}>
+    <section className="flex min-h-0 flex-col" aria-label={name ?? undefined}>
+      {name === null ? null : <h3 className="m-0 shrink-0 px-3.5 pt-1 font-orbe-mono text-xs font-normal text-orbe-muted">{name}</h3>}
+      <pre className="m-0 min-h-0 overflow-auto whitespace-pre-wrap break-all px-3.5 pb-1 font-orbe-mono" ref={box}>
         {serialShown(view)}
       </pre>
     </section>

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
+import type { Browser, BrowserContext, CDPSession, Locator, Page } from "@playwright/test";
 import { BACKS, collectLogs, expect, menuFits, openCard, openInputs, pointOn, rendersDir, shot, stageTheme, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
@@ -849,6 +849,58 @@ test.describe("viewer page", () => {
       await expect(below).toBeVisible();
       await page.getByTestId("inputs").evaluate((list) => list.parentElement?.scrollTo(0, list.scrollHeight));
       await expect(below).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("on a phone, all of a keypad shows under Serial's first line, and Serial growing with its text moves no key a finger holds", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 416, height: 572 }, hasTouch: true, isMobile: true });
+    try {
+      await startCards(context, ["inputs", "serial"]);
+      const page = await context.newPage();
+      await page.goto(`${host.base}/?block=nano-keypad`);
+      await expect(page.getByTestId("play")).toBeVisible({ timeout: 60_000 });
+      await play(page);
+      await expect(page.getByTestId("serial")).toContainText("ready", { timeout: 60_000 });
+      const box = async (of: Locator) => {
+        const at = await of.boundingBox();
+        if (at === null) throw new Error("it has no box");
+        return at;
+      };
+      const [serial, inputs] = [page.locator("[data-card=serial]"), page.locator("[data-card=inputs]")];
+      const key = (name: string) => page.getByRole("button", { name: `Press pad.k${name}`, exact: true });
+      for (const name of ["1", "star"]) await expect(key(name)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId("inputs-more")).toHaveCount(0);
+      const first = await box(serial);
+      expect((await box(inputs)).y + (await box(inputs)).height - first.y).toBeLessThanOrEqual(286);
+      const cdp = await context.newCDPSession(page);
+      const held = await box(key("8"));
+      const middle = { x: held.x + held.width / 2, y: held.y + held.height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...middle, id: 1 }] });
+      await expect(page.getByTestId("serial")).toContainText("key=8", { timeout: 60_000 });
+      const other = await box(key("0"));
+      const second = { x: other.x + other.width / 2, y: other.y + other.height / 2, id: 2 };
+      let last = first.height;
+      // Each press of the second key prints lines, until Serial is as tall as it gets.
+      await expect
+        .poll(
+          async () => {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...middle, id: 1 }, second] });
+            await page.waitForTimeout(200);
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ ...middle, id: 1 }] });
+            await page.waitForTimeout(200);
+            const { height } = await box(serial);
+            expect(height).toBeGreaterThanOrEqual(last);
+            last = height;
+            return height;
+          },
+          { timeout: 60_000 },
+        )
+        .toBeGreaterThan(110);
+      expect(Math.abs((await box(key("8"))).y - held.y)).toBeLessThan(1);
+      await expect(page.getByTestId("inputs-above")).toBeVisible();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     } finally {
       await context.close();
     }
