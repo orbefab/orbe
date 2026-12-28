@@ -63,6 +63,8 @@ type Run = dyn Fn(usize, OnStuck) -> (Report, Option<f64>) + Send + Sync;
 pub(crate) struct Runs {
     files: Vec<PathBuf>,
     at_once: usize,
+    /// The stack each file's thread asks for.
+    stack: usize,
     json: bool,
     run: Arc<Run>,
     send: Sender<(usize, Ran)>,
@@ -82,6 +84,7 @@ impl Runs {
         Runs {
             files,
             at_once,
+            stack: STACK,
             json,
             run,
             send,
@@ -101,17 +104,14 @@ impl Runs {
         }
         self.at += 1;
         if self.at_once == 1 {
-            let json = self.json;
-            let end = move |stuck: Stuck| {
-                stuck.print(json);
-                crate::out::flush();
-                std::process::exit(i32::from(crate::log::end(crate::FAILED)));
-            };
-            return Some(caught(&*self.run, at, Box::new(end)));
+            return Some(self.here(at));
         }
         loop {
             while self.running.len() < self.at_once && self.started < self.files.len() {
-                self.start(self.started, self.send.clone());
+                // It waits for one that runs to end.
+                if !self.start(self.started, self.send.clone()) {
+                    break;
+                }
                 self.running.insert(self.started);
                 self.started += 1;
             }
@@ -121,6 +121,11 @@ impl Runs {
                 Some(_) if self.running.is_empty() => {
                     self.held.remove(&at);
                     return Some(self.again(at));
+                }
+                // No thread could start for it, and none that runs will make room for one.
+                None if self.running.is_empty() => {
+                    self.started += 1;
+                    return Some(self.here(at));
                 }
                 _ => {}
             }
@@ -136,8 +141,11 @@ impl Runs {
     /// own, so nothing its first run may still send counts.
     fn again(&self, at: usize) -> Ran {
         let (send, ended) = channel();
-        self.start(at, send);
-        let (_, ran) = ended.recv().expect("a run sends how it ended");
+        let ran = if self.start(at, send) {
+            ended.recv().expect("a run sends how it ended").1
+        } else {
+            self.here(at)
+        };
         if !self.json {
             eprintln!(
                 "{} ran out of time while others ran. Ran it again alone: {}.",
@@ -148,17 +156,30 @@ impl Runs {
         ran
     }
 
+    /// Runs the file at `at` on the calling thread, while no other runs. A step that never gives
+    /// the thread back ends the command.
+    fn here(&self, at: usize) -> Ran {
+        let json = self.json;
+        let end = move |stuck: Stuck| {
+            stuck.print(json);
+            crate::out::flush();
+            std::process::exit(i32::from(crate::log::end(crate::FAILED)));
+        };
+        caught(&*self.run, at, Box::new(end))
+    }
+
     /// Starts the file at `at` on a thread of its own, which sends how it ended. Nothing takes
-    /// what it sends once the command has its answer.
-    fn start(&self, at: usize, send: Sender<(usize, Ran)>) {
+    /// what it sends once the command has its answer. It gives false where no thread can start,
+    /// such as under a memory limit that leaves no room for its stack.
+    fn start(&self, at: usize, send: Sender<(usize, Ran)>) -> bool {
         let run = Arc::clone(&self.run);
         let stuck = send.clone();
         let stuck = move |step| drop(stuck.send((at, Ran::Stuck(step))));
         thread::Builder::new()
             .name(self.files[at].display().to_string())
-            .stack_size(STACK)
+            .stack_size(self.stack)
             .spawn(move || drop(send.send((at, caught(&*run, at, Box::new(stuck))))))
-            .expect("a thread for the test file");
+            .is_ok()
     }
 }
 
@@ -220,5 +241,35 @@ mod tests {
         });
         assert_eq!(names.collect::<Vec<_>>(), ["0", "failed", "2", "3"]);
         assert_eq!(seen.lock().unwrap().0[4..], [0]);
+    }
+
+    /// Once no thread can start, the next file waits for those that run to end, then the rest
+    /// run on the calling thread, in their order. That ended the command in a panic.
+    #[test]
+    fn files_no_thread_can_start_for_run_on_the_calling_thread() {
+        let (release, held) = channel::<()>();
+        let held = Mutex::new(held);
+        let caller = thread::current().id();
+        let run = move |at: usize, _: OnStuck| {
+            if at == 1 {
+                held.lock().unwrap().recv().unwrap();
+            }
+            let name = format!("{at} {}", thread::current().id() == caller);
+            let files = orbe_scene::Files::disk();
+            let report = orbe_session::test::run(files, Path::new(&name), "", Path::new(""));
+            (report, None)
+        };
+        let mut runs = Runs::new(vec!["f".into(); 5], 2, true, Arc::new(run));
+        let next = |runs: &mut Runs| match runs.next().unwrap() {
+            Ran::Ended(report, _) => report.file.display().to_string(),
+            other => other.word().to_string(),
+        };
+        // The third starts as the first ends.
+        assert_eq!(next(&mut runs), "0 false");
+        // More than any computer has.
+        runs.stack = 1 << 60;
+        release.send(()).unwrap();
+        let rest = [(); 4].map(|()| next(&mut runs));
+        assert_eq!(rest, ["1 false", "2 false", "3 true", "4 true"]);
     }
 }
