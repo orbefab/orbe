@@ -267,9 +267,13 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
   );
 }
 
-/** A line of serial text and the room under the last one, in CSS px. */
+/** A card's title row, a line of serial text and the room under the last one, in CSS px. */
+const TITLE_PX = 40;
 const LINE_PX = 20;
 const UNDER_PX = 4;
+
+/** How tall a stream's card is with `lines` of text. */
+export const streamPx = (lines: number) => TITLE_PX + lines * LINE_PX + UNDER_PX;
 
 /** What the firmware printed, the text of each serial port on its own. A port is named once a
  * second one has sent. It starts `lines` tall and grows with its text, and never shrinks while it

@@ -30,7 +30,7 @@ import type { NumberNode } from "./current-numbers";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import { CameraRig, createFramingStore } from "./camera-rig";
-import { Card, NetworkBody, PartBody, SerialBody, useProbeRead } from "./cards";
+import { Card, NetworkBody, PartBody, SerialBody, useProbeRead, streamPx } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, deskReducer, EMPTY_DESK, readDesk, type Side, type Surface, without } from "./desk";
 import { Bar, ChipRow, MoreMenu, Rule, type ViewProps } from "./desk-view";
 import { Figures } from "./figures";
@@ -475,6 +475,8 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
     dispatch({ type: "close", card });
     stage.querySelector<HTMLElement>(`[data-testid=chip-${card}]`)?.focus({ preventScroll: true });
   };
+  /** The lines Serial starts with, and always keeps. */
+  const lines = size.height < LOW_VIEW_PX ? 1 : 2;
   const body = (card: CardId) => {
     switch (card) {
       case "inputs":
@@ -482,7 +484,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
       case "part":
         return <PartBody part={part} pin={pin} pinList={pinList} reads={reads} scene={scene} source={source} />;
       case "serial":
-        return <SerialBody lines={size.height < LOW_VIEW_PX ? 1 : 2} source={source} />;
+        return <SerialBody lines={lines} source={source} />;
       case "network":
         return <NetworkBody source={source} />;
       case "test":
@@ -573,7 +575,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
         onFree={onFree}
         phone={phone}
         side={desk.side}
-        stream={shown.has("serial") || shown.has("network")}
+        stream={shown.has("serial") || shown.has("network") ? streamPx(lines) : undefined}
         size={size}
         toast={toast}
         turn={turn}
