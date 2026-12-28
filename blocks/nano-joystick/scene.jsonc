@@ -1,7 +1,8 @@
 // A Nano reads a KY-023 2-axis thumb joystick: VRX on A0, VRY on A1 and SW on D2 (INPUT_PULLUP).
-// The Nano straddles columns 1 to 15 (A0 is a4, A1 is a5, 5V is a12, GND is j12, D2 is j11).
-// The joystick sits beside the right end of the breadboard with its 5-pin header facing the
-// board so GND, VCC, VRX, VRY and SW jumper cleanly in vertical order with no crossings.
+// The Nano straddles columns 1 to 15 (A0 is column 4, A1 column 5, 5V column 12 and GND column
+// 14 below it, D2 column 11 above). The joystick sits past the breadboard's right end with its
+// 5-pin header facing it, so each pin takes one wire straight from the Nano's column, and no
+// wire crosses the Nano or the module.
 {
   "format": 4,
   "parts": {
@@ -18,17 +19,10 @@
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the W + rail
-    ["bb.W25", "bb.Y25", { "color": "#d12b2b" }], // bridge + rail to the Y side
-    ["bb.j12", "bb.Z13", { "color": "#161616" }], // GND to the Z - rail
-    ["bb.b4", "bb.b29", { "color": "#2e8b57" }], // A0 along row b to column 29
-    ["bb.a5", "bb.a28", { "color": "#e07b24" }], // A1 along row a to column 28
-    ["bb.j11", "bb.j27", { "color": "#2563eb" }], // D2 along row j to column 27
-    ["bb.f27", "bb.e27", { "color": "#2563eb" }], // bridge D2 across the centre channel
-    ["bb.Z29", "joy.GND", { "color": "#161616" }],
-    ["bb.Y29", "joy.VCC", { "color": "#d12b2b" }],
-    ["bb.e29", "joy.VRX", { "color": "#2e8b57" }],
-    ["bb.c28", "joy.VRY", { "color": "#e07b24" }],
-    ["bb.a27", "joy.SW", { "color": "#2563eb" }],
+    ["bb.a14", "joy.GND", { "color": "#161616" }], // GND
+    ["bb.c12", "joy.VCC", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.b4", "joy.VRX", { "color": "#27ae60" }], // A0 to VRX
+    ["bb.a5", "joy.VRY", { "color": "#e67e22" }], // A1 to VRY
+    ["bb.j11", "joy.SW", { "color": "#2980b9" }], // D2 to SW
   ],
 }
