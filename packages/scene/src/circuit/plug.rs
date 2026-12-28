@@ -711,7 +711,7 @@ impl Circuit<'_> {
         }
     }
 
-    fn part_tree(&self, part: &Part) -> Value {
+    pub(super) fn part_tree(&self, part: &Part) -> Value {
         let mut quiet = crate::diagnostic::Findings::default();
         syntax::parse(&self.project.sources, part.file, &mut quiet)
             .map_or(Value::Null, |n| n.to_value())
@@ -788,7 +788,7 @@ impl Circuit<'_> {
 
     /// The pins of the parts inside a board that its pin `key` names, or `key` itself when it is
     /// a pin with leads.
-    fn part_pins(&self, key: usize) -> Vec<usize> {
+    pub(super) fn part_pins(&self, key: usize) -> Vec<usize> {
         let mut ends = Vec::new();
         let mut pins = vec![key];
         while let Some(key) = pins.pop() {

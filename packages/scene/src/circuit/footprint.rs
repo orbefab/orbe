@@ -444,7 +444,7 @@ impl Circuit<'_> {
         self.project.store.read(self.project.files, root, id, &rel)
     }
 
-    fn part_body_boxes(&self, part: &Part, cache: &mut BoxCache) -> Vec<Aabb> {
+    pub(super) fn part_body_boxes(&self, part: &Part, cache: &mut BoxCache) -> Vec<Aabb> {
         if let Some(cached) = cache.by_file.get(&part.file) {
             return cached.clone();
         }
@@ -503,6 +503,35 @@ impl Circuit<'_> {
         out
     }
 
+    /// `inst` and every part inside it, each with its frame, placed by each parent's `layout`
+    /// and then by `world`.
+    pub(super) fn instance_frames(
+        &self,
+        inst: usize,
+        world: &Mat4,
+        trees: &mut BTreeMap<FileId, Value>,
+    ) -> Vec<(usize, Mat4)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(inst, *world)];
+        while let Some((at, matrix)) = stack.pop() {
+            let Some(part) = self.part(at) else {
+                continue;
+            };
+            out.push((at, matrix));
+            if !self.insts[at].children.is_empty() {
+                let tree = self.tree(trees, part.file);
+                for (name, &child) in &self.insts[at].children {
+                    let place = placement(&tree["layout"][name.as_str()]).unwrap_or(Placement {
+                        at: [0.0; 3],
+                        rotate: [0.0; 3],
+                    });
+                    stack.push((child, matrix.mul(&Mat4::from_placement(place))));
+                }
+            }
+        }
+        out
+    }
+
     /// Every body box under `inst` (its own GLB and all children recursively, placed by each
     /// parent's `layout`), transformed by `world`.
     pub(super) fn instance_boxes(
@@ -513,23 +542,10 @@ impl Circuit<'_> {
         cache: &mut BoxCache,
     ) -> Vec<Aabb> {
         let mut out = Vec::new();
-        let mut stack = vec![(inst, *world)];
-        while let Some((at, matrix)) = stack.pop() {
-            let Some(part) = self.part(at) else {
-                continue;
-            };
+        for (at, matrix) in self.instance_frames(inst, world, trees) {
+            let part = self.part(at).expect("a framed instance has a part");
             for local in self.part_body_boxes(part, cache) {
                 out.push(local.transform(&matrix));
-            }
-            if !self.insts[at].children.is_empty() {
-                let tree = self.tree(trees, part.file);
-                for (name, &child) in &self.insts[at].children {
-                    let place = placement(&tree["layout"][name.as_str()]).unwrap_or(Placement {
-                        at: [0.0; 3],
-                        rotate: [0.0; 3],
-                    });
-                    stack.push((child, matrix.mul(&Mat4::from_placement(place))));
-                }
             }
         }
         out
