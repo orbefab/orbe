@@ -1,0 +1,50 @@
+// The sensor is the engine's dht22 device with `sensor` at dht11: the DHT11 manual's own bytes,
+// timing, range and currents. It reads the scene's temperature and humidity.
+{
+  "format": 14,
+  "part": "dht11",
+  "version": "0.1.0",
+  "title": "DHT11 temperature and humidity sensor",
+  "summary": "Blue temperature and humidity sensor, -20 to 60 °C and 5 to 95 %RH, on one data line at most every 2 s. DATA needs a 4.7k pull-up to VDD.",
+  "tags": ["dht11", "ky-015", "temperature", "thermometer", "humidity", "hygrometer", "sensor", "one-wire", "single-wire", "digital", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Aosong DHT11 product manual V1.3": "https://akizukidenshi.com/goodsaffix/DHT11_20180119.pdf",
+    "D-Robotics DHT11 sheet (2010)": "https://cdn.hackaday.io/files/273481170056832/Datasheet%20DHT11.pdf",
+  },
+  "real": { "maker": "Aosong", "number": "DHT11", "datasheet": "Aosong DHT11 product manual V1.3" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C117051.html", "checked": "2026-12-27" },
+  ],
+  "pins": { "VDD": [1], "DATA": [2], "NC": [3], "GND": [4] },
+  "marks": [
+    { "what": "left leg, seen from the grille with the legs down", "pin": "VDD" },
+    { "what": "right leg, seen from the grille with the legs down", "pin": "GND" },
+  ],
+  "model": {
+    "kind": "dht22",
+    "sensor": "dht11",
+    "low_resistance": { "value": 37.5, "unit": "ohm", "source": { "estimate": { "note": "The DHT11 manual gives no output level, so orbe takes the open drain of the same maker's AM2302, 300 mV at 8 mA." } } },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "estimate": { "note": "The DHT11 manual gives no input level, so orbe takes the AM2302's, at most 30 % of VDD." } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of the estimated 0.3 and 0.7 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "estimate": { "note": "The DHT11 manual gives no input level, so orbe takes the AM2302's, at least 70 % of VDD." } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of the estimated 0.3 and 0.7 of the supply, rising and falling alike." } } } },
+    },
+    "ratings": {
+      "supply_min": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "Aosong DHT11 product manual V1.3", "at": "p5 section 5.3, power supply voltage 3.3 V min", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "D-Robotics DHT11 sheet (2010)", "at": "section 6, power supply 3 V DC min", "basis": "min" } } } },
+      "temperature": {
+        "min": { "value": -20.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong DHT11 product manual V1.3", "at": "p2 change record and p4 table 2, measuring range -20 to 60 °C", "basis": "min" } } },
+        "max": { "value": 60.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong DHT11 product manual V1.3", "at": "p2 change record, measuring range -20 to 60 °C", "basis": "max" } } },
+      },
+    },
+    "pins": { "VCC": "VDD", "DATA": "DATA", "GND": "GND" },
+  },
+  "not_simulated": [
+    { "what": "accuracy", "why": "A real DHT11 reads within about 5 %RH and 2 C of the truth, and the simulated one reads the scene's value rounded to 1 %RH and 0.1 C." },
+    { "what": "older sensors", "why": "Sheets from before 2017 give 0 to 50 C and 20 to 90 %RH in whole degrees, and shops still sell those. Stay inside that range to be safe.", "look": true },
+    { "what": "a DHT11 on a small board", "why": "The 3-pin module has its own pull-up and another pin order. Read the names on yours before you wire it.", "look": true },
+    { "what": "response time", "why": "A real DHT11 takes up to 10 seconds to follow a change in the air, and the simulated one follows by its next measurement." },
+    { "what": "supply", "why": "A real DHT11 is rated to 5.5 V, and the simulated one starts at 3 V, stops below 2.7 V and keeps answering above 5.5 V without warning." },
+    { "what": "supply current", "why": "No sheet gives how long a real DHT11 measures, and the simulated one draws 1 mA for 0.25 s from each read." },
+    { "what": "timing spread", "why": "A real DHT11's reply timing varies from part to part, and the simulated one always sends the manual's typical timing." },
+  ],
+}

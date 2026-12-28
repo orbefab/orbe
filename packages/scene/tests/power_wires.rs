@@ -72,6 +72,7 @@ const CASES: &[Case] = &[
     either_way(case("bss138-level-shifter", 3.3, &["LV", "HV"], &[])),
     case("ch340g", 5.0, VCC, GND),
     case("cst816s-qfn20", 3.3, &["VDDA"], GND),
+    case("dht11", 5.0, &["VDD"], GND),
     case("dht22", 5.0, &["VDD"], GND),
     case("ds18b20", 5.0, &["VDD"], GND),
     case("gy-521", 5.0, VCC, GND),

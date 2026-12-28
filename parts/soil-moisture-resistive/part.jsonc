@@ -18,6 +18,9 @@
     "Almeida et al., Irriga 2025, 30, 117-125": "https://revistas.fca.unesp.br/index.php/irriga/article/view/4962",
   },
   "real": { "generic": true, "maker": null, "number": "FC-28 / YL-69", "datasheet": "Components101 soil moisture sensor module" },
+  "buy": [
+    { "seller": "PiShop.us", "url": "https://www.pishop.us/product/yl-69-soil-hygrometer-humidity-detection-module-soil-moisture-water-sensor-for-arduino/", "checked": "2026-12-27" },
+  ],
   "uses": {
     "capacitor-0603": "0.2.0",
     "led-0603": "0.2.4",

@@ -22,6 +22,9 @@
     "DFRobot SEN0193": "https://wiki.dfrobot.com/Capacitive_Soil_Moisture_Sensor_SKU_SEN0193",
   },
   "real": { "generic": true, "maker": null, "number": "Capacitive Soil Moisture Sensor v1.2", "datasheet": "Placidi et al., Sensors 2020, 20, 3585" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/capacitive-soil-moisture-sensor-module/", "checked": "2026-12-27" },
+  ],
   "uses": {
     "capacitor-0603": "0.2.0",
     "diode-cd1206": "0.2.2",

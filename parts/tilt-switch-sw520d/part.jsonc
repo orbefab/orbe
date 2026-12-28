@@ -1,0 +1,41 @@
+// Ball tilt switch. Two gold-plated balls in a metal can join the two leads while the switch
+// stands upright, and roll off them once it leans past 45 degrees. The engine's switch takes the
+// contact from `upright`, which a person sets while the project runs.
+{
+  "format": 14,
+  "part": "tilt-switch-sw520d",
+  "version": "0.1.0",
+  "title": "Tilt switch (SW-520D)",
+  "summary": "Ball tilt switch, closed while it stands upright, leads down, and open once it leans past 45 degrees. Set @<id>.upright to true or false.",
+  "tags": ["tilt", "tilt switch", "sw-520d", "sw520d", "sw-520", "ball switch", "orientation", "position", "alarm", "sensor", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Bailin SW-520D": "https://www.rcscomponents.kiev.ua/datasheets/datasheet_SW-520D.pdf" },
+  "real": { "generic": true, "maker": "Bailin", "number": "SW-520D", "datasheet": "Bailin SW-520D" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/sw-520d-ball-tilt-switch-sensor-2-pack/", "checked": "2026-12-27" },
+  ],
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "upright": { "bool": true, "default": true, "sets": "/closed", "live": true },
+    "bounce": { "unit": "s", "default": "5ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 4, "sets": "/bounce/max_bounces" },
+  },
+  "model": {
+    "kind": "switch",
+    "on_resistance": { "value": 10, "unit": "ohm", "source": { "datasheet": { "doc": "Bailin SW-520D", "at": "p1 Electrical Characteristics, contact resistance under 10 ohm", "basis": "max" } } },
+    "off_resistance": { "value": 1e7, "unit": "ohm", "source": { "datasheet": { "doc": "Bailin SW-520D", "at": "p1 Electrical Characteristics, insulation resistance over 10 Mohm", "basis": "min" } } },
+    "closed": { "value": 1, "unit": "1", "source": "user" },
+    "bounce": null,
+    "ratings": {
+      "current": null,
+      "voltage": { "value": 12, "unit": "V", "source": { "datasheet": { "doc": "Bailin SW-520D", "at": "p1 Electrical Characteristics, contact rating 12 V", "basis": "max" } } },
+    },
+  },
+  "facts": {
+    "bounce_time": { "value": 5, "unit": "ms", "source": { "estimate": { "note": "The sheet gives no bounce time. 5 ms is the bounce of a push button, and rolling balls take that long or longer." } } },
+  },
+  "not_simulated": [
+    { "what": "the angle", "why": "A real one closes within 45 degrees of upright, and near that angle or when shaken it flickers. The simulated one is only upright or not.", "look": true },
+    { "what": "current", "why": "The sheet gives no current limit. Use it on a pin with a pull-up, and never to switch a motor or a lamp directly.", "look": true },
+  ],
+}

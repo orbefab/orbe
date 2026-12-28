@@ -42,6 +42,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "tactile-switch-6mm": "Buttons, knobs and keys",
 
   bmp280: "Sensors",
+  dht11: "Sensors",
   dht22: "Sensors",
   ds18b20: "Sensors",
   "gy-bme280": "Sensors",
@@ -50,9 +51,11 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "hc-sr501": "Sensors",
   "gy-521": "Sensors",
   "ldr-5mm": "Sensors",
+  "reed-switch-14mm": "Sensors",
   "soil-moisture-capacitive": "Sensors",
   "soil-moisture-resistive": "Sensors",
   "thermistor-ntc-10k": "Sensors",
+  "tilt-switch-sw520d": "Sensors",
   tmp36: "Sensors",
 
   "display-7seg-ca": "Screens",
