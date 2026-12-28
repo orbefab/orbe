@@ -1,6 +1,7 @@
 //! The Worker's session, run natively: a Block opened from its files and its catalog parts, as a
 //! page hands them in, plays, takes a press, and says so in the viewer's messages.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +157,56 @@ fn a_press_lights_the_led_while_it_plays() {
     let refused = messages(&mut session);
     assert_eq!(refused[0]["reply"]["error"]["code"], "usage");
     assert_eq!(refused[0]["reply"]["t_ms"], at);
+}
+
+/// On a slow device one tick takes many times its 16 ms. Each call then returns after 16 ms of
+/// wall time, so the Worker runs a press in between, and the tick's one frame comes at its end.
+#[test]
+fn a_press_is_heard_while_a_tick_runs() {
+    let mut session = Session::start("t", block("nano-button-led", "")).unwrap();
+    let scene = messages(&mut session).remove(0);
+    let button = channel(&scene, "switches", "@btn1");
+    session.command(r#"{"id": 1, "cmd": "play"}"#);
+    messages(&mut session);
+
+    // Each 1 ms of simulated time takes 5 ms.
+    let clock = Cell::new(0.0);
+    let now = || clock.replace(clock.get() + 5.0);
+    assert!(!session.tick_by(16.0, now), "the tick has not ended");
+    assert!(session.playing());
+    assert!(messages(&mut session).is_empty(), "it has no frame yet");
+
+    session.command(r#"{"id": 2, "cmd": "press", "ref": "@btn1"}"#);
+    let answered = messages(&mut session);
+    assert_eq!(answered[0]["reply"]["ok"], true);
+    assert_eq!(answered[0]["reply"]["t_ms"].as_f64(), Some(4.0));
+
+    assert!(!session.tick_by(20.0, now));
+    assert!(!session.tick_by(20.0, now));
+    assert!(messages(&mut session).is_empty());
+    assert!(session.tick_by(20.0, now));
+    let ended = messages(&mut session);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0]["t_ps"].as_u64(), Some(16_000_000_000));
+    assert_eq!(ended[0]["ratio"].as_f64(), Some(1.0));
+    assert_eq!(ended[0]["switches"][button], 1);
+
+    // The 60 ms this tick took count for the next, which runs a tick and its catch-up.
+    assert!(!session.tick_by(16.0, now));
+    while !session.tick_by(0.0, now) {}
+    let next = messages(&mut session);
+    assert_eq!(next[0]["t_ps"].as_u64(), Some(36_000_000_000));
+    assert_eq!(next[0]["ratio"].as_f64(), Some(0.02 / 0.076));
+
+    // A pause gives up the rest of a tick, and play starts a new one.
+    assert!(!session.tick_by(16.0, now));
+    session.command(r#"{"id": 3, "cmd": "pause"}"#);
+    session.command(r#"{"id": 4, "cmd": "play"}"#);
+    messages(&mut session);
+    assert!(session.tick_by(16.0, || 0.0));
+    let after = messages(&mut session);
+    assert_eq!(after[0]["t_ps"].as_u64(), Some(56_000_000_000));
+    assert_eq!(after[0]["ratio"].as_f64(), Some(1.0));
 }
 
 #[test]

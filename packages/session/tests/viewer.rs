@@ -842,6 +842,56 @@ fn a_slow_engine_plays_in_slow_motion_and_never_past_real_time() {
     );
 }
 
+/// A tick broken off goes on in the next calls, so a viewer gets what whole ticks give it, frame by
+/// frame, past a press and up to the stop. Only wall time goes by.
+#[test]
+fn a_tick_broken_off_goes_on_with_the_next_call_and_loses_nothing() {
+    let playing = || {
+        let mut live = Live::new("t", Files::disk());
+        live.stop_at(Some((Duration::from_ms(200), "ORBE_TEST_STOP".into())));
+        assert!(live.run(&command("open")).ok());
+        assert!(live.run(&Command::Play).ok());
+        live
+    };
+    let (mut whole, mut parts) = (playing(), playing());
+    let (mut of_whole, mut of_parts) = (Feed::default(), Feed::default());
+    let mut broken_off = 0;
+    for (tick, ms) in [16, 40, 16, 17, 100, 3, 16].into_iter().cycle().enumerate() {
+        if !whole.playing() {
+            break;
+        }
+        let mut wall = std::time::Duration::from_millis(ms);
+        let pace = whole.tick(wall);
+        let wanted = of_whole.now(&whole, pace);
+        let pace = loop {
+            let mut slices = 0;
+            let pace = parts.tick_with(std::mem::take(&mut wall), &mut |_| {
+                slices += 1;
+                if slices < 3 {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            });
+            if pace.is_some() || !parts.playing() {
+                break pace;
+            }
+            broken_off += 1;
+        };
+        assert_eq!(of_parts.now(&parts, pace), wanted, "tick {tick}");
+        if tick == 2 {
+            for live in [&mut whole, &mut parts] {
+                assert!(live.run(&command("press @btn1")).ok());
+            }
+        }
+    }
+    assert!(broken_off > 40, "{broken_off}");
+    assert!(!parts.playing(), "the stop ends play");
+    let ended = [&mut whole, &mut parts].map(|live| live.run(&command("step 1ms")).text());
+    assert!(ended[0].contains(" led1 lit"), "{}", ended[0]);
+    assert_eq!(ended[0], ended[1]);
+}
+
 #[test]
 fn time_owed_does_not_carry_past_a_pause() {
     let mut live = opened();

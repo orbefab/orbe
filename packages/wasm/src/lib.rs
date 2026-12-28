@@ -1,8 +1,10 @@
 //! A Block's live session for a browser Worker, through `wasm-bindgen`. It runs the scene reader
 //! and the session `orbe` runs, and speaks to its viewer in the messages a live session's WebSocket
-//! carries. It reads no clock: the Worker says how much wall time passed at each `play` tick.
+//! carries. The Worker says how much wall time passed at each `play` tick. The one clock read here
+//! only says when a call has run for a tick's worth of wall time, so the Worker can hear a command.
 //! `docs/wasm.md` is the guide.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::Duration;
 
@@ -88,10 +90,42 @@ impl Session {
         Ok(session)
     }
 
+    /// `tick`, by the clock `now`, in milliseconds.
+    pub fn tick_by(&mut self, wall_ms: f64, now: impl Fn() -> f64) -> bool {
+        let wall = Duration::try_from_secs_f64(wall_ms / 1000.0).unwrap_or_default();
+        let until = now() + tick_ms();
+        let pace = self.live.tick_with(wall, &mut |_| {
+            if now() < until {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        });
+        if pace.is_none() && self.live.playing() {
+            return false;
+        }
+        let frame = self.feed.now(&self.live, pace);
+        self.queue(frame);
+        true
+    }
+
     fn queue(&mut self, messages: impl IntoIterator<Item = serde_json::Value>) {
         self.out
             .extend(messages.into_iter().map(|message| message.to_string()));
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
+}
+
+/// Outside a browser no clock breaks a tick off. A test hands `tick_by` its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn now() -> f64 {
+    0.0
 }
 
 #[wasm_bindgen]
@@ -117,11 +151,12 @@ impl Session {
     /// by that much, with what earlier ticks did not run, up to a little over one tick, and the
     /// tick's frames wait in `messages`. Serial text longer
     /// than one frame is several frames. A paused session does not move.
-    pub fn tick(&mut self, wall_ms: f64) {
-        let wall = Duration::try_from_secs_f64(wall_ms / 1000.0).unwrap_or_default();
-        let pace = self.live.tick(wall);
-        let frame = self.feed.now(&self.live, pace);
-        self.queue(frame);
+    ///
+    /// A tick that has not ended after 16 ms of wall time returns false at the end of the 1 ms of
+    /// simulated time it is in, with no frame. The next call runs the rest of it, so the Worker
+    /// can run a command in between.
+    pub fn tick(&mut self, wall_ms: f64) -> bool {
+        self.tick_by(wall_ms, now)
     }
 
     /// Whether `play` runs, so the Worker keeps ticking.

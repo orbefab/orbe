@@ -109,6 +109,10 @@ struct Open {
     /// [`OWED`](crate::viewer::OWED). Later ticks make it up, up to
     /// [`CATCH_UP`](crate::viewer::CATCH_UP) each.
     owed: std::time::Duration,
+    /// The tick a caller of [`Live::tick_with`] broke off, which the next call goes on with.
+    broken_off: Option<Tick>,
+    /// Wall time since that tick began, which counts for the one after it.
+    waited: std::time::Duration,
     /// What `play`'s ticks ran, from where that stretch started. The CLI's next `pause` or
     /// `step` lists it and clears it. A page's `pause` leaves it.
     unlisted: Option<Stepped>,
@@ -509,36 +513,48 @@ impl Live {
     /// real time, and simulated time since play began never passes the wall time. Play ends at
     /// the stop or a fault. Returns the tick's pace while it still plays.
     pub fn tick(&mut self, wall: std::time::Duration) -> Option<Pace> {
-        self.tick_with(wall, &mut |_| {})
+        self.tick_with(wall, &mut |_| ControlFlow::Continue(()))
     }
 
-    /// [`Self::tick`], calling `during` after each 1 ms slice it finishes.
+    /// [`Self::tick`], calling `during` after each 1 ms slice it finishes. When that breaks, the
+    /// tick is broken off there and play goes on: the next call, `wall` later, runs the rest of
+    /// this tick and no more, so commands get in between and the circuit runs as in one piece.
+    /// A tick broken off returns no pace, though [`Self::playing`] still says true.
     pub fn tick_with(
         &mut self,
         wall: std::time::Duration,
-        during: &mut dyn FnMut(&Progress),
+        during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Option<Pace> {
         use crate::viewer::{CATCH_UP, OWED, TICK};
         let open = self.open.as_mut().filter(|open| open.playing)?;
-        let due = open.owed.saturating_add(wall);
-        let simulated = due.min(TICK + CATCH_UP);
-        open.owed = (due - simulated).min(OWED);
-        let ps = simulated.as_nanos() as u64 * 1000;
-        let length = ps.min(open.stop_ps - open.engine.now().as_ps());
-        let step = Step::For(Duration::from_ps(length));
-        let ran = open.step(&step, &mut |progress| {
-            during(progress);
-            ControlFlow::Continue(())
+        open.waited = open.waited.saturating_add(wall);
+        let tick = open.broken_off.take().unwrap_or_else(|| {
+            let wall = std::mem::take(&mut open.waited);
+            let due = open.owed.saturating_add(wall);
+            let simulated = due.min(TICK + CATCH_UP);
+            open.owed = (due - simulated).min(OWED);
+            let ps = simulated.as_nanos() as u64 * 1000;
+            Tick {
+                end_ps: open.stop_ps.min(open.engine.now().as_ps() + ps),
+                pace: Pace {
+                    ratio: simulated.as_secs_f64() / wall.as_secs_f64().max(f64::EPSILON),
+                },
+            }
         });
-        open.playing = ran.is_ok() && open.engine.status() == Status::Running;
+        let left = tick.end_ps - open.engine.now().as_ps();
+        let ran = open.step(&Step::For(Duration::from_ps(left)), during);
+        let broken_off = matches!(&ran, Err(failed) if failed.error.code == Code::Cancelled);
+        open.playing = (ran.is_ok() || broken_off) && open.engine.status() == Status::Running;
         if let Ok(Data::Stepped(stepped)) | Err(Data::Stepped(stepped)) =
             ran.map_err(|failed| failed.data)
         {
             open.hold(stepped);
         }
-        open.playing.then(|| Pace {
-            ratio: simulated.as_secs_f64() / wall.as_secs_f64().max(f64::EPSILON),
-        })
+        if broken_off {
+            open.broken_off = Some(tick);
+            return None;
+        }
+        open.playing.then_some(tick.pace)
     }
 
     fn reply(&self, data: Data, error: Option<Error>) -> Reply {
@@ -882,6 +898,12 @@ struct Failed {
 
 type Outcome = Result<Data, Box<Failed>>;
 
+/// One `play` tick: the simulated time it ends at, and its pace.
+struct Tick {
+    end_ps: u64,
+    pace: Pace,
+}
+
 fn failed(error: Error, data: Data) -> Box<Failed> {
     Box::new(Failed { error, data })
 }
@@ -967,6 +989,8 @@ impl Open {
             contacts,
             playing: false,
             owed: std::time::Duration::ZERO,
+            broken_off: None,
+            waited: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
             listed_gates: BTreeMap::new(),
@@ -1070,6 +1094,8 @@ impl Open {
         }
         if !self.playing {
             self.owed = std::time::Duration::ZERO;
+            self.broken_off = None;
+            self.waited = std::time::Duration::ZERO;
         }
         self.playing = true;
         Ok(Data::Paced {

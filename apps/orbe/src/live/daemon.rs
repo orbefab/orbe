@@ -545,6 +545,7 @@ impl Held {
                 seams.work();
                 watch.beat(progress.t_ps());
                 seams.hang(progress.t_ps(), true);
+                ControlFlow::Continue(())
             });
         watch.disarm();
         self.ticked = pace.is_some().then_some(now);

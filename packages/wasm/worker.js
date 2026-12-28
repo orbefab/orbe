@@ -48,19 +48,40 @@ try {
 
 const tick = failed === null ? tickMs() : 0;
 let session = null;
+// The timer of the next tick, or `SOON` while the rest of a tick waits for its turn, or null.
 let timer = null;
+const SOON = 0;
+// When the last call of `session.tick` was, when the tick that runs began, and whether it ended.
 let last = 0;
+let began = 0;
+let ended = true;
 
 const flush = () => {
   for (const text of session.messages()) post(text);
 };
 
+// A browser holds a timer back 4 ms once timers follow each other, which would slow a slow engine
+// further. A message to itself comes as soon as the commands that wait have run.
+const turn = new MessageChannel();
+turn.port1.onmessage = () => {
+  if (timer === SOON) play();
+};
+
 function play() {
   const now = performance.now();
-  session.tick(now - last);
+  if (ended) began = now;
+  // A tick a slow engine has not ended goes on in the next call, after any command that waits.
+  ended = session.tick(now - last);
   last = now;
   flush();
-  timer = session.playing() ? setTimeout(play, Math.max(0, last + tick - performance.now())) : null;
+  if (!session.playing()) {
+    timer = null;
+  } else if (ended) {
+    timer = setTimeout(play, Math.max(0, began + tick - performance.now()));
+  } else {
+    timer = SOON;
+    turn.port2.postMessage(null);
+  }
 }
 
 // A file the Block's chips need, such as a ROM, is fetched once, only for a Block that needs it.
@@ -109,6 +130,7 @@ receive = (data) => {
   flush();
   if (session.playing() && timer === null) {
     last = performance.now();
+    ended = true;
     timer = setTimeout(play, tick);
   } else if (!session.playing() && timer !== null) {
     clearTimeout(timer);
