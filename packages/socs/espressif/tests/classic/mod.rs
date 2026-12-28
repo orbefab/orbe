@@ -75,16 +75,22 @@ impl Rom {
 
 /// The 4 MB flash `arduino-cli upload` leaves with the sketch in the folder `name`.
 pub fn flash(name: &str) -> Vec<u8> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/esp32");
+    let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/esp32");
+    let dio = shared.with_file_name("esp32-dio");
+    let folder = if dio.join(name).is_dir() {
+        &dio
+    } else {
+        &shared
+    };
     let mut flash = vec![0xff; 1 << 22];
     let parts = [
-        (0x1000, "bootloader.bin".to_owned()),
-        (0x8000, "partitions.bin".to_owned()),
-        (0xe000, "boot_app0.bin".to_owned()),
-        (0x1_0000, format!("{name}/{name}.ino.bin")),
+        (0x1000, folder.join("bootloader.bin")),
+        (0x8000, shared.join("partitions.bin")),
+        (0xe000, shared.join("boot_app0.bin")),
+        (0x1_0000, folder.join(format!("{name}/{name}.ino.bin"))),
     ];
-    for (at, file) in parts {
-        let bytes = orbe_scratch::program(&folder.join(file));
+    for (at, path) in parts {
+        let bytes = orbe_scratch::program(&path);
         flash[at..at + bytes.len()].copy_from_slice(&bytes);
     }
     flash

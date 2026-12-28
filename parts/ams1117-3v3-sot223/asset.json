@@ -1,0 +1,44 @@
+{
+  "part": "ams1117-3v3-sot223",
+  "source": {
+    "script": "model.py",
+    "sha256": "e422f58f32e35e0425f2056510144a96d4ea173aebca2b4129e0e687718b5f9b",
+    "bytes": 2112
+  },
+  "files": {
+    "ams1117-3v3-sot223.glb": {
+      "sha256": "7ec007017cff145c968833b8e1c7382c3fb3af82195883057d58170505324f29",
+      "bytes": 9180
+    },
+    "ams1117-3v3-sot223.anchors.json": {
+      "sha256": "08778f253ae8935b46a5a94c77e8c34ecf08bfdcc70d9feccc796a53f2e2c032",
+      "bytes": 525
+    }
+  },
+  "box": {
+    "min": [-3.5, -3.25, 0.05],
+    "max": [2.725, 3.25, 1.65]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 5,
+      "primitives_out": 2
+    }
+  }
+}

@@ -66,8 +66,8 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 
 ## The chip
 
-- `millis()`, `delay()` and the timers use simulated time. `delay(1000)` takes `step 1s`. The sketch starts about 66 ms after t = 0, once the fuses' reset delay ends and Optiboot jumps to it. Step past that before a first `expect`.
-- Pressing the board's reset button, such as `@nano.sw_reset`, runs Optiboot's wait for an upload. L flashes three times and the sketch starts again about 1.5 s after the release. A byte on RX during that wait ends the run with `chip.unsupported_setting`.
+- `millis()`, `delay()` and the timers use simulated time. `delay(1000)` takes `step 1s`. The sketch starts about 66 ms after t = 0, once the fuses' reset delay ends. Step past that before a first `expect`.
+- On a Nano or an Uno, pressing the reset button, such as `@nano.sw_reset`, runs Optiboot's wait for an upload. L flashes three times and the sketch starts again about 1.5 s after the release. A byte on RX during that wait ends the run with `chip.unsupported_setting`. On a Pro Mini the sketch starts again about 70 ms after the release.
 - `orbe open` starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside a session keeps EEPROM.
 - D0 to D13 and A0 to A5 take `INPUT`, `INPUT_PULLUP` and `OUTPUT`. ADC6 and ADC7 are analog only, as A6 and A7 on a board that brings them out.
 - These run. The 10-bit ADC, with the temperature sensor as channel 8. PWM on D3, D5, D6, D9, D10 and D11. I2C master on A4 (SDA) and A5 (SCL). SPI on D10 to D13. UART0 on D0 and D1. INT0 on D2, INT1 on D3, and a pin change interrupt on D0 to D13 and A0 to A5.

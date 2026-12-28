@@ -1,0 +1,12 @@
+setup runs on core 1 at priority 1 of 25, 1000 ticks a second
+two cores counted: mutex 4000, spinlock 4000, atomic 4000
+a queue between cores: sum 125250
+event bits 01
+16 bytes through a stream
+notified: yes
+four tasks share two FPUs: 8.583756 8.583756 8.583756 8.583756
+a software timer that stops itself: 5
+a hardware timer rang ten times
+esp_timer: 5
+delay(100) is about 100 ms and 100 ticks
+done

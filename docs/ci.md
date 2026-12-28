@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: arduino/setup-arduino-cli@v2
       - name: Install orbe
-        run: curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --version 1.1.0
+        run: curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --version 1.2.0
       - name: Build the sketch
         run: |
           arduino-cli core install arduino:avr@1.8.8

@@ -799,6 +799,17 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("diode", &["current", "power"]),
     ("ds18b20", &["supply_voltage", "pin_margin"]),
     (
+        "esp32",
+        &[
+            "pin_current",
+            "sdio_current",
+            "sink_current",
+            "supply_current",
+            "rail_margin",
+            "supply_voltage",
+        ],
+    ),
+    (
         "esp32s3",
         &[
             "pin_current",
@@ -881,9 +892,10 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
 ];
 
 /// Parts that leave a limit of their kind out. The two backlights sit behind a module's own
-/// resistor or transistor, and say nothing of reverse voltage. The sheets of the three regulators
+/// resistor or transistor, and say nothing of reverse voltage. The sheets of the four regulators
 /// give no most for the output over the input.
 const LEFT_OUT: &[(&str, &str)] = &[
+    ("ams1117-3v3-sot223", "reverse_voltage"),
     ("ams1117-sot223", "reverse_voltage"),
     ("lcd1602-backlight", "reverse_voltage"),
     ("lm7805-to220", "reverse_voltage"),

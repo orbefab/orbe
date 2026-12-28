@@ -114,6 +114,30 @@ fn a_bus_past_its_ceiling_takes_what_it_takes_on_its_edges() {
     same_charge("gy-bmp280", [&netlist, &edges], &blobs, bus, 75);
 }
 
+/// An ESP32's bus too, past its 0.1 s of boot. The display's pull-ups hold it alone, since a bus
+/// between two modules' own rails keeps its edges.
+#[test]
+fn an_esp32_s_bus_takes_what_it_takes_on_its_edges() {
+    let block = "esp32-bmp280-oled";
+    let scene = (common::repo().join("blocks"))
+        .join(block)
+        .join("scene.jsonc");
+    let read = orbe_scene::read(&Files::disk(), &scene).unwrap();
+    let mut netlist: Value = serde_json::from_str(&read.json).unwrap();
+    let bus = part(&netlist, "oled__display")["pins"].clone();
+    let bus = ["SCL", "SDA"].map(|pin| bus[pin].as_str().unwrap());
+    let sensors_pull_up = |part: &Value| {
+        let mut pins = part["pins"].as_object().unwrap().values();
+        part["kind"] == "resistor"
+            && part["name"].as_str().unwrap().starts_with("mod__")
+            && pins.any(|net| bus.contains(&net.as_str().unwrap()))
+    };
+    (netlist["parts"].as_array_mut().unwrap()).retain(|part| !sensors_pull_up(part));
+    let mut edges = netlist.clone();
+    (edges["parts"].as_array_mut().unwrap()).push(resistor(bus[0], "GND", 1e9));
+    same_charge(block, [&netlist, &edges], &read.blobs, bus, 300);
+}
+
 fn part<'a>(netlist: &'a Value, name: &str) -> &'a Value {
     let mut parts = netlist["parts"].as_array().unwrap().iter();
     parts.find(|part| part["name"] == name).unwrap()

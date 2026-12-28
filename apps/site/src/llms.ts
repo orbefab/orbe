@@ -6,14 +6,14 @@ export { ORIGIN };
 
 /** What orbe is, in one sentence. */
 export const WHAT_IT_IS =
-  "orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.";
+  "orbe runs your firmware on simulated Arduino and ESP32 boards, so your agent can test a project's circuit and code before you buy parts or build it.";
 
 export const DOCS_DESCRIPTION =
-  "How to install, update and remove orbe, the free Arduino and ESP32-S3 simulator for your AI agent. What to ask your agent, what orbe checks, and privacy.";
+  "How to install, update and remove orbe, the free Arduino and ESP32 simulator for your AI agent. What to ask your agent, what orbe checks, and privacy.";
 
 /** What orbe checks, as Docs, llms.txt and README.md say it. A link to the parts follows. */
 export const WHAT_IT_CHECKS =
-  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi.";
+  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32 and ESP32-S3 boards with Wi-Fi.";
 
 const CHECKS = `${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})`;
 

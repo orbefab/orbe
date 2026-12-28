@@ -1,0 +1,37 @@
+// A button on GPIO27 turns an LED on GPIO26 on and off. The app is firmware/button/button.ino.
+// The board spans columns 1 to 19 of a half-size breadboard, its 5V pin at i1 and its 3V3 pin at
+// i19. Its other row of pins is in row a, so row j is the only free row beside the board, and
+// every wire to it starts there. The antenna reaches over columns 20 and 21.
+// A USB cable in the board's socket powers it.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32-devkitc-v4",
+      "bootloader": "build/button.ino.bootloader.bin",
+      "partitions": "build/button.ino.partitions.bin",
+      "app": "build/button.ino.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j1`
+    "btn1": { "type": "tactile-switch-6mm" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO27": "bb.i9" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j1" },
+    "btn1": { "on": { "a": "bb.f30" }, "rotate": [0, 0, 90] }, // a in f30 and e30, b in f28 and e28
+    "r1": { "on": { "a": "bb.i22" } }, // b in column 26
+    "led1": { "on": { "anode": "bb.h26" } }, // cathode in column 27
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j9", "bb.j30", { "color": "#e07b24" }], // GPIO27 to btn1.a
+    ["bb.j10", "bb.g22", { "color": "#3a7bd5" }], // GPIO26 to r1.a, clear of the wire along row j
+    ["bb.j6", "bb.Z7", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j27", "bb.Z27", { "color": "#161616" }], // led1.cathode to the - rail
+    ["bb.j28", "bb.Z28", { "color": "#161616" }], // btn1.b to the - rail
+  ],
+}

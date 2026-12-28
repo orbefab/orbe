@@ -20,6 +20,8 @@
 // Block page plays, at real speed or slower, and its picture is the first frame at or past its
 // moment. A Block that has not reached it within BLOCK_LIMIT_MS of wall time fails the run. On an
 // unchanged catalog it draws nothing and changes no file.
+// It draws in software unless ORBE_CHROMIUM_ARGS names other flags. A graphics chip is ten times as
+// fast, with "--use-angle=gl-egl --ignore-gpu-blocklist" on Linux.
 // `check` changes nothing and exits 1 while a picture is missing or stale. The release runs it
 // before the tag, and the Site workflow runs it on the catalog it deploys.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -49,7 +51,7 @@ import { at } from "../src/paths.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const REGISTRY = join(REPO, ".scratch/site/registry");
-const LAUNCH_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const LAUNCH_ARGS = process.env.ORBE_CHROMIUM_ARGS?.split(" ") ?? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 /** How long a Block may run, in wall time, to reach the moment its picture shows. */
 const BLOCK_LIMIT_MS = 300_000;
 
@@ -182,6 +184,7 @@ async function render(all: boolean, folder?: string): Promise<void> {
           const prefix = `data:image/${type};base64,`;
           if (!data.startsWith(prefix)) fail(`${each.name}: the page returned no ${type}`);
           const drawn = Buffer.from(data.slice(prefix.length), "base64");
+          if (drawn.length < 1000) fail(`${each.name}: the picture is empty`);
           writeFileSync(pictureFile(each.name), type === "webp" ? withoutProfile(drawn) : drawn);
           manifest[each.name] = each.key;
           console.log(`pictures: drew ${each.name}${shown}`);

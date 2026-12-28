@@ -36,10 +36,10 @@ fn catalog() -> Vec<(String, Value)> {
     parts
 }
 
-/// The parts that need an ESP32-S3 image. Their own chip is quiet, and a board's screen and
+/// The parts that need an ESP32 or ESP32-S3 image. Their own chip is quiet, and a board's screen and
 /// LEDs count once a sketch wrote to them, which the Blocks on them test.
 fn needs_an_image(id: &str) -> bool {
-    id.starts_with("esp32s3") || matches!(id, "jc3636k718" | "xiao-esp32s3")
+    id.starts_with("esp32") || matches!(id, "jc3636k718" | "xiao-esp32s3")
 }
 
 /// The scene's folder, and a scene in memory of the one part `id` as `x`, with each param it
@@ -216,13 +216,14 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
 }
 
 /// Boards, sockets, headers and terminals.
-const JOINS: [&str; 23] = [
+const JOINS: [&str; 24] = [
     "breadboard-400",
     "breadboard-830",
     "dip-socket-28",
     "pin-header-1x12",
     "pin-header-1x15",
     "pin-header-1x16",
+    "pin-header-1x19",
     "pin-header-1x2",
     "pin-header-1x22",
     "pin-header-1x3",

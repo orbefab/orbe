@@ -1,6 +1,6 @@
 # Run folder
 
-`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P does, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay, an ESP32-S3 and a `ws2812` that feeds another do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916`, an `ssd1306` or an `sh1106`, `traces/leds.csv` when a `ws2812` is in the netlist, and `traces/network.jsonl` when the netlist has a `network`.
+`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P, an ESP32 and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P and an ESP32 do, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay, an ESP32, an ESP32-S3 and a `ws2812` that feeds another do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916`, an `ssd1306` or an `sh1106`, `traces/leds.csv` when a `ws2812` is in the netlist, and `traces/network.jsonl` when the netlist has a `network`.
 
 ```text
 <dir>/
@@ -33,7 +33,7 @@ Each JSON file is pretty JSON with a two-space indent and a trailing newline. `m
 {
   "run_format": 0,
   "netlist_format": 0,
-  "engine_version": "1.1.0",
+  "engine_version": "1.2.0",
   "input": {
     "file": "netlist.json",
     "sha256": "<lowercase hex sha256 of the input bytes>",
@@ -44,13 +44,13 @@ Each JSON file is pretty JSON with a two-space indent and a trailing newline. `m
 }
 ```
 
-`run_format` versions this folder, and `engine_version` is the workspace package version, the release that wrote the folder. The current values are 0 and `1.1.0`. [Run format](#run-format) says which changes move `run_format`.
+`run_format` versions this folder, and `engine_version` is the workspace package version, the release that wrote the folder. The current values are 0 and `1.2.0`. [Run format](#run-format) says which changes move `run_format`.
 
 `netlist_format` is the input's `version`, when it reads as an unsigned integer. That holds when the engine rejected the input, so `version: 2` records 2. It is `null` when no such integer could be read.
 
 `input.file` is the name inside the folder. `input.sha256` and `input.bytes` describe the input bytes. For `packages/engine/tests/circuits/divider/netlist.json` the length is 904.
 
-`blobs` follows `input` when the netlist names a [blob](netlist.md#blobs), and is absent otherwise, so a folder whose netlist names none has no such key. It lists each blob in part order, and in each part's field order, with an `esp32s3` part's `rom` before its firmware. An entry is `{ "role", "sha256", "bytes" }`, and a flash region's adds `offset` after `bytes`. `role` is `elf` for an `esp32s3` part's `firmware.elf`, `rom` for its `rom`, and `flash` for each region of its `firmware.flash`, in the netlist's order. `packages/engine/tests/circuits/esp32s3-blink` writes:
+`blobs` follows `input` when the netlist names a [blob](netlist.md#blobs), and is absent otherwise, so a folder whose netlist names none has no such key. It lists each blob in part order, and in each part's field order, with the `rom` of an `esp32` or an `esp32s3` before its firmware. An entry is `{ "role", "sha256", "bytes" }`, and a flash region's adds `offset` after `bytes`. `role` is `elf` for an `esp32s3` part's `firmware.elf`, `rom` for either chip's `rom`, and `flash` for each region of its `firmware.flash`, in the netlist's order. `packages/engine/tests/circuits/esp32s3-blink` writes:
 
 ```json
   "blobs": [
@@ -62,7 +62,7 @@ Each JSON file is pretty JSON with a two-space indent and a trailing newline. `m
   ],
 ```
 
-When parsing fails, `blobs` is absent. The folder copies no blob. A rerun from the folder alone fails with `netlist.blob`, so it names the blob folder, as in `orbe-run run <run>/netlist.json --out <new> --blobs packages/engine/tests/circuits/esp32s3-blink/blobs`. A rerun from `packages/engine/tests/circuits/esp32s3-blink/netlist.json` finds the `blobs` folder beside it. No engine example commits the ROM. The catalog part `esp32s3-qfn56` does, and `packages/engine/scripts/blobs.sh` copies that file into its cache when the cache lacks it. A rerun of `packages/engine/tests/circuits/esp32s3-hello` passes the folder that script prints, as in `orbe-run run packages/engine/tests/circuits/esp32s3-hello/netlist.json --out <new> --blobs "$(packages/engine/scripts/blobs.sh)"`.
+When parsing fails, `blobs` is absent. The folder copies no blob. A rerun from the folder alone fails with `netlist.blob`, so it names the blob folder, as in `orbe-run run <run>/netlist.json --out <new> --blobs packages/engine/tests/circuits/esp32s3-blink/blobs`. A rerun from `packages/engine/tests/circuits/esp32s3-blink/netlist.json` finds the `blobs` folder beside it. No engine example commits the ROM. `packages/scene/rom` holds it, and `packages/engine/scripts/blobs.sh` copies that file into its cache when the cache lacks it. A rerun of `packages/engine/tests/circuits/esp32s3-hello` passes the folder that script prints, as in `orbe-run run packages/engine/tests/circuits/esp32s3-hello/netlist.json --out <new> --blobs "$(packages/engine/scripts/blobs.sh)"`.
 
 `seed` is the netlist seed. When parsing fails, `seed` is `null`.
 
@@ -375,7 +375,7 @@ $end
 - Times are integer picoseconds. There is no `$date` and no `$version`, so the file has no clock read and no float.
 - After an error the file keeps the edges up to `end_ps`, like the rest of `traces/`.
 
-A netlist with a chip that has a USART adds `serial.csv`. An ATmega328P has one, `USART0`. An ESP32-S3's USB Serial/JTAG console counts as one, `USB_SERIAL_JTAG`, and its three UARTs count as `UART0`, `UART1` and `UART2`. A byte a UART sends or receives is a row under that name. The file holds every serial frame a USART finished, one row per byte, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/atmega-analog-serial` prints `512\r\n` three times, and its file starts:
+A netlist with a chip that has a USART adds `serial.csv`. An ATmega328P has one, `USART0`. An ESP32-S3's USB Serial/JTAG console counts as one, `USB_SERIAL_JTAG`, and its three UARTs count as `UART0`, `UART1` and `UART2`, as an ESP32's do. A byte a UART sends or receives is a row under that name. The file holds every serial frame a USART finished, one row per byte, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/atmega-analog-serial` prints `512\r\n` three times, and its file starts:
 
 ```text
 t_ps,part,usart,byte
@@ -435,7 +435,7 @@ t_ps,part,phase,address,read,byte,ack
 
 `packages/engine/scripts/i2c_decode.py` decodes the bus from `logic.vcd` apart from the engine and checks it against this file, as [reference.md](reference.md#i2c) says.
 
-A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. So can a `ws2812` whose `DOUT` goes only to the next one's `DIN`, whichever chip drives the first, and its rows have `DOUT` as the pin. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
+A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. So can a `ws2812` whose `DOUT` goes only to the next one's `DIN`, whichever chip drives the first, and its rows have `DOUT` as the pin. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
 
 ```text
 t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
@@ -448,8 +448,8 @@ t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
 60800000,60000000,rp1,CS,spi,released,8/1:02 24/1:002900,0,e3b0c44298fc1c14,1
 ```
 
-- `t_ps` is the record's end and `start_ps` is its start, both in integer picoseconds. `part` is the sender's part name. `pin` names the link on the sender. It is `CS` for a replay's `spi` record. For an ESP32-S3 `spi` row it is the pin its SPI2 chip select is routed to, such as `GPIO12`, or `SPI2` when CS is routed to none of the part's pins. For an ATmega328P `spi` row it is the port pin of the chip select that was low at the record's end, such as `PB2`, or the clock's pin, `PB5` for its SPI hardware, with none. A bus its firmware shifts bits out on by toggling two port pins writes `spi` rows too, whose clock is the pin the firmware toggles. For an RMT `pulses` row it is the pad that carried the channel when the transmission started, such as `GPIO0`.
-- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and an `esp32s3`'s I2C0 and I2C1 write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins. While a bus's pull-ups have no supply an `esp32s3` moves the pins, and those transfers write no row.
+- `t_ps` is the record's end and `start_ps` is its start, both in integer picoseconds. `part` is the sender's part name. `pin` names the link on the sender. It is `CS` for a replay's `spi` record. For an ESP32-S3 `spi` row it is the pin its SPI2 chip select is routed to, such as `GPIO12`, or `SPI2` when CS is routed to none of the part's pins. For an ESP32 `spi` row it is the port, `SPI2` or `SPI3`. For an ATmega328P `spi` row it is the port pin of the chip select that was low at the record's end, such as `PB2`, or the clock's pin, `PB5` for its SPI hardware, with none. A bus its firmware shifts bits out on by toggling two port pins writes `spi` rows too, whose clock is the pin the firmware toggles. For an RMT `pulses` row it is the pad that carried the channel when the transmission started, such as `GPIO0`.
+- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and the RMT of an `esp32` or an `esp32s3` write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and the I2C0 and I2C1 of an `esp32` or an `esp32s3` write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins. While a bus's pull-ups have no supply an `esp32s3` moves the pins, and those transfers write no row.
 - On a `spi` row, `cs` is `held` or `released`, the chip select at the record's end. `phases` lists each phase, space-separated, as `<bits>/<lanes>:<value>`, with the value in lowercase hex, one digit for each four bits or part of four. Such a bit-banged row whose bits are not whole bytes carries the bits before its first whole byte as its one phase, such as `3/1:5` for `101`. `bytes` is the data's length, `hash` is the first 8 bytes of the data's SHA-256, in lowercase hex, and `lanes` is how many lanes the data went on, 1, 2 or 4.
 - On a `pulses` row, `phases` is `idle=0` or `idle=1`. The payload is each pulse as one level byte and its time as a little-endian `u64` of picoseconds, and `bytes` and `hash` are its length and hash.
 - On an `i2c` row, `phases` lists the bus events, space-separated, as `S` a START, `W` and two lowercase hex digits a written byte, `R` the start of a read byte, `A` or `N` the master's ACK or NACK, `P` a STOP, and `pins` an `SCL` fall from which the master moves its pins, since the bus lost its supply inside a transfer. The row ends where a target acts on its last event. The targets' answer to that event follows it, `+` for an ACK or `-` for a NACK after a written byte, such as `W78+`, and the byte they put on `SDA` in two lowercase hex digits after `R`, such as `R5a`. `lanes` is the sender's `SDA` pin, such as `PC4` or `GPIO8`.
