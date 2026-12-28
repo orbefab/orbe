@@ -91,6 +91,13 @@ impl Code {
         }
     }
 
+    /// Whether a fetch read the line of SRAM offset `offset` since the last move.
+    #[inline]
+    pub(crate) fn fetches_sram(&self, offset: u32) -> bool {
+        let (word, mask) = bit(offset);
+        self.sram[word] & mask != 0
+    }
+
     /// A store wrote SRAM offset `offset`, inside one word.
     #[inline]
     pub(crate) fn stored_sram(&mut self, offset: u32) {

@@ -369,6 +369,11 @@ impl Spi {
         self.transfers.back().is_some_and(|last| now < last.end)
     }
 
+    /// The end of the last transfer.
+    pub(crate) fn busy_through(&self) -> Option<Tick> {
+        self.transfers.back().map(|last| last.end)
+    }
+
     /// The register at `offset` at `now`, or `None` for one the model does not keep.
     pub(crate) fn read(&mut self, now: Tick, offset: u32) -> Option<u32> {
         if !Self::kept(offset) {

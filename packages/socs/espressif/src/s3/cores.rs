@@ -66,6 +66,7 @@ use super::app::{Move, Steer};
 use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
 use super::{Crash, CrashKind, Refused};
+use crate::ahead::Ahead;
 use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 
@@ -178,6 +179,10 @@ pub(crate) struct Cores {
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
+    ahead: Ahead,
+    /// Whether a test keeps every step in the strict order.
+    #[cfg(test)]
+    pub(crate) strict: bool,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
     /// stops moving fails rather than hangs.
     #[cfg(test)]
@@ -201,6 +206,9 @@ impl Cores {
             rerun: None,
             running: Running::new(running),
             waits: false,
+            ahead: Ahead::default(),
+            #[cfg(test)]
+            strict: false,
             #[cfg(test)]
             slices_left: 1_000_000,
         }
@@ -426,6 +434,7 @@ impl Cores {
                 self.reach(soc, until);
                 return (CoreId::App, Stop::Bus);
             }
+            self.run_ahead(soc, until);
             let keys = [self.key(CoreId::Pro, soc), self.key(CoreId::App, soc)];
             let rerun = self
                 .rerun
@@ -543,6 +552,57 @@ impl Cores {
                     self.reach(soc, until);
                     return (pick, stop);
                 }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stretches(&self) -> u64 {
+        self.ahead.stretches
+    }
+
+    /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
+    /// run in the strict order. Every other case is left to the slices.
+    fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
+        #[cfg(test)]
+        if self.strict {
+            return;
+        }
+        if self.rerun.is_some() || self.pro_reset.is_some() {
+            return;
+        }
+        let (Some(pro), Some(app)) = (self.key(CoreId::Pro, soc), self.key(CoreId::App, soc))
+        else {
+            return;
+        };
+        let App::Started(other) = &mut self.app else {
+            return;
+        };
+        let lanes = [&mut self.pro, &mut **other];
+        if lanes
+            .iter()
+            .any(|lane| lane.run != Run::Ready || lane.core.waiting())
+        {
+            return;
+        }
+        let start = pro.min(app);
+        if start >= until {
+            return;
+        }
+        let Some(stretch) = soc.stretch(start, until.min(self.ahead.reach(start))) else {
+            return;
+        };
+        let [pro, app] = lanes;
+        let Some(ran) = (self.ahead).run([&mut pro.core, &mut app.core], soc, &stretch) else {
+            return;
+        };
+        soc.stamp_ran(ran);
+        for lane in [pro, app] {
+            // The other core may have stored to the word since this one read it.
+            if let Some(spin) = lane.core.ram_spin()
+                && soc.sram_holds(spin.word(), spin.value())
+            {
+                lane.run = Run::Spinning(spin);
             }
         }
     }

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod ahead;
 mod built_for;
 mod crypto;
 pub mod esp32;

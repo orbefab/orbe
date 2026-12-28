@@ -19,6 +19,8 @@ use super::CoreId;
 
 use super::aes::{self, Aes};
 use super::analog::Analog;
+use crate::ahead::{Memory, Ran, Stretch};
+
 use super::app::{self, AppControl, Hold, Move, Steer};
 use super::blocks;
 use super::calibration::{self, Calibration};
@@ -3717,6 +3719,126 @@ impl Soc {
             Peripheral::Rsa => self.rsa.next_event(),
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),
         }
+    }
+}
+
+impl Soc {
+    /// The stretch from `start`, the next step's start, in which each core may run ahead of the
+    /// other: no line moves in it, no settle changes a peripheral, and the run goes on past it.
+    /// `None` while something asks for the strict order.
+    pub(crate) fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        if self.fetch_held() || self.steer.is_some() {
+            return None;
+        }
+        let now = self.stamp(start);
+        if self.spi1.is_busy(now) {
+            return None;
+        }
+        let sources = self.sources(now);
+        let lines = [CoreId::Pro, CoreId::App].map(|core| self.matrix.lines(core, sources));
+        let next = self.next_event(start);
+        let mut end = until.min(next.unwrap_or(until));
+        if let Some(due) = self.events.all_due() {
+            end = end.min(self.clock.cycle_after(due));
+        }
+        for port in 0..2 {
+            if self.in_flight[port].is_empty() {
+                continue;
+            }
+            // The next store lets go of the buffers of a transfer that ended.
+            if !self.spi[port].busy(now) {
+                return None;
+            }
+            // A store beside a transfer stamps its own cycle, which can be the one after its
+            // step's start.
+            let done = self.spi[port].busy_through().expect("a transfer");
+            end = Cycle(end.min(self.clock.cycle_after(done)).0 - 1);
+        }
+        Some(Stretch {
+            start,
+            limit: end,
+            lines,
+            next,
+        })
+    }
+
+    /// Stamps what `ran` leaves, as its steps would have one by one.
+    pub(crate) fn stamp_ran(&mut self, ran: Ran) {
+        if let Some(last) = ran.last {
+            self.stamp(last);
+        }
+        if let Some(stored) = ran.stored
+            && self.in_flight.iter().any(|ranges| !ranges.is_empty())
+        {
+            self.stamp(stored);
+        }
+    }
+
+    pub(crate) fn sram_holds(&self, word: u32, value: u32) -> bool {
+        Self::sram_offset(word, false).is_some_and(|at| self.sram.read(at, Width::Word) == value)
+    }
+}
+
+impl Memory for Soc {
+    const RAM: usize = SRAM;
+
+    #[inline]
+    fn ram_offset(addr: u32, width: Width) -> Result<Option<u32>, Exit> {
+        Soc::data_offset(addr, width)
+    }
+
+    fn ram(&self) -> &PagedRam {
+        &self.sram
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        &mut self.sram
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, width: Width) -> bool {
+        let end = at + width.bytes();
+        !self.code.fetches_sram(at)
+            && self
+                .in_flight
+                .iter()
+                .flatten()
+                .all(|range| at >= range.end || range.start >= end)
+    }
+
+    /// The mask ROM, and flash through either cache window, whose accesses take no time in the
+    /// model unless PSRAM lies behind the page or the instruction cache runs. No stretch starts
+    /// while the flash is busy, and only a store to a register makes it so.
+    fn constant(&self, addr: u32) -> Option<u32> {
+        if let Some(word) = self.rom_word(addr) {
+            return Some(word);
+        }
+        if flash::IROM.contains(&addr) || flash::DROM.contains(&addr) {
+            let flash = self.flash.as_ref()?;
+            if self.psram.is_some() && (self.fetch_timed(addr) || flash.psram_addr(addr).is_some()) {
+                return None;
+            }
+            return flash.word(addr);
+        }
+        None
+    }
+
+    fn code(&self, addr: u32) -> Option<u32> {
+        if let Some(at) = Self::sram_offset(addr, true) {
+            return (self.code.fetches_sram(at)).then(|| self.sram.read(at, Width::Word));
+        }
+        if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
+            return Memory::constant(self, addr);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        Soc::on_instruction_bus(addr)
     }
 }
 

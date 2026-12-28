@@ -78,6 +78,15 @@ pub enum Exit {
 /// One implementation per SoC. `Core::run_until` is generic over it, so no `dyn Bus` sits on the
 /// instruction path.
 pub trait Bus {
+    /// Whether this bus is one [`Core::run_ahead`](crate::Core::run_ahead) runs on. Its
+    /// [`Exit::Stop`] holds the step: the core stands where it stood before the step.
+    fn ahead() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
     /// The little-endian word at `addr`, a multiple of 4. The core fetches a second word only
     /// when the instruction the first byte names runs into it, so a two-byte op just before an
     /// unmapped word does not fault.
