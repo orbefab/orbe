@@ -679,11 +679,11 @@
   },
   "title": "Nano (CH340 clone)",
   "uses": {
-    "ams1117-sot223": "0.2.6",
-    "atmega328p-tqfp32": "0.2.8",
+    "ams1117-sot223": "0.2.7",
+    "atmega328p-tqfp32": "0.2.9",
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.5",
-    "ch340g": "0.2.7",
+    "capacitor-tantalum-3216": "0.2.6",
+    "ch340g": "0.2.8",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",
@@ -692,7 +692,7 @@
     "resistor-0603": "0.2.0",
     "resonator-cstce": "0.2.3",
     "tactile-switch-smd": "0.2.2",
-    "usb-mini-b": "0.3.2"
+    "usb-mini-b": "0.3.3"
   },
-  "version": "0.3.6"
+  "version": "0.3.7"
 }

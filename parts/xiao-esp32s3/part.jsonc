@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "xiao-esp32s3",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Seeed Studio XIAO ESP32S3",
   "summary": "ESP32-S3 board, 8 MB PSRAM. SDA D4, SCL D5, SS D7, SCK D8, MISO D9, MOSI D10. Serial on socket usb, or D6/D7 with CDCOnBoot=cdc. LED GPIO21, lit while low.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "xiao", "seeed", "seeeduino", "seeed studio", "usb-c", "psram", "wifi", "small", "tiny"],

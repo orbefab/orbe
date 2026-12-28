@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "n16r8-rgb-thermometer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Thermometer light on an ESP32-S3 N16R8 board",
   "summary": "Set the temperature in the Inputs card. A DS18B20 on GPIO4 measures the room, and the board's own RGB LED on GPIO48 shows it in blue, green, orange or red. The board's two RGB pads are soldered together.",
   "board": "esp32s3-n16r8-board",

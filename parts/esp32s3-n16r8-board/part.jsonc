@@ -15,7 +15,7 @@
 {
   "format": 14,
   "part": "esp32s3-n16r8-board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "ESP32-S3 N16R8 board, 44 pins, two USB-C (YD-ESP32-S3)",
   "summary": "ESP32-S3 N16R8 DevKitC-1 clone. RGB LED on GPIO48 and 5 V out on 5Vin need solder: set rgb_jumper, in_out_jumper. Serial on socket com, or usb with CDCOnBoot=cdc.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "n16r8", "devkit", "devkitc", "clone", "yd-esp32-s3", "yd-esp32-23", "vcc-gnd", "usb-c", "44-pin", "ws2812", "ch343"],
@@ -28,7 +28,7 @@
   "real": { "generic": true, "maker": "VCC-GND Studio", "number": "YD-ESP32-S3 N16R8", "datasheet": "YD-ESP32-S3-COREBOARD V1.4 schematic, 2022-09-23" },
   "uses": {
     "auto-program-hold": "0.1.1", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-sod123": "0.2.2",
-    "esp32s3-wroom-1-n16r8": "0.2.10", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.6", "pin-header-1x22": "0.2.1",
+    "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.6", "pin-header-1x22": "0.2.1",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "solder-jumper": "0.1.0", "tactile-switch-ntc013": "0.2.3",
     "usb-c-socket": "0.1.0", "ws2812b-5050": "0.1.4"
   },
