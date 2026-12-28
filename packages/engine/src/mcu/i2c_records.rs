@@ -8,7 +8,7 @@
 //!
 //! - Its lines hold nothing else. On its `SCL` net sit only the master's `SCL` pin, I2C
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
-//!   line has a pull-up, and every pull-up on it goes to one fixed rail other than ground.
+//!   line has a pull-up, and every pull-up on it goes to a fixed rail other than ground.
 //! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
 //!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
 //!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
@@ -20,31 +20,32 @@
 //!   window, out of its near band. A pin's `rating.voltage` counts how long the line sits past
 //!   its ceiling, and a records line sits high through every transfer. An ATmega328P tells
 //!   when in each step its lines would be low, which `crate::ratings` takes off that time, so its
-//!   bus runs as records past a ceiling too, in a circuit that holds nothing but the board and
-//!   what [`super::steady_rail`] lists. The resistors from the pull-ups' rail to ground must draw
-//!   all the lines push into it, since that rail otherwise climbs between the lows and could pass a
-//!   ceiling itself. And the line is clearly over that ceiling or clearly not over it under any of
-//!   the rails' loads, as [`is_clear`] says. A close call stays on its edges, where each low's dip
-//!   decides it.
+//!   bus may run as records past a ceiling too.
+//! - Where a line is near a ceiling or past it, or its pull-ups go to several rails, the lows
+//!   decide nothing, as [`super::extremes`] finds by solving the circuit.
+//! - No source that feeds something changes in the run.
+//!
+//! The solves take a pin that sits straight on a button, a capacitor, a source, a rail or ground
+//! for an input. So the bus goes to its edges for good once the sketch drives one.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
 //! each low pulls an unfed rail down, but no line moves here, so the pull-ups alone would lift
 //! the rail and the module on it. So the build gives the master a form, [`Feed`], that is above 0
 //! while the rail its regulator's input can give, as solved now, puts the line over the master's
-//! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
-//! waits for `SCL` holds `SDA` as it does on its edges. A target reads its supply as solved, as
+//! own threshold. An ESP32 reads the line high only then. A target reads its supply as solved, as
 //! ever.
 //!
-//! An ESP32-S3 gets each bus's form as a watch of its own. While it is at or below 0 the port
-//! moves that bus's pads, as a bus on its edges does, so its lows load the rail and it reads the
-//! line that is left. A transfer that began with a supply does so from its next `SCL` fall. Its
-//! last record says where in its byte it is, and a target still up takes the rest on its pins. One
-//! that began without stays on the pads up to its STOP. The form reads the regulator's input,
-//! since the rail behind it can't tell. No low loads the rail while the bus runs as records, so a
-//! capacitor there would never run down. The ESP32-S3 also reads each target's supplies and
-//! address pin, since a target that loses its own supply forgets the byte it was in and lets go of
-//! `SDA`.
+//! An ATmega328P and an ESP32-S3 get each bus's form as a watch of its own. While it is at or below
+//! 0 the master moves that bus's pads, as a bus on its edges does, so its lows load the rail and it
+//! reads the line that is left. It does so too for [`AROUND_PS`] before and after each move of a
+//! switch that may be in a supply, since the rails take a while to settle and the lows count then.
+//! A transfer that began with a supply does so from its next `SCL` fall. Its last record says where
+//! in its byte it is, and a target still up takes the rest on its pins. One that began without
+//! stays on the pads up to its STOP. The form reads the regulator's input, since the rail behind it
+//! can't tell. No low loads the rail while the bus runs as records, so a capacitor there would
+//! never run down. Both also read each target's supplies and address pin, since a target that loses
+//! its own supply forgets the byte it was in and lets go of `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -76,13 +77,13 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
-use std::collections::BTreeMap;
+use std::ops::Range;
 
-use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
-use orbe_mcu::I2cHold;
+use orbe_mcu::{I2cHold, I2cTargetWatches, I2cWatches};
+use orbe_model::Time;
 
 use super::Mcu;
-use super::steady_rail::{Rails, strongest_pull_up};
+use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output, Supply};
@@ -162,39 +163,48 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             _ => continue,
         };
         let s3 = matches!(chip.core, Core::Mcu(Mcu::Esp32s3(_)));
+        let avr = matches!(chip.core, Core::Mcu(Mcu::Atmega328p(_)));
         let first = chip.watches.len();
         let mut added = Vec::new();
         let mut watches = Vec::new();
         let mut armed = Vec::new();
         let mut gates = Vec::new();
         let mut lows = [None; 2];
+        let mut inputs = Vec::new();
         for (scl, sda) in buses {
-            let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
+            let Some((lanes, taken)) = bus_qualifies(netlist, &lines, actives, k, [scl, sda])
+            else {
                 continue;
             };
+            inputs.extend(taken);
             armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
-            let mut fed = (lanes.iter())
-                .filter_map(|lane| lane.feed.as_ref())
-                .filter_map(|feed| feed.lifts(chip));
-            if !s3 {
-                gates.extend(fed);
+            let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
+            let lifts = feeds().filter_map(|feed| feed.lifts(chip));
+            if !s3 && !avr {
+                gates.extend(lifts);
                 continue;
             }
-            // An ESP32-S3 reads what it needs of each bus after its own watches.
+            // A source or another regulator can't lose its output to a switch. A sleeping module's
+            // rail, lifted by the chip's pull-ups, would pass for a lost supply there.
+            let forward = feeds()
+                .filter(|feed| set_volts(netlist, feed.input).is_none())
+                .map(Feed::forward);
+            let mut fed = lifts.map(|(_, form)| form).chain(forward);
+            // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);
                 first + added.len() - 1
             };
             let nets = [scl, sda].map(|o| chip.outputs[o].pin);
             watches.push(I2cWatches {
-                fed: fed.next().map(|(_, form)| {
-                    let gate = Some(fed.map(|(_, form)| form).collect());
+                fed: fed.next().map(|form| {
+                    let gate = Some(fed.collect());
                     let form = Watch::comparator(form);
                     add(Watch { gate, ..form })
                 }),
                 targets: (actives.iter())
-                    .filter(|t| (t.takes.i2c).is_some_and(|take| [take.scl, take.sda] == nets))
+                    .filter(|t| t.takes.i2c.is_some_and(|take| [take.scl, take.sda] == nets))
                     .filter_map(|target| Some((target, target.core.i2c_bus()?)))
                     .map(|(target, bus)| {
                         let mut add = |&watch: &usize| add(target.watches[watch].clone());
@@ -218,6 +228,9 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
+                let watches = watches.pop().expect("its one bus");
+                host.mcu
+                    .watch_i2c_supply(watches, &windows(netlist), &inputs);
                 if lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
@@ -225,12 +238,65 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                     supply.lows = lows;
                 }
             }
-            Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
-            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD, first, watches),
+            Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD, &inputs),
+            Core::Mcu(Mcu::Esp32s3(host)) => {
+                host.mcu
+                    .hold_i2c(&armed, HOLD, first, watches, &windows(netlist), &inputs);
+            }
             _ => unreachable!("only a master has an I2C bus"),
         }
         chip.sends = true;
     }
+}
+
+/// Picoseconds before and after a switch moves that a bus runs on its edges. No transfer of
+/// `Wire` at 100 kHz lasts longer, and a module's rail settles in less.
+const AROUND_PS: u64 = 5_000_000_000;
+
+/// The time around each move `netlist` has of a switch that may be in a supply.
+fn windows(netlist: &Netlist) -> Vec<Range<Time>> {
+    let around = |at: Time| {
+        let from = at.as_ps().saturating_sub(AROUND_PS);
+        Time::from_ps(from)..Time::from_ps(at.as_ps() + AROUND_PS)
+    };
+    let parts = netlist.parts();
+    (parts.flat_map(|(_, part)| moves(&part.model)).map(around)).collect()
+}
+
+/// When `model` moves, for a switch that isn't a button to ground.
+fn moves(model: &Model) -> Vec<Time> {
+    match model {
+        Model::Switch(switch) if !switch.pins.contains(&NetId::GROUND) => {
+            let events = switch.schedule.events().iter();
+            events.map(|event| event.at).collect()
+        }
+        Model::ChangeoverSwitch(switch) => {
+            let events = switch.joined.events().iter();
+            events.map(|event| event.at).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The time from a move of `model` that a person makes at `at` on. Its bounces come after it.
+pub(crate) fn moved(model: &Model, at: Time) -> Option<Range<Time>> {
+    let last = moves(model).into_iter().max().filter(|&last| last >= at)?;
+    Some(at..Time::from_ps(last.as_ps() + AROUND_PS))
+}
+
+/// Keeps the I2C bus of `core` on its edges through `window` too, when it runs as records.
+/// Returns whether it does. A classic ESP32 can't leave records inside a transfer.
+pub(crate) fn keep_on_edges(core: &mut Core, window: &Range<Time>) -> bool {
+    match core {
+        Core::Mcu(Mcu::Atmega328p(host)) if host.mcu.holds_i2c() => {
+            host.mcu.i2c_supply_moves(window);
+        }
+        Core::Mcu(Mcu::Esp32s3(host)) if !host.mcu.i2c_armed().is_empty() => {
+            host.mcu.i2c_supply_moves(window);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The `SCL` and `SDA` nets of each bus the build armed `chip` to run as records, whether or
@@ -281,6 +347,7 @@ struct Lane {
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
 struct Feed {
     line: NetId,
+    rail: NetId,
     /// The regulator's input, and volt it drops from there at no load.
     input: NetId,
     drop: f64,
@@ -307,7 +374,19 @@ impl Feed {
         let offset = offset + weight * self.share * self.drop;
         Some((k, Signal { terms, offset }))
     }
+
+    /// A form that is above 0 unless the rail feeds the regulator's input back through its diode, as
+    /// a charged capacitor on a module that lost its supply does.
+    fn forward(&self) -> Signal {
+        Signal {
+            terms: vec![(Node::from(self.input), 1.0), (Node::from(self.rail), -1.0)],
+            offset: -BACK_V,
+        }
+    }
 }
+
+/// Volt, less than a regulator's reverse diode drops at what an open switch leaks, 0.26 V at 1 nA.
+const BACK_V: f64 = 0.15;
 
 /// Ohm, more than any resistor a supply runs through, such as a battery's 1.7 ohm, and less than
 /// any pull-up.
@@ -351,14 +430,15 @@ pub(crate) fn qualify(
     bus_qualifies(netlist, lines, actives, k, outputs).is_some()
 }
 
-/// What each line of that bus does to its rail, when it qualifies.
+/// What each line of that bus does to its rail, when it qualifies, and the master's outputs that
+/// end that once the sketch drives one.
 fn bus_qualifies(
     netlist: &Netlist,
     lines: &NetLines,
     actives: &[Chip],
     k: usize,
     outputs: [usize; 2],
-) -> Option<[Lane; 2]> {
+) -> Option<([Lane; 2], Vec<usize>)> {
     let chip = &actives[k];
     let master = chip.part?;
     let nets = outputs.map(|o| chip.outputs[o].pin);
@@ -366,6 +446,13 @@ fn bus_qualifies(
         || nets
             .iter()
             .any(|&net| lines.fixed(net) || !netlist.wired(net))
+    {
+        return None;
+    }
+    // A supply that changes can leave the lines weak for as long as it likes.
+    if netlist
+        .parts()
+        .any(|(_, part)| changes(netlist, &part.model))
     {
         return None;
     }
@@ -381,17 +468,18 @@ fn bus_qualifies(
     }
     let tells_lows = matches!(chip.core, Core::Mcu(Mcu::Atmega328p(_)));
     let mut lanes = [Lane::default(), Lane::default()];
-    // Each line's rail, and ampere the released line pushes into it.
-    let mut pushed: Vec<(NetId, f64)> = Vec::new();
-    // Each ceiling a line is past or near, with what that line hangs from.
-    let mut close: Vec<(Vec<Pull>, Ceiling, NetId)> = Vec::new();
+    // What the lows do to the rails may decide an answer on a line near a ceiling or past it, and
+    // with pull-ups to several rails.
+    let mut close = false;
+    let mut several = false;
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
             return None;
         }
         let mut siemens = 0.0;
-        let mut rail: Option<NetId> = None;
+        let mut amps = 0.0;
+        let mut rails: Vec<NetId> = Vec::new();
         let mut chips: Vec<PartId> = vec![master];
         for (id, part) in netlist.parts() {
             for (pin, &on) in part.model.pins().iter().enumerate() {
@@ -410,23 +498,20 @@ fn bus_qualifies(
                 };
                 let other = resistor.pins[1 - pin];
                 let ohms = resistor.resistance.fixed()?.si.get();
-                if other == NetId::GROUND || !lines.fixed(other) || rail.is_some_and(|r| r != other)
-                {
+                if other == NetId::GROUND || !lines.fixed(other) {
                     return None;
                 }
-                rail = Some(other);
+                if !rails.contains(&other) {
+                    rails.push(other);
+                }
+                amps += rail_volts(netlist, lines, other)? / ohms;
                 siemens += 1.0 / ohms;
             }
         }
-        // The line's released level, its Thevenin source, from the resistors to the rail and
+        // The line's released level, its Thevenin source, from the resistors to the rails and
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
         let to_rail = siemens;
-        let mut amps = rail_volts(netlist, lines, rail?)? * siemens;
-        // The rails the released line hangs from and the siemens to each: through the resistors and
-        // what each output leaks, and through the chips' own pull-ups.
-        let mut always = vec![(rail?, siemens)];
-        let mut pull_ups = Vec::new();
         let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
@@ -437,13 +522,14 @@ fn bus_qualifies(
                 } else if !targets.iter().any(|&(t, _, _)| t == j) {
                     return None;
                 }
+                // Behind a switch or a MOSFET in its ground, a module without it rises to its
+                // supply, and then each low is under its ground.
+                if output.gnd != NetId::GROUND {
+                    return None;
+                }
                 if let Some(ohms) = strongest_pull_up(output) {
-                    pull_ups.push((output.vcc, 1.0 / ohms));
                     amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
-                }
-                if let Some(ohms) = output.leakage {
-                    always.extend([output.vcc, output.gnd].map(|net| (net, 1.0 / ohms)));
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
             }
@@ -452,22 +538,26 @@ fn bus_qualifies(
             return None;
         }
         let vcc = chip.outputs[outputs[lane]].vcc;
-        lanes[lane].feed = sole_feed(netlist, actives, rail?).map(|(input, drop)| Feed {
-            line: net,
-            input,
-            drop,
-            share: to_rail / siemens,
-            vcc,
-        });
-        if set_volts(netlist, vcc).is_none() {
-            let low = chip.outputs[outputs[lane]].low.resistance;
-            lanes[lane].low = Some((outputs[lane], rail?, 1.0 / (1.0 / to_rail + low)));
+        match rails[..] {
+            [] => return None,
+            [rail] => {
+                lanes[lane].feed = sole_feed(netlist, actives, rail).map(|(input, drop)| Feed {
+                    line: net,
+                    rail,
+                    input,
+                    drop,
+                    share: to_rail / siemens,
+                    vcc,
+                });
+                if set_volts(netlist, vcc).is_none() {
+                    let low = chip.outputs[outputs[lane]].low.resistance;
+                    lanes[lane].low = Some((outputs[lane], rail, 1.0 / (1.0 / to_rail + low)));
+                }
+            }
+            // What feeds them all stays on through the run, as `lows_decide_nothing` asks.
+            _ => several = true,
         }
         let volts = amps / siemens;
-        pushed.push((
-            rail?,
-            (volts - rail_volts(netlist, lines, rail?)?) * to_rail,
-        ));
         let pull = 1.0 / siemens;
         for (output, ohms) in on {
             let low = output.low.drop + (volts - output.low.drop) * ohms / (ohms + pull);
@@ -495,80 +585,36 @@ fn bus_qualifies(
                     if !tells_lows {
                         return None;
                     }
-                    // The chips' own pull-ups are off until the sketch turns them on, and may go off
-                    // again.
-                    let pulled = [&always[..], &pull_ups[..]].concat();
-                    close.extend([always.clone(), pulled].map(|on| (on, above, ratings.vcc.1)));
+                    close = true;
                 }
             }
         }
     }
-    if !close.is_empty() {
-        let rails = Rails::new(netlist, lines, actives, k, nets)?;
-        let held = |&(rail, _): &(NetId, f64)| {
-            let into: f64 = (pushed.iter().filter(|(on, _)| *on == rail))
-                .map(|(_, amps)| amps)
-                .sum();
-            into <= NO_PUSH || rails.grounded(rail) >= into
-        };
-        let clear = |(pulls, ceiling, vcc): &(Vec<_>, _, _)| {
-            is_clear(&rails, pulls, *ceiling, *vcc) == Some(true)
-        };
-        if !pushed.iter().all(held) || !close.iter().all(clear) {
-            return None;
-        }
-    }
-    Some(lanes)
-}
-
-/// A net a line hangs from, and the siemens to it.
-type Pull = (NetId, f64);
-
-/// Volt, more than what [`Rails::span`] leaves out, such as what the chip's pins leak.
-const SLACK: f64 = 1e-3;
-
-/// Whether a released line that hangs from `pulls` is clearly over `ceiling`, which may hang
-/// from `vcc`, or clearly not over it, whatever its rails' loads do. `None` for a rail
-/// that isn't among `rails`.
-///
-/// A line is over once both numbers are rounded to 3 digits, so between equal and one unit of the
-/// last digit apart, 10 mV at 3.6 V, a few tenths of a millivolt decide it. Records can't tell those,
-/// since the solution holds no low, and each low dips the rails that hold the line and the ceiling.
-/// So the line is clear only at more than one unit over or at none, with each rail anywhere
-/// between no load and all its loads and lows at once, as [`Rails::span`] gives it.
-fn is_clear(rails: &Rails, pulls: &[Pull], ceiling: Ceiling, vcc: NetId) -> Option<bool> {
-    let whole: f64 = pulls.iter().map(|(_, siemens)| siemens).sum();
-    // The line over the ceiling is a sum of each rail's voltage by its share.
-    let mut shares: BTreeMap<NetId, f64> = BTreeMap::new();
-    for &(rail, siemens) in pulls {
-        *shares.entry(rail).or_default() += siemens / whole;
-    }
-    let mut limit = match ceiling {
-        Ceiling::Fixed(limit) => limit,
-        Ceiling::OverSupply(margin) => {
-            *shares.entry(vcc).or_default() -= 1.0;
-            margin
-        }
+    let inputs = if close || several {
+        lows_decide_nothing(netlist, master, nets, several, tells_lows)?
+    } else {
+        Vec::new()
     };
-    let (mut least, mut most) = (-limit, -limit);
-    for (rail, share) in shares {
-        let [low, high] = match rail {
-            NetId::GROUND => [0.0; 2],
-            rail => rails.span(rail)?,
-        };
-        least += (share * low).min(share * high);
-        most += (share * low).max(share * high);
-    }
-    if matches!(ceiling, Ceiling::OverSupply(_)) {
-        limit += rails.span(vcc)?[1];
-    }
-    let line = limit + most.max(0.0);
-    let unit = libm::pow(10.0, libm::floor(libm::log10(line)) - 2.0);
-    Some(least > unit + SLACK || most < -SLACK)
+    Some((lanes, inputs))
 }
 
-/// Ampere, under what any pull-up pushes and over what rounding leaves of two equal voltages.
-const NO_PUSH: f64 = 1e-9;
+/// Whether `model` is a source that feeds something and changes in the run.
+fn changes(netlist: &Netlist, model: &Model) -> bool {
+    let Model::VoltageSource(source) = model else {
+        return false;
+    };
+    let steps = source.voltage.as_steps();
+    steps.is_some_and(|steps| !steps.events().is_empty())
+        && source.pins.iter().any(|&net| charges(netlist, net))
+}
+
+/// Ohm, the strongest pull-up `output`'s chip holds its pin up with.
+pub(super) fn strongest_pull_up(output: &Output) -> Option<f64> {
+    [output.pull_up, output.strong_pull_up]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min)
+}
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
 /// linear regulator's output, or a net such a source feeds through a board's fuse and switch.

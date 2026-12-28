@@ -1654,8 +1654,9 @@ pub enum Diagnostic {
     /// since it last became such an input, alone or with the rest of its port. Once per pin, and
     /// only once the pin has floated for more than 50 ms without a break.
     ///
-    /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted
-    /// step of that float where all three below hold, not the later step where the 50 ms are up.
+    /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first time
+    /// in that float at which all three below hold, on an accepted step or between two, not the
+    /// later time where the 50 ms are up.
     ///
     /// A contact that changes over leaves its net open while it moves, and that is no mistake in
     /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,

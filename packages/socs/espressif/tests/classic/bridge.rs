@@ -251,7 +251,7 @@ fn wire(bridge: &mut Bridge) {
         min_low_ps: 300_001,
         target_hold_ps: 300_000,
     };
-    bridge.hold_i2c(&[(1, 0)], hold);
+    bridge.hold_i2c(&[(1, 0)], hold, &[]);
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
@@ -2166,6 +2167,18 @@ impl Actives {
                 Some((name(circuit, chip), disk.clone()))
             })
             .collect()
+    }
+
+    /// Keeps each I2C bus on its edges through `window`, which lies past the accepted step. A copy
+    /// that ran ahead runs again from its last commit.
+    pub(crate) fn keep_i2c_on_edges(&mut self, window: &Range<Time>) {
+        for (committed, ahead) in self.committed.iter_mut().zip(&mut self.ahead) {
+            if crate::mcu::i2c_records::keep_on_edges(committed, window) {
+                ahead.core.clone_from(committed);
+                ahead.reach = Reach::Twin(ahead.kept);
+                ahead.drop_snapshots();
+            }
+        }
     }
 
     /// Each display part's committed core, in `displays` order.

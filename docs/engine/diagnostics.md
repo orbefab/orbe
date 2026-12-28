@@ -549,7 +549,7 @@ Severity `warning`. Group `build_problem`. `data` is `{}`.
 
 `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a supply or to ground but the chip's own leakage, and its firmware has taken in its level since it last became such an input, alone or with the rest of its port. Once per pin, and only once the pin has floated for more than 50 ms without a break.
 
-Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted step of that float where all three below hold, not the later step where the 50 ms are up.
+Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first time in that float at which all three below hold, on an accepted step or between two, not the later time where the 50 ms are up.
 
 A contact that changes over leaves its net open while it moves, and that is no mistake in the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel, about half of it between the contacts. The time counts from when the net came loose, read or not, runs on while the chip sleeps, and starts over whenever something holds the net. An ESP32 boots for about 105 ms, in which no sketch can hold a pin, so there it counts from the firmware's first read at the earliest.
 

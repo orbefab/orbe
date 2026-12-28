@@ -653,7 +653,7 @@ impl Bus {
 
     /// Marks each pin the firmware keeps of a load at `addr`, I/O `index`, read, as
     /// [`PinMux::note_read`] says, when a `PINx` sits there with a pin still unread since its
-    /// drive turned off. A steady load in a free run is marked at the cycle the run began on.
+    /// drive turned off. It is marked at the core's cycle, since the bus's lags in a free run.
     /// Every load and peek passes here, so any other load costs one bit test.
     #[inline(always)]
     fn note_read(&self, core: &Core, addr: u16, index: usize) {
@@ -677,7 +677,7 @@ impl Bus {
                     .contains(&addr)
                     .then(|| self.peek(core, addr))
             });
-            let now = self.epochs.oscillator_cycles(self.cycle);
+            let now = self.epochs.oscillator_cycles(core.cycles());
             self.mux.note_read(u64::from(kept) << port, now);
         }
     }
@@ -880,10 +880,10 @@ impl Bus {
         }
     }
 
-    /// See [`crate::Cpu::mark_i2c_starts`].
-    pub(crate) fn mark_i2c_starts(&mut self) {
+    /// See [`crate::Cpu::i2c_records_mut`].
+    pub(crate) fn i2c_records_mut(&mut self) -> &mut crate::periph::twi::Records {
         let records = self.twi_mut().and_then(|twi| twi.records_mut());
-        records.expect("a TWI armed for records").marks_start = true;
+        records.expect("a TWI armed for records")
     }
 
     /// The oscillator cycle of the TWI's first record not taken.
@@ -928,7 +928,7 @@ impl Bus {
         }
     }
 
-    fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
+    pub(crate) fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get_mut(usize::from(slot)) {
             Some(Device::Twi(twi)) => Some(twi),
@@ -1179,6 +1179,10 @@ impl Bus {
         // (comparator → Timer1 capture, then `ICF1` → ADC) is fired by
         // `advance_to` after `note_schedule` sees the new event.
         self.latch_samples(at);
+        let measures = self.adc().is_some_and(|adc| adc.measures());
+        if let Some(records) = self.twi_mut().and_then(|twi| twi.records_mut()) {
+            records.measures = measures;
+        }
         if self.host_side.master.due(at) {
             self.fire_host_spi(at);
         }

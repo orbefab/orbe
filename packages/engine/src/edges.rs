@@ -638,14 +638,18 @@ impl Edges {
                 .collect();
             Some((index, drives, signals))
         });
+        let mut changes = Vec::new();
         for edge in edges {
             let Some((index, drives, signals)) = &lines[usize::from(!edge.scl)] else {
                 continue;
             };
-            for &signal in signals {
-                let drives = drives[usize::from(edge.at >= end)];
-                self.edge(signal, *index, edge.at, drives[usize::from(edge.high)]);
-            }
+            let drive = drives[usize::from(edge.at >= end)][usize::from(edge.high)];
+            changes.extend((signals.iter()).map(|&signal| (edge.at, signal, *index, drive)));
+        }
+        // Both lines may move at once, as a reset lets them go. The pins show those by signal too.
+        changes.sort_by_key(|&(at, signal, ..)| (at, signal));
+        for (at, signal, index, drive) in changes {
+            self.edge(signal, index, at, drive);
         }
     }
 

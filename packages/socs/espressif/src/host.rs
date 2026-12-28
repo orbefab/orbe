@@ -98,7 +98,7 @@ impl Drove {
 }
 
 /// Bit `k` is output `k` of `image`, driven high or low.
-fn driven(image: &[Drive]) -> u64 {
+pub(crate) fn driven(image: &[Drive]) -> u64 {
     (image.iter().enumerate())
         .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
         .fold(0, |pins, (k, _)| pins | 1 << k)

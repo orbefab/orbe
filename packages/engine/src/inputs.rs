@@ -91,7 +91,7 @@ impl Band {
     }
 
     /// `[low, high, fall, rise]` in volts over ground at `supply`.
-    fn volts_at(&self, supply: f64) -> [f64; 4] {
+    pub(crate) fn volts_at(&self, supply: f64) -> [f64; 4] {
         let scale = if self.volts { 1.0 } else { supply };
         [self.low, self.high, self.fall, self.rise].map(|x| x * scale)
     }
@@ -667,8 +667,8 @@ impl Inputs {
     /// does not count. A candidate floats while its drive is off, it does not pull down, and its
     /// net reaches ground through neither a closed contact nor another output's drive or
     /// pull-down. It warns once, when it has floated longer than [`FLOAT_HOLD_PS`] without a
-    /// break and its firmware has read it, and names the first step of that float it had been
-    /// read by. A pin of a chip that `Mcu::boots_long` names counts from that step.
+    /// break and its firmware has read it, and names the first time in that float it was read,
+    /// whatever step that is in. A pin of a chip that `Mcu::boots_long` names counts from that step.
     ///
     /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
     /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
@@ -720,10 +720,11 @@ impl Inputs {
             }
             // The contacts and drives of a step hold from its start.
             let since = *candidate.since.get_or_insert(rows.start());
-            if candidate.read.is_none()
-                && read(candidate.active, candidate.output).is_some_and(|first| first <= at)
-            {
-                candidate.read = Some(at);
+            if candidate.read.is_none() {
+                let first = read(candidate.active, candidate.output);
+                candidate.read = first
+                    .filter(|&first| first <= at)
+                    .map(|first| first.max(since));
             }
             let Some(first) = candidate.read else {
                 return true;

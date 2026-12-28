@@ -580,7 +580,7 @@ pub struct Junction {
     /// `None` when omitted or an explicit `"reverse_voltage": null`.
     pub reverse_voltage: Option<Value>,
     /// The junction's law, made from `saturation_current` and `emission_coefficient`.
-    law: Shockley,
+    pub(crate) law: Shockley,
 }
 
 impl Junction {
@@ -589,12 +589,6 @@ impl Junction {
     /// Its junction's law, without the series resistance.
     pub(crate) fn law(&self) -> Shockley {
         self.law
-    }
-
-    /// Volt, anode over cathode, at `amps` forward.
-    pub(crate) fn drop_at(&self, amps: f64) -> f64 {
-        let is = self.saturation_current.si.get();
-        self.law.nvt * libm::log1p(amps / is) + amps * self.series_resistance.si.get()
     }
 
     /// The current through Rs, entering the anode.

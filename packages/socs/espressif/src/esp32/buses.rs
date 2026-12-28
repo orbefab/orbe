@@ -176,6 +176,11 @@ impl Buses {
         self.plan();
     }
 
+    /// Whether an I2C controller runs a list or holds its bus.
+    pub(crate) fn in_transfer(&self) -> bool {
+        self.i2c.iter().any(I2c::runs)
+    }
+
     /// Tells the bytes the SPI controllers sent whole by `now`, before `pad` moves then.
     pub(crate) fn tell(&mut self, now: Tick, pad: usize) {
         for spi in &mut self.spi {
