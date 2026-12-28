@@ -156,7 +156,8 @@ def _back(width, height, holes, header_y, notch_deep, back):
     # On the front the flex comes down from the panel as a dark ribbon, over the tail the panel
     # draws, and leaves its lighter sides showing.
     ribbon = back.panel_edge - bottom
-    turned.append(paint(box(0, bottom + ribbon / 2.0, TOP + 0.16, back.flex_tip, ribbon, 0.04), "flex-front", _FLEX_END))
+    front = box(0, bottom + ribbon / 2.0, TOP + 0.16, back.flex_tip, ribbon, 0.04)
+    turned.append(paint(front, "flex-front", _FLEX_END))
     for k, (kind, x) in enumerate(back.extras, start=1):
         at = bd.Pos(-x, back.row_y, BOARD_Z) * bd.Rot(180, 0, 0) * bd.Rot(0, 0, 90)
         body = _TAN if kind == "c" else _BLACK

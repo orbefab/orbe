@@ -2,8 +2,8 @@
   "part": "oled-ssd1306-128x64",
   "source": {
     "script": "model.py",
-    "sha256": "a858186d8c507a65b5545c43923d577189a1914a91a06598859e5b878367a388",
-    "bytes": 2540
+    "sha256": "e7018563ddf3f26cda1cf68ed75ea3c16ca7642f51fa5e4d50a7c686de28dffb",
+    "bytes": 2644
   },
   "files": {
     "oled-ssd1306-128x64.glb": {

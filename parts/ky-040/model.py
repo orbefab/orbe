@@ -90,7 +90,7 @@ def _print():
     words += mark.lines(-3.6, -5.6, z, "Rot SW", 1.2, fit=5.0)
     # The box round the encoder, and the outline of each resistor place.
     words += mark.track(((-6.5, -4.8), (-6.5, -6.6), (-0.6, -6.6), (-0.6, -4.8)), PCB_T, 0.15)
-    for x, name in zip(R_XS, ("R1", "R2", "R3"), strict=True):
+    for x in R_XS:
         ring = ((x - 0.75, R_Y - 1.35), (x + 0.75, R_Y - 1.35), (x + 0.75, R_Y + 1.35), (x - 0.75, R_Y + 1.35))
         words += mark.track((*ring, ring[0]), PCB_T, 0.1)
     return bd.Compound(words)

@@ -2,8 +2,8 @@
   "part": "ky-040",
   "source": {
     "script": "model.py",
-    "sha256": "eb8576a5653ad56a3d7caaa7240baa4f199f381ba3b465596fff7749dc894199",
-    "bytes": 4956
+    "sha256": "9c4f8ebafd51ef52c278d4365ac53ba2c7b8a1a8e78773b4e986c6ae70ebf14e",
+    "bytes": 4912
   },
   "files": {
     "ky-040.glb": {

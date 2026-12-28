@@ -27,8 +27,18 @@ HEADER_Y = 12.4  # 1.50 below the top edge, as the size drawing has it
 NAME_Y = 10.7  # verify: under the header, over the panel
 BACK = oled.Back(
     row=(
-        ("C5", -11.5), ("C4", -9.75), ("R4", -7.8), ("R2", -6.2), ("R1", -4.34), ("R3", -2.6),
-        ("D2", -0.73), ("C3", 1.0), ("C7", 5.17), ("C8", 6.9), ("C2", 9.34), ("C1", 11.15),
+        ("C5", -11.5),
+        ("C4", -9.75),
+        ("R4", -7.8),
+        ("R2", -6.2),
+        ("R1", -4.34),
+        ("R3", -2.6),
+        ("D2", -0.73),
+        ("C3", 1.0),
+        ("C7", 5.17),
+        ("C8", 6.9),
+        ("C2", 9.34),
+        ("C1", 11.15),
     ),  # verify: from the photo of the back
     row_y=-0.1,
     words=(("IIC ADDRESS SELECT", -12.7, 8.3, 1.1, 14.0),),
@@ -52,7 +62,8 @@ BACK = oled.Back(
 
 
 def oled_ssd1306_128x64_shape():
-    return bd.Compound(children=oled.shape(BOARD_W, BOARD_H, HOLE_IN, NOTCH, HEADER_Y, NAME_Y, BACK), label="oled_ssd1306_128x64")
+    children = oled.shape(BOARD_W, BOARD_H, HOLE_IN, NOTCH, HEADER_Y, NAME_Y, BACK)
+    return bd.Compound(children=children, label="oled_ssd1306_128x64")
 
 
 if __name__ == "__main__":

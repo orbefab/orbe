@@ -2,8 +2,8 @@
   "part": "lcd-st7789-240x240",
   "source": {
     "script": "model.py",
-    "sha256": "18ab3d95f532a6e0ef2089c5da9f3e2be9539cf275dace9f325008746d8a2c16",
-    "bytes": 5088
+    "sha256": "0e7ffd010e19629e7c87efc17a25491ba535c5e57c04091df25dd144707db971",
+    "bytes": 5083
   },
   "files": {
     "lcd-st7789-240x240.glb": {

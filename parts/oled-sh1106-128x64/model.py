@@ -27,8 +27,18 @@ HEADER_Y = 15.25  # 1.5 below the top edge
 NAME_Y = 12.8  # verify: under the header, over the panel
 BACK = oled.Back(
     row=(
-        ("C5", -11.1), ("C4", -9.15), ("R5", -7.36), ("R3", -5.42), ("R2", -3.63), ("R4", -1.84),
-        ("D2", 0.05), ("C3", 1.84), ("R1", 3.73), ("C8", 5.52), ("C7", 7.31), ("C2", 9.26),
+        ("C5", -11.1),
+        ("C4", -9.15),
+        ("R5", -7.36),
+        ("R3", -5.42),
+        ("R2", -3.63),
+        ("R4", -1.84),
+        ("D2", 0.05),
+        ("C3", 1.84),
+        ("R1", 3.73),
+        ("C8", 5.52),
+        ("C7", 7.31),
+        ("C2", 9.26),
         ("C1", 11.15),
     ),  # verify: from the photo of the back
     row_y=-1.3,
@@ -40,8 +50,7 @@ BACK = oled.Back(
     supply_cap_label=(10.6, 7.8),
     panel_edge=-11.5,
     extras=(("c", -11.1), ("c", -9.15), ("r", -7.36), ("d", 0.05), ("c", 9.26), ("c", 11.15)),
-    codes=((-5.42, -1.3, "472"), (-3.63, -1.3, "472"), (-1.84, -1.3, "472"), (3.73, -1.3, "472"),
-           (-10.25, 5.4, "472")),
+    codes=((-5.42, -1.3, "472"), (-3.63, -1.3, "472"), (-1.84, -1.3, "472"), (3.73, -1.3, "472"), (-10.25, 5.4, "472")),
     flex_wide=21.8,
     flex_tip=10.2,
     traces=(
@@ -54,7 +63,8 @@ BACK = oled.Back(
 
 
 def oled_sh1106_128x64_shape():
-    return bd.Compound(children=oled.shape(BOARD_W, BOARD_H, HOLE_IN, NOTCH, HEADER_Y, NAME_Y, BACK), label="oled_sh1106_128x64")
+    children = oled.shape(BOARD_W, BOARD_H, HOLE_IN, NOTCH, HEADER_Y, NAME_Y, BACK)
+    return bd.Compound(children=children, label="oled_sh1106_128x64")
 
 
 if __name__ == "__main__":

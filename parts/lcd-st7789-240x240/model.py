@@ -95,7 +95,7 @@ def _back():
     for k in range(12):
         fingers.append(board.rect((k - 5.5) * 1.0, -6.1, 0.07, 0.5, 1.6))
     flex = [board.face(((-6.0, SLOT_Y), (6.0, SLOT_Y), (7.2, -12.0), (6.4, -5.6), (-6.4, -5.6), (-7.2, -12.0)), 0.05)]
-    for k, name in enumerate(NAMES):
+    for k in range(len(NAMES)):
         x = -PINS[k]
         u = 6.9 - 2.0 * k
         copper += mark.track(((x, HEADER_Y + 1.0), (x, -19.9)), 0.0, 0.3)
