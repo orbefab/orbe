@@ -54,7 +54,7 @@ export function BlockView({
   const [drawn, setDrawn] = useState(false);
   const [framed, setFramed] = useState(false);
   useEffect(() => {
-    if (drawn && framed) tell.current.onLive?.();
+    if (drawn) tell.current.onLive?.();
   }, [drawn, framed]);
   const unseen = useUnseen();
   const rests = useRef(unseen);
@@ -82,7 +82,11 @@ export function BlockView({
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
       () => loadBlock(new URL("index.json", from), id, get),
-      arrived
+      arrived,
+      async () => {
+        const scene = (await packed)?.get("scene.json");
+        return scene === undefined ? undefined : new TextDecoder().decode(scene);
+      }
     );
     let started = false;
     const off = opened.subscribe((message) => {

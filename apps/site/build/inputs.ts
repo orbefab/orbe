@@ -137,6 +137,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     Block: new () => { add(path: string, bytes: Uint8Array): void; builtInsNeeded(): string[] };
     giveBuiltIn(file: string, bytes: Uint8Array): void;
     partScene(id: string, block: unknown): string;
+    Session: { open(name: string, block: unknown): { messages(): string[]; free(): void } };
     sceneParts(block: unknown): string;
     sheetParts(block: unknown): string;
     partText(record: string): string;
@@ -151,10 +152,21 @@ async function assemble(install: boolean): Promise<SiteData> {
   };
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
-  const sheets = blockSheets(catalog, (files) => {
+  const ready = (files: readonly (readonly [string, Uint8Array])[]) => {
     const block = open(files);
     for (const file of block.builtInsNeeded()) orbeWasm.giveBuiltIn(file, readFileSync(join(wasm, file)));
-    return orbeWasm.sheetParts(block);
+    return block;
+  };
+  const sheets = blockSheets(catalog, (files) => orbeWasm.sheetParts(ready(files)));
+  const boards: Record<string, string> = {};
+  const names = catalog.blocks.map(({ record }) => record.name);
+  let next = 0;
+  blockSheets(catalog, (files) => {
+    const name = names[next++] as string;
+    const session = orbeWasm.Session.open(name, ready(files));
+    boards[name] = session.messages().find((text) => text.includes('"type":"scene"')) as string;
+    session.free();
+    return '{"parts":[],"jumpers":[]}';
   });
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
 
@@ -194,7 +206,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   const packs: Record<string, string> = {};
   mkdirSync(join(PUBLIC, "assets"), { recursive: true });
   for (const { record } of catalog.blocks) {
-    const pack = blockPack(registry, record);
+    const pack = blockPack(registry, record, boards[record.name] as string);
     writeFileSync(join(PUBLIC, pack.path), pack.bytes);
     packs[record.name] = at.asset(pack.path);
   }
