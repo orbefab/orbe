@@ -206,6 +206,7 @@ export function Marks({
   const orange = useMemo(() => new Color(getComputedStyle(document.documentElement).getPropertyValue("--brand").trim() || "#ff6a13"), []);
   const motion = useMemo(lessMotion, []);
   const since = useRef<number | null>(null);
+  const next = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const invalidate = useThree((state) => state.invalidate);
   /** When the first button's pulses began, and after when no further one begins, in seconds. */
   const call = useRef({ from: 0, until: 0 });
@@ -284,7 +285,15 @@ export function Marks({
       set("uShow", lit || calls ? LIT : used ? USED : FRESH);
       const halo = motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? pulse(now) : -1;
       set("uHalo", halo);
-      if (halo >= 0) invalidate();
+      if (halo >= 0) {
+        const rate = (globalThis as { orbeTry?: { wave?: number } }).orbeTry?.wave;
+        if (rate === undefined) invalidate();
+        else
+          next.current ??= setTimeout(() => {
+            next.current = undefined;
+            invalidate();
+          }, 1000 / rate);
+      }
       const filled = uniforms.uFilled as { value: Vector2 };
       filled.value.set(0, 0);
       if (lit && open > 0 && control?.kind === "dial") {
