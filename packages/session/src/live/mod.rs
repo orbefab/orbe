@@ -467,6 +467,12 @@ impl Live {
         self.open.as_ref().is_some_and(|open| open.playing)
     }
 
+    /// Whether a `play` tick is broken off here and goes on in the next call of
+    /// [`Self::tick_with`].
+    pub fn mid_tick(&self) -> bool {
+        self.open.as_ref().is_some_and(Open::mid_tick)
+    }
+
     /// A page's `pause`. It stops play and leaves what `play` changed for the CLI's next
     /// `pause` or `step`.
     pub(crate) fn pause_from_viewer(&mut self) -> Reply {
