@@ -8,7 +8,7 @@ A behaviour the part leaves out is one no test can check.
 
 1. The same kind of part with other values. Run `orbe part copy <closest id> <name>` and edit the copy.
 2. A module. Its `parts` are catalog parts, its `wires` join them, and its `pins` name their pins, as below.
-3. A sensor that gives a voltage. A potentiometer stands in for the sensing, and a param of yours sets it. A param you pass on keeps the limits and the `live` of the inner one.
+3. A sensor that gives a voltage. A trimmer stands in for the sensing, and a param of yours sets it. A param you pass on keeps the limits and the `live` of the inner one.
 4. No engine model fits. Give the pins and the shape only, and say in `not_simulated` what is missing. orbe then says the build is not fully checked. Never use another chip's model to make a test pass.
 
 A part of your own is a folder beside the scene, named as `"type": "./probe"`. Keep it out of `parts/`, which belongs to `orbe add`. Read a similar part's `parts/<id>/part.jsonc` for the keys. An unknown key or engine model lists the ones there are.
@@ -20,13 +20,18 @@ A part of your own is a folder beside the scene, named as `"type": "./probe"`. K
   "version": "0.1.0",
   "title": "Analog probe on a 3-pin header",
   "license": "MIT",
-  "params": { "level": { "default": 0.5 } }, // @<name>.level, which a test sets
+  "params": { "level": { "default": 0.5 } }, // @<name>.level, which a test sets, over 0 and under 1
   "parts": {
     "hdr": { "type": "pin-header-1x3" },
-    "sense": { "type": "potentiometer-wh148", "resistance": "10k", "position": { "param": "level" } },
+    "sense": { "type": "trimmer-3362p", "resistance": "10k", "position": { "param": "level" } },
   },
-  "wires": [["hdr.1", "sense.b"], ["hdr.2", "sense.wiper"], ["hdr.3", "sense.a"]],
-  "layout": { "hdr": { "at": [0, 0, 0] }, "sense": { "at": [0, 20, 8] } },
+  // A "trace" is copper inside the part. Without it a wire is drawn as a loose jumper.
+  "wires": [
+    ["hdr.1", "sense.b", { "kind": "trace" }],
+    ["hdr.2", "sense.wiper", { "kind": "trace" }],
+    ["hdr.3", "sense.a", { "kind": "trace" }],
+  ],
+  "layout": { "hdr": { "at": [0, 0, 0] }, "sense": { "at": [0, 6, 6] } },
   "pins": { "VCC": "hdr.1", "OUT": "hdr.2", "GND": "hdr.3" },
   "not_simulated": [
     { "what": "the sensing", "why": "A real probe measures, and the simulated one puts out the share of VCC that `level` sets." },
@@ -35,7 +40,7 @@ A part of your own is a folder beside the scene, named as `"type": "./probe"`. K
 ```
 
 ```console
-$ orbe add pin-header-1x3 potentiometer-wh148
+$ orbe add pin-header-1x3 trimmer-3362p
 ...
 $ orbe part ./probe
 ./probe: a part of this project's own, named as "type": "./probe"
