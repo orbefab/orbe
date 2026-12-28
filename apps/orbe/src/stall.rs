@@ -2,10 +2,9 @@
 //!
 //! A `step` checks its wall-time limit, a `close` and a hang-up between its 1 ms slices, and a
 //! session answers `pause` and every other command between steps and the parts of `play`'s ticks.
-//! A slice
-//! the engine never finishes holds all of them off. The watch runs on a thread of its own, so it
-//! still reads the clock then. Each look it asks `judge` what the run is, says once when the run
-//! is starved, and calls `then` once when the run must end.
+//! A slice the engine never finishes holds all of them off. The watch runs on a thread of its own,
+//! so it still reads the clock then. Each look it asks `judge` what the run is, says once when the
+//! run is starved, and calls `then` once when the run must end.
 //!
 //! A run that finishes no slice by its wall-time limit is stuck, as it always was, unless the
 //! machine measurably starved it. Starved means the engine's thread got less than half the wall
