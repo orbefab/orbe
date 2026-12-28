@@ -7,8 +7,8 @@
   },
   "files": {
     "oled-sh1106-128x64.glb": {
-      "sha256": "003955916c8a116ac56652709e70f569b49975ef38e6431bc52e35ae1b69f366",
-      "bytes": 140248
+      "sha256": "23e37590786169ea9a0df416721c0bc7d08eddeb927881d75d8617169faba889",
+      "bytes": 141544
     }
   },
   "box": {
@@ -33,7 +33,7 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 29,
+      "primitives_in": 30,
       "primitives_out": 10
     },
     "composition": {

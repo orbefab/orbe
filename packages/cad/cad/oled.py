@@ -23,6 +23,7 @@ TOP = BOARD_Z + PCB_T
 HOLE_D = 2.0
 RING_D = 3.5  # LCDWiki MC096GX size drawing, the holes' outer diameter
 NAMES = ("GND", "VCC", "SCL", "SDA")
+TAIL_W, TAIL_L = 30 * 0.7 + 0.6, 3.0  # the flex tail the panel parts draw below the glass
 
 _BLUE = plastic("#1C55B0")
 _COPPER_BLUE = plastic("#123F86")  # copper under the mask reads darker than the board
@@ -153,11 +154,26 @@ def _back(width, height, holes, header_y, notch_deep, back):
     ]
     # The fold, black, standing in the notch from under the panel to the back.
     turned.append(paint(box(0, bottom - 0.45, BOARD_Z + 0.75, back.flex_tip, 0.9, PCB_T + 0.3), "flex-fold", _FLEX_END))
-    # On the front the flex comes down from the panel as a dark ribbon, over the tail the panel
-    # draws, and leaves its lighter sides showing.
+    # On the front only a dark ribbon comes down from the panel, with the blue board beside it,
+    # so the board covers the rest of the flat tail the panel draws.
     ribbon = back.panel_edge - bottom
     front = box(0, bottom + ribbon / 2.0, TOP + 0.16, back.flex_tip, ribbon, 0.04)
     turned.append(paint(front, "flex-front", _FLEX_END))
+    side = (TAIL_W - back.flex_tip) / 2.0 + 0.1
+    beside = [
+        box(sx * (back.flex_tip + side) / 2.0, back.panel_edge - TAIL_L / 2.0, TOP + 0.16, side, TAIL_L + 0.1, 0.04)
+        for sx in (-1, 1)
+    ]
+    rings_over, dark = [], []
+    for x, y in holes:
+        if y < 0 and abs(x) < (TAIL_W + RING_D) / 2.0:  # the narrow board's lower rings reach under the tail
+            beside = [patch - cyl_z(x, y, BOARD_Z - 0.4, TOP + 0.4, HOLE_D / 2.0) for patch in beside]
+            rings_over += board.ring(x, y, TOP + 0.2, HOLE_D / 2.0, RING_D / 2.0, 14)
+            dark.append(board.disc(x, y, TOP + 0.19, HOLE_D / 2.0, 14))
+    turned.append(paint(bd.Compound(beside), "beside-ribbon", _BLUE))
+    if rings_over:
+        turned.append(paint(bd.Compound(rings_over), "rings-over", SOLDER))
+        turned.append(paint(bd.Compound(dark), "holes-over", _FLEX_END))
     for k, (kind, x) in enumerate(back.extras, start=1):
         at = bd.Pos(-x, back.row_y, BOARD_Z) * bd.Rot(180, 0, 0) * bd.Rot(0, 0, 90)
         body = _TAN if kind == "c" else _BLACK

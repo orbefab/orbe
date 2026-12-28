@@ -7,8 +7,8 @@
   },
   "files": {
     "oled-ssd1306-128x64.glb": {
-      "sha256": "967798708e0f74a55952661297ebbcc6d86009bd2e1714f41bbd963cb4537c97",
-      "bytes": 132696
+      "sha256": "ca2a28c1cc5e4489d29cb4b85352e9eb378249eaeed7385a8c70d5418a331651",
+      "bytes": 141548
     }
   },
   "box": {
@@ -33,7 +33,7 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 29,
+      "primitives_in": 32,
       "primitives_out": 10
     },
     "composition": {
