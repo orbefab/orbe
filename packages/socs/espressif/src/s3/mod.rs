@@ -94,7 +94,7 @@ pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
 pub use efuse::EfuseSet;
 pub use gpio::PadDrive;
-pub use image::{App, ImageRule};
+pub use image::{App, FlashSize, ImageRule};
 pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
 

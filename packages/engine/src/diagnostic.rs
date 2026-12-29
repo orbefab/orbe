@@ -1040,7 +1040,7 @@ pub enum Diagnostic {
     /// An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `null` and
     /// `field` `firmware`.
     ///
-    /// - `region`: a region lies past the end of the 16 MB flash, or on a byte an earlier region
+    /// - `region`: a region lies past the end of the flash, or on a byte an earlier region
     ///   placed.
     /// - `image`: the flash has no app ESP-IDF's bootloader would start. It has no partition table
     ///   at `0x8000`, no factory or `ota_0` app partition, a partition past the flash's end, or
@@ -4280,7 +4280,7 @@ impl Diagnostic {
                     FirmwareRule::Empty => "has no data record, so the flash would be erased",
                     FirmwareRule::PastFlash => "puts a byte past the end of the flash",
                     FirmwareRule::Region => {
-                        "places a flash region past the end of the 16 MB flash or onto a byte an earlier region placed"
+                        "places a flash region past the end of the flash or onto a byte an earlier region placed"
                     }
                     FirmwareRule::Image => {
                         "has no app the bootloader would start: a partition table, an app partition, blank otadata, and an ESP32-S3 app image whose checksum and hash hold"

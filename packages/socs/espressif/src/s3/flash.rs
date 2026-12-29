@@ -2,7 +2,7 @@
 //!
 //! Flash bytes start from a shared read-only base image, with copy-on-write 4 KB sectors layered
 //! on top whenever SPI1 programs or erases flash. Cloning `Flash` for engine checkpoints or rewind
-//! copies only `Arc` pointers and the 512-entry MMU table, never the 16 MB image.
+//! copies only `Arc` pointers and the 512-entry MMU table, never the image.
 //!
 //! The MMU's 512 entries, at `0x600c_5000`, each map one 64 KB page of the 32 MB linear space
 //! that the instruction bus sees at `0x4200_0000` and the data bus at `0x3c00_0000`. An entry
@@ -31,8 +31,8 @@ pub(crate) const BLOCK_64K: usize = 64 * 1024;
 const INVALID: u32 = 1 << 14;
 const PSRAM: u32 = 1 << 15;
 const PAGE_NUMBER: u32 = 0x3fff;
-/// Number of 4 KB sectors covered by the O(1) presence bitmap (16 MB).
-const BITMAP_SECTORS: usize = 4096;
+/// Number of 4 KB sectors covered by the O(1) presence bitmap (32 MB).
+const BITMAP_SECTORS: usize = 8192;
 
 #[derive(Clone, Debug)]
 enum Sector {
@@ -102,6 +102,15 @@ impl Flash {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.base.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    /// Whether it holds bytes past the first 16 MB, which a 24-bit address does not reach.
+    pub(crate) fn passes_24_bits(&self) -> bool {
+        self.base.len() > 1 << 24
     }
 
     /// Keeps the flash contents (base image and copy-on-write overlay) and invalidates every MMU

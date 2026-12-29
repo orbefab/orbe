@@ -1196,6 +1196,12 @@ impl Soc {
         self.code.moved();
     }
 
+    /// The JEDEC ID and the size of a flash a 24-bit address does not reach the end of.
+    pub(crate) fn flash_past_24_bits(&self) -> Option<[u32; 2]> {
+        let flash = self.flash.as_ref().filter(|f| f.passes_24_bits())?;
+        Some([spi1::rom_device_id(flash), flash.len() as u32])
+    }
+
     /// Takes the external flash out of this SoC, preserving any programmed or erased sectors
     /// across a `CHIP_PU` reset.
     pub(crate) fn take_flash(&mut self) -> Option<Flash> {

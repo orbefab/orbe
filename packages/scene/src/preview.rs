@@ -18,6 +18,8 @@
 //!   milestone is the finished round devices.
 //! - `gear_ratio` of a `dc_motor`, in `UNLAUNCHED_KEYS` in `model.rs`. Milestone "Release 4.
 //!   Motors and battery power".
+//! - `flash_size` of an `esp32s3`, in `UNLAUNCHED_KEYS` in `model.rs`. Its milestone is the
+//!   finished round devices.
 //!
 //! A launch PR reads its keys in every build, or takes its kind out of `waits_for_launch` or
 //! its key out of `UNLAUNCHED_KEYS` in `model.rs`, and takes it out of this list.

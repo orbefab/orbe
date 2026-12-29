@@ -31,10 +31,18 @@
 //! `0x75`/`0x7a`), mode or phase length, and SPI1 auto-wait-idle, suspend or interrupt enables
 //! end the run.
 //!
+//! A 32 MB flash is the Winbond W25Q256JV-IQ, JEDEC ID `EF 40 19`, Device ID `18`, with its own
+//! times. It also takes the commands that carry a 32-bit address, which IDF sends past 16 MB: the
+//! reads `0x13`, `0x0c`, `0x3c`, `0x6c`, `0xbc` and `0xec`, page program `0x12` and `0x34`, and the
+//! erases `0x21` and `0xdc`. A 24-bit command reaches its first 16 MB. It stays in the 3-byte
+//! address mode it powers up in, and `0xb7`, `0xe9`, `0xc5` and `0xc8` end the run as any
+//! command the model does not know.
+//!
 //! IDF v5.5.5, `components/soc/esp32s3/register/soc/spi_mem_reg.h`,
 //! `components/hal/esp32s3/include/hal/spimem_flash_ll.h`,
 //! `components/hal/spi_flash_hal_common.inc`, `components/hal/spi_flash_hal_iram.c`,
-//! `components/spi_flash`, and the Boya BY25Q128ES datasheet.
+//! `components/spi_flash`, the Boya BY25Q128ES datasheet and the Winbond W25Q256JV datasheet,
+//! Revision I.
 
 use super::clock::Tick;
 use super::flash::{self, Flash};
@@ -114,12 +122,8 @@ const CS0_DIS: u32 = 1;
 /// `SPI_MEM_MISC_REG` bit 1. Clear selects the second chip, which this flash is not.
 const CS1_DIS: u32 = 1 << 1;
 
-/// BY25Q128ES datasheet (`BYTe/QA-DT-007 Rev. 2.8`), Table 8 (p. 20).
-const JEDEC_ID: [u8; 3] = [0x68, 0x40, 0x18];
 /// What `RDID` reads with no flash on the bus, whose MISO line idles high.
 const NO_FLASH_ID: [u8; 3] = [0xff; 3];
-/// BY25Q128ES datasheet (`BYTe/QA-DT-007 Rev. 2.8`), Table 8 (p. 20): Device ID for `ABH`.
-const DEVICE_ID: u8 = 0x17;
 /// What `ABH` / `FLASH_RES` reads with no flash on the bus, whose MISO line idles high.
 const NO_FLASH_DEVICE_ID: u8 = 0xff;
 /// Status Register 1 bit 0: Write In Progress (BUSY).
@@ -139,6 +143,63 @@ pub(crate) const T_SE: u64 = 40_000 * TICKS_PER_US;
 pub(crate) const T_BE_32K: u64 = 120_000 * TICKS_PER_US;
 pub(crate) const T_BE_64K: u64 = 250_000 * TICKS_PER_US;
 pub(crate) const T_CE: u64 = 60_000_000 * TICKS_PER_US;
+
+/// The flash chip behind SPI1's CS0, which the flash's size picks.
+struct Chip {
+    /// What `RDID` reads.
+    jedec: [u8; 3],
+    /// The Device ID `ABH` reads.
+    device: u8,
+    /// Whether it takes the commands that carry a 32-bit address.
+    four_byte: bool,
+    /// Typical times in 480 MHz ticks.
+    program: u64,
+    erase_4k: u64,
+    erase_32k: u64,
+    erase_64k: u64,
+    erase_chip: u64,
+}
+
+/// The 16 MB Boya BY25Q128ES, its datasheet's (`BYTe/QA-DT-007 Rev. 2.8`) Table 8 (p. 20) and
+/// Section 8.7.
+const BY25Q128ES: Chip = Chip {
+    jedec: [0x68, 0x40, 0x18],
+    device: 0x17,
+    four_byte: false,
+    program: T_PP,
+    erase_4k: T_SE,
+    erase_32k: T_BE_32K,
+    erase_64k: T_BE_64K,
+    erase_chip: T_CE,
+};
+
+/// The 32 MB Winbond W25Q256JV-IQ, its datasheet's (Revision I) Section 8.1.1 and Section 9.7.
+const W25Q256JV: Chip = Chip {
+    jedec: [0xef, 0x40, 0x19],
+    device: 0x18,
+    four_byte: true,
+    program: 400 * TICKS_PER_US,
+    erase_4k: 50_000 * TICKS_PER_US,
+    erase_32k: 120_000 * TICKS_PER_US,
+    erase_64k: 150_000 * TICKS_PER_US,
+    erase_chip: 80_000_000 * TICKS_PER_US,
+};
+
+impl Chip {
+    fn of(flash: &Flash) -> &'static Chip {
+        if flash.passes_24_bits() {
+            &W25Q256JV
+        } else {
+            &BY25Q128ES
+        }
+    }
+}
+
+/// `RDID`'s three bytes as the ROM keeps them in `g_rom_flashchip.device_id`.
+pub(crate) fn rom_device_id(flash: &Flash) -> u32 {
+    let [maker, kind, size] = Chip::of(flash).jedec;
+    u32::from_be_bytes([0, maker, kind, size])
+}
 
 /// Result of one SPI1 register write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,7 +458,7 @@ impl Spi1 {
                 }
                 self.check_oct_ddr(0x20)?;
                 let addr = self.reg(ADDR) & 0x00ff_ffff;
-                Ok(self.erase(now, 0x20, addr, flash::SECTOR, T_SE, flash)?)
+                Ok(self.erase(now, 0x20, addr, flash::SECTOR, flash)?)
             }
             FLASH_BE => {
                 if self.is_busy(now) {
@@ -405,7 +466,7 @@ impl Spi1 {
                 }
                 self.check_oct_ddr(0xd8)?;
                 let addr = self.reg(ADDR) & 0x00ff_ffff;
-                Ok(self.erase(now, 0xd8, addr, flash::BLOCK_64K, T_BE_64K, flash)?)
+                Ok(self.erase(now, 0xd8, addr, flash::BLOCK_64K, flash)?)
             }
             FLASH_CE => {
                 if self.is_busy(now) {
@@ -647,7 +708,22 @@ impl Spi1 {
         if self.is_busy(now) {
             return Err(FlashRefusal::Busy(Some(command)));
         }
-        match command {
+        // The commands that carry a 32-bit address, each as its 24-bit one, on a chip that has them.
+        let four_byte = flash.as_deref().is_some_and(|f| Chip::of(f).four_byte);
+        let (plain, bits) = match command {
+            0x13 if four_byte => (0x03, 32),
+            0x0c if four_byte => (0x0b, 32),
+            0x3c if four_byte => (0x3b, 32),
+            0x6c if four_byte => (0x6b, 32),
+            0xbc if four_byte => (0xbb, 32),
+            0xec if four_byte => (0xeb, 32),
+            0x12 if four_byte => (0x02, 32),
+            0x34 if four_byte => (0x32, 32),
+            0x21 if four_byte => (0x20, 32),
+            0xdc if four_byte => (0xd8, 32),
+            other => (other, 24),
+        };
+        match plain {
             0x9f => Ok((
                 jedec_id(flash.as_deref())
                     .iter()
@@ -666,11 +742,14 @@ impl Spi1 {
                 Ok((Vec::new(), false))
             }
             0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => {
+                if bits == 32 && addr.is_none_or(|(sent, _)| sent != 32) {
+                    return Err(FlashRefusal::AddressBits(command));
+                }
                 let start = addr.map_or(0, |(_, a)| a) as usize;
                 let Some(bytes) = flash.and_then(|f| f.read(start, miso_len)) else {
                     return Err(FlashRefusal::PastEnd(command));
                 };
-                let lines = match command {
+                let lines = match plain {
                     0x6b | 0xeb => 4,
                     0x3b | 0xbb => 2,
                     _ => 1,
@@ -679,13 +758,13 @@ impl Spi1 {
                 Ok((bytes, false))
             }
             0x02 | 0x32 => {
-                if user & FWRITE_UNSUPPORTED != 0 || (command == 0x02 && user & FWRITE_QUAD != 0) {
+                if user & FWRITE_UNSUPPORTED != 0 || (plain == 0x02 && user & FWRITE_QUAD != 0) {
                     return Err(FlashRefusal::Mode(command));
                 }
                 if miso_len != 0 || mosi.is_empty() {
                     return Err(FlashRefusal::Length(command));
                 }
-                let Some((24, address)) = addr else {
+                let Some((_, address)) = addr.filter(|&(sent, _)| sent == bits) else {
                     return Err(FlashRefusal::AddressBits(command));
                 };
                 let mutated = self.program(now, command, address, mosi, flash)?;
@@ -698,25 +777,25 @@ impl Spi1 {
                 if miso_len != 0 {
                     return Err(FlashRefusal::Length(command));
                 }
-                // Standard 24-bit address with no MOSI, or ESP32-S3 IDF's PMS workaround
-                // (`spi_flash_hal_common.inc`), which sends the top 16 bits in ADDR and the low
-                // 8 bits as 1 byte of MOSI.
+                // The whole address with no MOSI, or ESP32-S3 IDF's PMS workaround
+                // (`spi_flash_hal_common.inc`), which sends all but the low 8 bits in ADDR and
+                // those as 1 byte of MOSI.
+                let split = bits - 8;
                 let address = match (addr, mosi) {
-                    (Some((24, address)), []) => address,
-                    (Some((16, high)), [low]) => (high << 8) | u32::from(*low),
-                    (Some((bits, _)), _) if bits != 24 && bits != 16 => {
+                    (Some((sent, address)), []) if sent == bits => address,
+                    (Some((sent, high)), [low]) if sent == split => (high << 8) | u32::from(*low),
+                    (Some((sent, _)), _) if sent != bits && sent != split => {
                         return Err(FlashRefusal::AddressBits(command));
                     }
                     (None, _) => return Err(FlashRefusal::AddressBits(command)),
                     _ => return Err(FlashRefusal::Length(command)),
                 };
-                let (size, duration) = match command {
-                    0x20 => (flash::SECTOR, T_SE),
-                    0x52 => (flash::BLOCK_32K, T_BE_32K),
-                    0xd8 => (flash::BLOCK_64K, T_BE_64K),
-                    _ => unreachable!(),
+                let size = match plain {
+                    0x20 => flash::SECTOR,
+                    0x52 => flash::BLOCK_32K,
+                    _ => flash::BLOCK_64K,
                 };
-                let mutated = self.erase(now, command, address, size, duration, flash)?;
+                let mutated = self.erase(now, command, address, size, flash)?;
                 Ok((Vec::new(), mutated))
             }
             0x60 | 0xc7 => {
@@ -747,7 +826,7 @@ impl Spi1 {
                     Ok((repeat(device_id(flash.as_deref())), false))
                 }
             }
-            other => Err(FlashRefusal::Command(other)),
+            _ => Err(FlashRefusal::Command(command)),
         }
     }
 
@@ -771,7 +850,7 @@ impl Spi1 {
         let mutated = flash
             .program_page(addr as usize, data)
             .ok_or(FlashRefusal::PastEnd(command))?;
-        self.busy_until = Some(Tick(now.0.saturating_add(T_PP)));
+        self.busy_until = Some(Tick(now.0.saturating_add(Chip::of(flash).program)));
         Ok(mutated)
     }
 
@@ -781,7 +860,6 @@ impl Spi1 {
         command: u8,
         addr: u32,
         size: usize,
-        duration: u64,
         flash: Option<&mut Flash>,
     ) -> Result<bool, FlashRefusal> {
         let Some(flash) = flash else {
@@ -796,6 +874,12 @@ impl Spi1 {
         let mutated = flash
             .erase_range(addr as usize, size)
             .ok_or(FlashRefusal::PastEnd(command))?;
+        let chip = Chip::of(flash);
+        let duration = match size {
+            flash::SECTOR => chip.erase_4k,
+            flash::BLOCK_32K => chip.erase_32k,
+            _ => chip.erase_64k,
+        };
         self.busy_until = Some(Tick(now.0.saturating_add(duration)));
         Ok(mutated)
     }
@@ -816,24 +900,22 @@ impl Spi1 {
             return Ok(false);
         }
         let mutated = flash.erase_chip().ok_or(FlashRefusal::PastEnd(command))?;
-        self.busy_until = Some(Tick(now.0.saturating_add(T_CE)));
+        self.busy_until = Some(Tick(now.0.saturating_add(Chip::of(flash).erase_chip)));
         Ok(mutated)
     }
 }
 
 fn jedec_id(flash: Option<&Flash>) -> [u8; 3] {
-    if flash.is_none_or(Flash::is_empty) {
-        NO_FLASH_ID
-    } else {
-        JEDEC_ID
+    match flash {
+        Some(flash) if !flash.is_empty() => Chip::of(flash).jedec,
+        _ => NO_FLASH_ID,
     }
 }
 
 fn device_id(flash: Option<&Flash>) -> u8 {
-    if flash.is_none_or(Flash::is_empty) {
-        NO_FLASH_DEVICE_ID
-    } else {
-        DEVICE_ID
+    match flash {
+        Some(flash) if !flash.is_empty() => Chip::of(flash).device,
+        _ => NO_FLASH_DEVICE_ID,
     }
 }
 
@@ -1313,6 +1395,60 @@ mod tests {
             s.write(Tick(1), CMD, FLASH_RES, Some(&mut f)),
             Err(FlashRefusal::Busy(Some(0xab)))
         );
+    }
+
+    /// What IDF sends past 16 MB, on a 32 MB flash and on a 16 MB one.
+    #[test]
+    fn a_32_mb_flash_has_its_own_id_and_32_bit_commands() {
+        let top = 0x01ff_f000u32;
+        let mut big = flash(vec![0xff; 32 << 20]);
+        let mut spi1 = spi1();
+        let id = send(&mut spi1, Some(&mut big), 0x9f, None, 3);
+        assert_eq!(id, Ok(vec![0xef, 0x40, 0x19]));
+
+        // Page program with a 32-bit address, then each read of it.
+        spi1.write(Tick(0), CMD, FLASH_WREN, Some(&mut big))
+            .unwrap();
+        spi1.write(Tick(0), W0, 0x4433_2211, Some(&mut big))
+            .unwrap();
+        spi1.write(Tick(0), ADDR, top, Some(&mut big)).unwrap();
+        spi1.write(Tick(0), USER1, 31 << 26, Some(&mut big))
+            .unwrap();
+        spi1.write(Tick(0), MOSI_DLEN, 31, Some(&mut big)).unwrap();
+        let phases = USR_COMMAND | USR_ADDR | USR_MOSI;
+        spi1.write(Tick(0), USER, phases, Some(&mut big)).unwrap();
+        spi1.write(Tick(0), USER2, 7 << 28 | 0x12, Some(&mut big))
+            .unwrap();
+        spi1.write(Tick(0), CMD, USR, Some(&mut big)).unwrap();
+        let written = Tick(W25Q256JV.program);
+        assert!(spi1.is_busy(Tick(written.0 - 1)) && !spi1.is_busy(written));
+        for read in [0x13, 0x0c, 0x3c, 0x6c, 0xbc, 0xec] {
+            let bytes = send_at(&mut spi1, written, Some(&mut big), read, Some(top), 4);
+            assert_eq!(bytes, Ok(vec![0x11, 0x22, 0x33, 0x44]), "{read:#04x}");
+        }
+
+        // The erase as IDF splits it: 24 bits of ADDR, then the low 8 as MOSI.
+        spi1.write(written, CMD, FLASH_WREN, Some(&mut big))
+            .unwrap();
+        spi1.write(written, W0, 0, Some(&mut big)).unwrap();
+        spi1.write(written, ADDR, top >> 8, Some(&mut big)).unwrap();
+        spi1.write(written, USER1, 23 << 26, Some(&mut big))
+            .unwrap();
+        spi1.write(written, MOSI_DLEN, 7, Some(&mut big)).unwrap();
+        spi1.write(written, USER, phases, Some(&mut big)).unwrap();
+        spi1.write(written, USER2, 7 << 28 | 0x21, Some(&mut big))
+            .unwrap();
+        spi1.write(written, CMD, USR, Some(&mut big)).unwrap();
+        assert_eq!(big.read(top as usize, 4), Some(vec![0xff; 4]));
+        let erased = Tick(written.0 + W25Q256JV.erase_4k);
+        assert!(spi1.is_busy(Tick(erased.0 - 1)) && !spi1.is_busy(erased));
+
+        // A 32-bit command with a 24-bit address is refused, and a 16 MB flash has none.
+        let short = send_at(&mut spi1, erased, Some(&mut big), 0x13, Some(0), 4);
+        assert_eq!(short, Err(FlashRefusal::AddressBits(0x13)));
+        let mut small = flash(vec![0xff; 16 << 20]);
+        let refused = send_at(&mut spi1, erased, Some(&mut small), 0x13, Some(0), 4);
+        assert_eq!(refused, Err(FlashRefusal::Command(0x13)));
     }
 
     #[test]

@@ -546,3 +546,61 @@ fn the_default_build_refuses_a_part_that_names_a_qmi8658() {
     let refusal = "the engine model `qmi8658` is not in this orbe yet";
     assert!(check.stdout.contains(refusal), "{}", check.stdout);
 }
+
+/// An ESP32-S3 on a 3.3 V supply, with the chip's own part file and a 32 MB flash.
+const FLASHED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v3": { "type": "./supply", "voltage": "3.3" },
+    "mcu": { "type": "./chip", "app": "build/app.bin", "partitions": "build/partitions.bin" },
+    "rpu": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "wires": [
+    ["v3.pos", "mcu.VCC"], ["v3.neg", "mcu.GND"],
+    ["v3.pos", "rpu.a"], ["rpu.b", "mcu.CHIP_PU"],
+  ],
+  "ground": "v3.neg",
+}"#;
+
+/// The sketch keeps a text in the flash's last data sector and finds it after a restart.
+const FLASHES: &str = r#"open
+step --until serial contains "id ef4019, 32 MB, 32 MB" --timeout 3s
+step --until serial contains "found at 01fef000: kept past 16 MB" --timeout 3s
+expect no diagnostics
+close
+"#;
+
+fn flashed() -> TempDir {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures/esp32s3-stock-flash32");
+    let app = orbe_scratch::program(&fixtures.join("app.bin"));
+    let table = fs::read(fixtures.join("partitions.bin")).unwrap();
+    let part = common::repo().join("parts/esp32s3-qfn56/part.jsonc");
+    let kind = r#""kind": "esp32s3","#;
+    let chip = fs::read_to_string(part).unwrap();
+    assert!(chip.contains(kind));
+    let chip = chip.replace(kind, &format!(r#"{kind} "flash_size": "32mb","#));
+    project(&[
+        ("scene.jsonc", FLASHED.as_bytes()),
+        ("supply/part.jsonc", SUPPLY.as_bytes()),
+        ("chip/part.jsonc", chip.as_bytes()),
+        ("build/app.bin", &app),
+        ("build/partitions.bin", &table),
+        ("tests/a.test", FLASHES.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_sketch_uses_a_32_mb_flash_past_16_mb() {
+    let test = orbe(flashed().path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_a_flash_size() {
+    let check = orbe(flashed().path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `esp32s3` has no key `flash_size` in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}

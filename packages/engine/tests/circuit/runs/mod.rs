@@ -20,6 +20,7 @@ mod esp32s3;
 mod esp32s3_power;
 mod esp32s3_sleep;
 mod fade;
+mod flash32;
 mod floating_input;
 mod hc595;
 mod hc_sr501;

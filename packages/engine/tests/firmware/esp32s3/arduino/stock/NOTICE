@@ -106,12 +106,14 @@ map is the same program with different path strings.
 The app and the partition table are kept in the scene fixture named below, as app.bin and
 partitions.bin. scripts/esp32_programs.py keeps most apps as app.bin.delta, says what that is, and
 adds or gives back an app. The partition table is the core's default 4MB table, the same bytes for every
-sketch. The bootloader and the merged image are not kept. The shiftmatrix and oledframes apps and
+sketch. The flash32 app is compiled for esp32:esp32:esp32s3:FlashSize=32M,PartitionScheme=app5M_little24M_32MB
+and keeps the core's large_littlefs_32MB table beside it. The bootloader and the merged image are not kept. The shiftmatrix and oledframes apps and
 their partition tables are kept in a hard-case pack case instead, named below, in its blobs
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf and esp32s3-stock-qmi8658accel fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
+The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf and esp32s3-stock-qmi8658accel fixtures read the blink fixture's partition table. The flash32 fixture's is 3072 bytes,
+d8bdbdc14e4638b764b6b67fbe7dd2ad82592f8ee24a8615e781d7ed0dbcd0af. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
 blink        packages/scene/tests/fixtures/esp32s3-stock-blink
@@ -210,6 +212,8 @@ qmi8658idf   packages/scene/tests/fixtures/esp32s3-stock-qmi8658idf
              app 295296 abd73785fcc51b4cbe583ccdd865cea5c41173bd40ff6e41659f00b48d7f9081
 qmi8658accel packages/scene/tests/fixtures/esp32s3-stock-qmi8658accel
              app 330560 e9d12fcf5a271b0fcae07fce58980b3a88fd9eeeefea581010f18126da774efd
+flash32      packages/scene/tests/fixtures/esp32s3-stock-flash32
+             app 274496 ad6d96c2799a17baf1db5d10a5f9ee722eb67b25ef0a5f1200f783060dde01ac
 hspi         packages/scene/tests/fixtures/esp32s3-stock-hspi
              app 283120 0c098c9779dbabd8af6484d2a46ea39e5556cf2626b18078d2f77ec0a3303d64
 station      packages/scene/tests/fixtures/esp32s3-stock-station

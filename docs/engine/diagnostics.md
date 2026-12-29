@@ -161,7 +161,7 @@ An `esp32s3` part's `firmware.elf` blob has three rules, each with `line` `null`
 
 An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `null` and `field` `firmware`.
 
-- `region`: a region lies past the end of the 16 MB flash, or on a byte an earlier region placed.
+- `region`: a region lies past the end of the flash, or on a byte an earlier region placed.
 - `image`: the flash has no app ESP-IDF's bootloader would start. It has no partition table at `0x8000`, no factory or `ota_0` app partition, a partition past the flash's end, or otadata that is not blank, or the app partition holds no ESP32-S3 app image whose checksum, and hash when the header names one, hold. A segment in a cache window whose address and flash offset differ modulo the 64 KB MMU page is refused too, as IDF's bootloader refuses it.
 - `unmapped`: an app segment lies outside the cache windows, the SRAM windows and RTC memory, or the entry lies in no segment in the instruction-bus SRAM window.
 - `rom`: `rom` is not the revision 0 ROM the model runs, or is absent beside `firmware.flash`, or present beside `firmware.elf`. The message names the ROM's SHA-256 and length.
