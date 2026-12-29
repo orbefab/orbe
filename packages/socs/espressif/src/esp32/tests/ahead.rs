@@ -17,6 +17,7 @@ const PATCHED: u32 = IRAM + 0x1_0000;
 /// The bytes an SPI transfer sends, and the lists of its two ways.
 const SENT: u32 = DATA + 0x140;
 const LISTS: u32 = DATA + 0x200;
+const COUNTS: u32 = DATA + 0x300;
 
 const BOARD: Board = Board {
     data: DATA,
@@ -28,6 +29,7 @@ const BOARD: Board = Board {
     constant: RESET,
     slow: [DATA + 0x400; 3],
     sent: SENT,
+    counts: COUNTS,
 };
 
 /// How a program has each part with an interrupt line act on its own, with the source it raises.
@@ -48,12 +50,14 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     let timer = timers::BASES[0];
     let config = 0x7 << 29 | 2 << 13 | 1 << 11 | 1 << 10;
     let timers = Part {
+        index: 0,
         setup: vec![(timer + 0x10, few), (timer + 0x98, 1), (timer, config)],
         done: (timer + 0xa0, 1, 1),
         again: vec![(timer + 0xa4, 1), (timer, config)],
     };
     // Tells of each rise the programs give GPIO4.
     let gpio = Part {
+        index: 1,
         setup: vec![
             (pins::IO_MUX + 0x48, 2 << 12 | 1 << 9),
             (pins::GPIO + 0x98, 1 << 7 | 0x5 << 13),
@@ -63,15 +67,13 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     };
     let uart = uart::BASES[1];
     let uarts = Part {
-        setup: vec![
-            (uart + 0x14, 20),
-            (uart + 0x0c, 1 << 14),
-            (uart, few),
-        ],
+        index: 2,
+        setup: vec![(uart + 0x14, 20), (uart + 0x0c, 1 << 14), (uart, few)],
         done: (uart + 0x08, 1 << 14, 1 << 14),
         again: vec![(uart + 0x10, 1 << 14), (uart, few)],
     };
     let ledc = Part {
+        index: 3,
         setup: vec![
             (ledc::BASE + 0x188, 1),
             (ledc::BASE + 0x140, 1 << 25 | (256 + few) << 5 | 5),
@@ -82,6 +84,7 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     // The RTC's watchdog, whose first stage interrupts.
     let key = (RTC + 0xa4, 0x50d8_3aa1);
     let rtc = Part {
+        index: 4,
         setup: vec![
             key,
             (RTC + 0x90, 2),
@@ -94,6 +97,7 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     };
     let start = (rmt::BASE + 0x24, 1 | 1 << 3 | 1 << 17);
     let rmt = Part {
+        index: 5,
         setup: vec![
             (rmt::BASE + 0xf0, 1),
             (rmt::BASE + 0x20, 1 << 24 | 1),
@@ -107,6 +111,7 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     };
     // Counts the rises the programs give GPIO4, and tells of every third late.
     let pcnt = Part {
+        index: 6,
         setup: vec![
             (pins::IO_MUX + 0x48, 2 << 12 | 1 << 9),
             (pins::GPIO + 0x130 + 4 * 39, 1 << 7 | 4),
@@ -118,12 +123,19 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
         done: (pcnt::BASE + 0x84, 1, 1),
         again: vec![(pcnt::BASE + 0x8c, 1)],
     };
-    // Sends a byte on lines that read high.
+    // Sends a byte on two open-drain pads with their pull-ups on, GPIO18 and GPIO19.
     let bus = i2c::BASES[0];
     let start = [(bus + 0x1c, few), (bus + 0x04, 0x3 | 1 << 4 | 1 << 5)];
     let mut setup = vec![
-        (pins::GPIO + 0x130 + 4 * 29, 1 << 7 | 0x38),
-        (pins::GPIO + 0x130 + 4 * 30, 1 << 7 | 0x38),
+        (pins::IO_MUX + 0x70, 2 << 12 | 1 << 9 | 1 << 8),
+        (pins::IO_MUX + 0x74, 2 << 12 | 1 << 9 | 1 << 8),
+        (pins::GPIO + 0x88 + 4 * 18, 1 << 2),
+        (pins::GPIO + 0x88 + 4 * 19, 1 << 2),
+        (pins::GPIO + 0x530 + 4 * 18, 29),
+        (pins::GPIO + 0x530 + 4 * 19, 30),
+        (pins::GPIO + 0x24, 1 << 18 | 1 << 19),
+        (pins::GPIO + 0x130 + 4 * 29, 1 << 7 | 18),
+        (pins::GPIO + 0x130 + 4 * 30, 1 << 7 | 19),
         (bus + 0x0c, 0xf_ffff),
         (bus + 0x58, 0),
         (bus + 0x5c, 1 << 11 | 1),
@@ -135,6 +147,7 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     let mut again = vec![(bus + 0x24, 1 << 7)];
     again.extend(start);
     let i2c = Part {
+        index: 7,
         setup,
         done: (bus + 0x2c, 1 << 7, 1 << 7),
         again,
@@ -163,12 +176,14 @@ fn parts(random: &mut Random) -> Vec<(Part, u32)> {
     ];
     setup.extend(start);
     let spi = Part {
+        index: 8,
         setup,
         done: (bus + 0x38, 1 << 4, 1 << 4),
         again: start.to_vec(),
     };
     let start = (rsa::BASE + 0x810, 1);
     let rsa = Part {
+        index: 9,
         setup: vec![(rsa::BASE + 0x80c, 9)],
         done: (rsa::BASE + 0x818, 1, 1),
         again: vec![(rsa::BASE + 0x814, 1), start],
@@ -213,6 +228,10 @@ impl Rig for Esp32 {
 
     fn stretches(&self) -> u64 {
         self.cores.ahead.stretches
+    }
+
+    fn word(&self, at: u32) -> u32 {
+        word(self, at)
     }
 }
 
@@ -315,5 +334,6 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
 
 #[test]
 fn random_programs_on_the_classic_esp32_run_ahead_as_in_the_strict_order() {
-    compare_seeds(200, random_chip);
+    let counts: Vec<u32> = (0..10).map(|n| COUNTS + 4 * n).collect();
+    compare_seeds(200, &counts, random_chip);
 }

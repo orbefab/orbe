@@ -7,7 +7,7 @@ use crate::s3::events::Peripheral;
 use crate::s3::soc::{
     AES, GDMA, IO_MUX, LEDC, PCNT, RMT, RSA, SHA, SPI2, SYSTIMER, TIMG1, USB_SERIAL_JTAG,
 };
-use crate::s3::{aes, ledc, matrix, pcnt, rsa, sha, uart, usb};
+use crate::s3::{aes, icache, ledc, matrix, pcnt, rsa, sha, uart, usb};
 
 const VECTORS: [u32; 2] = [BASE + 0x4000, BASE + 0x5000];
 /// The function both cores patch, at the instruction bus and at the data bus.
@@ -28,11 +28,13 @@ const BOARD: Board = Board {
     constant: RESET,
     slow: [DATA + 0x400; 3],
     sent: SENT,
+    counts: COUNTS,
 };
 
 /// Words an SPI transfer sends, and the descriptors of each list.
 const SENT: u32 = DATA + 0x140;
 const LISTS: u32 = DATA + 0x200;
+const COUNTS: u32 = DATA + 0x300;
 
 /// The stores that lay a list of one buffer, for the hardware to take, at `LISTS` + 16 `n`.
 fn list(n: u32, buffer: u32, bytes: u32) -> [(u32, u32); 3] {
@@ -55,9 +57,11 @@ fn link(channel: u32, to: bool, n: u32) -> (u32, u32) {
 /// peripheral does not compile until it has a program here.
 fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
     let few = random.below(150) as u32 + 40;
+    let index = peripheral as u32;
     let (part, source) = match peripheral {
         Peripheral::Systimer => (
             Part {
+                index,
                 setup: vec![
                     (SYSTIMER + 0x34, 1 << 30 | few),
                     (SYSTIMER, 0x4600_0000 | 1 << 24),
@@ -73,6 +77,7 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             let config = 0x7 << 29 | 2 << 13 | 1 << 10;
             (
                 Part {
+                    index,
                     setup: vec![(TIMG1 + 0x10, few), (TIMG1 + 0x70, 1), (TIMG1, config)],
                     done: (TIMG1 + 0x78, 1, 1),
                     again: vec![(TIMG1 + 0x7c, 1), (TIMG1, config)],
@@ -95,21 +100,41 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             let mut again = vec![(SPI2 + 0x38, 1 << 12)];
             again.extend(start);
             let done = (SPI2 + 0x40, 1 << 12, 1 << 12);
-            (Part { setup, done, again }, matrix::SPI[0])
+            (
+                Part {
+                    index,
+                    setup,
+                    done,
+                    again,
+                },
+                matrix::SPI[0],
+            )
         }
         Peripheral::Usb => {
-            let send = [(USB_SERIAL_JTAG, 0x55), (USB_SERIAL_JTAG + usb::EP1_CONF, 1)];
+            let send = [
+                (USB_SERIAL_JTAG, 0x55),
+                (USB_SERIAL_JTAG + usb::EP1_CONF, 1),
+            ];
             let mut setup = vec![(USB_SERIAL_JTAG + 0x10, 1 << 3)];
             setup.extend(send);
             let mut again = vec![(USB_SERIAL_JTAG + 0x14, 1 << 3)];
             again.extend(send);
             let done = (USB_SERIAL_JTAG + 0x0c, 1 << 3, 1 << 3);
-            (Part { setup, done, again }, usb::SOURCE)
+            (
+                Part {
+                    index,
+                    setup,
+                    done,
+                    again,
+                },
+                usb::SOURCE,
+            )
         }
         Peripheral::Rmt => {
             let start = (RMT + 0x20, 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 16);
             (
                 Part {
+                    index,
                     setup: vec![
                         (RMT + 0xc0, 1 | 1 << 24 | 1 << 26),
                         (RMT + 0x800, few | 1 << 15 | few << 16),
@@ -125,6 +150,7 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
         }
         Peripheral::Uart => (
             Part {
+                index,
                 setup: vec![
                     (UART0 + 0x78, 1 << 20 | 1 << 22 | 1 << 24 | 1 << 25),
                     (UART0 + 0x14, 20),
@@ -141,6 +167,7 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             let timer = 5 | (256 + few) << 4;
             (
                 Part {
+                    index,
                     setup: vec![
                         (LEDC + 0xd0, 1),
                         (LEDC + ledc::INT_ENA, 1),
@@ -153,12 +180,13 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
                 ledc::SOURCE,
             )
         }
-        // Counts what the programs do to GPIO4, and tells of every third rise late.
+        // Counts what the programs do to GPIO5, and tells of every third rise late.
         Peripheral::Pcnt => (
             Part {
+                index,
                 setup: vec![
-                    (IO_MUX + 4 + 4 * 4, 1 << 12 | 1 << 9),
-                    (GPIO + 0x154 + 4 * 33, 1 << 7 | 4),
+                    (IO_MUX + 4 + 4 * 5, 1 << 12 | 1 << 9),
+                    (GPIO + 0x154 + 4 * 33, 1 << 7 | 5),
                     (PCNT, few & 0x1f | 1 << 10 | 1 << 12 | 1 << 18),
                     (PCNT + 0x08, 3 | 0xfffd << 16),
                     (PCNT + pcnt::INT_ENA, 1),
@@ -179,13 +207,22 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
                 (GDMA + 0xc0 + 0xa8, aes::PERIPHERAL),
                 (AES + 0x90, 1),
                 (AES + 0x98, 1),
-                (AES + aes::INT_ENA, 1),
+                // Without its interrupt nothing but the words it writes tells of its end.
+                (AES + aes::INT_ENA, random.below(2) as u32),
             ];
             setup.extend(&start);
             let mut again = vec![(AES + 0xac, 1), (AES + 0xb8, 1)];
             again.extend(&start);
             let done = (AES + 0x4c, 3, 2);
-            (Part { setup, done, again }, aes::SOURCE)
+            (
+                Part {
+                    index,
+                    setup,
+                    done,
+                    again,
+                },
+                aes::SOURCE,
+            )
         }
         Peripheral::Sha => {
             let mut start = list(3, DATA, 64).to_vec();
@@ -200,10 +237,19 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             let mut again = vec![(SHA + 0x24, 1)];
             again.extend(&start);
             let done = (SHA + 0x18, 1, 0);
-            (Part { setup, done, again }, sha::SOURCE)
+            (
+                Part {
+                    index,
+                    setup,
+                    done,
+                    again,
+                },
+                sha::SOURCE,
+            )
         }
         Peripheral::Rsa => (
             Part {
+                index,
                 setup: vec![(RSA + 0x804, 1), (RSA + rsa::INT_ENA, 1)],
                 done: (RSA + 0x808, 1, 1),
                 again: vec![(RSA + 0x81c, 1), (RSA + 0x814, 1)],
@@ -240,6 +286,10 @@ impl Rig for Esp32s3 {
 
     fn stretches(&self) -> u64 {
         self.cores.ahead.stretches
+    }
+
+    fn word(&self, at: u32) -> u32 {
+        self.clone().load_word(at).unwrap()
     }
 }
 
@@ -294,7 +344,8 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
     if place == 3 {
         let mut stores = Vec::new();
         psram::push_idf_80m_psram_regs(&mut stores);
-        // The data cache, and not the clock.
+        stores.push((EXTMEM + icache::EXTMEM_ICACHE_CTRL, 1));
+        // The caches, and not the clock.
         for (at, value) in stores.split_off(2) {
             let stored = chip.soc.bus().store(Cycle(0), at, Width::Word, value);
             stored.expect("a register of the cache");
@@ -320,5 +371,11 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
 #[test]
 fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
     let rom = boot_rom();
-    compare_seeds(200, |random, calls| random_chip(&rom, random, calls));
+    let run = Peripheral::ALL
+        .into_iter()
+        .filter(|&part| part != Peripheral::Radio);
+    let counts: Vec<u32> = run.map(|part| COUNTS + 4 * part as u32).collect();
+    compare_seeds(200, &counts, |random, calls| {
+        random_chip(&rom, random, calls)
+    });
 }

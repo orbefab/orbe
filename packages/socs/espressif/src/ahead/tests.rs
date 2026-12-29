@@ -29,6 +29,9 @@ const CCOMPARE0: u8 = 240;
 pub(crate) const OTHER_CORES: u32 = 1;
 pub(crate) const PARTS: u32 = 2;
 
+/// GPIO4, which has a net on both chips, and GPIO5, which has none.
+const PADS: u32 = 1 << 4 | 1 << 5;
+
 /// Where the locks lie from [`Board::data`], past the words the programs fight over.
 const LOCKS: [u8; 2] = [32, 36];
 
@@ -72,10 +75,14 @@ pub(crate) struct Board {
     pub(crate) slow: [u32; 3],
     /// A word a transfer under way may read.
     pub(crate) sent: u32,
+    /// A word for each part, which counts how often a program ran it again.
+    pub(crate) counts: u32,
 }
 
 /// A part of the chip that acts on its own, and what a program does to run it again and again.
 pub(crate) struct Part {
+    /// Its word in [`Board::counts`].
+    pub(crate) index: u32,
     pub(crate) setup: Vec<(u32, u32)>,
     /// The part is done where this register, under this mask, reads this value.
     pub(crate) done: (u32, u32, u32),
@@ -92,6 +99,7 @@ pub(crate) trait Rig: Clone {
     fn text(&self, like: &Self) -> String;
     fn go_back(&mut self, to: &Self);
     fn stretches(&self) -> u64;
+    fn word(&self, at: u32) -> u32;
 }
 
 /// The patched function: `addi a3, a3, by`, `nop.n` and `jx a0`, of which the first word moves.
@@ -112,6 +120,7 @@ pub(crate) fn handler(board: &Board, core: usize, parts: &[Part]) -> Program {
     for part in parts {
         let (at, mask, value) = part.done;
         literals.extend([at, mask, value]);
+        literals.push(board.counts + 4 * part.index);
         literals.extend(part.again.iter().flat_map(|&(at, value)| [at, value]));
     }
     let at = board.vectors[core] + 0x300 - 4 * literals.len() as u32;
@@ -136,9 +145,14 @@ pub(crate) fn handler(board: &Board, core: usize, parts: &[Part]) -> Program {
             .and(13, 13, 15)
             .l32r(15, literal + 2)
             .xor(13, 13, 15);
-        literal += 3;
-        let past = program.pc() + 3 + 9 * part.again.len() as u32;
-        program.bnez(13, past);
+        let past = program.pc() + 3 + 12 + 9 * part.again.len() as u32;
+        program
+            .bnez(13, past)
+            .l32r(12, literal + 3)
+            .l32i(13, 12, 0)
+            .addi(13, 13, 1)
+            .s32i(13, 12, 0);
+        literal += 4;
         for _ in &part.again {
             program
                 .l32r(12, literal)
@@ -157,7 +171,7 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
     let word = random.below(6) as u8 * 4;
     let byte = random.below(23) as u8;
     let lock = random.of(&LOCKS);
-    match random.below(if calls { 38 } else { 28 }) {
+    match random.below(if calls { 41 } else { 28 }) {
         0..=2 => program.l32i(t, 2, word),
         3 | 4 => program.s32i(t, 2, word),
         5 => program.add(t, s, 3),
@@ -206,24 +220,26 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
             .l32i(t, 2, word)
             .s32i(t, 2, 20),
         // A constant, and slow memory.
-        23 | 24 => program
-            .l32r(10, 9)
-            .l32i(t, 10, random.below(64) as u8 * 4),
-        25 => program
-            .l32r(10, 10 + random.below(3) as usize)
-            .l32i(t, 10, random.below(64) as u8 * 4),
+        23 | 24 => program.l32r(10, 9).l32i(t, 10, random.below(64) as u8 * 4),
+        25 => {
+            program
+                .l32r(10, 10 + random.below(3) as usize)
+                .l32i(t, 10, random.below(64) as u8 * 4)
+        }
         // A call of the function both cores patch.
         26 | 27 => program.l32r(10, 6).callx0(10),
         28 => program
             .l32r(10, 5)
             .l32r(t, 7 + random.below(2) as usize)
             .s32i(t, 10, 0),
-        29 => program
-            .l32r(10, 10 + random.below(3) as usize)
-            .s32i(t, 10, random.below(64) as u8 * 4),
+        29 => {
+            program
+                .l32r(10, 10 + random.below(3) as usize)
+                .s32i(t, 10, random.below(64) as u8 * 4)
+        }
         30 | 31 => program.movi(10, 1).s32i(10, 11, 0),
-        32 => program.s32i(5, 14, 0x08),
-        33 => program.s32i(5, 14, 0x0c),
+        32 => program.movi(10, PADS as u8).s32i(10, 14, 0x08),
+        33 => program.movi(10, PADS as u8).s32i(10, 14, 0x0c),
         // `rsil` to 3, a write, and back to level 0.
         34 => program
             .raw(&[t << 4, 0x63, 0x00])
@@ -233,6 +249,24 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
             .rsync(),
         35 => program.raw(&WAITI),
         36 => program.l32i(t, 14, 0x04),
+        // A lock let go for a moment, which a waiter must see.
+        37 => program
+            .movi(10, 1)
+            .s32i(10, 2, lock)
+            .movi(10, 0)
+            .s32i(10, 2, lock)
+            .movi(10, 1)
+            .s32i(10, 2, lock)
+            .movi(10, 0)
+            .s32i(10, 2, lock),
+        // An unaligned word whose second part is the patched function's start, and a read of its
+        // first.
+        38 => program
+            .l32r(10, 5)
+            .addi(10, 10, -2)
+            .l32r(t, 14 + random.below(2) as usize)
+            .s32i(t, 10, 0),
+        39 => program.l32r(10, 5).addi(10, 10, -4).l32i(t, 10, 0),
         _ if sends => program.l32r(10, 13).s32i(t, 10, 0),
         _ => program.nop(),
     };
@@ -251,7 +285,7 @@ pub(crate) fn program(
         board.vectors[core],
         board.raise[1 - core],
         board.gpio,
-        1 << 4,
+        PADS,
         board.patched[0],
         board.patched[1],
         patch(1),
@@ -259,17 +293,14 @@ pub(crate) fn program(
         board.constant,
     ];
     literals.extend(board.slow);
-    literals.push(board.sent);
+    literals.extend([board.sent, patch(1) << 16 | 0x1234, patch(1) << 16 | 0x5678]);
     let first = literals.len();
     for part in parts {
         literals.extend(part.setup.iter().flat_map(|&(at, value)| [at, value]));
     }
     let mut program = Program::at(board.code[core], &literals);
     for literal in (first..literals.len()).step_by(2) {
-        program
-            .l32r(2, literal)
-            .l32r(3, literal + 1)
-            .s32i(3, 2, 0);
+        program.l32r(2, literal).l32r(3, literal + 1).s32i(3, 2, 0);
     }
     program
         .l32r(2, 1)
@@ -351,20 +382,33 @@ fn compared<R: Rig>(chip: R, random: &mut Random, through: u64, seed: u64) -> (R
 }
 
 /// Compares the chips `make` builds for each seed. `make` takes whether the programs reach past
-/// the memory.
-pub(crate) fn compare_seeds<R: Rig>(seeds: u64, make: impl Fn(&mut Random, bool) -> R) {
+/// the memory. Every part with a word in `counts` must have run again in some seed.
+pub(crate) fn compare_seeds<R: Rig>(
+    seeds: u64,
+    counts: &[u32],
+    make: impl Fn(&mut Random, bool) -> R,
+) {
     let set = |name: &str| std::env::var(name).ok().map(|n| n.parse().unwrap());
     let from = set("ORBE_FROM").unwrap_or(1);
     let seeds = set("ORBE_SEEDS").unwrap_or(seeds);
     let (mut stretches, mut faults) = (0, Vec::new());
+    let mut again = vec![0; counts.len()];
     for seed in from..from + seeds {
         let mut random = Random::new(seed);
         let chip = make(&mut random, seed % 2 == 0);
         let (ran, fault) = compared(chip, &mut random, 12_000, seed);
         stretches += ran.stretches();
+        for (again, &count) in again.iter_mut().zip(counts) {
+            *again += ran.word(count);
+        }
         faults.extend(fault.map(|fault| (seed, fault)));
     }
-    println!("{seeds} seeds, {stretches} stretches, {} faults", faults.len());
+    println!(
+        "{seeds} seeds, {stretches} stretches, {} faults, parts {again:?}",
+        faults.len()
+    );
     assert!(stretches > 20 * seeds, "only {stretches} stretches ran");
     assert!(faults.len() as u64 <= seeds / 8, "{faults:#?}");
+    let ran = again.iter().all(|&again| again > 0);
+    assert!(ran || seeds < 100, "a part never ran again: {again:?}");
 }
