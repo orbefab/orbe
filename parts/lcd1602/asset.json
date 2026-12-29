@@ -2,21 +2,21 @@
   "part": "lcd1602",
   "source": {
     "script": "model.py",
-    "sha256": "c952f373fc7cc34625491675d003d92818887c1386c4402d9cf152adc1aec05c",
-    "bytes": 1772
+    "sha256": "f2f95a14bb4a275cb11477778f5e8f1a97f2149fb580abc127b9f2679880d4ed",
+    "bytes": 3024
   },
   "files": {
     "lcd1602.glb": {
-      "sha256": "ca3165f82ba979de34b9fc851952997e4959214913a2dc0c7eb12890bd780f07",
-      "bytes": 104008
+      "sha256": "d4ca915d2e11b15944c748951f40a5009500fbd68755881b106afea7266736b7",
+      "bytes": 142880
     }
   },
   "box": {
-    "min": [-39.999999, -17.999999, 2.54],
-    "max": [39.999999, 17.999999, 4.14]
+    "min": [-39.999999, -17.999999, 2.52],
+    "max": [39.999999, 17.999999, 4.16]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "resin",
+      "z_mm": 2.52
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 4,
+      "primitives_out": 3
     },
     "composition": {
       "children": 4,
       "lowest_node": "bias/(unnamed)",
       "z_mm": 2.06,
-      "draw_calls": 42
+      "draw_calls": 44
     }
   }
 }

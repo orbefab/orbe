@@ -7,6 +7,9 @@ From Worldsemi WS2812B-V5 V1.0 p2 Mechanical Dimensions and PIN Configuration
 0.9 x 0.9 mm, lens recess dia 4.00 mm (inner emitter cup 3.35 mm).
 Pin 1 (VDD) is at -X +Y, Pin 2 (DOUT) at -X -Y, Pin 3 (VSS, chamfered corner)
 at +X -Y, Pin 4 (DIN) at +X +Y.
+
+The window shows the controller chip and the three emitters, as Adafruit's photo of the ring
+shows them. Their places are by eye (`# verify`).
 """
 
 import sys
@@ -14,7 +17,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import board, glb, paint
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z
 
@@ -33,6 +36,12 @@ PADS = (
 _WHITE = plastic("#ECEAE4")
 _LENS = plastic("#D8D4C8")
 _TIN = tin()
+_CHIP = plastic("#4A4238")
+
+
+def _chip(z):
+    emitters = [board.disc(0.75, y, z, 0.17, 6) for y in (-0.55, 0.0, 0.55)]
+    return bd.Compound([board.rect(-0.55, 0.0, z, 0.95, 1.2), *emitters])
 
 
 def ws2812b_5050_shape():
@@ -47,6 +56,7 @@ def ws2812b_5050_shape():
     children = [
         paint(body, "body", _WHITE),
         paint(cyl_z(0, 0, top - 0.45, top, LENS_R), "lens", _LENS),
+        paint(_chip(top + 0.01), "chip", _CHIP),
     ]
     for lead, x, y in PADS:
         children.append(paint(box(x, y, PAD_T / 2.0, px, py, PAD_T), f"lead-{lead}", _TIN))

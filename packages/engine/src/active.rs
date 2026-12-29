@@ -264,6 +264,11 @@ pub(crate) struct SpiTarget {
     /// on the next one's `D0`, and 0 for the chain's head. It takes every record on its `SCLK`
     /// line, and its `CS` pin is a latch. `None` for a target its `CS` frames.
     pub(crate) shifts: Option<u8>,
+    /// The chip's watch on `CS`, for a target its `CS` frames, so a change of it inside a
+    /// transfer is seen. `None` for a shift register and a test-only chip.
+    pub(crate) cs_watch: Option<usize>,
+    /// The chip's watch on its reset pin, active low, for a target `cs_watch` names that has one.
+    pub(crate) reset_watch: Option<usize>,
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -1405,6 +1410,8 @@ pub(crate) struct Actives {
     /// record still in flight when the run ends are read on. Kept only when a record line has
     /// takers with levels.
     landed: Option<(Solution, Levels)>,
+    /// When the `CS` of each of `routing`'s framed SPI targets last changed, `None` before it did.
+    cs_moved: Vec<Option<route::CsMove>>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
     /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
@@ -2069,10 +2076,11 @@ impl Actives {
             displays,
             leds,
             horns,
-            routing,
             routing_fault: None,
             link_levels: BTreeMap::new(),
             landed: None,
+            cs_moved: routing.cs_still(),
+            routing,
             air,
             #[cfg(test)]
             keep_every: false,
@@ -2444,8 +2452,13 @@ impl Actives {
         after: &Levels,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
-        let landed = route::Landed { x, levels: after };
+        let landed = route::Landed {
+            x,
+            levels: after,
+            cs_moved: &self.cs_moved,
+        };
         let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, landed);
+        (self.routing).note_cs(&mut self.cs_moved, at, x, before, after);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
         }
@@ -2808,7 +2821,11 @@ impl Actives {
         record: &Record,
         stood: Option<Time>,
     ) -> route::Checked {
-        let landed = (self.landed.as_ref()).map(|(x, levels)| route::Landed { x, levels });
+        let landed = (self.landed.as_ref()).map(|(x, levels)| route::Landed {
+            x,
+            levels,
+            cs_moved: &self.cs_moved,
+        });
         let sender = circuit.actives[from].part;
         let passed = circuit.actives[from].takes.pulses.is_some();
         let highs = match passed {
@@ -3219,9 +3236,11 @@ impl Actives {
                     *sender,
                     record,
                     at,
-                    self.landed
-                        .as_ref()
-                        .map(|(x, levels)| route::Landed { x, levels }),
+                    self.landed.as_ref().map(|(x, levels)| route::Landed {
+                        x,
+                        levels,
+                        cs_moved: &self.cs_moved,
+                    }),
                 )
             })
             .collect();
@@ -3412,6 +3431,7 @@ impl Actives {
         after: &Levels,
         switched: &[(usize, GateSwitch)],
     ) {
+        (self.routing).note_cs(&mut self.cs_moved, at, x, before, after);
         if self.rails_move(x) | self.supply_flips(before, after) {
             self.hand_on_before_flip(circuit, at);
             self.keep_landed(x, after);

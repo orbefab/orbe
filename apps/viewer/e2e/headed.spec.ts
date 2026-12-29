@@ -389,7 +389,7 @@ test.describe("live session", () => {
   test("a lit addressable LED's halo only adds to a lit plain LED beside it", async () => {
     const text = readFileSync(join(REPO, "blocks/nano-neopixel-ring/scene.jsonc"), "utf8")
       .replace('"ring": { "type": "neopixel-ring-16" },', '"ring": { "type": "neopixel-ring-16" }, "r9": { "type": "resistor-axial", "resistance": "220" }, "led9": { "type": "led-5mm" },')
-      .replace('"ring": { "at": [92, 0, 0] },', '"ring": { "at": [92, 0, 0] }, "r9": { "at": [75, 22, 0] }, "led9": { "at": [92, 22, 0] },')
+      .replace('"ring": { "at": [100, 4, 0] },', '"ring": { "at": [100, 4, 0] }, "r9": { "at": [83, 26, 0] }, "led9": { "at": [100, 26, 0] },')
       .replace('["bb.g29", "ring.DIN", { "color": "#2563eb" }],', '["bb.g29", "ring.DIN", { "color": "#2563eb" }], ["bb.Y23", "r9.a"], ["r9.b", "led9.anode"], ["led9.cathode", "bb.Z23"],');
     expect(text.match(/r9|led9/g)?.length).toBe(8);
     blockCopy("blocks/nano-neopixel-ring", RING, ["build/ring.ino.hex"], text);

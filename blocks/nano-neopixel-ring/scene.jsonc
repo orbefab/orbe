@@ -1,7 +1,7 @@
 // A Nano drives a 16-pixel WS2812B NeoPixel ring through a 470 ohm resistor on DIN.
 // The Nano straddles columns 1 to 15 (D6 is j7, 5V is a12, GND is j12).
 // The ring sits beside the right end of the breadboard with its right-angle header facing
-// the board, so GND, 5V and DIN jumper cleanly from Z29, Y29 and f29 with no crossings.
+// the board, so GND, 5V and DIN jumper cleanly from Z29, Y29 and g29 with no crossings.
 {
   "format": 4,
   "parts": {
@@ -16,7 +16,7 @@
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
     "r1": { "on": { "a": "bb.f25" } }, // b lands in f29
-    "ring": { "at": [92, 0, 0] }, // header faces -X with clearance for jumper boots past the breadboard edge
+    "ring": { "at": [100, 4, 0] }, // header faces -X with clearance for jumper boots past the breadboard edge
   },
   "nets": { "GND": "nano.GND" },
   "wires": [

@@ -31,6 +31,26 @@ def replay(opcode, command, data, lanes, cs):
     return {"phases": phases, "lanes": lanes, "bytes": list(data), "cs": cs}
 
 
+def test_window_and_reset() -> None:
+    """A short CASET keeps its other bytes, SWRESET keeps COLMOD, and row 360 is not shown."""
+    rows, image, state = render(
+        [
+            replay(0x02, 0x3A, [0x55], 1, "released"),
+            replay(0x02, 0x01, [], 1, "released"),
+            replay(0x02, 0x2A, [0, 200, 0, 219], 1, "released"),
+            replay(0x02, 0x2A, [0, 210], 1, "released"),
+            replay(0x02, 0x2A, [], 1, "released"),
+            replay(0x02, 0x2B, [0x01, 0x67, 0x01, 0x68], 1, "released"),
+            replay(0x32, 0x2C, [7] * 40, 4, "released"),
+        ]
+    )
+    assert state["colmod"] == 0x55
+    assert rows[0][:5] == [210, 359, 219, 360, 40]
+    at = (359 * 360 + 210) * 2
+    assert image[at : at + 20] == bytes([7] * 20)
+    assert sum(1 for byte in image if byte) == 20
+
+
 def last_rectangle(events):
     """The first pixel transaction of the last rectangle."""
     pixel_writes = [event for event in events if event["phases"] and event["phases"][0]["value"] == 0x32]
@@ -89,8 +109,15 @@ def test_replay_compare() -> None:
     assert frame[:2] == bytes([0xAB, 0xCD])
     _, _, on = render([replay(0x02, 0x29, [], 4, "released")])
     assert on["flags"]["display_on"], "a DISPON with no bytes runs"
-    _, _, off = render([replay(0x32, 0x29, [], 1, "released")])
+    _, _, four = render([replay(0x32, 0x29, [], 1, "released")])
+    assert four["flags"]["display_on"], "a four-lane opcode takes any command"
+    _, _, off = render([replay(0x03, 0x29, [], 1, "released")])
     assert not off["flags"]["display_on"], "a data-less command still checks its opcode"
+    window = [replay(0x02, command, [0, 5, 0, 6], 1, "released") for command in (0x2A, 0x2B)]
+    corner = replay(0x02, 0x2C, [], 1, "released")
+    after = replay(0x32, 0x3C, [0xAB, 0xCD], 4, "released")
+    _, split, _ = render([colmod, *window, corner, after])
+    assert split[(5 * 360 + 5) * 2 :][:2] == bytes([0xAB, 0xCD]), "RAMWR alone on one lane moves to the corner"
     held = replay(0x32, 0x2C, [0x11, 0x22], 4, "held")
     bad = replay(None, 0, [0x33, 0x44], 1, "held")
     good = replay(None, 0, [0x55, 0x66], 4, "released")

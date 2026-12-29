@@ -486,6 +486,8 @@ enum Effect {
     /// The write ends the run when it gives this pad of the flash another IO_MUX function, or turns
     /// its input off, unless the flash runs on without that.
     FlashPad(u8),
+    /// The write ends the run when it takes this pad of a PSRAM off IO_MUX function 4.
+    PsramPad,
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
     /// A write to SYSTEM's gates is listed when it changes a bit the model keeps without
@@ -560,6 +562,9 @@ fn effect(addr: u32) -> Option<Effect> {
         // function, so a write of theirs takes none of these.
         (IO_MUX, 0x6c) => Effect::Refuse(gpio::MCU_SEL, psram_cs),
         (IO_MUX, 0x70..=0x84) => Effect::FlashPad((27 + (offset - 0x70) / 4) as u8),
+        // GPIO33 to GPIO37, `SPIIO4` to `SPIIO7` and `SPIDQS` on function 4 (ESP32-S3 TRM v1.8,
+        // Table 6.12-1), which an octal PSRAM needs once ESP-IDF has started it.
+        (IO_MUX, 0x88..=0x98) => Effect::PsramPad,
         (GPIO, 0x74..=0x134) => Effect::Report(gpio::PIN_UNRUN),
         (I2C0 | I2C1, 0x04) => Effect::Report(i2c::CTR_UNRUN),
         (I2C0 | I2C1, 0x10 | 0x78 | 0x7c | 0x84) => Effect::Report(u32::MAX),
@@ -661,9 +666,7 @@ impl Soc {
         soc.plain.insert(RTC_CNTL + sleep::DIG_PWC, 0);
         soc.plain.insert(RTC_CNTL + app::SW_CPU_STALL, 0);
         for port in 0..2 {
-            for (signal, level) in soc.spi[port].idle() {
-                soc.gpio.set_signal(signal, level);
-            }
+            soc.idle_spi(port);
             soc.idle_i2c(port);
         }
         soc.idle_ledc();
@@ -2491,9 +2494,7 @@ impl Soc {
                     }
                     Err(setting) => self.ending = Some(Ending::Setting(spi2::NAMES[port], setting)),
                 }
-                for (signal, level) in self.spi[port].idle() {
-                    self.gpio.set_signal(signal, level);
-                }
+                self.idle_spi(port);
                 true
             }
             _ if MMU_TABLE.contains(&addr) => {
@@ -2801,8 +2802,16 @@ impl Soc {
 
     fn reset_spi(&mut self, port: usize) {
         self.spi[port].reset();
+        self.idle_spi(port);
+    }
+
+    /// Puts the host's idle levels on the pads that carry its signals.
+    fn idle_spi(&mut self, port: usize) {
         for (signal, level) in self.spi[port].idle() {
             self.gpio.set_signal(signal, level);
+        }
+        if spi2::BASES[port] == spi2::SPI2 {
+            self.gpio.set_fspiq_out(self.spi[port].drives_d1());
         }
     }
 
@@ -3435,6 +3444,14 @@ impl Soc {
                 } =>
             {
                 self.ending = Some(ending);
+                return Err(Exit::Stop);
+            }
+            Some(Effect::PsramPad)
+                if self.psram.is_some()
+                    && kept.is_some_and(|kept| kept & gpio::MCU_SEL == gpio::FUNCTION_4)
+                    && value & gpio::MCU_SEL != gpio::FUNCTION_4 =>
+            {
+                self.ending = Some(Ending::FlashCommand(FlashRefusal::Pads));
                 return Err(Exit::Stop);
             }
             Some(Effect::Report(bits))

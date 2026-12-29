@@ -1,8 +1,9 @@
 // A passive buzzer on D8 of a Nano plays two notes, built on a half-size breadboard.
-// The Nano straddles the center channel over columns 1 to 15. D8 is column 5 on the f to j side.
-// 5V is a12 and GND is column 12 on the f to j side. The coil wants 3 V to 5 V peak. A 2N2222 switches it from the 5 V
-// rail through 10 ohm, so the coil sees about 3.5 V and D8 only drives the base. A 1N4007 across
-// the coil carries its current when the transistor turns off, as the buzzer's sheet draws it.
+// The Nano straddles the center channel over columns 1 to 15. D8 is column 5 and GND column 12
+// on the f to j side, and 5V is column 12 on the a to e side. The coil wants 3 V to 5 V peak. A
+// 2N2222 switches it from 5V through 10 ohm, so the coil sees about 3.5 V and D8 only drives the
+// base. A 1N4007 across the coil carries its current when the transistor turns off, as the
+// buzzer's sheet draws it. Each wire stays on its own side of the Nano.
 {
   "format": 4,
   "parts": {
@@ -19,19 +20,20 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "rs": { "on": { "a": "bb.f18" } }, // b in f22, the buzzer's + strip
-    "bz1": { "on": { "+": "bb.j22" } }, // - about three columns along, in column 25
-    "d1": { "on": { "anode": "bb.g26" }, "rotate": [0, 0, 180] }, // cathode in g22, the buzzer's + strip
-    "q1": { "on": { "collector": "bb.h26" } }, // base in h27, emitter in h28
-    "rb": { "on": { "a": "bb.d22" } }, // b in d26, across the channel from the base
+    "rb": { "on": { "a": "bb.i16" } }, // b in i20, the base's strip
+    "q1": { "on": { "collector": "bb.h19" } }, // base in h20, emitter in h21
+    "rs": { "on": { "a": "bb.c20" } }, // b in c24
+    "bz1": { "on": { "+": "bb.j24" } }, // - about three columns along, in column 27
+    "d1": { "on": { "anode": "bb.f28" }, "rotate": [0, 0, 180] }, // cathode in f24, the buzzer's + strip
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.a12", "bb.j18", { "color": "#d12b2b" }], // 5V to rs.a
-    ["bb.j5", "bb.a22"], // D8 to rb.a's strip
-    ["bb.f25", "bb.f26"], // the buzzer's - to the collector's strip
-    ["bb.a26", "bb.j27"], // rb.b's strip to q1.base
-    ["bb.j12", "bb.X13", { "color": "#161616" }], // GND to the - rail
-    ["bb.j28", "bb.X28", { "color": "#161616" }], // q1.emitter to the - rail
+    ["bb.a12", "bb.a20", { "color": "#d12b2b" }], // 5V to rs.a
+    ["bb.e24", "bb.g24", { "color": "#e8771a" }], // rs.b to the buzzer's + strip
+    ["bb.j5", "bb.j16", { "color": "#f1c40f" }], // D8 to rb.a's strip
+    ["bb.g27", "bb.h28", { "color": "#2563eb" }], // the buzzer's - to the diode's anode
+    ["bb.g28", "bb.g19", { "color": "#16a34a" }], // and on to q1.collector
+    ["bb.j12", "bb.Z13", { "color": "#161616" }], // GND to the - rail
+    ["bb.j21", "bb.Z20", { "color": "#161616" }], // q1.emitter to the - rail
   ],
 }

@@ -2,13 +2,13 @@
   "part": "buzzer-12mm",
   "source": {
     "script": "model.py",
-    "sha256": "45296ef98bbe68fc89fb7c56aee82de71f203b639571e55bad15c2574c561cfa",
-    "bytes": 1621
+    "sha256": "dc4dc2c49d344a8826a057f38e803e92d1923d81b8f7274a236564177da0ec27",
+    "bytes": 2113
   },
   "files": {
     "buzzer-12mm.glb": {
-      "sha256": "aa88e7f1bb699784ad64a55c007956c0c6e4752088611039fe3bc3ef49984017",
-      "bytes": 17208
+      "sha256": "cb64bcda4f1cc652071dce915ea01dbd6a6639da835c33053d2b7e4f6aafde8c",
+      "bytes": 20016
     },
     "buzzer-12mm.anchors.json": {
       "sha256": "fb511f49e2794a94b0d7ca83d2a81ea1903dfbea6fc86c691cf9f933274cda12",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-6, -5.983223, -8],
-    "max": [6, 5.983223, 8.5]
+    "max": [6, 5.983223, 8.52]
   },
   "kept_nodes": ["lead-1", "lead-2"],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 3,
-      "primitives_out": 3
+      "primitives_in": 4,
+      "primitives_out": 4
     }
   }
 }

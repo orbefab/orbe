@@ -2,21 +2,21 @@
   "part": "bss138-level-shifter",
   "source": {
     "script": "model.py",
-    "sha256": "adc5df1be8a97d5b2afa2a05e0d4632d1548d3e6a78c3fd50d891adaa7c6e934",
-    "bytes": 1366
+    "sha256": "b05203c4768dfdf4b9cef7c605da216da19bc93208d1484105934f642eb2a51b",
+    "bytes": 2800
   },
   "files": {
     "bss138-level-shifter.glb": {
-      "sha256": "dacab98df03952cef18df01bd36aa976c23652a31b7051f076e2a85d4a3157b1",
-      "bytes": 1780
+      "sha256": "8629e5dc98d47002fa8764dd2f05a9ead4ec865f9fced6cc385807e4c002600b",
+      "bytes": 52116
     }
   },
   "box": {
-    "min": [-7.62, -6.35, 2.54],
-    "max": [7.62, 6.35, 4.14]
+    "min": [-7.62, -6.35, 2.52],
+    "max": [7.62, 6.35, 4.16]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "back-print",
+      "z_mm": 2.52
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 4,
+      "primitives_out": 3
     },
     "composition": {
       "children": 14,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 53
+      "lowest_node": "back-print",
+      "z_mm": 2.52,
+      "draw_calls": 55
     }
   }
 }

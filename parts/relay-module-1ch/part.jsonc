@@ -36,7 +36,7 @@
     { "seller": "HobbyElectronica", "url": "https://www.hobbyelectronica.nl/en/product/relais-module-1-kanaals-5v-ky-019/", "checked": "2026-12-26" }
   ],
   "uses": {
-    "relay-srd-05vdc-sl-c": "0.1.6",
+    "relay-srd-05vdc-sl-c": "0.1.7",
     "npn-l8050-sot23": "0.2.6",
     "resistor-0603": "0.2.0",
     "diode-do41-flush": "0.1.1",
@@ -101,7 +101,7 @@
   "layout": {
     "hdr": { "at": [0, -10, 6.68], "rotate": [180, 0, 0] },
     "t": { "at": [5, 11.7, 4.14] },
-    "k": { "at": [7, -0.8, 4.14] },
+    "k": { "at": [5, -0.8, 4.14] },
     "q": { "at": [-10, -2.6, 4.14] },
     "rb": { "at": [-10, -5.4, 4.14] },
     "rled": { "at": [-10, -7.2, 4.14] },

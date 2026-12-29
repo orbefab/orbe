@@ -2971,6 +2971,33 @@ mod tests {
             let halt = chip.run_until(c(1000));
             assert_eq!(halt, expected, "GPIO{pad}'s input off on {lines} lines");
         }
+        // An octal PSRAM's data and strobe are GPIO33 to GPIO37 on function 4. They are free
+        // before start-up puts them there, and on a chip with no PSRAM.
+        for (pad, psram) in (33..=38).flat_map(|pad| [(pad, true), (pad, false)]) {
+            let mux = IO_MUX + 4 + 4 * pad;
+            for (before, after, takes) in [
+                (4, 2, true),
+                (4, 1, true),
+                (4, 4, false),
+                (1, 4, false),
+                (1, 2, false),
+            ] {
+                let program = store_after_two_loads(mux, after << 12 | 0xf00, 0);
+                let mut chip = program.chip();
+                if psram {
+                    chip.use_psram(PsramKind::Octal8Mb);
+                }
+                chip.soc
+                    .gpio
+                    .write_io_mux(4 + 4 * pad, before << 12)
+                    .unwrap();
+                let fault = Fault::FlashCommand(FlashRefusal::Pads, pro(program.entry() + 6));
+                let expected = (takes && psram && pad < 38).then_some(Halt::Fault(c(2), fault));
+                let halt = chip.run_until(c(1000));
+                let case = format!("GPIO{pad}, PSRAM {psram}, function {before} to {after}");
+                assert_eq!(halt, expected, "{case}");
+            }
+        }
         for pad in [21, 26, 27, 28, 29, 30, 31, 32, 33] {
             let (enable, bit) = if pad < 32 {
                 (0x20, 1 << pad)

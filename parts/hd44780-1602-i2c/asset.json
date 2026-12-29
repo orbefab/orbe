@@ -2,13 +2,13 @@
   "part": "hd44780-1602-i2c",
   "source": {
     "script": "model.py",
-    "sha256": "ef4e8a5e69c7d280ff75ee2e2cd9349d7f3418bd1758ac7214b0dda52a2a3c40",
-    "bytes": 2985
+    "sha256": "2a7780cf29436ef8e2f35fe88132a8243cfec135e780eb1db515b35c26111f43",
+    "bytes": 3661
   },
   "files": {
     "hd44780-1602-i2c.glb": {
-      "sha256": "cbc99fee6e4a282b1e5a0ad2bdca161981731465d17b7e39c51c2b4d27fbe7ac",
-      "bytes": 193508
+      "sha256": "c4a54a9d7e98338fd83251ac8746aa70a27f6b73a3466dfbfeff7f1bc5c0c593",
+      "bytes": 215212
     },
     "hd44780-1602-i2c.anchors.json": {
       "sha256": "dadd385145207f08e415b19377142388a2a4777bf99ac765b60e6b5160b12b43",
@@ -20,7 +20,7 @@
     "max": [39.999999, 17.999999, 9.63]
   },
   "kept_nodes": ["glass"],
-  "draw_calls": 6,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["glass"]
     },
     "merge": {
-      "primitives_in": 40,
-      "primitives_out": 6
+      "primitives_in": 41,
+      "primitives_out": 7
     }
   }
 }
