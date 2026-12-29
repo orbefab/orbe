@@ -72,6 +72,7 @@ fn start(kind: &str) -> Option<Start> {
             mpu6050::model::qmi8658::WATCH_VDD_MIN,
             mpu6050::model::qmi8658::WATCH_VDDIO_MIN,
         ]),
+        "axp2101" => Start::Watches(&[axp2101::model::WATCH_VSYS]),
         "cst9217" => Start::Watches(&[cst816::model::cst9217::WATCH_VCC_MIN]),
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"

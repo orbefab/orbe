@@ -1738,6 +1738,46 @@ SPI, the FIFO, the AttitudeEngine, a magnetometer, the tap, step and motion engi
 
 A part file cannot name this kind yet.
 
+### AXP2101
+
+`kind` is `axp2101`, an X-Powers AXP2101 power chip with a charger and a fuel gauge, AXP2101 Datasheet V1.4. It is an active chip with no clock of its own and an I2C target at address 0x34. Pins are `VBUS`, `BAT`, `VSYS`, `GND`, `DCDC1`, `ALDO1`, `SCK`, `SDA`, `IRQ`, `PWROK` and `PWRON`. Every pin is required.
+
+| Field | Unit | What it is |
+| --- | --- | --- |
+| `rails` | | Each rail as the chip starts, `{ "voltage": …, "on": … }` by its name: `DCDC1` to `DCDC5`, `ALDO1` to `ALDO4`, `BLDO1`, `BLDO2`, `CPUSLDO`, `DLDO1` and `DLDO2`. `DCDC1` and `ALDO1` are required. A rail left out is off, at its lowest voltage. |
+| `battery_charge` | `1` | A live input, how full the battery is, 0 to 1. |
+| `low_resistance` | `ohm` | From `SDA`, `IRQ` or `PWROK` to `GND` while it is low. |
+| `vbus_resistance` | `ohm` | From `VBUS` to `VSYS`. |
+| `battery_resistance` | `ohm` | From `BAT` to `VSYS`. |
+
+The rails' start values are burned into the chip in its factory, and a board maker orders a chip with its own. So they are fields of the part. The datasheet gives none. A `voltage` that the rail has no setting for is [`netlist.value`](diagnostics.md#netlistvalue), rule `step`. The world must declare a `temperature`, which the chip reports as its own.
+
+`VBUS` feeds `VSYS` while it is a supply, from 3.9 V until it falls under 3.75 V. Without it `BAT` does, from 2.5 V until it falls under 2.4 V. `DCDC1` and `ALDO1` are switches from `VSYS`. Each one needs a [`linear_regulator`](#linear-regulator) from its pin to the board's rail, with the rail's voltage as its `output_voltage`, and the current that rail can give as its limit. While a rail is off its pin is at `GND` through 100 ohm. With a `reverse_diode` on the regulator, the rail's capacitors empty through it, as the real chip empties them. A regulator has no soft start, so the charge its capacitors take as the rail comes on is well over what the rail can give for long. A `sustained` rating of its current with a `tau` of 1 ms leaves that out. The other 12 rails are registers alone.
+
+- A supply on `VBUS` turns the chip on. A battery alone does not, until `PWRON` is held for the 512 ms of `ONLEVEL` (§6.5.4). All rails come on together, and `PWROK` goes high after its delay.
+- `REG10` bit 0 turns the rails off, and bit 1 turns them off and on again. So does a hold of `PWRON` for `OFFLEVEL`, 6 s unless a sketch changes it, and a `VSYS` under 2.6 V. `PWROK` goes low 4 ms before the rails go. A rail that a write turns off loses its voltage, the ESP32's own too.
+- Holding `PWRON` low is a press. `REG49` has a bit for its fall, its rise, a short press and one of `IRQLEVEL` or longer, 1.5 s unless a sketch changes it. It also has the coming and going of `VBUS` and of the battery, `REG4A` the start and the end of a charge, and `REG48` the two low battery levels and a new percentage. A bit is set only while its enable bit in `REG40` to `REG42` is, a write of 1 clears it, and `IRQ` is low while one is set (§6.12).
+- The ADC measures `BAT`, `VBUS`, `VSYS` and the chip's temperature every 100 ms, on the channels `REG30` turns on. `TS` reads 25 °C.
+- The charger runs while `VBUS` is over `BAT` and `REG18` has it on. It draws the trickle, precharge or constant current of its registers from `VBUS` into `BAT`, until `BAT` is at the target of `REG64`. It starts again 0.1 V under it. `REG01` tells its state, and never the constant voltage one.
+- `REGA4` is `battery_charge` in percent. The battery is the circuit's own, such as a voltage source, and neither charges nor drains.
+
+`ratings.vbus_voltage` is the ceiling on `VBUS` over `GND`, and `ratings.pin_voltage` the one on every other pin. `ratings.below_ground` is how far any pin may sit below `GND`. `ratings.vbus_max` is the most operating `VBUS`.
+
+These are estimates, to check on a real chip:
+
+- The 10 ms from what turns the chip on to its rails, and the 16 ms a press must last.
+- What the factory burns in besides the rails: `ONLEVEL` at 512 ms, a long hold that turns the chip off, `PWROK` after 8 ms, and the charge current of 300 mA.
+- That a battery that comes in does not turn the chip on.
+- The 100 ms between two rounds of the ADC, and 1 ms from a write that asks for one to it.
+- That a battery is there from 1 V to 0.3 V over the charge target.
+- 0.01 ohm in a rail's switch, 100 ohm from a rail that is off to `GND`, 100 kohm from `PWRON` to `VSYS`, and the 40 µA the chip takes itself, which the datasheet gives for its rails off.
+- The scale of the chip's temperature, and the 0x4A of `REG03`, which drivers tell it by. Both are XPowersLib's.
+- That a burst goes on to the next register.
+
+The chip does not limit the current from `VBUS`, does not add the battery's to it, and does not turn off on a rail that is short or on a `VBUS` over 7 V. The charge's timers, its fall at the end, the battery's thermistor, the sleep, the watchdog, `CHGLED`, `RTCLDO1`, `RTCLDO2` and the button cell's charger are not modelled. Asking for a feature that would change what the board does is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, `power_rail`, `power_charger`, `power_gauge` or `power_access`. A register that changes nothing here, such as the mode of `CHGLED`, holds what is written and stays quiet.
+
+A part file cannot name this kind yet.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -2039,6 +2079,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `st7789`, `ili9341`, `gc9a01` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `CS`, `SCLK`, `DIN`, `DC` and `RST` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |

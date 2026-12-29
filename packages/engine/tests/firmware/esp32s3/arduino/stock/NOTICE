@@ -88,6 +88,11 @@ https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C at commit
 82f19733b9480e1c5f4fd843e996497605f286be. The three compiles map the library's path, the sketch's and
 the core's to /arduino and /arduino15.
 
+The axp2101 app also links XPowersLib 0.2.6, Copyright (c) 2022 lewis he, under the MIT license whose
+notice is in axp2101/LICENSE-xpowerslib. Its source is examples/arduino/libraries/XPowersLib of that
+same repository and commit of Waveshare's. The compile maps the library's path, the sketch's and the
+core's to /arduino and /arduino15.
+
 The station, setmac, macswap, adc2wifi, lightsleep, wifisleep, tcp, http, https and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
 Apache License 2.0, and more of Mbed TLS, under the terms above. The mqtt app also links ESP-IDF's
@@ -112,7 +117,7 @@ their partition tables are kept in a hard-case pack case instead, named below, i
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf and esp32s3-stock-qmi8658accel fixtures read the blink fixture's partition table. The flash32 fixture's is 3072 bytes,
+The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf, esp32s3-stock-qmi8658accel and esp32s3-stock-axp2101 fixtures read the blink fixture's partition table. The flash32 fixture's is 3072 bytes,
 d8bdbdc14e4638b764b6b67fbe7dd2ad82592f8ee24a8615e781d7ed0dbcd0af. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
@@ -212,6 +217,8 @@ qmi8658idf   packages/scene/tests/fixtures/esp32s3-stock-qmi8658idf
              app 295296 abd73785fcc51b4cbe583ccdd865cea5c41173bd40ff6e41659f00b48d7f9081
 qmi8658accel packages/scene/tests/fixtures/esp32s3-stock-qmi8658accel
              app 330560 e9d12fcf5a271b0fcae07fce58980b3a88fd9eeeefea581010f18126da774efd
+axp2101      packages/scene/tests/fixtures/esp32s3-stock-axp2101
+             app 310800 a47aa8681fb66349b5303a827421a38fec5dcaf5335401fe0666fd8a9a05a332
 flash32      packages/scene/tests/fixtures/esp32s3-stock-flash32
              app 274496 ad6d96c2799a17baf1db5d10a5f9ee722eb67b25ef0a5f1200f783060dde01ac
 hspi         packages/scene/tests/fixtures/esp32s3-stock-hspi

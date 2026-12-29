@@ -4,6 +4,7 @@ mod ahct125;
 mod analog_serial;
 mod atmega328p;
 mod atmega_gaps;
+mod axp2101;
 mod blink;
 mod blinker;
 mod bmp280;
