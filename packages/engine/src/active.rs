@@ -15,6 +15,7 @@ use crate::netlist::{NetId, Netlist, PartId};
 
 pub(crate) mod duty;
 pub(crate) mod i2c;
+mod looks;
 pub(crate) mod native;
 pub(crate) mod onewire;
 pub(crate) mod pulse;
@@ -30,6 +31,8 @@ use crate::device::{
     mpu6050, pulses_replay, sg90, spi_replay, ssd1306, st77916, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
+use looks::Looks;
+pub use looks::Places;
 use native::{Env, Hosted};
 
 use crate::device::Declared;
@@ -1508,6 +1511,8 @@ struct Ahead {
     /// The core a commit behind the copy runs to the commit on, kept for its buffers and the
     /// instructions it decoded. Snapshots and the committed core never run, so they decode none.
     runner: Option<Core>,
+    /// The looks at where a chip's CPUs stand, while someone asks where its time goes.
+    looks: Option<Box<Looks>>,
     /// How far, in ps, rewinds threw away a run the copy had done: from the commit it runs
     /// again from to where it had reached. A commit behind the copy adds what it runs again:
     /// from the snapshot or commit it starts at to the commit.
@@ -1732,8 +1737,36 @@ impl Ahead {
             self.core.clone_from(committed);
             let early = self.core.run_until(env, at);
             assert_eq!(early, None, "a core stopped where its copy did not");
+            if let Some(looks) = &mut self.looks {
+                looks.again_from(at);
+            }
         }
         self.reach = Reach::Done(at);
+    }
+
+    /// Puts the copy back on the committed core, to run again from there.
+    fn start_again(&mut self, committed: &Core) {
+        self.core.clone_from(committed);
+        self.reach = Reach::Twin(self.kept);
+        self.drop_snapshots();
+        if let Some(looks) = &mut self.looks {
+            looks.again_from(self.kept);
+        }
+    }
+
+    /// Looks at where a chip's CPUs stand once in every `every` ps from `now` on. A copy that ran
+    /// past its commit runs again to where it had reached, now with the looks.
+    fn look(&mut self, env: Env<'_>, committed: &Core, now: Time, every: u64) {
+        if !matches!(self.core, Core::Mcu(_)) {
+            return;
+        }
+        let reached = match self.reach {
+            Reach::Done(at) | Reach::Twin(at) => at,
+            Reach::Stopped(stop) => stop.at,
+        };
+        self.looks = Some(Box::new(Looks::new(now, every)));
+        self.start_again(committed);
+        self.run_to(env, reached);
     }
 
     /// Delivers the copy's bytes, phases and records through its time and commits it, so no
@@ -1916,7 +1949,14 @@ impl Ahead {
         if let Reach::Done(reached) | Reach::Twin(reached) = self.reach
             && reached < limit
         {
-            self.reach = match self.core.run_until(env, limit) {
+            let stop = match &mut self.looks {
+                None => self.core.run_until(env, limit),
+                Some(looks) => {
+                    looks.keep(self.kept);
+                    looks.run_until(&mut self.core, env, reached, limit)
+                }
+            };
+            self.reach = match stop {
                 Some(stop) => {
                     assert!(
                         stop.at > reached,
@@ -2032,6 +2072,7 @@ impl Actives {
                     snapshots: Vec::new(),
                     spares: Vec::new(),
                     runner: None,
+                    looks: None,
                     #[cfg(test)]
                     discarded: 0,
                 }
@@ -2211,14 +2252,26 @@ impl Actives {
             .collect()
     }
 
+    /// Looks at where each chip's CPUs stand once in every `every` ps from `now` on.
+    pub(crate) fn look(&mut self, circuit: &Circuit, now: Time, every: u64) {
+        for (slot, ahead) in self.ahead.iter_mut().enumerate() {
+            ahead.look(env(circuit, slot), &self.committed[slot], now, every);
+        }
+    }
+
+    /// Ends the looks, and gives each chip's up to `now`, by its part.
+    pub(crate) fn end_looks(&mut self, circuit: &Circuit, now: Time) -> Vec<(Name, Places)> {
+        (self.ahead.iter_mut().zip(&circuit.actives))
+            .filter_map(|(ahead, chip)| Some((name(circuit, chip), ahead.looks.take()?.end(now))))
+            .collect()
+    }
+
     /// Keeps each I2C bus on its edges through `window`, which lies past the accepted step. A copy
     /// that ran ahead runs again from its last commit.
     pub(crate) fn keep_i2c_on_edges(&mut self, window: &Range<Time>) {
         for (committed, ahead) in self.committed.iter_mut().zip(&mut self.ahead) {
             if crate::mcu::i2c_records::keep_on_edges(committed, window) {
-                ahead.core.clone_from(committed);
-                ahead.reach = Reach::Twin(ahead.kept);
-                ahead.drop_snapshots();
+                ahead.start_again(committed);
             }
         }
     }

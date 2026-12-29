@@ -74,7 +74,8 @@ pub(crate) mod wifi;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use orbe_xtensa::{Cause, Core, Stop, Unimplemented};
+use orbe_mcu::Place;
+use orbe_xtensa::{Cause, Core, Stop, Unimplemented, Width};
 
 use clock::{CpuClock, Source, XTAL};
 use cores::Cores;
@@ -869,6 +870,15 @@ impl Esp32s3 {
         };
         chip.drawn = chip.load_at(Tick(0));
         chip
+    }
+
+    /// Where each core stands, as [`orbe_mcu::Mcu::places`] says.
+    pub(crate) fn places(&self, saw: impl FnMut(Place)) {
+        let word = |addr| {
+            let offset = Soc::sram_offset(addr, false).filter(|_| addr % 4 == 0)?;
+            Some(self.soc.sram.read(offset, Width::Word))
+        };
+        self.cores.places(word, saw);
     }
 
     /// What it draws from its supply, as a row of the datasheet's current tables, from its last

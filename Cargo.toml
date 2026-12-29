@@ -84,6 +84,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 wasm-bindgen = "=0.2.129"
 # Read-only ELF. The default features add the writers and the other formats.
 object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf"] }
+# Names the function at an address of an ELF, and those a compiler folded into it.
+addr2line = { version = "0.27.1", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

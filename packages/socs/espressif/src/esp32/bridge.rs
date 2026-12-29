@@ -19,7 +19,9 @@
 
 use std::collections::VecDeque;
 
-use orbe_mcu::{self as mcu, Frame, I2cEdge, I2cSent, Mcu, Note, Phase, Sent, SentKind, SpiPins};
+use orbe_mcu::{
+    self as mcu, Frame, I2cEdge, I2cSent, Mcu, Note, Phase, Place, Sent, SentKind, SpiPins,
+};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Miso, Pulses, Readings, Spi, Stop, Time};
 
@@ -760,6 +762,12 @@ impl Mcu for Bridge {
     fn read(&self, output: usize) -> Option<Time> {
         let gpio = *self.gpios.get(output)?;
         self.chip.off_read(gpio).map(|at| self.time(at))
+    }
+
+    fn places(&self, saw: impl FnMut(Place)) {
+        if matches!(self.power, Power::On { .. }) {
+            self.chip.places(saw);
+        }
     }
 
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {

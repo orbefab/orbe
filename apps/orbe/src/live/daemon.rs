@@ -32,6 +32,7 @@ use orbe_session::{
 use orbe_session::{EXIT_IO as IO, EXIT_LOST as LOST};
 use serde_json::Value;
 
+use super::chip_time;
 use super::film::Film;
 use super::gestures::Gestures;
 use super::page::Page;
@@ -86,7 +87,7 @@ pub(super) struct Job {
 /// What the main thread waits for: a command, a viewer, a changed test result, or the end of
 /// the time a process with no scene open may wait for one.
 pub(super) enum Event {
-    Job(Job),
+    Job(Box<Job>),
     Viewer(Viewer),
     /// A `tested` message, with the number of the look it is from.
     Tested(u64, Arc<str>),
@@ -250,6 +251,7 @@ impl Held {
                 ask: Ask::Run(Ok(command)) | Ask::Out { command, .. },
                 stop,
                 step_budget,
+                ..
             }) => (
                 Path::new(cwd),
                 command,
@@ -300,6 +302,10 @@ impl Held {
         if stepping {
             self.watch.arm("a step", from_ps);
         }
+        let chip_time = stepping && matches!(&job.request, Ok(request) if request.chip_time);
+        if chip_time {
+            self.live.look_at_chips(chip_time::EVERY_PS);
+        }
         let played = match command {
             Command::Pause => self.played.as_ref().and_then(PlayClock::pace),
             _ => None,
@@ -346,6 +352,11 @@ impl Held {
                 Ok(data) => self.live.report(data),
                 Err(error) => self.live.refuse(error),
             };
+        }
+        if let Some((_, scene)) = &self.scene
+            && chip_time
+        {
+            reply.chip_time = Some(chip_time::end(&mut self.live, scene));
         }
         if let Some((mut film, out)) = film {
             // A refused step ran nothing, and leaves the file as it is.
@@ -1074,7 +1085,7 @@ fn serve(
             Ok(Event::Job(job)) => {
                 let reply = held.run(&job);
                 if let Data::Closed { .. } = reply.data {
-                    return ("It was closed with `orbe close`.", Some((job, reply)));
+                    return ("It was closed with `orbe close`.", Some((*job, reply)));
                 }
                 // The socket goes before the client reads this refusal. A retry then finds
                 // nothing, as it would have on the first try. A scene that was already open
@@ -1089,7 +1100,7 @@ fn serve(
                         })
                     )
                 {
-                    return ("No scene was opened.", Some((job, reply)));
+                    return ("No scene was opened.", Some((*job, reply)));
                 }
                 job.answer(&reply);
                 held.after(&reply);
@@ -1325,11 +1336,11 @@ fn connection(stream: UnixStream, jobs: &Sender<Event>, closing: &AtomicBool) {
             hung_up.store(true, Ordering::Relaxed);
         });
     }
-    let _ = jobs.send(Event::Job(Job {
+    let _ = jobs.send(Event::Job(Box::new(Job {
         request,
         hung_up,
         client: stream,
-    }));
+    })));
 }
 
 /// The wall clock, which paces `play`, spaces frames and times the waits. It decides when time
@@ -1411,6 +1422,7 @@ mod tests {
                     ask: Ask::Run(Ok(command)),
                     stop: None,
                     step_budget: None,
+                    chip_time: false,
                 }),
                 hung_up: Arc::new(AtomicBool::new(false)),
                 client: UnixStream::pair().unwrap().0,

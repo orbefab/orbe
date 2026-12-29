@@ -386,6 +386,16 @@ pub struct Part {
 }
 
 impl Model {
+    /// The images a chip runs, such as its flash.
+    pub(crate) fn images(&self) -> Vec<&[u8]> {
+        match self {
+            Model::Chip(Chip::Atmega328p(mcu)) => vec![mcu.firmware.flash()],
+            _ => (self.blobs().into_iter())
+                .map(|blob| &*blob.bytes)
+                .collect(),
+        }
+    }
+
     /// The blobs it names, in its own field order.
     pub fn blobs(&self) -> Vec<&Blob> {
         let Model::Chip(chip) = self else {

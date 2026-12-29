@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
-use orbe_mcu::{self as mcu, Frame, I2cWatches, Mcu, Note, Phase, Sent, SentKind, SpiPins};
+use orbe_mcu::{self as mcu, Frame, I2cWatches, Mcu, Note, Phase, Place, Sent, SentKind, SpiPins};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
@@ -1292,6 +1292,12 @@ impl Mcu for Bridge {
         }
         let gpio = *self.gpios.get(output)?;
         self.chip.pin_read_at(gpio).map(|tick| self.tick_time(tick))
+    }
+
+    fn places(&self, saw: impl FnMut(Place)) {
+        if matches!(self.power, Power::On { .. }) {
+            self.chip.places(saw);
+        }
     }
 
     /// Each unmodeled register first touched at or before `through`, then the restart, when

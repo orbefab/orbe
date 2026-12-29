@@ -61,6 +61,7 @@ use crate::timestamp::Timestamp;
 
 use crate::tran::Rows;
 
+pub use crate::active::Places;
 pub use crate::flow::{Entering, Followed, Following};
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;

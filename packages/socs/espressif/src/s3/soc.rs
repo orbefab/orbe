@@ -230,7 +230,7 @@ impl External<'_> {
 #[derive(Clone, Debug)]
 pub(crate) struct Soc {
     pub(crate) clock: CpuClock,
-    sram: PagedRam,
+    pub(crate) sram: PagedRam,
     rtc_fast: PagedRam,
     rtc_slow: PagedRam,
     /// The mask ROM, on a chip booted from flash.

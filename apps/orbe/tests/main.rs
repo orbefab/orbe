@@ -15,6 +15,7 @@ mod registry_env;
 mod shown;
 
 mod block;
+mod chip_time;
 mod cli;
 mod commands;
 mod count;

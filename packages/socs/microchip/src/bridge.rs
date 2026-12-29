@@ -8,8 +8,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use orbe_mcu::{
-    BangClock, Fault, Frame, I2cPhase, I2cWatches, Mcu, Note, Pc, Phase, Sent, SentKind, Setting,
-    SpiPins, Unsupported,
+    BangClock, Caller, Doing, Fault, Frame, I2cPhase, I2cWatches, Mcu, Note, Pc, Phase, Place,
+    Sent, SentKind, Setting, SpiPins, Unsupported,
 };
 use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
@@ -806,6 +806,23 @@ impl Mcu for Bridge {
             }
         };
         Some((at, fault))
+    }
+
+    fn places(&self, mut saw: impl FnMut(Place)) {
+        let cpu = self.cpu();
+        if cpu.is_held_in_reset() || !cpu.started() {
+            return;
+        }
+        let caller = |(returns, called)| Caller { returns, called };
+        saw(Place {
+            cpu: 0,
+            doing: match cpu.is_sleeping() {
+                true => Doing::Sleeps,
+                false => Doing::Runs,
+            },
+            pc: u32::from(cpu.pc()) * 2,
+            callers: cpu.callers().into_iter().map(caller).collect(),
+        });
     }
 
     /// Each register the firmware reached by `through` that the model keeps without running

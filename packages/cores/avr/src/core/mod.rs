@@ -9,6 +9,7 @@
 //! one cycle. The core reads and writes data space only through [`crate::Bus`].
 //! Interrupt entry is not an instruction. The chip runs it between instructions.
 
+mod callers;
 #[cfg(test)]
 mod check;
 mod data_end;
