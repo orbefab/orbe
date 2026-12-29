@@ -2,21 +2,21 @@
   "part": "max7219-matrix-4in1",
   "source": {
     "script": "model.py",
-    "sha256": "22924a478e08200d333f1fcb668129d8b14263c793594f74d9d3627f05d43701",
-    "bytes": 2165
+    "sha256": "61dfce9fec56dddef616eeaac8a0e56d39afee6394d2d2db0f7a790d8d09d0f6",
+    "bytes": 4734
   },
   "files": {
     "max7219-matrix-4in1.glb": {
-      "sha256": "69a8f9e10a524f96d610da818741ba18800911cf915e7560c384c4cd662f5751",
-      "bytes": 89496
+      "sha256": "635b524656e61697bda30231c3c0a956edfc253795d6f288515610cdc871d48b",
+      "bytes": 105032
     }
   },
   "box": {
-    "min": [-64.000003, -16.000001, 2.54],
+    "min": [-64.000003, -16.000001, 2.52],
     "max": [64.000003, 16.000001, 7.54]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "back-print",
+      "z_mm": 2.52
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 2,
-      "primitives_out": 2
+      "primitives_in": 4,
+      "primitives_out": 4
     },
     "composition": {
       "children": 18,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 66
+      "lowest_node": "back-print",
+      "z_mm": 2.52,
+      "draw_calls": 68
     }
   }
 }

@@ -2,21 +2,21 @@
   "part": "max7219-matrix-8x8",
   "source": {
     "script": "model.py",
-    "sha256": "b888650b62e103f2443bf881276a36e9c39774e794576d0ec0fc93b9409f07e3",
-    "bytes": 2123
+    "sha256": "42d21f6c2301925b7fb6accda32e6336152d1e2ae8bad78b7e0042d5574d4d6f",
+    "bytes": 4596
   },
   "files": {
     "max7219-matrix-8x8.glb": {
-      "sha256": "72e99b8e27b8ce26486fae0eba787f8178dc7c6e166c5c296675e44697ad9fa9",
-      "bytes": 24256
+      "sha256": "fdaa2943b0242221c5b094a69ce964e1da68a34d808f94763483f7b2f1c6866c",
+      "bytes": 42312
     }
   },
   "box": {
-    "min": [-16.000001, -16.000001, 2.54],
+    "min": [-16.000001, -16.000001, 2.52],
     "max": [16.000001, 16.000001, 7.54]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "back-print",
+      "z_mm": 2.52
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 2,
-      "primitives_out": 2
+      "primitives_in": 4,
+      "primitives_out": 4
     },
     "composition": {
       "children": 6,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 33
+      "lowest_node": "back-print",
+      "z_mm": 2.52,
+      "draw_calls": 35
     }
   }
 }
