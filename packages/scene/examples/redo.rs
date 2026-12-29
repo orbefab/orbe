@@ -446,6 +446,18 @@ fn main() {
                 println!();
             }
         }
+        "block" => {
+            let path = common::repo().join(format!("blocks/{}/scene.jsonc", a[1]));
+            let read = orbe_scene::read(&orbe_scene::Files::over_disk([] as [(&std::path::Path, _); 0]), &path).unwrap_or_else(|e| panic!("{e:#?}"));
+            let ms: f64 = a[2].parse().unwrap();
+            let mut json: Value = serde_json::from_str(&read.json).unwrap();
+            stop_at(&mut json, ms);
+            let mut s = open(&json, &read.blobs);
+            let t = Instant::now();
+            s.advance_to(Time::from_ps((ms * 1e9) as u64));
+            let took = t.elapsed().as_secs_f64();
+            println!("block {} {ms} ms in {took:.3} s = {:.4}x waits {}", a[1], ms / 1000.0 / took, s.waits_for_rails());
+        }
         "one" => println!("{}", one(a[1].parse().unwrap()).0),
         _ => panic!("time or rand"),
     }
