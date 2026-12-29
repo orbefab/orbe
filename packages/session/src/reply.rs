@@ -1688,12 +1688,8 @@ impl ChipTime {
                 .take(3)
                 .map(|(name, share)| format!("{name} {:.0}%", share * 100.0))
                 .collect();
-            if within.len() > 1
-                || line
-                    .within
-                    .first()
-                    .is_some_and(|(name, _)| name != "itself")
-            {
+            let alone = within.len() == 1 && within[0].starts_with("itself ");
+            if !within.is_empty() && !alone {
                 let _ = write!(out, " ({})", within.join(", "));
             }
         }
@@ -3451,7 +3447,9 @@ fn made_up_note(made_up: &[orbe_scene::MadeUp]) -> String {
 mod tests {
     use orbe_scene::Text;
 
-    use super::{current, current_beside, current_beside_all, number, number_beside};
+    use super::{
+        ChipShare, ChipTime, current, current_beside, current_beside_all, number, number_beside,
+    };
     use crate::condition::{Amount, Unit};
 
     #[test]
@@ -3591,6 +3589,32 @@ mod tests {
                 made_up(Quantity::Pressure, &["baro"]),
             ]),
             "note: the scene sets no temperature, humidity or pressure, so s1, s2 and baro read the defaults 25 degC, 50 %RH and 101325 Pa; set them in the scene's \"world\", as in \"world\": { \"temperature\": 25, \"humidity\": 50, \"pressure\": 101325 }"
+        );
+    }
+
+    #[test]
+    fn a_chip_time_line_names_only_parts_that_say_more() {
+        let share = |name: &str, share, within: &[(&str, f64)]| ChipShare {
+            name: name.into(),
+            share,
+            within: within.iter().map(|&(name, n)| (name.into(), n)).collect(),
+        };
+        let time = ChipTime {
+            cpu: "nano".into(),
+            unnamed: None,
+            shares: vec![
+                share("draw", 0.7, &[("sqrt", 0.5), ("itself", 0.2)]),
+                share("count", 0.28, &[("itself", 0.28)]),
+                share("read", 0.012, &[("a", 0.006), ("b", 0.006)]),
+                share("rare", 0.008, &[]),
+            ],
+        };
+        let mut out = Text::default();
+        time.write_text(&mut out);
+        let lines: Vec<&str> = out.as_str().lines().skip(2).map(str::trim).collect();
+        assert_eq!(
+            lines,
+            ["70%  draw (sqrt 50%, itself 20%)", "28%  count", "1%  read"]
         );
     }
 }
