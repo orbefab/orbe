@@ -89,9 +89,9 @@ Run `orbe open --headed` once, before testing, when someone will watch the page,
 
 From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 
-`orbe play` runs time at real speed and uses the CPU. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
+`orbe play` aims at real speed and uses the CPU. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page. `orbe pause` prints the speed when it was slower. Then tell the person before they try it.
 
-The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
+With no `layout`, the page puts the parts in a row.
 
 `orbe set @pot1.position 0.8` turns a knob or another live param, and `orbe set @sd.card out` pulls a card. The next `step` sees it.
 
