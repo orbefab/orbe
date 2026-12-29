@@ -16,7 +16,7 @@
 //! the other RTC functions of a pad, which are the DAC, touch and the ULP's I2C, and the settings a
 //! pad may switch to for a sleep.
 //!
-//! A hold keeps what the pad does and whether its inputs are on as they are, whatever a register
+//! A hold keeps what the pad does and whether its input is on as they are, whatever a register
 //! or a reset then says, until it ends. Each RTC pad has a bit of its own in RTC_IO and one in
 //! `RTC_CNTL_HOLD_FORCE_REG`, and each other pad one in `RTC_IO_DIG_PAD_HOLD_REG`.
 //!
@@ -850,7 +850,7 @@ impl Pins {
     /// Whether GPIO has the pad with its input on, and whether the RTC has.
     fn listens(&self, pad: usize) -> [bool; 2] {
         if let Some(frozen) = self.held.get(pad) {
-            return frozen.inputs;
+            return [frozen.input; 2];
         }
         let gpio = self.mux[pad] & FUN_IE != 0 && self.rtc_has >> pad & 1 == 0;
         [gpio, self.rtc_reads >> pad & 1 != 0]
@@ -889,7 +889,7 @@ impl Pins {
         let changed = kept.hold(held, |pad| Frozen {
             drive: self.drives[pad],
             weaker: self.weaker(pad as u8),
-            inputs: self.listens(pad),
+            input: self.listens(pad) != [false; 2],
         });
         self.held = kept;
         changed
@@ -1593,6 +1593,24 @@ mod tests {
         assert_eq!(pins.drive(4), PadDrive::PullDown, "as the reset left it");
         pins.reset(true);
         assert_eq!(pins.drive(18), PadDrive::Off, "power-on ends all of them");
+    }
+
+    #[test]
+    fn a_held_pad_reads_its_net_if_its_input_was_on() {
+        for (input, reads) in [(FUN_IE, 1 << 4), (0, 0)] {
+            let mut pins = Pins::new();
+            pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | input, 4);
+            pins.hold(Holds {
+                force: 1 << 8,
+                digital_off: false,
+            });
+            pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | FUN_IE ^ input, 4);
+            pins.set_net(4, true);
+            assert_eq!(pins.inputs([0; 2])[0] & 1 << 4, reads);
+            // GPIO4 is RTC_GPIO10, which `ext0` watches.
+            pins.write_rtc(EXT_WAKEUP0, 10 << 27).unwrap().unwrap();
+            assert_eq!(pins.wakes_ext0(true), input != 0);
+        }
     }
 
     #[test]

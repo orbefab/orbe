@@ -1,5 +1,6 @@
 //! The pads a hold keeps, the same on both chips. A held pad does what it did as the hold began,
-//! whatever a register or a reset then says, until the hold ends.
+//! whatever a register or a reset then says, until the hold ends. Its input stays on or off as it
+//! was, and one that is on still follows the pad, as `gpio_hold_en` in ESP-IDF's `gpio.h` says.
 
 use crate::s3::PadDrive;
 
@@ -9,8 +10,8 @@ pub(crate) struct Frozen {
     pub(crate) drive: PadDrive,
     /// How many times its strength is halved from the strongest.
     pub(crate) weaker: u8,
-    /// Whether GPIO has the pad with its input on, and whether the RTC has.
-    pub(crate) inputs: [bool; 2],
+    /// Whether its input is on, which GPIO and the RTC then both read.
+    pub(crate) input: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +25,7 @@ impl<const PADS: usize> Held<PADS> {
         let off = Frozen {
             drive: PadDrive::Off,
             weaker: 0,
-            inputs: [false; 2],
+            input: false,
         };
         Held {
             pads: 0,

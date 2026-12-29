@@ -158,6 +158,23 @@ const WIFI_PD_EN: u32 = 1 << 30;
 const CPU_TOP_PD_EN: u32 = 1 << 29;
 const DG_PERI_PD_EN: u32 = 1 << 28;
 
+/// The bits of [`SleepConfig`]'s registers that set up a sleep, which ESP-IDF writes before one and a
+/// wake stub counts on for the next.
+pub(crate) const SETUP: [(u32, u32); 6] = [
+    (super::soc::OPTIONS0, XTL_FORCE_PU),
+    (TIMER4, u32::MAX),
+    (CLK_CONF, CK8M_FORCE_PU),
+    (SDIO_CONF, SDIO_FORCE | SDIO_PD_EN),
+    (
+        PWC,
+        RTC_PERI_PD_EN | RTC_PERI_FORCE_PU | SLOWMEM_FORCE_LPD | FASTMEM_FORCE_LPD,
+    ),
+    (
+        DIG_PWC,
+        DG_WRAP_PD_EN | WIFI_PD_EN | CPU_TOP_PD_EN | DG_PERI_PD_EN,
+    ),
+];
+
 /// Slow-clock cycles spent in the sleep-entry state machine (`RTC_MODULE_SLEEP_PREPARE_CYCLES`,
 /// IDF v5.5.5 `sleep_modes.c:246,1550-1554`).
 const SLEEP_PREPARE_CYCLES: u64 = 6;

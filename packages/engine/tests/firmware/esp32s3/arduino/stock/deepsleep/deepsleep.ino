@@ -3,21 +3,32 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
+#include <esp_wake_stub.h>
 #include <sys/time.h>
 
 RTC_DATA_ATTR int boots;
 RTC_DATA_ATTR int stubs;
 int starts;
 
+// Sleeps twice more before it lets the app start.
 void RTC_IRAM_ATTR stub() {
+  if (++stubs < 3) {
+    esp_wake_stub_set_wakeup_time(50000);
+    esp_wake_stub_sleep(stub);
+  }
   esp_default_wake_deep_sleep();
-  stubs++;
 }
 
 unsigned long ms() {
   timeval now;
   gettimeofday(&now, NULL);
   return now.tv_sec * 1000UL + now.tv_usec / 1000;
+}
+
+// Holds a wake pin before the sleep is set up, as ESPHome does.
+void holdInput(gpio_num_t pin) {
+  pinMode(pin, INPUT);
+  gpio_hold_en(pin);
 }
 
 // Drives two digital pins and two RTC pins high, and holds one of each.
@@ -60,11 +71,15 @@ void setup() {
     case 1: ESP.deepSleep(100000); break;
     case 2: esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 1); break;
     case 3:
+      holdInput(GPIO_NUM_4);
       esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
       rtc_gpio_pulldown_dis(GPIO_NUM_4);
       break;
     case 4: esp_sleep_enable_ext1_wakeup(ext1, ESP_EXT1_WAKEUP_ANY_HIGH); break;
-    case 5: esp_sleep_enable_ext1_wakeup(ext1, ESP_EXT1_WAKEUP_ANY_LOW); break;
+    case 5:
+      holdInput(GPIO_NUM_5);
+      esp_sleep_enable_ext1_wakeup(ext1, ESP_EXT1_WAKEUP_ANY_LOW);
+      break;
     case 6:
       hold();
       gpio_deep_sleep_hold_en();

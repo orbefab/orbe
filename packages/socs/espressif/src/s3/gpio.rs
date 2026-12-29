@@ -320,7 +320,7 @@ impl Gpio {
         held.hold(self.rtc.held(deep), |pad| Frozen {
             drive: self.drive(pad),
             weaker: 0,
-            inputs: self.listens(pad),
+            input: self.listens(pad) != [false; 2],
         });
         self.held = held;
     }
@@ -354,7 +354,7 @@ impl Gpio {
     /// Whether GPIO has the pad with its input on, and whether the RTC has.
     fn listens(&self, pad: usize) -> [bool; 2] {
         if let Some(frozen) = self.held.get(pad) {
-            return frozen.inputs;
+            return [frozen.input; 2];
         }
         let rtc = self.rtc.has() >> pad & 1 != 0;
         let gpio = self.io_mux[pad] & FUN_IE != 0 && !rtc && self.asleep.is_none();
@@ -983,6 +983,21 @@ mod tests {
             Some(1),
             "an unnetted GPIO0 reads its pull-up"
         );
+    }
+
+    #[test]
+    fn a_held_pad_reads_its_net_if_its_input_was_on() {
+        for (input, reads) in [(FUN_IE, 1 << 4), (0, 0)] {
+            let mut gpio = gpio4();
+            gpio.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | input).unwrap();
+            gpio.take_holds(Tick(0), [0, 0, 1 << 4, 0]);
+            gpio.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | FUN_IE ^ input)
+                .unwrap();
+            gpio.set_pad(4, true);
+            assert_eq!(gpio.read(0x3c).unwrap() & 1 << 4, reads);
+            gpio.write_rtc(Tick(0), 0x4dc, 4 << 27).unwrap();
+            assert_eq!(gpio.wakes_ext0(true), input != 0);
+        }
     }
 
     #[test]

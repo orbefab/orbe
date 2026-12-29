@@ -2,7 +2,10 @@
 //! meanwhile, and what the program finds as it starts again.
 
 use orbe_engine::blob::Blobs;
-use orbe_engine::{SerialCursor, Session, Status};
+use orbe_engine::finite::Finite;
+use orbe_engine::name::Name;
+use orbe_engine::netlist::{self, Appended};
+use orbe_engine::{Input, Rejected, SerialCursor, Session, Setting, Status};
 use orbe_model::Time;
 use serde_json::{Value, json};
 
@@ -52,7 +55,11 @@ fn open(supply: &[(u64, f64)]) -> Session {
 }
 
 fn run_to(session: &mut Session, ms: u64) {
-    session.advance_to(Time::from_ps(ms * MS));
+    run_to_ps(session, ms * MS);
+}
+
+fn run_to_ps(session: &mut Session, ps: u64) {
+    session.advance_to(Time::from_ps(ps));
     assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
 }
 
@@ -69,7 +76,7 @@ fn starts(session: &Session) -> (Vec<String>, Vec<u64>) {
 
 /// Cause 2 is `ext0`, 3 `ext1` and 4 the timer. Reset 8 is a deep sleep, and 3 the software's, as at
 /// each power-on. The chip counts its boots in RTC memory and its starts in RAM, and runs the
-/// sketch's wake stub from its tenth boot on.
+/// sketch's wake stub before its tenth, which sleeps twice more.
 #[test]
 fn an_esp32s3_wakes_from_deep_sleep_by_its_timer_and_its_pins() {
     let mut session = open(&[]);
@@ -84,7 +91,7 @@ fn an_esp32s3_wakes_from_deep_sleep_by_its_timer_and_its_pins() {
         "boot 7, start 1, reset 8, cause 4, ext1 0, stubs 0, up 3 ms",
         "boot 8, start 1, reset 8, cause 4, ext1 0, stubs 0, up 3 ms",
         "boot 9, start 1, reset 8, cause 4, ext1 0, stubs 0, up 3 ms",
-        "boot 10, start 1, reset 8, cause 4, ext1 0, stubs 1, up 3 ms",
+        "boot 10, start 1, reset 8, cause 4, ext1 0, stubs 3, up 3 ms",
     ];
     let (lines, clocks) = starts(&session);
     assert_eq!(lines, want);
@@ -264,14 +271,60 @@ fn an_esp32s3_run_in_any_steps_is_the_same_run_over_its_deep_sleeps() {
         split.advance_to(Time::from_ps(to.min(3300 * MS)));
         let _ = split.probe();
     }
+    assert_same(&split, &whole);
+}
+
+fn assert_same(one: &Session, other: &Session) {
     let sent = |session: &Session| {
         let (bytes, _) = session.serial_since(SerialCursor::default()).unwrap();
         let bytes = bytes.iter().map(|byte| (byte.at, byte.byte));
         bytes.collect::<Vec<_>>()
     };
-    assert_eq!(sent(&split), sent(&whole));
-    assert_eq!(split.diagnostics(), whole.diagnostics());
+    assert_eq!(sent(one), sent(other));
+    assert_eq!(one.diagnostics(), other.diagnostics());
     for pin in DRIVEN {
-        assert_eq!(volts(&split, pin), volts(&whole, pin), "{pin}");
+        assert_eq!(volts(one, pin), volts(other, pin), "{pin}");
     }
+}
+
+/// A wake pin set by hand between two calls takes the chip back from the step it has run ahead,
+/// asleep or awake. The run is then the one with the same levels in its netlist.
+#[test]
+fn an_esp32s3_goes_back_in_its_deep_sleeps_and_on_as_the_same_run() {
+    let (netlist, blobs) = board(&[]);
+    let mut landed =
+        netlist::parse_with(&serde_json::to_vec(&netlist).unwrap(), &blobs).expect("a netlist");
+    let mut session = open(&[]);
+    let mut random = 7_654_321;
+    let mut below = |n: u64| {
+        random = random * 48_271 % 0x7fff_ffff;
+        random % n
+    };
+    let mut set = 0;
+    while session.now() < Time::from_ps(3300 * MS) {
+        let to = session.now().as_ps() + 1 + below(60 * MS);
+        run_to_ps(&mut session, to.min(3300 * MS));
+        let part = ["v_GPIO4", "v_GPIO5", "v_GPIO6"][below(3) as usize];
+        let part = Name::new(part).unwrap();
+        let value = Finite::new([0.0, 3.3][below(2) as usize]).unwrap();
+        let field = "voltage".to_string();
+        let setting = Setting::Level { field, value };
+        let at = session.now();
+        let input = Input { part, at, setting };
+        match session.apply(&input) {
+            Ok(applied) => {
+                let field = "voltage".to_string();
+                let id = landed.part_id(&input.part).unwrap();
+                landed.append(id, applied.at, Appended::Level { field, value });
+                set += 1;
+            }
+            Err(Rejected::NoChange) => {}
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    let mut whole = Session::open(landed).unwrap();
+    run_to(&mut whole, 3300);
+    let (lines, _) = starts(&whole);
+    assert!(set > 30 && lines.len() > 8, "{set} set, {lines:?}");
+    assert_same(&session, &whole);
 }

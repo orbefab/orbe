@@ -449,7 +449,7 @@ pub(crate) enum Ending {
 }
 
 /// `RTC_CNTL_OPTIONS0_REG`, and its bit that resets the whole chip.
-const OPTIONS0: u32 = 0x0;
+pub(crate) const OPTIONS0: u32 = 0x0;
 const SYS_RST: u32 = 1 << 31;
 /// `RTC_CNTL_STORE6_REG`, where ESP-IDF records why it resets the chip. IDF v5.5.5,
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`.
@@ -1633,12 +1633,12 @@ impl Soc {
         self.plain.get(&addr).copied().unwrap_or(0)
     }
 
-    /// `word` for the register at `addr` with the bits that hold pads as they are.
+    /// `word` for the register at `addr` with the bits that hold pads or set up a sleep as they are.
     pub(crate) fn holding(&self, addr: u32, word: u32) -> u32 {
-        match rtc_io::HOLDS.iter().find(|(at, _)| addr == RTC_CNTL + at) {
-            Some((_, bits)) => word & !bits | self.word_kept(addr) & bits,
-            None => word,
-        }
+        let kept = rtc_io::HOLDS.iter().chain(&sleep::SETUP);
+        let kept = kept.filter(|(at, _)| addr == RTC_CNTL + at);
+        let bits = kept.fold(0, |all, (_, bits)| all | bits);
+        word & !bits | self.word_kept(addr) & bits
     }
 
     /// The clock gate word at `addr` in SYSTEM.
@@ -3152,7 +3152,7 @@ impl Soc {
 
     /// Takes over what the RTC domain of `old`, the chip that falls into a deep sleep at `entered`,
     /// keeps through it: RTC memory, the RTC's timer and sleep registers, its side of the pads with
-    /// their holds, and the words the program left there. Tick 0 of this chip is `entered`, and the
+    /// their holds, how a sleep is set up, and the words the program left there. Tick 0 of this chip is `entered`, and the
     /// random numbers go on from there.
     pub(crate) fn take_rtc(&mut self, mut old: Soc, entered: Tick, asleep: bool) {
         if asleep {
@@ -3169,8 +3169,9 @@ impl Soc {
         self.sleep.rebase(entered);
         self.rng.follow(old.rng, entered);
         let holds = rtc_io::HOLDS.map(|(at, bits)| (RTC_CNTL + at, bits));
+        let setup = sleep::SETUP.map(|(at, bits)| (RTC_CNTL + at, bits));
         let stores = boot::STORES.map(|at| (at, u32::MAX));
-        for (at, bits) in stores.into_iter().chain(holds) {
+        for (at, bits) in stores.into_iter().chain(holds).chain(setup) {
             let word = self.word_kept(at) & !bits | old.plain.get(&at).copied().unwrap_or(0) & bits;
             self.plain.insert(at, word);
         }
