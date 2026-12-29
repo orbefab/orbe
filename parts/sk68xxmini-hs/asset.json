@@ -2,13 +2,13 @@
   "part": "sk68xxmini-hs",
   "source": {
     "script": "model.py",
-    "sha256": "6f718b66f9be322fca7051baf59db3a0b3f3bf45069aea665ecb68d3606734c7",
-    "bytes": 2316
+    "sha256": "1e8aea1084a2ccada9e647183af6004bb70135fc4c563e9de8462630c50e8743",
+    "bytes": 2793
   },
   "files": {
     "sk68xxmini-hs.glb": {
-      "sha256": "b68c9f51441d332c66a082629c5e30e009f103993bcbbf15640fcad39f30ec24",
-      "bytes": 16144
+      "sha256": "ffca1cbde3c0b5ebcddf5e599a388e722e5bfb21bf02cf2eaa790a8404246d23",
+      "bytes": 17844
     },
     "sk68xxmini-hs.anchors.json": {
       "sha256": "bfa020b6d4f0dd37ebb07643a2f54041e716c611b2bb2bc1d76a96a31e8efd78",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-1.85, -1.75, 0],
-    "max": [1.85, 1.75, 1.95]
+    "max": [1.85, 1.75, 1.96]
   },
   "kept_nodes": ["lens"],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["lens"]
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 3
+      "primitives_in": 7,
+      "primitives_out": 4
     }
   }
 }
