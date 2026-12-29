@@ -414,6 +414,38 @@ fn main() {
             }
             println!("end {at} ms {:.1}s redo {:?}", t.elapsed().as_secs_f64(), s.redone());
         }
+        // Each warning's start and time over: fast, edges, then edges with one harmless change each.
+        "nudges" => {
+            let c = case(a[1].parse().unwrap());
+            println!("{}", c.name);
+            let mut kinds: Vec<(String, Value)> = vec![("fast".into(), c.json.clone())];
+            let mut e = c.json.clone();
+            keep_on_edges(&mut e, ["b__A4", "b__A5"]);
+            kinds.push(("edges".into(), e.clone()));
+            let mut ohms = e.clone();
+            let parts = ohms["parts"].as_array_mut().unwrap();
+            let n = parts.len();
+            for p in &mut parts[n - 2..] { p["resistance"]["value"] = 0.9e13.into(); }
+            kinds.push(("edges, 0.9e13".into(), ohms));
+            for phase in 0..3 {
+                let mut j = c.json.clone();
+                nudge(&mut j, phase);
+                let parts = j["parts"].as_array_mut().unwrap();
+                let n = parts.len();
+                let was = e["parts"].as_array().unwrap();
+                for k in 1..3 { parts[n - 2 - k]["resistance"] = was[was.len() - k]["resistance"].clone(); }
+                kinds.push((format!("edges, contact {phase}"), j));
+            }
+            let runs: Vec<_> = std::thread::scope(|scope| {
+                let all: Vec<_> = kinds.iter().map(|(_, j)| { let c = &c; scope.spawn(move || run(&mut open(j, &c.blobs), c.stop, &c.cuts, &c.presses)) }).collect();
+                all.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            for ((name, _), r) in kinds.iter().zip(&runs) {
+                print!("{name:18}");
+                for (w, o) in r.warned.iter().zip(&runs[1].warned) { print!(" {} {:.6}ms {:+.1}ns over {:+.3}us |", w.1, o.2 as f64 / 1e9, (w.2 as f64 - o.2 as f64) / 1e3, (w.3 - o.3) / 1e6); }
+                println!();
+            }
+        }
         "one" => println!("{}", one(a[1].parse().unwrap()).0),
         _ => panic!("time or rand"),
     }

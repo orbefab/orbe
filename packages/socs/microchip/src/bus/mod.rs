@@ -905,6 +905,10 @@ impl Bus {
         self.mux.peripheral_drives(pin)
     }
 
+    pub(crate) fn twi_open(&self) -> bool {
+        self.twi().is_some_and(crate::periph::twi::Twi::open)
+    }
+
     pub(crate) fn twi_runs_records(&self) -> bool {
         self.twi()
             .is_some_and(crate::periph::twi::Twi::runs_records)

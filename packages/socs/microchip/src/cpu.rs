@@ -1524,6 +1524,10 @@ impl Cpu {
     }
 
     /// Whether the TWI, with `TWEN` set, runs its bus as records now.
+    pub fn i2c_open(&self) -> bool {
+        self.bus.twi_open()
+    }
+
     pub fn runs_i2c_records(&self) -> bool {
         self.bus.twi_runs_records()
     }

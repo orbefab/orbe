@@ -2242,6 +2242,11 @@ impl Actives {
         self.atmegas().any(|mcu| mcu.waits_for_i2c_rails())
     }
 
+    /// Whether a transfer of records is under way on such a bus.
+    pub(crate) fn i2c_open(&self) -> bool {
+        self.atmegas().any(|mcu| mcu.i2c_open())
+    }
+
     /// Whether each regulator such a bus waits for holds its rail, as the accepted step has it.
     pub(crate) fn i2c_rails_held(&self) -> bool {
         self.atmegas().all(|mcu| !mcu.waits_for_i2c_rails() || mcu.i2c_fed())

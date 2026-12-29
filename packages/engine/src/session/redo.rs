@@ -116,7 +116,7 @@ impl Session {
             return self.solved(accepted, None);
         }
         let due = |copy: &Copied| at.as_ps() >= copy.at.as_ps() + knob("EVERY", EVERY_PS) || redo.exact && !copy.exact;
-        if held && !close && redo.copies.back().is_none_or(due) {
+        if held && !close && !self.actives.i2c_open() && redo.copies.back().is_none_or(due) {
             self.state = state;
             let (edges, serial) = (std::mem::take(&mut self.edges), std::mem::take(&mut self.serial));
             let copy = Copied {

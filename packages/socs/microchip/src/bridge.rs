@@ -388,6 +388,11 @@ impl Bridge {
         self.held[1] && self.timeline.cpu().i2c_supply().is_some_and(|(_, settles)| settles > 0)
     }
 
+    /// Whether a transfer of records is under way.
+    pub fn i2c_open(&self) -> bool {
+        self.timeline.cpu().i2c_open()
+    }
+
     /// Whether the supply [`I2cWatches::fed`] tells of is there.
     pub fn i2c_fed(&self) -> bool {
         self.timeline.cpu().i2c_supply().is_none_or(|(fed, _)| fed)
