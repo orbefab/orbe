@@ -370,11 +370,12 @@ pub(crate) fn lock_let_go(board: &Board, core: usize, wait: u8) -> [Program; 2] 
 }
 
 /// Two programs in which `core` stores unaligned words whose second part a stretch does not
-/// store, and the other reads the first part and interrupts it, every so many cycles as `wait`
-/// says.
-pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8) -> [Program; 2] {
+/// store. The other runs `parts`, and every so many cycles as `wait` says, it reads the first
+/// part, moves a pad and interrupts the first core.
+pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8, parts: &[Part]) -> [Program; 2] {
     [0, 1].map(|id| {
-        program(board, id, &[], |program| {
+        let parts = if id == core { &[] } else { parts };
+        program(board, id, parts, |program| {
             let from = if id == core { -2 } else { -4 };
             program.l32r(9, 5).addi(9, 9, from).movi(10, 1);
             program.l32r(6, 6).l32r(8, 14);
@@ -387,6 +388,7 @@ pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8) -> [Program; 
                 for _ in 0..4 {
                     program.l32i(4, 9, 0).add(3, 3, 4);
                 }
+                program.s32i(5, 14, 0x08).s32i(5, 14, 0x0c);
                 program.s32i(10, 11, 0);
             }
             program.j(top);
@@ -404,26 +406,29 @@ pub(crate) fn compare_stops<R: Rig>(
     make: impl Fn(u8) -> R,
 ) {
     const FURTHER: u64 = 20;
-    let run = |chip: &mut R, cycle: u64| {
-        while chip.run(cycle).is_some() {}
+    let run = |chip: &mut R, cycle: u64, halts: &mut Vec<String>| {
+        halts.extend(std::iter::from_fn(|| chip.run(cycle)));
         let words: Vec<u32> = words.iter().map(|&at| chip.word(at)).collect();
-        (chip.cores(), words)
+        (chip.cores(), words, halts.clone())
     };
     let last = stops.clone().max().expect("a stop") + FURTHER;
     for wait in 1..24 {
         let mut start = make(wait);
         let mut ahead = start.clone();
         for from in starts.clone() {
-            run(&mut start, from);
+            run(&mut start, from, &mut Vec::new());
             let mut strict = start.clone();
             strict.ahead().strict = true;
-            let want: Vec<_> = (0..=last).map(|at| run(&mut strict, from + at)).collect();
+            let mut halts = Vec::new();
+            let want = (0..=last).map(|at| run(&mut strict, from + at, &mut halts));
+            let want: Vec<_> = want.collect();
             for stop in stops.clone() {
                 for first in [CoreId::Pro, CoreId::App] {
                     ahead.go_back(&start);
                     ahead.ahead().first = first;
+                    let mut halts = Vec::new();
                     for at in [stop, stop + FURTHER] {
-                        let got = run(&mut ahead, from + at);
+                        let got = run(&mut ahead, from + at, &mut halts);
                         assert_eq!(got, want[at as usize], "wait {wait}, from {from}, at {at}");
                     }
                 }

@@ -241,7 +241,9 @@ struct AheadBus<'a, M> {
     /// The start of this step, and of the one before it.
     step: Option<Cycle>,
     done: Option<Cycle>,
-    stored: Option<Cycle>,
+    /// The step and the cycle of the last store, and the cycle of the last one in a step before.
+    stored: Option<(Cycle, Cycle)>,
+    stored_before: Option<Cycle>,
 }
 
 impl<M: Chip> AheadBus<'_, M> {
@@ -360,7 +362,12 @@ impl<M: Chip> Bus for AheadBus<'_, M> {
             }
             self.chip.ram_mut().write(at, width, value);
         }
-        self.stored = Some(now);
+        if let Some((step, at)) = self.stored
+            && step != self.step()
+        {
+            self.stored_before = Some(at);
+        }
+        self.stored = Some((self.step(), now));
         Ok(())
     }
 
@@ -551,6 +558,7 @@ impl Ahead {
             step: None,
             done: None,
             stored: None,
+            stored_before: None,
         };
         let stop = loop {
             let stop = core.run_ahead(&mut bus, limit);
@@ -563,7 +571,7 @@ impl Ahead {
         };
         let mut ran = Ran {
             last: bus.step,
-            stored: bus.stored,
+            stored: bus.stored.map(|(_, at)| at),
             held: None,
             cut: bus.cut,
         };
@@ -573,6 +581,9 @@ impl Ahead {
             match turn {
                 Turn::First | Turn::Again => bus.log.undo(bus.chip.ram_mut(), held),
                 Turn::Second => bus.log.undo_second(bus.chip.ram_mut(), held),
+            }
+            if bus.stored.is_some_and(|(step, _)| step == held) {
+                ran.stored = bus.stored_before;
             }
             (ran.last, ran.held) = (bus.done, Some(held));
         }

@@ -59,6 +59,30 @@ fn link(channel: u32, to: bool, n: u32) -> (u32, u32) {
     }
 }
 
+/// SPI2 sending two words, from the list with `dma` and else from its own registers.
+fn spi(dma: bool) -> (Part, u32) {
+    let start = [link(0, true, 0), (SPI2, 1 << 23), (SPI2, 1 << 24)];
+    let mut setup = list(0, SENT, 8).to_vec();
+    setup.extend([
+        (GDMA + 0xa8, 0),
+        (SPI2 + 0x10, 1 << 27),
+        (SPI2 + 0x1c, 63),
+        (SPI2 + 0x30, u32::from(dma) << 28),
+        (SPI2 + 0xe8, 0x3),
+        (SPI2 + 0x34, 1 << 12),
+    ]);
+    setup.extend(start);
+    let mut again = vec![(SPI2 + 0x38, 1 << 12)];
+    again.extend(start);
+    let part = Part {
+        index: Peripheral::Spi as u32,
+        setup,
+        done: (SPI2 + 0x40, 1 << 12, 1 << 12),
+        again,
+    };
+    (part, matrix::SPI[0])
+}
+
 /// How a program has `peripheral` act on its own, with the interrupt source it raises. A new
 /// peripheral does not compile until it has a program here.
 fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
@@ -91,33 +115,8 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
                 53,
             )
         }
-        Peripheral::Spi => {
-            // From its own words without DMA, and else from the list.
-            let dma = random.below(4).min(1) as u32 * (1 << 28);
-            let start = [link(0, true, 0), (SPI2, 1 << 23), (SPI2, 1 << 24)];
-            let mut setup = list(0, SENT, 8).to_vec();
-            setup.extend([
-                (GDMA + 0xa8, 0),
-                (SPI2 + 0x10, 1 << 27),
-                (SPI2 + 0x1c, 63),
-                (SPI2 + 0x30, dma),
-                (SPI2 + 0xe8, 0x3),
-                (SPI2 + 0x34, 1 << 12),
-            ]);
-            setup.extend(start);
-            let mut again = vec![(SPI2 + 0x38, 1 << 12)];
-            again.extend(start);
-            let done = (SPI2 + 0x40, 1 << 12, 1 << 12);
-            (
-                Part {
-                    index,
-                    setup,
-                    done,
-                    again,
-                },
-                matrix::SPI[0],
-            )
-        }
+        // From its own words without DMA, and else from the list.
+        Peripheral::Spi => spi(random.below(4) != 0),
         Peripheral::Usb => {
             let send = [
                 (USB_SERIAL_JTAG, 0x55),
@@ -434,18 +433,27 @@ fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
     });
 }
 
-/// Stops the chips `programs` give for each core and wait, as [`compare_stops`] says.
+/// Stops the chips `programs` give for each core and wait, as [`compare_stops`] says. The other
+/// core's handler runs `part` again.
 fn stopped(
     starts: impl Iterator<Item = u64> + Clone,
     stops: impl Iterator<Item = u64> + Clone,
-    programs: impl Fn(&Board, usize, u8) -> [Program; 2],
+    part: Option<(Part, u32)>,
+    programs: impl Fn(&Board, usize, u8, &[Part]) -> [Program; 2],
 ) {
     let rom = boot_rom();
-    let handlers = [0, 1].map(|core| handler(&BOARD, core, &[]));
     let words = [DATA + 8, DATA + 32, PATCHED_DATA - 4, PATCHED_DATA];
+    let (parts, sources): (Vec<Part>, Vec<u32>) = part.into_iter().unzip();
     for core in 0..2 {
+        let handlers = [0, 1].map(|id| handler(&BOARD, id, if id == core { &[] } else { &parts }));
         compare_stops(&words, starts.clone(), stops.clone(), |wait| {
-            chip_of(&rom, From::Sram, &programs(&BOARD, core, wait), &handlers)
+            let programs = programs(&BOARD, core, wait, &parts);
+            let mut chip = chip_of(&rom, From::Sram, &programs, &handlers);
+            for source in &sources {
+                let map = [INTERRUPT_CORE1, INTERRUPT_CORE0][core];
+                chip.soc.restore(map + 4 * source, PARTS);
+            }
+            chip
         });
     }
 }
@@ -454,11 +462,15 @@ fn stopped(
 /// waiter for one that never saw it.
 #[test]
 fn a_core_that_waits_sees_a_lock_let_go_of_and_taken_again() {
-    stopped(std::iter::once(800), 1..80, lock_let_go);
+    stopped(std::iter::once(800), 1..80, None, |board, core, wait, _| {
+        lock_let_go(board, core, wait)
+    });
 }
 
-/// An interrupt comes in just before a store of which a stretch had stored the first part.
+/// An interrupt comes in just before a store of which a stretch had stored the first part. SPI
+/// sends from RAM all the while, so the cycle of the last store shows in when a pad moves.
 #[test]
 fn a_store_that_stops_between_its_parts_leaves_none() {
-    stopped((800..1200).step_by(16), std::iter::once(32), store_in_parts);
+    let (starts, stops) = ((800..1200).step_by(16), std::iter::once(32));
+    stopped(starts, stops, Some(spi(true)), store_in_parts);
 }
