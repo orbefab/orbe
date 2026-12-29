@@ -2,25 +2,25 @@
   "part": "dip-socket-28",
   "source": {
     "script": "model.py",
-    "sha256": "57da0c419089d80f0925fc4379d89c092d713dce5b1d3f6d16d205e1c803782d",
-    "bytes": 2539
+    "sha256": "85964febd6b6642eb0256decde8f5734067ab9e3d6504c39efea7be527994513",
+    "bytes": 2663
   },
   "files": {
     "dip-socket-28.glb": {
-      "sha256": "9576a44839da3fb3ef52e90cda2b1bd641ae261cb0f4e7d1922fea3695df3afa",
-      "bytes": 57164
+      "sha256": "b5d7c6537a852ab1354c8601539f0cfda179ed105bf5b4af6e3d40f79a65ea47",
+      "bytes": 79232
     },
     "dip-socket-28.anchors.json": {
-      "sha256": "add6e0209c72b8f6cd7a4cfe6335ac16150eacd181ecd99e2298cc079320ceeb",
-      "bytes": 3663
+      "sha256": "fd8638a1b39b79631a49151e10223a7a3a543766dbbd0175ce25a280ce50aca9",
+      "bytes": 3569
     }
   },
   "box": {
     "min": [-17.8, -5.05, -3],
     "max": [17.8, 5.05, 4.3]
   },
-  "kept_nodes": ["socket-1", "socket-10", "socket-11", "socket-12", "socket-13", "socket-14", "socket-15", "socket-16", "socket-17", "socket-18", "socket-19", "socket-2", "socket-20", "socket-21", "socket-22", "socket-23", "socket-24", "socket-25", "socket-26", "socket-27", "socket-28", "socket-3", "socket-4", "socket-5", "socket-6", "socket-7", "socket-8", "socket-9", "tail-1", "tail-10", "tail-11", "tail-12", "tail-13", "tail-14", "tail-15", "tail-16", "tail-17", "tail-18", "tail-19", "tail-2", "tail-20", "tail-21", "tail-22", "tail-23", "tail-24", "tail-25", "tail-26", "tail-27", "tail-28", "tail-3", "tail-4", "tail-5", "tail-6", "tail-7", "tail-8", "tail-9"],
-  "draw_calls": 57,
+  "kept_nodes": ["sockets", "tails"],
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 57,
-      "primitives_out": 57
+      "primitives_in": 3,
+      "primitives_out": 3
     }
   }
 }

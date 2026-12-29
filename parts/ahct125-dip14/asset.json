@@ -2,13 +2,13 @@
   "part": "ahct125-dip14",
   "source": {
     "script": "model.py",
-    "sha256": "c2fdeb5028d2811e6cde41dc096634dc265fbe088194013c0c1519d68594fa6d",
-    "bytes": 1564
+    "sha256": "9e7e30411a48ddd685bcec7968c740ea24f2448407939592de9ea8b8ad3b0b4a",
+    "bytes": 1589
   },
   "files": {
     "ahct125-dip14.glb": {
-      "sha256": "22a64cee6ed45b59e1c42e84f11c03a86828584638027b202ede742b756e232b",
-      "bytes": 18572
+      "sha256": "cf55bb7e24491ba5335fe02e43b8c363499f803f09b06bede2e3674ab5671d67",
+      "bytes": 28364
     },
     "ahct125-dip14.anchors.json": {
       "sha256": "da0c41feb5af98c6c068116ab12f4b41edf8635545e59b8f05053b1199ca484f",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-9.655, -3.935, -3.3],
-    "max": [9.655, 3.935, 3.81]
+    "max": [9.655, 3.935, 3.87]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
-  "draw_calls": 15,
+  "draw_calls": 17,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 15,
-      "primitives_out": 15
+      "primitives_in": 18,
+      "primitives_out": 17
     }
   }
 }

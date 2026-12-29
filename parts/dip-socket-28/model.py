@@ -5,9 +5,9 @@ Part frame: the socket's underside on z = 0, its top at z = 4.3, centred
 on the origin, rows along X, its notch at -X. Contacts count like the chip
 they take (`cad.ic.dual_row`): 1 at the -X end of the -Y row, 1 to 14
 toward +X and 15 to 28 back along +Y. Each contact is a socket: a liner
-node `socket-<n>` round its opening, anchored at the mouth on the top face
-with its axis +Z, and a tail `tail-<n>` running 3.0 below z = 0, listed
-with it.
+round its opening, anchored at the mouth on the top face with its axis +Z,
+and a tail running 3.0 below z = 0. The liners are one node, `sockets`, and
+the tails another, `tails`, so the socket is three draw calls.
 
 The common open-frame dual-wipe socket: 35.6 × 10.1 × 4.3, rows 7.62
 apart on 2.54 (`# verify` all sizes).
@@ -50,16 +50,17 @@ def dip_socket_28_shape():
     cuts.append(box(0, 0, height / 2.0, *WINDOW, height + 0.2))
     cuts.append(box(-length / 2.0, 0, height - 0.5, 1.2, 1.6, 1.2))
     children = [paint(body.cut(*cuts), "body", _BLACK)]
-    for n, x, y in _contacts():
-        children.append(paint(socket_liner(x, y, height, opening, deep, WALL), f"socket-{n}", _GOLD))
-        children.append(paint(box(x, y, -below / 2.0, tail, tail, below), f"tail-{n}", _TIN))
+    liners = [socket_liner(x, y, height, opening, deep, WALL) for _, x, y in _contacts()]
+    tails = [box(x, y, -below / 2.0, tail, tail, below) for _, x, y in _contacts()]
+    children.append(paint(bd.Compound(liners), "sockets", _GOLD))
+    children.append(paint(bd.Compound(tails), "tails", _TIN))
     return bd.Compound(children=children, label="dip_socket_28")
 
 
 def dip_socket_28_anchors():
     top = SOCKET_BODY[2]
     return [
-        glb.Anchor(n, f"socket-{n}", (x, y, top), axis=(0.0, 0.0, 1.0), kind="socket", also=(f"tail-{n}",))
+        glb.Anchor(n, "sockets", (x, y, top), axis=(0.0, 0.0, 1.0), kind="socket", also=("tails",))
         for n, x, y in _contacts()
     ]
 

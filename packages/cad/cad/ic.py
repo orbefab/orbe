@@ -26,6 +26,7 @@ DOT = plastic("#8A8D93")
 INK = plastic("#A9ADB3")  # a laser's mark on black epoxy
 DIMPLE = plastic("#3A3B3E")  # the round hollow by lead 1
 EDGE = 0.15  # how far a printed chip's top edges are cut
+NOTCH_DEEP = 0.6  # a DIP's notch  # verify
 
 
 def label(words, x, y, z, long, tall, rotation=0.0):
@@ -134,22 +135,32 @@ def dip(
     shoulder=1.5,
     face=BLACK,
     words=(),
+    notch=True,
 ):
     """A DIP: the body (length, width, height) on its standoff above the
     seating plane z = 0, a notch at -X, legs on `pitch` in two rows `row`
     apart running `below` under z = 0. Leads count like `dual_row`. `words` are
-    the lines printed on its top."""
+    the lines printed on its top, with the round pin 1 mark beside lead 1."""
     length, width, height = body
     wide, thick = lead
     top = standoff + height
-    # A half-round moulded notch at the -X end, in place of a painted mark.
-    radius = min(1.0, width * 0.15)
-    notch = bd.Pos(-length / 2.0, 0, top) * bd.Rot(90, 0, 0) * bd.Cylinder(radius, width * 0.5)
     whole = (0, 0, standoff + height / 2.0, length, width, height)
-    body_solid = (chamfer_box(*whole, 2 * EDGE) if words else box(*whole)) - notch
+    body_solid = chamfer_box(*whole, 2 * EDGE) if words else box(*whole)
+    radius = min(1.1, width * 0.17)
+    if notch:
+        # A half-round moulded notch in the top of the -X end.
+        body_solid -= bd.Pos(-length / 2.0, 0, top) * bd.Cylinder(radius, 2 * NOTCH_DEEP)
     children = [paint(body_solid, "body", face)]
+    if notch:
+        # Its floor is shaded apart from the top, so it shows from straight above too.
+        turns = [math.radians(-90.0 + 15.0 * k) for k in range(13)]
+        floor = top - NOTCH_DEEP + mark.PRINT_T
+        rim = [bd.Vector(-length / 2.0 + radius * math.cos(t), radius * math.sin(t), floor) for t in turns]
+        children.append(paint(bd.Face(bd.Wire.make_polygon(rim, close=True)), "notch", DIMPLE))
     if words:
-        children.append(label(words, 0, 0, top, length * 0.6, width * 0.45))
+        # A long top is cut into thin slivers, so its print stands further clear of it.
+        children.append(label(words, 0.3, 0, top + 2 * mark.PRINT_T, length * 0.55, width * 0.45))
+        children.append(dimple(-length / 2.0 + 2.1, -width / 2.0 + 1.25, top, 0.55))
     mid = standoff + height / 2.0
     anchors = []
     y_leg = row / 2.0
