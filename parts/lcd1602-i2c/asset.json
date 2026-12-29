@@ -2,13 +2,13 @@
   "part": "lcd1602-i2c",
   "source": {
     "script": "model.py",
-    "sha256": "d374474357fe58333d582dcee35e9bc94ddf7ff5c707815d39c9094eb97028d7",
-    "bytes": 2522
+    "sha256": "dfc2fcd08e3f428cbe21a1e4e60c2706d32d765b3c0724a53241e588ee39012b",
+    "bytes": 3711
   },
   "files": {
     "lcd1602-i2c.glb": {
-      "sha256": "738f6b9976d0ab8e9c887abaf1e1cfd9fff937a1e7af9d65b92644485ad45bea",
-      "bytes": 16924
+      "sha256": "c5a062775d22324610b04d196d01af7968dd6d2a6abd040141b1cf4d6ef0697e",
+      "bytes": 43252
     }
   },
   "box": {
@@ -16,7 +16,7 @@
     "max": [7.5, 17, 10.5]
   },
   "kept_nodes": [],
-  "draw_calls": 5,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -33,14 +33,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 21,
-      "primitives_out": 5
+      "primitives_in": 23,
+      "primitives_out": 7
     },
     "composition": {
       "children": 5,
       "lowest_node": "backlight-jumper",
       "z_mm": 0,
-      "draw_calls": 28
+      "draw_calls": 32
     }
   }
 }

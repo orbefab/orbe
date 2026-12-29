@@ -253,7 +253,9 @@ fn the_srd_outline_matches_the_drilling_drawing() {
         "COM inset {}",
         com[0] - edge
     );
-    assert!((asset["box"]["max"][2].as_f64().unwrap() - 15.3).abs() < 1e-6);
+    // The name printed on the top stands 0.02 mm over it.
+    let top = asset["box"]["max"][2].as_f64().unwrap();
+    assert!((top - 15.32).abs() < 1e-6, "top {top}");
     assert!((coil[0] - com[0] - 2.0).abs() < 1e-6 && (coil[1] + 6.0).abs() < 1e-6);
     assert!((coil_b[0] - coil[0]).abs() < 1e-6 && (coil_b[1] - 6.0).abs() < 1e-6);
     assert!((no[0] - coil[0] - 12.2).abs() < 1e-6 && (no[1] + 6.0).abs() < 1e-6);

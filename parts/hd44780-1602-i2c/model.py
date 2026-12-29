@@ -9,6 +9,9 @@ Hitachi HD44780 16x2 module): 80.0 x 36.0 x 1.6 mm PCB with four 2.8 mm corner
 mounting holes at (+/-37.5, +/-15.5), 71.2 x 24.2 x 8.0 mm black steel bezel,
 and a 64.5 x 13.8 mm active glass window (`glass`) flush with the bezel top so
 a viewer draws the backlit 16x2 character matrix on it.
+
+The pin row's print follows photos of the blue module: 1 and 16 at its ends and each pin's
+signal under it.
 """
 
 import sys
@@ -16,7 +19,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, mark, paint
 from cad.color import copper, gold, plastic, tin
 from cad.geom import box, cyl_z
 
@@ -34,9 +37,13 @@ HEADER_X0 = -32.0
 LEADS = (1, 2, 3, 4, 5)
 PAD = (1.2, 1.8)
 
+PIN_NAMES = ("VSS", "VDD", "V0", "RS", "RW", "E", *(f"D{k}" for k in range(8)), "A", "K")
+NAME_Y = 13.35  # between the bezel and the pins' rings
+
 _PCB = plastic("#1F6E3C")
+_WHITE = plastic("#E6E8EA")
 _BEZEL = plastic("#1B1D21", roughness=0.35)
-_GLASS = plastic("#0A1220", roughness=0.08)
+_GLASS = plastic("#1B2C9C", roughness=0.12)
 _COPPER = copper()
 _GOLD = gold()
 _TIN = tin()
@@ -69,6 +76,13 @@ def hd44780_1602_i2c_shape():
         hx = HEADER_X0 + k * HEADER_PITCH
         children.append(paint(cyl_z(hx, HEADER_Y, bezel_z0, bezel_z0 + 0.12, 0.85), f"ring-{k + 1}", _GOLD))
         children.append(paint(cyl_z(hx, HEADER_Y, bezel_z0, bezel_z0 + 0.6, 0.35), f"pin-{k + 1}", _TIN))
+
+    faces = []
+    for k, name in enumerate(PIN_NAMES):
+        faces += mark.lines(HEADER_X0 + k * HEADER_PITCH, NAME_Y, bezel_z0, name, 0.9, 90.0, fit=1.9)
+    faces += mark.lines(HEADER_X0 - 2.6, HEADER_Y, bezel_z0, "1", 1.6)
+    faces += mark.lines(HEADER_X0 + 15 * HEADER_PITCH + 2.9, HEADER_Y, bezel_z0, "16", 1.6)
+    children.append(paint(bd.Compound(faces), "print", _WHITE))
 
     for lead in LEADS:
         x, y = _pad_xy(lead)

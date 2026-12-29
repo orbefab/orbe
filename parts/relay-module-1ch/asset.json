@@ -2,21 +2,21 @@
   "part": "relay-module-1ch",
   "source": {
     "script": "model.py",
-    "sha256": "29b0ea07ddedc33518153e25ab634ac451e2e510e36568df5f9b3b2a703ac9d2",
-    "bytes": 1771
+    "sha256": "03f2bd2e02260807d5a230d8951a36bb1bf2bf95c5664ddc2b32afbd8062c2c2",
+    "bytes": 3523
   },
   "files": {
     "relay-module-1ch.glb": {
-      "sha256": "ad169b60cec1663907d3c36073a44803b6b24db71f5ca14da3398f79d72b90b8",
-      "bytes": 22208
+      "sha256": "960930a0a43c12852d4658f25787396731b69803602798805f67821ae672903d",
+      "bytes": 71768
     }
   },
   "box": {
-    "min": [-17.000001, -11.5, 2.54],
-    "max": [17.000001, 15.5, 4.14]
+    "min": [-17.000001, -14.1, 2.53],
+    "max": [17.000001, 15.5, 4.16]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "joints",
+      "z_mm": 2.53
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 3,
+      "primitives_out": 3
     },
     "composition": {
       "children": 8,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 33
+      "lowest_node": "joints",
+      "z_mm": 2.53,
+      "draw_calls": 37
     }
   }
 }

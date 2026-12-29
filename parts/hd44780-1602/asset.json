@@ -2,13 +2,13 @@
   "part": "hd44780-1602",
   "source": {
     "script": "model.py",
-    "sha256": "6d5dfb47a64947f8b444e66764ed78e9c4ddee25d7300a7e796a256e6ecd9bc9",
+    "sha256": "1606f4effc437ddfd432e808e5b60cb4fab8359724426e1d821530cc9510c1e7",
     "bytes": 2885
   },
   "files": {
     "hd44780-1602.glb": {
-      "sha256": "ae6ef37a9024190871f39439b453c62cf669395a8811b1043bb3cf1775aebb75",
-      "bytes": 15084
+      "sha256": "3989d4b264e629835d68fdc27a720ae9d20e00852f0dc037f93f536298e9f9cc",
+      "bytes": 15080
     },
     "hd44780-1602.anchors.json": {
       "sha256": "93f0369d3fccc8dfb2ad7872fb7f9c598e89f739ef369e3e2ee71a79dd6dc00c",

@@ -26,7 +26,7 @@
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO27": "bb.i9" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j1" },
-    "relay": { "at": [2, 48, 0], "rotate": [0, 0, 270] },
+    "relay": { "at": [10, 57, 0], "rotate": [0, 0, 270] },
     "r1": { "on": { "a": "bb.g25" } }, // b lands in g29
     "led1": { "on": { "anode": "bb.h29" } }, // cathode lands in h30
   },
@@ -36,9 +36,9 @@
     ["bb.j6", "bb.Z7", { "color": "#161616" }], // GND to the - rail
     ["bb.j10", "relay.IN"], // GPIO26
     ["bb.Y13", "relay.VCC", { "color": "#d12b2b" }],
-    ["bb.Z14", "relay.GND", { "color": "#161616" }],
-    ["bb.Y16", "relay.COM", { "color": "#d12b2b" }],
-    ["relay.NO", "bb.j25"],
+    ["bb.Z9", "relay.GND", { "color": "#161616" }],
+    ["bb.Y16", "relay.COM", { "color": "#e8771a" }],
+    ["relay.NO", "bb.j25", { "color": "#2f6fd0" }],
     ["bb.j30", "bb.Z29", { "color": "#161616" }],
   ],
   "network": {

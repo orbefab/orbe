@@ -20,9 +20,9 @@
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.j7", "bb.i16"], // D6 to r1.a
-    ["bb.f20", "bb.b20"], // r1.b to stick.DIN
-    ["bb.a12", "bb.b19"], // 5V to stick.5V
-    ["bb.a14", "bb.b18"], // GND to stick.GND
+    ["bb.j7", "bb.i16", { "color": "#2563eb" }], // D6 to r1.a
+    ["bb.f20", "bb.b20", { "color": "#f1c40f" }], // r1.b to stick.DIN
+    ["bb.a12", "bb.d19", { "color": "#d12b2b" }], // 5V to stick.5V
+    ["bb.a14", "bb.c18", { "color": "#161616" }], // GND to stick.GND
   ],
 }

@@ -59,8 +59,9 @@ def _vent(fd, h, recess):
 
 
 def _minuses(d, h):
-    """Short bars on the stripe. The stripe is the negative side."""
-    return fuse([box(d / 2.0 + 0.03, 0, h * z, 0.08, 1.05, 0.16) for z in (0.32, 0.48, 0.64)])
+    """The minus signs down the stripe, lying on the can's curve. The stripe is the negative side."""
+    skin = cyl_z(0, 0, 0, h, d / 2.0 + 0.04) - cyl_z(0, 0, -0.1, h + 0.1, d / 2.0 - 0.02)
+    return skin & fuse([box(d / 2.0, 0, h * z, 1.0, 1.9, 0.6) for z in (0.25, 0.5, 0.75)])
 
 
 def cap_electrolytic_shape():

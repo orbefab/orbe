@@ -6,6 +6,9 @@ Part frame: the board lies flat, its parts up and its underside on z = 0, centre
 DO, GND and VCC, each anchored at its pin's tip. The 2-pin header to the fork is on -X. The fork,
 the trimmer, the LM393, the LEDs, C1, C2, R1, R3 and R4 are their own models. R5, the fork's feed,
 is part of the fork's model and only drawn here. Places follow the Components101 photo (`# verify`).
+
+The pin names follow ElectroPeak's photos of both sides of the blue board: AO, DO, GND and VCC
+between the header and the LEDs, and the same names with MH-Sensor-Series underneath.
 The real cable to the fork is about 20 cm long, and the drawn one is short.
 """
 
@@ -14,11 +17,12 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, mark, paint
+from cad import board, glb, mark, paint
 from cad.color import Finish, plastic, srgb, tin
 from cad.geom import box, cyl_z, fuse
 
 LONG, WIDE, THICK = 32.0, 14.0, 1.6
+BACK = 0.04  # the board's underside, so the print under it stays above the seating plane
 TOP = THICK
 HOLE = (8.8, 0.3, 1.6)  # x, y, radius  # verify
 VIAS = ((-14.3, 5.6), (-14.3, -5.6))  # verify
@@ -34,6 +38,8 @@ WIRE_D = 1.2
 R5_AT = (-9.2, -1.6)
 FRAMES = ((-9.2, 4.7, 0), (-9.2, 1.5, 0), (-9.2, -1.6, 0), (-9.2, -4.8, 0))
 FRAMES += ((4.6, 4.1, 1), (4.6, -4.1, 1), (9.3, 5.2, 0), (9.3, -5.0, 0))
+NAMES = ("AO", "DO", "GND", "VCC")  # leads 1 to 4
+NAME_X = 12.1  # between the header and the LEDs
 
 _PCB = plastic("#173E8C", roughness=0.4)
 _WHITE = plastic("#E6E8EA")
@@ -53,10 +59,10 @@ def _fork_y(k):
 
 def _board():
     x, y, r = HOLE
-    board = box(0, 0, THICK / 2.0, LONG, WIDE, THICK) - cyl_z(x, y, -0.2, THICK + 0.2, r)
+    pcb = box(0, 0, (THICK + BACK) / 2.0, LONG, WIDE, THICK - BACK) - cyl_z(x, y, -0.2, THICK + 0.2, r)
     ring = cyl_z(x, y, TOP - 0.02, TOP + 0.03, r + 0.45) - cyl_z(x, y, TOP - 0.1, TOP + 0.2, r)
     vias = [cyl_z(vx, vy, TOP - 0.02, TOP + 0.03, 0.75) for vx, vy in VIAS]
-    return [paint(board, "pcb", _PCB), paint(fuse([ring, *vias]), "pads", _SOLDER)]
+    return [paint(pcb, "pcb", _PCB), paint(fuse([ring, *vias]), "pads", _SOLDER)]
 
 
 def _print():
@@ -68,7 +74,26 @@ def _print():
     faces += mark.lines(9.3, -2.9, TOP, "OUT", 1.2)
     faces += mark.lines(-14.4, 3.2, TOP, "+", 1.4)
     faces += mark.lines(-14.4, -4.3, TOP, "-", 1.4)
+    for lead, name in enumerate(NAMES, start=1):
+        faces += mark.lines(NAME_X, _pin_y(lead), TOP, name, 1.1, 90.0, fit=1.85)
     return paint(bd.Compound(faces), "print", _WHITE)
+
+
+def _underside():
+    """The back, drawn as someone sees it with the board turned over left to right."""
+    names = []
+    for lead, name in enumerate(NAMES, start=1):
+        names += mark.lines(-NAME_X + 0.2, _pin_y(lead), 0.0, name, 1.1, -90.0, fit=1.85)
+    names += mark.lines(1.0, 2.6, 0.0, "MH-Sensor-Series", 1.5, fit=15.0)
+    legs = [(-(HEADER_X - 0.6), _pin_y(lead)) for lead in (1, 2, 3, 4)]
+    legs += [(-(FORK_X + 0.6), _fork_y(k)) for k in (0, 1)]
+    pads = [board.disc(x, y, 0.01, 0.85, 10) for x, y in [*legs, *((-vx, vy) for vx, vy in VIAS)]]
+    x, y, r = HOLE
+    pads += board.ring(-x, y, 0.01, r, r + 0.45, 12)
+    return [
+        paint(board.under(names, BACK), "back-print", _WHITE),
+        paint(board.under(pads, BACK), "back-pads", _SOLDER),
+    ]
 
 
 def _r5():
@@ -106,7 +131,7 @@ def soil_moisture_resistive_anchors():
 
 
 def soil_moisture_resistive_shape():
-    children = [*_board(), _print(), *_r5()]
+    children = [*_board(), _print(), *_underside(), *_r5()]
     for lead in (1, 2, 3, 4):
         y = _pin_y(lead)
         children.append(paint(box(HEADER_X, y, PIN_Z, PITCH, PITCH, PITCH), f"housing-{lead}", _HOUSING))

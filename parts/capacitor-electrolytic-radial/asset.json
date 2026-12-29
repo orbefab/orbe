@@ -2,13 +2,13 @@
   "part": "capacitor-electrolytic-radial",
   "source": {
     "script": "model.py",
-    "sha256": "47f1aaacf70f29a3cf1e2f018f8296e8cf71f93d6f4f90dd391500f56de321b3",
-    "bytes": 3030
+    "sha256": "936a4041b2928c2c4f2c858eded649bf211d964fabd3b92fcfcc74ce840697b8",
+    "bytes": 3149
   },
   "files": {
     "capacitor-electrolytic-radial.glb": {
-      "sha256": "4aa2170391d6086424f5342c7a9364f87bd493b7c8d51be3e5d2dd8c8218401c",
-      "bytes": 32524
+      "sha256": "e1c7ac4fbf6482dc5aaad4cda90a034a18beca34555b88c1db6cf38d79a087c2",
+      "bytes": 35404
     },
     "capacitor-electrolytic-radial.anchors.json": {
       "sha256": "2ec0c742ade106f3904f0fe22ee96be593e8d78ab329f5de38e35975bc1b9a54",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-3.15, -3.142989, -20],
-    "max": [3.22, 3.142989, 11]
+    "max": [3.184168, 3.142989, 11]
   },
   "kept_nodes": ["lead-1", "lead-2"],
   "draw_calls": 5,

@@ -2,8 +2,8 @@
 // network's MQTT broker, mqtt.orbe.test. "on" drives GPIO4 high, which turns on a 5 V relay
 // module, and its COM and NO switch an LED from the 5 V rail through 220 ohm. The DevKitC-1
 // spans columns 1 to 22 with J1 in row h (GND in h1, 5V in h2, GPIO4 in h19). The module lies
-// beside the breadboard past the Y and Z rails, and jumpers run from the holes to its header and
-// screw terminal: GPIO4 to IN, the rails to VCC and GND, the + rail to COM, and NO to the
+// beside the breadboard past the Y and Z rails, its header to the left and its screw terminal to
+// the right, and jumpers run from the holes to both: GPIO4 to IN, the rails to VCC and GND, the + rail to COM, and NO to the
 // resistor. The LED's cathode goes to the - rail. The module's IN takes the 3.3 V GPIO through
 // its 1 kohm base resistor.
 {
@@ -24,7 +24,7 @@
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j2" },
-    "relay": { "at": [-6, 46, 0] },
+    "relay": { "at": [22, 57, 0], "rotate": [0, 0, 270] },
     "r1": { "on": { "a": "bb.g25" } }, // b lands in g29
     "led1": { "on": { "anode": "bb.h29" } }, // cathode lands in h30
   },
@@ -34,9 +34,9 @@
     ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail
     ["bb.j19", "relay.IN"], // GPIO4
     ["bb.Y13", "relay.VCC", { "color": "#d12b2b" }],
-    ["bb.Z14", "relay.GND", { "color": "#161616" }],
-    ["bb.Y16", "relay.COM", { "color": "#d12b2b" }],
-    ["relay.NO", "bb.j25"],
+    ["bb.Z9", "relay.GND", { "color": "#161616" }],
+    ["bb.Y16", "relay.COM", { "color": "#e8771a" }],
+    ["relay.NO", "bb.j25", { "color": "#2f6fd0" }],
     ["bb.j30", "bb.Z29", { "color": "#161616" }],
   ],
   "network": {

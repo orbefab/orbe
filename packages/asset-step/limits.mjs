@@ -6,7 +6,7 @@ export const LIMITS = { triangles: 8000, bytes: 250_000, with_parts: 25_000 };
 export const OVER = {
   'breadboard-830': { bytes: 403_696 },
   'max7219-8x8': { triangles: 11_128, bytes: 336_776 },
-  'max7219-matrix-4in1': { with_parts: 48_092 },
+  'max7219-matrix-4in1': { with_parts: 47_412 },
 };
 
 const WHAT = { triangles: 'triangles', bytes: 'bytes', with_parts: 'triangles with the parts on it' };
