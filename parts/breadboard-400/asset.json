@@ -2,13 +2,13 @@
   "part": "breadboard-400",
   "source": {
     "script": "model.py",
-    "sha256": "bab79a00fcd2d84e1356646d8adc9a7b0ec2b8c9a981c24396e047d365877a2a",
-    "bytes": 1369
+    "sha256": "50c39a1cd463ff185118e74dba9c3833963101680355b09f8479a74625525516",
+    "bytes": 1378
   },
   "files": {
     "breadboard-400.glb": {
-      "sha256": "3a44ff926d95839b5eeff7e973fd4755bd517281e8781f7ea1ba260431859d16",
-      "bytes": 205604
+      "sha256": "eaddf1533ef3297beaf91d058ca6fda0391eaf4ba3325008cb975523429bb914",
+      "bytes": 169452
     },
     "breadboard-400.anchors.json": {
       "sha256": "3d16bdc1593feb9b21474700312c41b83845ddeca4a2153fc39f60a90986f086",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-41.274998, -27.3, 0],
-    "max": [41.274998, 27.3, 8.52]
+    "max": [41.274998, 27.3, 8.54]
   },
   "kept_nodes": [],
-  "draw_calls": 5,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 5
+      "primitives_in": 6,
+      "primitives_out": 6
     }
   }
 }
