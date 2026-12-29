@@ -59,7 +59,7 @@
   "open": ["SIG"],
   "not_simulated": [
     { "what": "the first touch after a rest", "why": "After 12 s without a finger a real one sleeps, and the next touch takes up to 0.22 s to show. The simulated one always takes 60 ms." },
-    { "what": "a finger at power-on", "why": "A real one takes what lies on it at power-on as empty air. Keep your finger off for the first half second.", "look": true },
+    { "what": "a finger at power-on", "why": "A real one takes what lies on it at power-on as empty air. Keep your finger off for the first half second." },
     { "what": "toggle and active-low boards", "why": "Some boards have pads that make SIG change once a touch, or go low on a touch. This one is as shops send it, high while touched.", "look": true },
     { "what": "what covers it", "why": "A real one feels a finger through thin plastic or glass, and never through metal." },
   ],

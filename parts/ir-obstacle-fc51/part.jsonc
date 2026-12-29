@@ -95,6 +95,6 @@
   "open": ["OUT"],
   "not_simulated": [
     { "what": "distance and color", "why": "A real one sees white from far and may miss black or glass. Turn its trimmer until the OUT LED goes on at the distance you want.", "look": true },
-    { "what": "sunlight", "why": "Sun holds a real OUT low with nothing near. Test it where you will use it.", "look": true },
+    { "what": "sunlight", "why": "Sun holds a real OUT low with nothing near. Test it where you will use it." },
   ],
 }

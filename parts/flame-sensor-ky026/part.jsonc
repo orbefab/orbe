@@ -95,8 +95,8 @@
   "open": ["AO", "DO"],
   "not_simulated": [
     { "what": "your own readings", "why": "How far AO falls depends on the flame, its distance and the trimmer. Read yours with a candle before you pick a level.", "look": true },
-    { "what": "other light", "why": "Sunlight, a heater and a filament bulb look like fire to a real one. Test it in the room where it will work.", "look": true },
+    { "what": "other light", "why": "Sunlight, a heater and a filament bulb look like fire to a real one. Test it in the room where it will work." },
     { "what": "the blue boards", "why": "Boards with the pins VCC, GND, DO and AO work the other way round, and DO goes low on a flame there. Check your own.", "look": true },
-    { "what": "a fire alarm", "why": "It sees a flame only in front of it and nearby, so never let it guard people or a home.", "look": true },
+    { "what": "a fire alarm", "why": "It sees a flame only in front of it and nearby, so never let it guard people or a home." },
   ],
 }

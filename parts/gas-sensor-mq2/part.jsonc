@@ -106,6 +106,6 @@
     { "what": "warm-up", "why": "A cold sensor reads high for its first minutes, and a new one drifts for two days. The simulated one is warm at once, so make your sketch wait.", "look": true },
     { "what": "a 3.3 V supply", "why": "The heater needs 5 V. On 3.3 V it stays too cool to smell much, and the simulated one doesn't show that.", "look": true },
     { "what": "your own readings", "why": "Sensors differ, and it cannot tell gases apart or give ppm. Read yours in clean air when warm, and look for a rise above that.", "look": true },
-    { "what": "a safety alarm", "why": "This board is for learning. Buy a certified alarm to guard people against gas or fire.", "look": true },
+    { "what": "a safety alarm", "why": "This board is for learning. Buy a certified alarm to guard people against gas or fire." },
   ],
 }

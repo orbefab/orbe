@@ -94,7 +94,7 @@
   },
   "open": ["AO", "DO"],
   "not_simulated": [
-    { "what": "missed sounds", "why": "DO is high for a fraction of a millisecond at a time. A loop with a delay() misses a clap, so read DO without delays or on an interrupt.", "look": true },
+    { "what": "missed sounds", "why": "DO is high for a fraction of a millisecond at a time. A loop with a delay() misses a clap, so read DO without delays or on an interrupt." },
     { "what": "setting the trimmer", "why": "A real board hears nothing, or is on all the time, until you turn its brass screw to where L2 just goes out in silence.", "look": true },
     { "what": "how loud", "why": "`loud` is one tone, on or off. The real board gives no decibels and cannot record speech or music." },
   ],
