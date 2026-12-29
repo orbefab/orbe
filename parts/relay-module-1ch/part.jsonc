@@ -41,7 +41,7 @@
     "resistor-0603": "0.2.0",
     "diode-do41-flush": "0.1.2",
     "led-0805": "0.2.4",
-    "pin-header-1x3": "0.1.1",
+    "pin-header-1x3": "0.1.2",
     "screw-terminal-3p-5mm": "0.1.0"
   },
   "parts": {

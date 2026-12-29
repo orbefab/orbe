@@ -25,7 +25,7 @@
     { "seller": "Core Electronics", "url": "https://core-electronics.com.au/seeed-studio-xiao-esp32s3.html", "checked": "2026-12-26" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.4", "led-0603": "0.2.4", "pin-header-1x7": "0.1.0",
+    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.4", "led-0603": "0.2.4", "pin-header-1x7": "0.1.1",
     "resistor-0603": "0.2.0", "sgm6029c-wlcsp6": "0.1.1", "tactile-switch-skta": "0.1.0", "usb-c-socket": "0.1.0",
   },
   "params": { "app": {}, "partitions": {} },

@@ -95,6 +95,10 @@ export function poseFrame(
         : pixelGlow(live?.pixel_rgb[by.channel] ?? [], glow.material.emissive);
     glow.material.emissiveIntensity = intensity;
     litColour(glow.base, intensity, glow.material.color);
+    if (glow.clear !== undefined) {
+      glow.material.opacity = intensity > 0 ? 1 : glow.clear;
+      glow.material.depthWrite = intensity > 0;
+    }
   }
   for (const body of built.diffused) poseDiffuse(body);
   const count = Math.max(peaks.length, live?.led_a.length ?? 0);

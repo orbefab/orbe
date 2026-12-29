@@ -105,6 +105,9 @@ export interface BuiltLamp {
 
 /** The ref a lead's nodes show on hover. */
 export interface BuiltLead {
+  /** Where a lead that shares its node with others is, in mm in its part's frame, so hover finds
+   * it in the one mesh they are drawn as. Such a lead names no node here. */
+  readonly at?: readonly number[];
   readonly nodes: readonly string[];
   readonly ref: Ref;
   /** Why its net is not simulated. */

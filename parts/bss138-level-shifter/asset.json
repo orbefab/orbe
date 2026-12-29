@@ -40,7 +40,7 @@
       "children": 14,
       "lowest_node": "back-print",
       "z_mm": 2.52,
-      "draw_calls": 55
+      "draw_calls": 35
     }
   }
 }

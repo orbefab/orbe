@@ -7,8 +7,8 @@
   },
   "files": {
     "breadboard-400.glb": {
-      "sha256": "3a44ff926d95839b5eeff7e973fd4755bd517281e8781f7ea1ba260431859d16",
-      "bytes": 205604
+      "sha256": "54627fd588f03eda762f11de73171c90a7c43db4d788c9a328d0c88ce4091bd1",
+      "bytes": 78496
     },
     "breadboard-400.anchors.json": {
       "sha256": "3d16bdc1593feb9b21474700312c41b83845ddeca4a2153fc39f60a90986f086",
@@ -20,7 +20,7 @@
     "max": [41.274998, 27.3, 8.52]
   },
   "kept_nodes": [],
-  "draw_calls": 5,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 5
+      "primitives_in": 6,
+      "primitives_out": 6
     }
   }
 }

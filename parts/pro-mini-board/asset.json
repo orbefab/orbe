@@ -40,7 +40,7 @@
       "children": 20,
       "lowest_node": "solder",
       "z_mm": 2.09,
-      "draw_calls": 115
+      "draw_calls": 57
     }
   }
 }

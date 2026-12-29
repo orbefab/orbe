@@ -174,6 +174,19 @@ test('a socket cut into the body has no node, keeps none, and needs a vertex wit
   assert.match(out.line('nodeless'), /anchors: anchor 1's `node` must be a node name, or null on a socket cut into the body, and is null/);
 });
 
+test('leads that share a node each need a tip of their own near the anchor', async (t) => {
+  const row = (id, second) => ({
+    part: { format: 1, part: id, pins: { a: [1], b: [2] } },
+    nodes: [{ name: 'pins', points: [...FACE, ...FACE.map(([x, y, z]) => [x + 2.54, y, z])] }, { name: 'body', points: [[0, 0, 1]] }],
+    anchors: { part: id, units: 'mm', anchors: [leg({ node: 'pins' }), leg({ lead: 2, node: 'pins', at: second })] },
+  });
+  const fx = await fixture(t, { row: row('row', [2.54, 0, -1]), short: row('short', [2.54, 0, -2]), away: row('away', [6, 0, -1]) });
+  const out = run(fx, ['away', 'row', 'short']);
+  assert.match(out.line('row'), /^ok/);
+  assert.match(out.line('short'), /anchors: lead 2's node `pins` ends at/);
+  assert.match(out.line('away'), /anchors: lead 2's node `pins` has no vertex within 1 mm of its axis/);
+});
+
 test('the tip is the centroid of the vertices within 0.001 mm of the furthest', async (t) => {
   const spiked = leaded('spiked');
   spiked.nodes[0].points = [...FACE.slice(0, 3), [-0.5, 0.5, -1.0002]];

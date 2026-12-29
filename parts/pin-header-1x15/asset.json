@@ -7,27 +7,27 @@
   },
   "files": {
     "pin-header-1x15.glb": {
-      "sha256": "050bf3a9640e2325f1311af8454c2530cb58dca7315126ba7c61877c304f057a",
-      "bytes": 4672
+      "sha256": "45b427144957f68652d150def9e7f3da087c42931f550284ca2e07f32e5ed50c",
+      "bytes": 26364
     },
     "pin-header-1x15.anchors.json": {
-      "sha256": "6e2ae2a33e8c00fc465f090ad394fc28741f2f073c8e28a8d420bb2fe8e28bfa",
-      "bytes": 1943
+      "sha256": "3cb90e154707ff69298a64af96b9425161601c0f000256748d95812e53facf9b",
+      "bytes": 1886
     }
   },
   "box": {
     "min": [-19.05, -1.27, -8],
     "max": [19.05, 1.27, 5.54]
   },
-  "kept_nodes": ["housing-1", "housing-10", "housing-11", "housing-12", "housing-13", "housing-14", "housing-15", "housing-2", "housing-3", "housing-4", "housing-5", "housing-6", "housing-7", "housing-8", "housing-9", "pin-1", "pin-10", "pin-11", "pin-12", "pin-13", "pin-14", "pin-15", "pin-2", "pin-3", "pin-4", "pin-5", "pin-6", "pin-7", "pin-8", "pin-9"],
-  "draw_calls": 30,
+  "kept_nodes": ["housing", "pins"],
+  "draw_calls": 2,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
     },
     "anchors": {
       "anchors": 15,
-      "largest_miss_mm": 0
+      "largest_miss_mm": 0.000001
     },
     "seating": {
       "lowest_node": null,
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 30,
-      "primitives_out": 30
+      "primitives_in": 2,
+      "primitives_out": 2
     }
   }
 }
