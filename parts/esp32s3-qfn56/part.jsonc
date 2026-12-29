@@ -120,7 +120,6 @@
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the IO pins' summed output. The simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "brown-out reset", "why": "A real chip can keep its RTC memory through a short dip and report a brown-out. This one starts as from a power-on." },
     { "what": "flash write cut by a power loss", "why": "A real flash that loses power in a write or an erase may hold part of it, and the simulated flash holds all of it." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." },
     { "what": "reset reason at first boot", "why": "A real first boot reports a power-on reset, and this one reports ESP_RST_SW. One after a power loss or CHIP_PU low reports a power-on." },
     { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },

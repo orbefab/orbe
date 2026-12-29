@@ -132,6 +132,38 @@ pub(crate) struct Gpio {
     /// First tick a netted pad was read (via `GPIO_IN`/`GPIO_IN1` or an enabled GPIO interrupt)
     /// while at [`PadDrive::Off`] with `FUN_IE` set, since its drive last turned off.
     off_reads: [Option<Tick>; PADS],
+    /// What the parts on its pads take whole.
+    pub(crate) whole: Whole,
+}
+
+/// The outputs of a chip whose lines take what SPI and RMT send whole, one bit each. What goes to
+/// any other goes by its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Whole {
+    /// As the CS, the clock, the data or the MISO of an SPI transfer.
+    pub cs: u64,
+    pub clock: u64,
+    pub data: u64,
+    pub miso: u64,
+    /// As RMT's pulses.
+    pub pulses: u64,
+    /// The clocks of parts that read no edges, which get each transfer whole whatever else is on
+    /// its lines.
+    pub only: u64,
+}
+
+impl Default for Whole {
+    fn default() -> Whole {
+        let all = u64::MAX;
+        Whole {
+            cs: all,
+            clock: all,
+            data: all,
+            miso: all,
+            pulses: all,
+            only: 0,
+        }
+    }
 }
 
 /// `GPIO_PINn`'s `INT_TYPE`.
@@ -219,6 +251,7 @@ impl Gpio {
             netted_mask,
             prev_off: 0,
             off_reads: [None; PADS],
+            whole: Whole::default(),
         };
         gpio.levels = gpio.sample();
         gpio.prev_off = gpio.off_mask();

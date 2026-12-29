@@ -75,7 +75,7 @@ impl Shift {
     pub(crate) fn lines(&self, now: Tick, rests: bool, mosi: impl Fn(u64) -> bool) -> [bool; 2] {
         match self.under_way(now) {
             Some((n, late)) => [self.starts ^ late, mosi(n)],
-            None if now < self.first => [self.idle, rests],
+            None if now < self.first || self.clocks == 0 => [self.idle, rests],
             None => [self.idle, mosi(self.clocks - 1)],
         }
     }

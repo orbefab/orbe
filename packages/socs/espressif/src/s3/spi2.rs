@@ -6,15 +6,21 @@
 //! each byte it sends, on one lane. The read is `SPI_MS_DATA_BITLEN` long, as the data is. The
 //! target's bytes come at the transfer's end, before the firmware can read `SPI_USR` as 0.
 //!
-//! Each transfer is one [`Transfer`], with the phases and the data as the registers set them when
-//! `SPI_USR` was written, and the pads its signals had then, through the GPIO matrix or, for
-//! SPI2, past it by a pad's IO_MUX function. It lasts its
-//! clocks at the rate `SPI_CLOCK` and the `SPI_CLK_GATE` source give. Until it ends `SPI_USR`
-//! reads 1, and at its end `SPI_TRANS_DONE_INT_RAW` sets. Its interrupt line is that bit and
-//! `SPI_TRANS_DONE_INT_ENA`. A write of `SPI_USR` while one runs starts nothing.
-//! `SPI_CS_KEEP_ACTIVE` leaves CS asserted after it, which the transfer records.
+//! A transfer whose lines take it whole is one [`Transfer`], with the phases and the data as the
+//! registers set them when `SPI_USR` was written, and the pads its signals had then, through the
+//! GPIO matrix or, for SPI2, past it by a pad's IO_MUX function. It lasts its clocks at the rate
+//! `SPI_CLOCK` and the `SPI_CLK_GATE` source give. Until it ends `SPI_USR` reads 1, and at its end
+//! `SPI_TRANS_DONE_INT_RAW` sets. Its interrupt line is that bit and `SPI_TRANS_DONE_INT_ENA`. A
+//! write of `SPI_USR` while one runs starts nothing. `SPI_CS_KEEP_ACTIVE` leaves CS asserted after
+//! it, which the transfer records.
 //!
-//! The pads carry the signals' idle levels for as long as they are routed, never the bits: CS
+//! Any other transfer on one lane goes out on its pads, in all four modes, and reads MISO there.
+//! CS falls at the store that starts it and rises at its end, [`Shift`] says when the lines move in
+//! between, and MISO is read at the middle edge of each clock, the one the mode names. MOSI keeps
+//! its last level through a read. No source says when CS moves, or that with
+//! `SPI_CS_KEEP_ACTIVE` it stays low until a transfer without it ends, so those are guesses.
+//!
+//! Otherwise the pads carry the signals' idle levels for as long as they are routed: CS
 //! deasserted, SCLK at `SPI_CK_IDLE_EDGE`, and each data line at its `SPI_*_POL` bit. A setting
 //! the model does not run, such as a dummy phase, or a register written since the last
 //! `SPI_UPDATE`, refuses the transfer with a [`Setting`]. The registers come from IDF's
@@ -35,6 +41,7 @@ use orbe_model::Miso;
 
 use super::clock::{TICK_HZ, Tick, XTAL};
 use super::gpio::Gpio;
+use crate::shift::{Shift, clock_parts};
 
 /// `SPI_CMD`, whose `SPI_USR` software waits on.
 pub(crate) const CMD: u32 = 0x00;
@@ -231,14 +238,15 @@ pub enum Setting {
     ThreeLine,
     /// `SPI_DOUTDIN` with the data on more than one lane.
     FullDuplex,
-    /// `SPI_CK_OUT_EDGE`, which samples on the falling edge of SCLK in modes 1 and 2.
+    /// `SPI_CK_OUT_EDGE`, modes 1 and 2, on lines whose parts take transfers whole alone.
     ClockMode,
     /// `SPI_CS0_DIS`.
     CsDisabled,
     /// A data length that is not whole bytes, or more than the 64-byte buffer without DMA or
     /// with a read.
     DataLength,
-    /// `SPI_CLK_EN` or `SPI_MST_CLK_ACTIVE` clear, so SPI2 has no clock.
+    /// `SPI_CLK_EN` or `SPI_MST_CLK_ACTIVE` clear, or on its pads `SPI_CLKCNT_H` the same as
+    /// `SPI_CLKCNT_L`, so SPI2 has no clock.
     ClockOff,
     /// A register of [`SYNCED`] that differs from its value at the last `SPI_UPDATE`.
     Unsynced,
@@ -322,8 +330,46 @@ pub struct Transfer {
 /// `ticks_per_byte` later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Wire {
+    /// The transfer's own start and end, and its bytes of data.
+    pub(crate) start: Tick,
+    pub(crate) end: Tick,
+    pub(crate) bytes: u32,
     pub(crate) data: Tick,
     pub(crate) ticks_per_byte: u64,
+}
+
+/// A transfer that goes out on its pads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Wave {
+    sent: Transfer,
+    shift: Shift,
+    /// The clocks it sends a bit in, from the first one on.
+    sends: u64,
+    /// The tick through which its pads have moved.
+    at: Tick,
+    /// The level of MISO since it last changed.
+    miso: bool,
+}
+
+impl Wave {
+    /// The level of MOSI in clock `n`, which keeps the last one where it sends nothing.
+    fn mosi(&self, n: u64) -> bool {
+        let mut n = n.min(self.sends - 1);
+        for phase in &self.sent.phases {
+            let bits = u64::from(phase.bits);
+            if n < bits {
+                return phase.value >> (bits - 1 - n) & 1 != 0;
+            }
+            n -= bits;
+        }
+        self.sent.data[(n / 8) as usize] >> (7 - n % 8) & 1 != 0
+    }
+
+    /// The levels of SCLK and MOSI, which is at `rests` before the first clock.
+    fn lines(&self, rests: bool) -> [bool; 2] {
+        let mosi = |n| if self.sends == 0 { rests } else { self.mosi(n) };
+        self.shift.lines(self.at, rests, mosi)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -339,6 +385,12 @@ pub(crate) struct Spi {
     done_at: Option<Tick>,
     /// The transfers started and not yet taken, in the order they started.
     transfers: VecDeque<Transfer>,
+    /// The transfer that goes out on its pads, until they are back at their idle levels.
+    wave: Option<Wave>,
+    /// What the last such transfer read, until it ends.
+    read: Vec<u8>,
+    /// Its CS stays asserted.
+    keeps_cs: bool,
     /// The wire timing of the last transfer started.
     wire: Option<Wire>,
     /// The last transfer that used D1 sent on it, and did not read it.
@@ -371,6 +423,9 @@ impl Spi {
             synced,
             done_at: None,
             transfers: VecDeque::new(),
+            wave: None,
+            read: Vec::new(),
+            keeps_cs: false,
             wire: None,
             drives_d1: false,
             confs: Vec::new(),
@@ -388,6 +443,9 @@ impl Spi {
     /// Sets `SPI_TRANS_DONE_INT_RAW` once the last transfer has ended by `now`.
     fn settle(&mut self, now: Tick) {
         if self.done_at.is_some_and(|at| at <= now) {
+            self.hear_to(now);
+            let read = std::mem::take(&mut self.read);
+            self.answered(&read);
             let segmented = if self.confs.is_empty() {
                 0
             } else {
@@ -415,7 +473,44 @@ impl Spi {
 
     /// The end of the last transfer.
     pub(crate) fn busy_through(&self) -> Option<Tick> {
-        self.transfers.back().map(|last| last.end)
+        let wave = self.wave.as_ref().map(|wave| wave.shift.end);
+        wave.or(self.transfers.back().map(|last| last.end))
+    }
+
+    /// The tick its pads move next, for a transfer that goes out on them.
+    pub(crate) fn next_edge(&self) -> Option<Tick> {
+        self.wave.as_ref().map(|wave| wave.shift.edge(wave.at))
+    }
+
+    /// Moves its pads as they are at `at`, a tick [`Spi::next_edge`] gave.
+    pub(crate) fn take_edge(&mut self, at: Tick) {
+        let Some(wave) = &mut self.wave else {
+            return;
+        };
+        wave.at = at;
+        if at >= wave.shift.end {
+            self.hear_to(at);
+            self.wave = None;
+        }
+    }
+
+    /// Reads MISO through `now`, at the level it has been at.
+    fn hear_to(&mut self, now: Tick) {
+        if let Some(wave) = &mut self.wave {
+            wave.shift.sample(now, wave.miso);
+            self.read.append(&mut wave.shift.got);
+        }
+    }
+
+    /// Takes the level of MISO from `now` on.
+    pub(crate) fn note_miso(&mut self, now: Tick, gpio: &Gpio) {
+        if let Some(wave) = &mut self.wave {
+            let miso = gpio.input(SIGNALS[self.port].lanes[1]).unwrap_or(false);
+            if miso != wave.miso {
+                wave.shift.sample(now, wave.miso);
+                wave.miso = miso;
+            }
+        }
     }
 
     /// The register at `offset` at `now`, or `None` for one the model does not keep.
@@ -464,15 +559,28 @@ impl Spi {
                 self.confs.clear();
                 sent
             };
+            let wave = match self.whole(gpio) {
+                true => None,
+                false => Some(self.wave(&transfer, &wire, gpio)?),
+            };
             self.done_at = Some(transfer.end);
-            self.wire = Some(wire);
+            self.wire = Some(Wire {
+                start: transfer.start,
+                end: transfer.end,
+                bytes: transfer.data.len() as u32,
+                ..wire
+            });
             let lanes = (transfer.phases.iter()).map(|phase| phase.lanes);
             if transfer.miso != Miso::None {
                 self.drives_d1 = false;
             } else if lanes.chain([transfer.lanes]).any(|lanes| lanes > 1) {
                 self.drives_d1 = true;
             }
-            self.transfers.push_back(transfer);
+            self.keeps_cs = wave.is_some() && transfer.held;
+            match wave {
+                Some(_) => self.wave = wave,
+                None => self.transfers.push_back(transfer),
+            }
         }
         let reg = &mut self.regs[(offset / 4) as usize];
         match offset {
@@ -497,6 +605,74 @@ impl Spi {
         (SIGNALS[self.port].cs1_on.iter())
             .enumerate()
             .any(|(k, &signal)| misc & CS0_DIS << (k + 1) == 0 && gpio.selected(signal))
+    }
+
+    /// Whether the next transfer goes out whole. One does when each line it uses takes it so, or
+    /// when it could not go by its edges: to a part that reads none, on more than one lane, as
+    /// segments, or with a read on the line it sends on.
+    fn whole(&self, gpio: &Gpio) -> bool {
+        let (ctrl, user, misc) = (self.reg(CTRL), self.reg(USER), self.reg(MISC));
+        let (signals, whole) = (SIGNALS[self.port], gpio.whole);
+        let on = |pads: u64, pad: Option<u8>| pad.is_none_or(|pad| pads >> pad & 1 != 0);
+        let clock = gpio.routed(signals.clk);
+        let reads = user & USR_MISO != 0;
+        let lanes = ctrl & (FCMD_DUAL | FCMD_QUAD | FADDR_DUAL | FADDR_QUAD) != 0
+            || user & (FWRITE_DUAL | FWRITE_QUAD) != 0;
+        clock.is_some_and(|pad| whole.only >> pad & 1 != 0)
+            || lanes
+            || reads && user & SIO != 0
+            || self.reg(SLAVE) & USR_CONF != 0
+            || user & CK_OUT_EDGE == 0
+                && on(whole.clock, clock)
+                && on(whole.data, gpio.routed(signals.lanes[0]))
+                && (misc & CS0_DIS != 0 || on(whole.cs, gpio.routed(signals.cs0)))
+                && (!reads || on(whole.miso, gpio.reads(signals.lanes[1])))
+    }
+
+    /// `sent`, of the timing `wire`, on its pads.
+    fn wave(&self, sent: &Transfer, wire: &Wire, gpio: &Gpio) -> Result<Wave, Setting> {
+        let user = self.reg(USER);
+        let clock = self.reg(CLOCK);
+        let (parts, high) = match clock & CLK_EQU_SYSCLK {
+            0 => clock_parts(clock),
+            _ => (2, 1),
+        };
+        if high == 0 {
+            return Err(Setting::ClockOff);
+        }
+        let heads: u64 = sent.phases.iter().map(|phase| u64::from(phase.bits)).sum();
+        let sends = heads + 8 * sent.data.len() as u64;
+        let reads = match sent.miso {
+            Miso::None => sends..sends,
+            Miso::Duplex => heads..sends,
+            Miso::Read(bytes) => sends..sends + 8 * u64::from(bytes),
+        };
+        let period = wire.ticks_per_byte / 8;
+        let high = period * high / parts;
+        let starts = user & CK_OUT_EDGE != 0;
+        let part = if starts { high } else { period - high };
+        let shift = Shift {
+            begin: sent.start,
+            first: sent.first,
+            end: sent.end,
+            period,
+            part,
+            starts,
+            idle: self.reg(MISC) & CK_IDLE_EDGE != 0,
+            clocks: reads.end,
+            reads,
+            lsb_first: false,
+            early: period - part,
+            got: Vec::new(),
+            bits: 0,
+        };
+        Ok(Wave {
+            at: sent.start,
+            sent: sent.clone(),
+            shift,
+            sends,
+            miso: gpio.input(SIGNALS[self.port].lanes[1]).unwrap_or(false),
+        })
     }
 
     fn refused(&self, gpio: &Gpio) -> Option<Setting> {
@@ -536,7 +712,10 @@ impl Spi {
                 user & DOUTDIN != 0 && user & (FWRITE_DUAL | FWRITE_QUAD) != 0,
                 Setting::FullDuplex,
             ),
-            (user & CK_OUT_EDGE != 0, Setting::ClockMode),
+            (
+                user & CK_OUT_EDGE != 0 && self.whole(gpio),
+                Setting::ClockMode,
+            ),
             (
                 misc & CS0_DIS != 0 && self.selects_on_a_pad(gpio),
                 Setting::CsDisabled,
@@ -659,6 +838,9 @@ impl Spi {
         let clock_ticks = divider * (TICK_HZ / source);
         let ticks = clocks * clock_ticks;
         let wire = Wire {
+            start: now,
+            end: now,
+            bytes: 0,
             data: Tick(now.0 + head * clock_ticks),
             ticks_per_byte: 8 / u64::from(data_lanes) * clock_ticks,
         };
@@ -795,14 +977,18 @@ impl Spi {
     }
 
     /// Each output signal and the level its pads drive while it is routed: CS deasserted, SCLK
-    /// idle, and each data line at its polarity bit.
-    pub(crate) fn idle(&self) -> [(u16, bool); 6] {
+    /// idle, and each data line at its polarity bit, or what a transfer on its pads has them at.
+    pub(crate) fn levels(&self) -> [(u16, bool); 6] {
         let (ctrl, misc) = (self.reg(CTRL), self.reg(MISC));
         let signals = SIGNALS[self.port];
+        let selects = (self.wave.is_some() || self.keeps_cs) && misc & CS0_DIS == 0;
+        let rests = ctrl & D_POL != 0;
+        let idle = [misc & CK_IDLE_EDGE != 0, rests];
+        let [sclk, mosi] = self.wave.as_ref().map_or(idle, |wave| wave.lines(rests));
         [
-            (signals.cs0, misc & MASTER_CS0_POL == 0),
-            (signals.clk, misc & CK_IDLE_EDGE != 0),
-            (signals.lanes[0], ctrl & D_POL != 0),
+            (signals.cs0, (misc & MASTER_CS0_POL == 0) != selects),
+            (signals.clk, sclk),
+            (signals.lanes[0], mosi),
             (signals.lanes[1], ctrl & Q_POL != 0),
             (signals.lanes[2], ctrl & WP_POL != 0),
             (signals.lanes[3], ctrl & HOLD_POL != 0),
@@ -1014,7 +1200,7 @@ mod tests {
         ] {
             let (mut spi, _) = spi();
             let mut gpio = Gpio::new(&[13, 15]);
-            for (signal, level) in spi.idle() {
+            for (signal, level) in spi.levels() {
                 gpio.set_signal(signal, level);
             }
             gpio.write_io_mux(4 + 4 * 13, 4 << 12 | input).unwrap();
@@ -1165,7 +1351,10 @@ mod tests {
                 vec![(USER, user | DOUTDIN | FWRITE_QUAD)],
                 Setting::FullDuplex,
             ),
-            (vec![(USER, user | CK_OUT_EDGE)], Setting::ClockMode),
+            (
+                vec![(USER, user | CK_OUT_EDGE | FWRITE_DUAL)],
+                Setting::ClockMode,
+            ),
             (vec![(MS_DLEN, 8 * 65 - 1)], Setting::DataLength),
             (vec![(MS_DLEN, 11)], Setting::DataLength),
             (
@@ -1465,7 +1654,7 @@ mod tests {
         ] {
             let (mut spi, gpio) = spi_port(port);
             assert_eq!(
-                spi.idle(),
+                spi.levels(),
                 [
                     (expected[0], true),
                     (expected[1], false),
@@ -1481,7 +1670,7 @@ mod tests {
                 &[(MISC, CK_IDLE_EDGE | MASTER_CS0_POL), (CTRL, Q_POL)],
             );
             assert_eq!(
-                spi.idle().map(|(_, level)| level),
+                spi.levels().map(|(_, level)| level),
                 [false, true, false, true, false, false]
             );
         }

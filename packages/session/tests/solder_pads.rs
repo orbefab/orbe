@@ -123,10 +123,9 @@ fn spi_runs_on_the_pin_of_the_open_pads() {
     let sent = "step --until serial contains \"done\" --timeout 100ms\nstep 20ms\n";
     let open = run("open", &more, &wires, &format!("{sent}expect @m lit\n"));
     assert!(open.passed(), "{open:#?}");
-    // orbe sends SPI as whole messages, which a pixel on the clock takes no part in.
-    let closed = run("closed", &more, &wires, sent);
-    let failure = format!("{:?}", closed.failure());
-    assert!(failure.contains("chip.link_unsupported"), "{closed:#?}");
+    // With the pads joined the board's pixel hears the clock too, and the matrix still lights.
+    let closed = run("closed", &more, &wires, &format!("{sent}expect @m lit\n"));
+    assert!(closed.passed(), "{closed:#?}");
 }
 
 /// 5Vin gives the USB socket's 5 V only through the pads marked IN-OUT.

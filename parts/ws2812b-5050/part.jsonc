@@ -176,9 +176,5 @@
       "what": "upper DIN margin",
       "why": "The real DIN accepts up to 0.7 V above VDD, and the simulation warns past 0.3 V above VDD.",
     },
-    {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns.",
-    },
   ],
 }
