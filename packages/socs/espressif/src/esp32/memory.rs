@@ -37,7 +37,7 @@ const SRAM1: u32 = 0x2_0000;
 /// code, come first.
 const SRAM1_AT: u32 = 0x3_0000;
 const SRAM2_AT: u32 = SRAM1_AT + SRAM1;
-const SRAM_LEN: usize = 520 * 1024;
+pub(crate) const SRAM_LEN: usize = 520 * 1024;
 
 /// A place in one of the memories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +137,20 @@ impl Memory {
             Place::Sram(_) => return None,
         }
         Some(self.read(place, Width::Word))
+    }
+
+    pub(crate) fn sram(&self) -> &PagedRam {
+        &self.sram
+    }
+
+    pub(crate) fn sram_mut(&mut self) -> &mut PagedRam {
+        &mut self.sram
+    }
+
+    /// Whether a fetch read the line at `at` in SRAM since the code last moved.
+    #[inline]
+    pub(crate) fn fetches(&self, at: u32) -> bool {
+        at < SRAM2_AT && self.code.fetches_sram(at)
     }
 
     #[inline]

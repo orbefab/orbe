@@ -558,6 +558,40 @@ impl<C: Config> Core<C> {
         }
     }
 
+    /// Runs ahead of the chip's other core on a bus that is [`Bus::ahead`], to `limit`. It
+    /// returns [`Stop::Limit`] there, and [`Stop::Yield`] before a step when the bus asks.
+    /// Every other stop holds the step at the PC: the bus stopped it, it enters `WAITI`, or the
+    /// core stops before it. A held step has polled the lines and the timers, and nothing else of
+    /// it has happened, so [`Core::run_until`] runs it. The core is not in `WAITI`.
+    pub fn run_ahead<B: Bus>(&mut self, bus: &mut B, limit: Cycle) -> Stop {
+        debug_assert!(B::ahead() && self.wait == Wait::No);
+        self.forget_spin();
+        self.lines_until = Cycle(0);
+        while self.cycle < limit {
+            if bus.yields() {
+                return Stop::Yield;
+            }
+            if let Err(stop) = self.step::<true, _>(bus, limit) {
+                return stop;
+            }
+        }
+        Stop::Limit
+    }
+
+    /// Takes back what a step that stopped has charged, on a bus that holds steps. `before` is
+    /// the cycle and `refetch` as the step found them.
+    #[inline(always)]
+    fn hold<B: Bus>(&mut self, trap: &Trap, before: (Cycle, bool)) {
+        if B::ahead()
+            && let Trap::Stop(stop) = trap
+        {
+            (self.cycle, self.refetch) = before;
+            if *stop == Stop::Spin {
+                self.spun = false;
+            }
+        }
+    }
+
     /// A slice with one cycle of room. It reads the lines and does not ask when they can next
     /// change. The next slice reads them again. Out of line, so the room test stays ahead of a
     /// longer slice's step loop.
@@ -620,6 +654,7 @@ impl<C: Config> Core<C> {
         // Below debug level the usual rule applies. The S3 also re-takes at debug level.
         // A higher level does not, so the entry cannot lower `PS.INTLEVEL`.
         let recount = C::icount_past_debug_level() && self.cintlevel() <= C::DEBUG_LEVEL;
+        let before = (self.cycle, self.refetch);
         let done = if counting && icount == u32::MAX && (self.debug_allowed() || recount) {
             Err(Trap::Debug(DEBUGCAUSE_ICOUNT))
         } else {
@@ -636,7 +671,10 @@ impl<C: Config> Core<C> {
                 }
                 Ok(())
             }
-            Err(trap) => self.trap(trap),
+            Err(trap) => {
+                self.hold::<B>(&trap, before);
+                self.trap(trap)
+            }
         }
     }
 
@@ -684,6 +722,7 @@ impl<C: Config> Core<C> {
                 break;
             };
             bus.begin_step(self.cycle);
+            let before = (self.cycle, self.refetch);
             let kept = table.kept(slot);
             if self.refetch && (self.pc & 3) + u32::from(kept.insn.len) > 4 {
                 self.cycle.0 += 1;
@@ -721,6 +760,7 @@ impl<C: Config> Core<C> {
                 }
                 Ok(()) => break,
                 Err(trap) => {
+                    self.hold::<B>(&trap, before);
                     done = self.trap(trap);
                     break;
                 }
@@ -1555,6 +1595,7 @@ impl<C: Config> Core<C> {
                 self.sr[Sr::Ps as usize] &= !PS_EXCM;
                 target = Some(self.sr[Sr::Depc as usize]);
             }
+            Op::WAITI if B::ahead() => return Err(Trap::Stop(Stop::Wait)),
             Op::WAITI => {
                 self.sr[Sr::Ps as usize] = (self.ps() & !PS_INTLEVEL) | f[0];
                 self.wait = Wait::Entered;

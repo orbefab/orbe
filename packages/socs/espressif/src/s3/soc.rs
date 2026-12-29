@@ -55,6 +55,7 @@ use super::uart::{self, Uarts};
 use super::usb::{self, UsbSerialJtag};
 use super::wifi::{self, Radio, Store};
 use super::{Duty, Pc, RAM, Refused, ResetCause, Touch};
+use crate::ahead::{Chip, Stretch, part};
 use crate::host::recorded_cause;
 
 pub(crate) const SRAM: usize = 512 * 1024;
@@ -383,6 +384,8 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
+    /// The other core's wake while it is parked, past every cycle otherwise.
+    pub(crate) other_wakes: Cycle,
     /// The SRAM word offset the other core spins on while it is parked there. A store to it, or
     /// one that moves the code version, wakes that core.
     pub(crate) watched: Option<u32>,
@@ -1250,6 +1253,7 @@ impl Soc {
                 paired: false,
                 app_released: None,
                 other_sleeps: false,
+                other_wakes: Cycle(u64::MAX),
                 watched: None,
             },
         )
@@ -3737,6 +3741,198 @@ impl Soc {
     }
 }
 
+/// Every field, by how two cores that run ahead of each other learn of what it does to RAM or to
+/// an interrupt line. A new field does not compile until it has a place here, which
+/// `docs/engine/README.md#two-busy-cores` helps to choose.
+const _: fn(Soc) = |soc| {
+    let Soc {
+        // Acts at a cycle `next_event` gives, which ends a stretch. `Peripheral` names each.
+        events: _,
+        systimer: _,
+        watchdogs: _,
+        usb: _,
+        spi: _,
+        aes: _,
+        sha: _,
+        rsa: _,
+        ledc: _,
+        pcnt: _,
+        rmt: _,
+        uart: _,
+        radio: _,
+        // Acts only between two runs of the cores, at a cycle `Esp32s3::run_until` ends a run at.
+        mcpwm: _,
+        i2c: _,
+        i2c_armed: _,
+        sleep: _,
+        sar: _,
+        // Reads RAM while it sends. `plain_store` guards the buffers.
+        in_flight: _,
+        // Changes only at an access to a register, which no stretch runs.
+        gpio: _,
+        gdma: _,
+        matrix: _,
+        clock: _,
+        plain: _,
+        stall: _,
+        rng: _,
+        rsa_pd_ctrl: _,
+        gates: _,
+        analog: _,
+        efuse: _,
+        tsens: _,
+        app: _,
+        calibration: _,
+        netted: _,
+        netted_mask: _,
+        spi_streamed: _,
+        in_flight_psram: _,
+        // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
+        // starts while SPI1 keeps the flash busy.
+        sram: _,
+        rtc_fast: _,
+        rtc_slow: _,
+        rom: _,
+        flash: _,
+        psram: _,
+        code: _,
+        spi1: _,
+        wait_cycles: _,
+        // What an access leaves for the end of its slice. A stretch starts with no steer.
+        edges: _,
+        duties: _,
+        unmodeled: _,
+        changes: _,
+        pending: _,
+        changed: _,
+        sampled: _,
+        reclocked: _,
+        rearmed: _,
+        first_touch: _,
+        change_stop: _,
+        unmapped_fetch: _,
+        started: _,
+        i2c_started: _,
+        spi_started: _,
+        rmt_started: _,
+        rmt_pending: _,
+        uart_started: _,
+        redrawn: _,
+        draws: _,
+        sleep_request: _,
+        ending: _,
+        boots_again: _,
+        steer: _,
+        // `ran` stamps it as the steps would have.
+        latest: _,
+    } = soc;
+};
+
+impl Chip for Soc {
+    const RAM: usize = SRAM;
+
+    #[inline]
+    fn ram_offset(addr: u32, width: Width) -> Result<Option<u32>, Exit> {
+        Soc::data_offset(addr, width)
+    }
+
+    fn ram(&self) -> &PagedRam {
+        &self.sram
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        &mut self.sram
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, width: Width) -> bool {
+        let end = at + width.bytes();
+        let sent = |range: &Range<u32>| at < range.end && range.start < end;
+        !self.code.fetches_sram(at) && !self.in_flight.iter().flatten().any(sent)
+    }
+
+    /// The mask ROM, and flash through either cache window, whose accesses take no time in the
+    /// model unless PSRAM lies behind the page or the instruction cache runs. No stretch starts
+    /// while the flash is busy, and only a store to a register makes it so.
+    fn constant(&self, _: CoreId, addr: u32, width: Width) -> Option<u32> {
+        let timed = self.psram.is_some()
+            && (self.fetch_timed(addr)
+                || (self.flash.as_ref()).is_some_and(|flash| flash.psram_addr(addr).is_some()));
+        let rtc = RTC_FAST.contains(&addr) || RTC_SLOW.contains(&addr);
+        if timed || rtc {
+            return None;
+        }
+        Some(part(self.memory_word(addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(at) = Self::sram_offset(addr, true) {
+            return (self.code.fetches_sram(at)).then(|| self.sram.read(at, Width::Word));
+        }
+        if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
+            return self.constant(core, addr, Width::Word);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        Soc::on_instruction_bus(addr)
+    }
+
+    /// The stretch ends where a line can move, which is also where AES writes RAM. A store beside
+    /// a transfer that reads RAM stamps its own cycle, which can be the one after its step's
+    /// start, so the stretch ends a cycle before the transfer does. The next store then lets go
+    /// of the transfer's buffers, in the strict order.
+    fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        if self.fetch_held() || self.steer.is_some() {
+            return None;
+        }
+        let now = self.stamp(start);
+        if self.spi1.is_busy(now) {
+            return None;
+        }
+        let lines = self.lines(start);
+        let next = self.next_event(start);
+        let mut limit = until.min(next.unwrap_or(until));
+        for (spi, reads) in self.spi.iter().zip(&self.in_flight) {
+            if !reads.is_empty() {
+                let end = spi.busy_through().filter(|&end| now < end)?;
+                limit = Cycle(limit.min(self.clock.cycle_after(end)).0 - 1);
+            }
+        }
+        Some(Stretch { limit, lines, next })
+    }
+
+    fn lines(&mut self, at: Cycle) -> [u32; 2] {
+        let now = self.stamp(at);
+        let sources = self.sources(now);
+        [CoreId::Pro, CoreId::App].map(|core| self.matrix.lines(core, sources))
+    }
+
+    fn ran(&mut self, last: Cycle, stored: Option<Cycle>) {
+        self.stamp(last);
+        if let Some(stored) = stored
+            && self.in_flight.iter().any(|reads| !reads.is_empty())
+        {
+            self.stamp(stored);
+        }
+    }
+
+    fn strict_load(&mut self, _: CoreId, now: Cycle, addr: u32, width: Width) -> Option<u32> {
+        let value = self.load(now, addr, width).ok();
+        value.filter(|_| self.wait_cycles == 0)
+    }
+
+    fn strict_fetch(&mut self, _: CoreId, now: Cycle, addr: u32) -> Option<u32> {
+        let word = self.fetch(now, addr).ok();
+        word.filter(|_| self.wait_cycles == 0)
+    }
+}
+
 impl CoreBus<'_> {
     /// Stamps the step's start before the first access of a step that did not poll. A poll
     /// stamps that cycle itself, before the instruction fetches, so a later access of this step
@@ -3745,6 +3941,16 @@ impl CoreBus<'_> {
         if self.unstamped {
             self.soc.stamp(self.step.start);
             self.unstamped = false;
+        }
+    }
+
+    /// Wakes a parked core when an access at `now` reaches its wake. A step's refetch can put its
+    /// access a cycle past its start, and what the access settles there shows at once in a poll
+    /// that comes later in the order, even one at a cycle before the wake.
+    #[inline]
+    fn wake_other(&mut self, now: Cycle) {
+        if now >= self.step.other_wakes {
+            self.soc.steer(Steer::Wake(self.step.start));
         }
     }
 
@@ -3772,6 +3978,7 @@ impl Bus for CoreBus<'_> {
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
         self.stamp_start();
+        self.wake_other(now);
         self.soc.load(now, addr, width)
     }
 
@@ -3779,6 +3986,7 @@ impl Bus for CoreBus<'_> {
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
+        self.wake_other(now);
         if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
         }

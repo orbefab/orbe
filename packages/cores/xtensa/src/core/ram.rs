@@ -96,6 +96,11 @@ impl RamSpin {
         self.word
     }
 
+    /// What the word held when the core found the spin.
+    pub fn value(&self) -> u32 {
+        self.value
+    }
+
     /// The first cycle at which a poll can latch something: the bus's next event or a timer
     /// match, as they stood when the core found the spin.
     pub fn wake(&self) -> Cycle {
@@ -204,9 +209,10 @@ impl<C: Config> Core<C> {
         self.spins.head = Some(self.pc);
     }
 
-    /// Forgets the spin found in the last run.
+    /// Forgets the spin found in the last run, which holds only for as long as that run did. Each
+    /// run does so first, and a chip does for a core it asks for its spin without a run.
     #[inline]
-    pub(super) fn forget_spin(&mut self) {
+    pub fn forget_spin(&mut self) {
         self.spins.found = None;
     }
 

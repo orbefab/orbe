@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
+use orbe_xtensa::{Bus, Cause, Cycle, Exit, PagedRam, Unimplemented, Width};
 
 use super::adc::{self, Adc};
 use super::aes::{self, Aes};
@@ -36,6 +36,7 @@ use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
 use super::wifi;
+use crate::ahead::{Chip, Stretch, part};
 use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
 use crate::s3::i2c::Armed;
@@ -134,7 +135,7 @@ pub(crate) struct Soc {
     outputs: Outputs,
     pub(crate) buses: Buses,
     /// The tick through which every part but the buses has run.
-    parts: Tick,
+    pub(super) parts: Tick,
     /// The pads with a net, and what the run was last told each drives.
     pads: u64,
     shown: [(PadDrive, u8); 40],
@@ -178,6 +179,8 @@ pub(crate) struct Step {
     pub(crate) start: Cycle,
     /// Whether the other core is parked, so a store it may see wakes it.
     pub(crate) other_sleeps: bool,
+    /// The other core's wake while it is parked, past every cycle otherwise.
+    pub(crate) other_wakes: Cycle,
     /// The address of the RAM word the other core spins on while it is parked there.
     pub(crate) watched: Option<u32>,
 }
@@ -1475,16 +1478,6 @@ fn told(kept: Option<Result<(), Refused>>) -> Option<Result<(), Why>> {
     kept.map(|kept| kept.map_err(Why::Refused))
 }
 
-/// The bytes of `word` that a load of `width` at `addr` reads.
-fn part(word: u32, addr: u32, width: Width) -> u32 {
-    let value = word >> (8 * (addr & 3));
-    match width {
-        Width::Byte => value & 0xff,
-        Width::Half => value & 0xffff,
-        Width::Word => value,
-    }
-}
-
 /// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
 /// the other core reads, so it wakes no parked core.
 fn quiet(register: u32) -> bool {
@@ -1500,6 +1493,147 @@ fn quiet(register: u32) -> bool {
 fn has_watchdog(register: u32) -> bool {
     let block = register & !0xfff;
     matches!(block, rtc::BASE | dport::BASE) || timers::BASES.contains(&block)
+}
+
+/// Every field, by how two cores that run ahead of each other learn of what it does to RAM or to
+/// an interrupt line. A new field does not compile until it has a place here, which
+/// `docs/engine/README.md#two-busy-cores` helps to choose.
+const _: fn(Soc) = |soc| {
+    let Soc {
+        // Acts at a cycle `next_event` gives, which ends a stretch. DMA writes RAM there too.
+        timers: _,
+        rtc: _,
+        uarts: _,
+        uart_next: _,
+        outputs: _,
+        buses: _,
+        parts: _,
+        rsa: _,
+        radio: _,
+        // Changes only at an access to a register, which no stretch runs, or between two runs.
+        clock: _,
+        dport: _,
+        aes: _,
+        sha: _,
+        kept: _,
+        efuse: _,
+        rng: _,
+        adc: _,
+        analog: _,
+        sensors: _,
+        pins: _,
+        matrix: _,
+        pads: _,
+        clock_since: _,
+        // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
+        // starts while the flash is busy.
+        memory: _,
+        flash: _,
+        // What an access leaves for the end of its slice. A stretch starts with no steer and no ask.
+        shown: _,
+        changes: _,
+        hears: _,
+        ended: _,
+        promised: _,
+        draws: _,
+        redrawn: _,
+        starts: _,
+        latest: _,
+        steer: _,
+        core_resets: _,
+        chip_reset: _,
+        sleep_asked: _,
+        asks: _,
+        fault: _,
+    } = soc;
+};
+
+impl Chip for Soc {
+    const RAM: usize = memory::SRAM_LEN;
+
+    #[inline]
+    fn ram_offset(addr: u32, _: Width) -> Result<Option<u32>, Exit> {
+        Ok(match memory::place(addr) {
+            Some(Place::Sram(at)) => Some(at),
+            _ => None,
+        })
+    }
+
+    fn ram(&self) -> &PagedRam {
+        self.memory.sram()
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        self.memory.sram_mut()
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, _: Width) -> bool {
+        !self.memory.fetches(at)
+    }
+
+    /// The mask ROM and the flash. No stretch starts while the flash is busy, and only a store to
+    /// a register makes it so or changes what a core reads there.
+    fn constant(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
+        if let Some(value) = self.memory.rom(core, addr, width) {
+            return Some(value);
+        }
+        let flash = flash::DATA.contains(&addr) || flash::CODE.contains(&addr);
+        if !flash || !self.dport.reads_flash(core, addr) {
+            return None;
+        }
+        Some(part(self.flash.word(core, addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(place @ Place::Sram(at)) = memory::place(addr) {
+            return (self.memory.fetches(at)).then(|| self.memory.read(place, Width::Word));
+        }
+        if memory::ROM.contains(&addr) {
+            return self.memory.rom_code(addr);
+        }
+        if flash::CODE.contains(&addr) {
+            return self.constant(core, addr, Width::Word);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.memory.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        memory::on_instruction_bus(addr)
+    }
+
+    /// The stretch ends where a line can move, which is also where a peripheral next steps.
+    fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        let now = self.tick(start);
+        if self.steer || self.asks || self.flash.is_busy(now) || self.flash.is_deaf(now) {
+            return None;
+        }
+        let lines = self.lines(start);
+        let next = self.next_event(start);
+        let limit = until.min(next.unwrap_or(until));
+        (!self.steer && !self.asks).then_some(Stretch { limit, lines, next })
+    }
+
+    fn lines(&mut self, at: Cycle) -> [u32; 2] {
+        self.settle(at);
+        let levels = self.levels(self.tick(at));
+        [0, 1].map(|core| self.matrix.lines(core, &levels))
+    }
+
+    /// Only an access to a register stamps a tick here.
+    fn ran(&mut self, _: Cycle, _: Option<Cycle>) {}
+
+    fn strict_load(&mut self, core: CoreId, now: Cycle, addr: u32, width: Width) -> Option<u32> {
+        self.load(core, now, addr, width).ok()
+    }
+
+    fn strict_fetch(&mut self, core: CoreId, now: Cycle, addr: u32) -> Option<u32> {
+        self.fetch(core, now, addr).ok()
+    }
 }
 
 /// What one core sees of the chip.
@@ -1518,6 +1652,14 @@ impl<'a> CoreBus<'a> {
         self.step.start
     }
 
+    /// Wakes a parked core when an access at `now` reaches its wake. A step's refetch can put its
+    /// access a cycle past its start, and what the access settles there shows at once in a poll
+    /// that comes later in the order, even one at a cycle before the wake.
+    #[inline]
+    fn wake_other(&mut self, now: Cycle) {
+        self.soc.steer |= now >= self.step.other_wakes;
+    }
+
     fn watches(&self, addr: u32) -> bool {
         let watched = self.step.watched.and_then(memory::place);
         watched.is_some() && memory::place(addr & !3) == watched
@@ -1534,12 +1676,14 @@ impl Bus for CoreBus<'_> {
     }
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
+        self.wake_other(now);
         self.soc.load(self.step.core, now, addr, width)
     }
 
     /// A store to the word the other core spins on, or one that moves the code version, wakes
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
+        self.wake_other(now);
         if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
         }

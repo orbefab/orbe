@@ -810,7 +810,9 @@ impl Esp32s3 {
             .code
             .same(&source.soc.code)
             .then(|| self.cores.take_decodes());
+        let ahead = std::mem::take(&mut self.cores.ahead);
         self.clone_from(source);
+        self.cores.ahead = ahead;
         if let Some(decodes) = decodes {
             self.cores.put_decodes(decodes);
         }
@@ -1811,6 +1813,7 @@ mod tests {
         USB_SERIAL_JTAG,
     };
     use super::*;
+    use crate::program::Program;
 
     /// The tick of crystal cycle `n`, a CPU cycle at power-on.
     fn c(n: u64) -> Tick {
@@ -1828,66 +1831,9 @@ mod tests {
     const BASE: u32 = 0x4037_0000;
     const GPIO21: u32 = 1 << 21;
 
-    /// A program: literal words from `base`, then the code after them.
-    struct Program {
-        base: u32,
-        literals: Vec<u32>,
-        code: Vec<u8>,
-    }
-
     impl Program {
         fn new(literals: &[u32]) -> Program {
             Program::at(BASE, literals)
-        }
-
-        fn at(base: u32, literals: &[u32]) -> Program {
-            Program {
-                base,
-                literals: literals.to_vec(),
-                code: Vec::new(),
-            }
-        }
-
-        fn entry(&self) -> u32 {
-            self.base + 4 * self.literals.len() as u32
-        }
-
-        fn pc(&self) -> u32 {
-            self.entry() + self.code.len() as u32
-        }
-
-        /// The literals and the code, from `base`.
-        fn image(&self) -> Vec<u8> {
-            let mut image: Vec<u8> = self.literals.iter().flat_map(|w| w.to_le_bytes()).collect();
-            image.extend(&self.code);
-            image
-        }
-
-        fn l32r(&mut self, t: u8, literal: usize) -> &mut Program {
-            let target = self.base + 4 * literal as u32;
-            let imm = (target.wrapping_sub((self.pc() + 3) & !3) as i32 >> 2) as u16;
-            self.code.extend([t << 4 | 1, imm as u8, (imm >> 8) as u8]);
-            self
-        }
-
-        /// `s32i` with `r` 6, `l32i` with `r` 2.
-        fn rri8(&mut self, r: u8, t: u8, s: u8, offset: u8) -> &mut Program {
-            self.code.extend([t << 4 | 2, r << 4 | s, offset / 4]);
-            self
-        }
-
-        fn movi(&mut self, t: u8, value: u8) -> &mut Program {
-            self.code.extend([t << 4 | 2, 0xa0, value]);
-            self
-        }
-
-        fn raw(&mut self, bytes: &[u8]) -> &mut Program {
-            self.code.extend(bytes);
-            self
-        }
-
-        fn wsr(&mut self, t: u8, sr: u8) -> &mut Program {
-            self.raw(&[t << 4, sr, 0x13])
         }
 
         fn chip(&self) -> Esp32s3 {
