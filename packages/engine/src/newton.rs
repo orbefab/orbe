@@ -12,6 +12,7 @@ use crate::name::{Name, Ref};
 use crate::active::{self, SupplyGate};
 use crate::chip;
 use crate::element;
+use crate::lte::{MAX_ORDER, Past};
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
 use crate::watch::{Levels, Watch, Watches};
 
@@ -525,20 +526,25 @@ pub(crate) enum History<'h> {
     Step(Integration<'h>),
 }
 
-/// One time step's view of the past: the accepted solution it starts from, and for BDF2 the
-/// accepted point before that.
+/// One time step's view of the past: the accepted solution it starts from, and the accepted
+/// points before that which its formula reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Integration<'h> {
     pub(crate) h_ps: u64,
-    /// A store's slope at the step's end is `(c[0] * x + c[1] * x0 + c[2] * x1) / h`, with `x`
-    /// its state there, `x0` in `previous` and `x1` in `before`.
-    pub(crate) coefficients: [f64; 3],
+    /// A store's slope at the step's end is `(c[0] * x + c[1] * x0 + c[2] * x1 + ...) / h`, with
+    /// `x` its state there, `x0` in `previous` and `x1` on in `before`.
+    pub(crate) coefficients: [f64; MAX_ORDER + 1],
     pub(crate) previous: &'h Solution,
-    /// `None` for backward Euler, whose `c[2]` is 0.
-    pub(crate) before: Option<&'h Solution>,
+    /// The newest first. None for backward Euler.
+    pub(crate) before: &'h [(Time, Solution)],
 }
 
-impl Integration<'_> {
+impl<'h> Integration<'h> {
+    /// Backward Euler for a step of `h_ps` from `previous`.
+    pub(crate) fn euler(h_ps: u64, previous: &'h Solution) -> Integration<'h> {
+        Past::START.integration(Time::ZERO, previous, h_ps)
+    }
+
     /// The step in seconds.
     pub(crate) fn h(&self) -> f64 {
         self.h_ps as f64 / 1e12
@@ -549,10 +555,13 @@ impl Integration<'_> {
     /// `g * x + rhs`, as `(g, rhs)`. That is a capacitor's current from its voltage, and an
     /// inductor's voltage from its current.
     pub(crate) fn companion(&self, size: f64, state: impl Fn(&Solution) -> f64) -> (f64, f64) {
-        let [c0, c1, c2] = self.coefficients;
+        let [c0, c1, older @ ..] = &self.coefficients;
         let k = size / self.h();
-        let older = self.before.map_or(0.0, &state);
-        (k * c0, k * (c1 * state(self.previous) + c2 * older))
+        let mut held = c1 * state(self.previous);
+        for (c, (_, point)) in older.iter().zip(self.before) {
+            held += c * state(point);
+        }
+        (k * c0, k * held)
     }
 }
 

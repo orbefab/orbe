@@ -3,9 +3,10 @@
 //!
 //! Every capacitor and inductor is a [`Store`]: a state that moves at a slope the rest of the
 //! circuit sets. A step is backward Euler from a segment's start, t = 0 or a restart solve, and
-//! the variable-step BDF2 formula after it. Both are L-stable, so a mode much faster than the
-//! step decays within it, and a slow one keeps its amplitude to within BDF2's own damping,
-//! `(w h)^4 / 4` a step.
+//! the variable-step BDF formula of order 2 to 4 after it, whichever allows the longest step.
+//! Orders 1 and 2 are L-stable, so a mode much faster than the step decays within it. Orders 3
+//! and 4 are not stable on a ring that turns far in a step, so [`MOST_TURN`] holds them to the
+//! steps at which they do not feed it.
 //!
 //! The error is Milne's: the step's state against a predictor of the same order through the
 //! points before it, scaled by the ratio of the two formulas' error constants.
@@ -17,6 +18,7 @@ use crate::netlist::{Model, Netlist};
 use crate::element;
 use crate::mna::{Layout, Node, Solution};
 use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
+use crate::step::Plan;
 
 /// The share of its range a store's state may be off by on one step. On a decay BDF2's error
 /// has one sign on every step, so the errors of the few hundred steps of a swing add up. At this
@@ -353,148 +355,168 @@ impl Stores {
     }
 }
 
-/// The accepted points before the latest one that the next step reads, since its segment
-/// started at t = 0 or at a restart solve.
+/// The highest order of the step's formula.
+pub(crate) const MAX_ORDER: usize = 4;
+
+/// The most one step may be of the one before it, by the order of its formula. A formula of
+/// variable step is zero-stable while no step is over `1 + sqrt(2)` times the last at order 2,
+/// 1.618 times at order 3 and 1.28 times at order 4.
+pub(crate) const MOST_GROWTH: [f64; MAX_ORDER + 1] = [2.0, 2.0, 2.0, 1.5, 1.25];
+
+/// The most of a radian a ring may turn in one step, by the order of its formula. Backward Euler
+/// and BDF2 damp a ring at any step. The formulas of order 3 and 4 feed one that turns far in a
+/// step, by up to 5% and 21% a step, so a ring too small to set the step would never die, and
+/// would then hold every step to a share of its turn. At these steps they feed it by 2.5e-5 and
+/// 2.1e-5 a step, less than a ring of a Q under 2000 and 4800 loses.
+pub(crate) const MOST_TURN: [f64; MAX_ORDER + 1] =
+    [f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.1, 0.2];
+
+/// How many times as far before a step's end each point an estimate reads may be as the point
+/// after it, for an order above 2. The estimate divides by those distances. With a point left long
+/// before the others, by steps cut short between them, it misses a bend beside the step, and the
+/// step runs over it. A retry falls to a quarter of its step at the least, which leaves the step's
+/// start 5 times nearer than the point before it.
+const MOST_BACK: f64 = 5.0;
+
+/// The accepted points before the latest one, since its segment started at t = 0 or at a restart
+/// solve, and the order of the formula the next step takes through them.
 #[derive(Clone, Debug)]
-pub(crate) enum Past {
-    /// The latest point starts a segment. Its slopes are the circuit's own, so the next step
-    /// is backward Euler, and its estimate starts from them.
-    Start,
-    /// The segment's start, the one point before the latest. Its slopes are exact, so the
-    /// estimate reads them.
-    One {
-        start: (Time, Solution),
-        since_edge: usize,
-    },
-    /// The two points before the latest, the newer first.
-    ///
-    /// `since_edge` counts those since the last restart solve. The stores run on across one that
-    /// moves no slope, and every other unknown may jump there.
-    Two {
-        before: (Time, Solution),
-        older: (Time, Solution),
-        since_edge: usize,
-    },
+pub(crate) struct Past {
+    /// The newest first, at most `MAX_ORDER`.
+    points: Vec<(Time, Solution)>,
+    /// The last of `points` starts the segment. Its slopes are the circuit's own, so an estimate
+    /// reads them as one more point.
+    from_start: bool,
+    /// How many of `points`, the newest first, are since the last restart solve. The stores run
+    /// on across one that moves no slope, and every other unknown may jump there.
+    since_edge: usize,
+    order: usize,
 }
 
 impl Past {
-    /// After a step from `(at, last)` is accepted. `keep` is false when the next step would be
-    /// more than twice the one accepted, as after a step a breakpoint or a watch cut short.
-    /// BDF2 is zero-stable only while a step is under `1 + sqrt(2)` times the one before, so
-    /// `(at, last)` is left out, and the next step reads the points before it.
-    pub(crate) fn advance(self, at: Time, last: Solution, keep: bool) -> Past {
-        if !keep {
-            return self;
-        }
-        match self {
-            Past::Start => Past::One {
-                start: (at, last),
-                since_edge: 1,
-            },
-            Past::One { start, since_edge } => Past::Two {
-                before: (at, last),
-                older: start,
-                since_edge: since_edge + 1,
-            },
-            Past::Two {
-                before, since_edge, ..
-            } => Past::Two {
-                before: (at, last),
-                older: before,
-                since_edge: (since_edge + 1).min(2),
-            },
-        }
-    }
+    /// The latest point starts a segment. Its slopes are the circuit's own, so the next step is
+    /// backward Euler, and its estimate starts from them.
+    pub(crate) const START: &'static Past = &Past {
+        points: Vec::new(),
+        from_start: true,
+        since_edge: 0,
+        order: 1,
+    };
 
     /// The same points before a restart solve that moved no store's slope.
-    pub(crate) fn across_edge(mut self) -> Past {
-        match &mut self {
-            Past::Start => {}
-            Past::One { since_edge, .. } | Past::Two { since_edge, .. } => *since_edge = 0,
-        }
-        self
-    }
-
-    /// 1 for backward Euler, 2 for BDF2.
-    pub(crate) fn order(&self) -> u32 {
-        match self {
-            Past::Start => 1,
-            Past::One { .. } | Past::Two { .. } => 2,
+    pub(crate) fn across_edge(self) -> Past {
+        Past {
+            since_edge: 0,
+            ..self
         }
     }
 
-    /// Where the line through `last` at `at` and the one point before it, or the parabola through
-    /// it and the two before, leads after `h` ps. It reads no point before an edge. `None` when
-    /// the last edge was at `last`.
+    /// After a step from `(at, last)` to `now` is accepted, with `plan` the next one. A step a
+    /// breakpoint or a watch cut short may leave the next one more than twice as long. Then
+    /// `(at, last)` is left out, and the next step reads the points before it. The order is the
+    /// plan's, or the highest under it that has its points and allows the growth.
+    pub(crate) fn advance(mut self, (at, last): (Time, Solution), now: Time, plan: Plan) -> Past {
+        let landed = now.as_ps() - at.as_ps();
+        if landed.saturating_mul(2) < plan.h {
+            return self;
+        }
+        if self.points.len() == MAX_ORDER {
+            self.points.pop();
+            self.from_start = false;
+        }
+        self.points.insert(0, (at, last));
+        self.since_edge = (self.since_edge + 1).min(MAX_ORDER);
+        let known = self.points.len() + 1;
+        let mut order = plan.order.max(2).min(known);
+        while order > 2
+            && (plan.h as f64 > MOST_GROWTH[order] * landed as f64
+                || !self.reads_near(now, plan.h, order))
+        {
+            order -= 1;
+        }
+        Past { order, ..self }
+    }
+
+    /// Whether each point the estimate of `order` reads for a step of `h` ps from `at` is near the
+    /// one after it, by [`MOST_BACK`].
+    fn reads_near(&self, at: Time, h: u64, order: usize) -> bool {
+        (0..order).all(|k| self.since(at, h, k + 1) <= MOST_BACK * self.since(at, h, k))
+    }
+
+    /// How many points an estimate can read, the start's slope counted as one, with the latest.
+    fn known(&self) -> usize {
+        1 + self.points.len() + usize::from(self.from_start)
+    }
+
+    /// How long before the end of a step of `h` ps from `at` point `k` is, in seconds. 0 is the
+    /// latest point, and one past the segment's start is its slope.
+    fn since(&self, at: Time, h: u64, k: usize) -> f64 {
+        let end = at.as_ps() + h;
+        let then = match k.min(self.points.len()) {
+            0 => at,
+            k => self.points[k - 1].0,
+        };
+        seconds(end - then.as_ps())
+    }
+
+    /// Where the polynomial through `last` at `at` and the points before it, as many as the
+    /// order, leads after `h` ps. It reads no point before an edge. `None` when the last edge
+    /// was at `last`.
     pub(crate) fn predict(&self, at: Time, last: &Solution, h: u64) -> Option<Solution> {
-        let ahead = |then: Time| (at.as_ps() + h - then.as_ps()) as f64;
-        let h = h as f64;
-        let of = |weight: f64, x: &Solution| -> Vec<f64> {
-            x.components().iter().map(|x| weight * x).collect()
+        let points = &self.points[..self.order.min(self.since_edge)];
+        if points.is_empty() {
+            return None;
+        }
+        let mut back = [0.0; MAX_ORDER + 1];
+        for (k, back) in back.iter_mut().enumerate().take(points.len() + 1) {
+            *back = self.since(at, h, k);
+        }
+        let back = &back[..=points.len()];
+        let weight = |i: usize| {
+            let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
+            others.fold(1.0, |product, (_, other)| {
+                product * other / (other - back[i])
+            })
         };
-        let sum = |mut sum: Vec<f64>, weight: f64, x: &Solution| {
-            for (sum, x) in sum.iter_mut().zip(x.components()) {
-                *sum += weight * x;
+        let own = weight(0);
+        let mut predicted: Vec<f64> = last.components().iter().map(|x| own * x).collect();
+        for (k, (_, point)) in points.iter().enumerate() {
+            let weight = weight(k + 1);
+            for (predicted, x) in predicted.iter_mut().zip(point.components()) {
+                *predicted += weight * x;
             }
-            sum
-        };
-        let predicted = match self {
-            Past::Start | Past::One { since_edge: 0, .. } | Past::Two { since_edge: 0, .. } => {
-                return None;
-            }
-            Past::One {
-                start: (then, near),
-                ..
-            }
-            | Past::Two {
-                before: (then, near),
-                since_edge: 1,
-                ..
-            } => {
-                let b1 = ahead(*then);
-                sum(of(b1 / (b1 - h), last), h / (h - b1), near)
-            }
-            Past::Two {
-                before: (then, before),
-                older: (old, older),
-                ..
-            } => {
-                let (b1, b2) = (ahead(*then), ahead(*old));
-                let own = b1 * b2 / ((b1 - h) * (b2 - h));
-                let near = sum(of(own, last), h * b2 / ((h - b1) * (b2 - b1)), before);
-                sum(near, h * b1 / ((h - b2) * (b1 - b2)), older)
-            }
-        };
+        }
         Some(Solution::from(predicted))
     }
 
-    /// The formula for a step of `h` ps from `previous` at `at`. BDF2 is the slope at the step's
-    /// end of the parabola through the step's end, `previous` and the point before it, with
-    /// `w` the step over the one before: `((1 + 2w) / (1 + w) * x - (1 + w) * x0 +
-    /// w^2 / (1 + w) * x1) / h`.
+    /// The formula for a step of `h` ps from `previous` at `at`: the slope at the step's end of
+    /// the polynomial through the step's end, `previous` and the points before it, as many as
+    /// the order. It is backward Euler at order 1.
     pub(crate) fn integration<'p>(
         &'p self,
         at: Time,
         previous: &'p Solution,
         h_ps: u64,
     ) -> Integration<'p> {
-        let before = match self {
-            Past::Start => None,
-            Past::One { start: point, .. } | Past::Two { before: point, .. } => Some(point),
-        };
-        let (coefficients, before) = match before {
-            None => ([1.0, -1.0, 0.0], None),
-            Some((then, solution)) => {
-                let w = h_ps as f64 / (at.as_ps() - then.as_ps()) as f64;
-                let coefficients = [(1.0 + 2.0 * w) / (1.0 + w), -(1.0 + w), w * w / (1.0 + w)];
-                (coefficients, Some(solution))
-            }
-        };
+        let mut coefficients = [0.0; MAX_ORDER + 1];
+        let h = seconds(h_ps);
+        let mut back = [0.0; MAX_ORDER];
+        for (k, back) in back.iter_mut().enumerate().take(self.order) {
+            *back = self.since(at, h_ps, k);
+        }
+        let back = &back[..self.order];
+        for (i, &own) in back.iter().enumerate() {
+            coefficients[0] += h / own;
+            let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
+            coefficients[i + 1] = others.fold(-h / own, |product, (_, &other)| {
+                product * other / (other - own)
+            });
+        }
         Integration {
             h_ps,
             coefficients,
             previous,
-            before,
+            before: &self.points[..self.order - 1],
         }
     }
 }
@@ -572,102 +594,204 @@ pub(crate) struct Error {
     /// The worst store, the first of any tie. `None` when every error is 0.
     pub(crate) worst: Option<usize>,
     /// The order of the step's formula, which sets how the next step grows or shrinks.
-    pub(crate) order: u32,
+    pub(crate) order: usize,
 }
 
-/// The error of a step of `h` ps from `last` at `at` to `next`, the step's end with how far its
-/// last Newton iteration moved each unknown. Each store's state is held to
-/// `SHARE` of its range, the step's end included, plus its floor, so a store whose range is
-/// still 0 is held to a few nanovolts. A device capacitance that answers a chip's or a core's
-/// edge at `at` may use its charge floor, and a capacitor part its ripple's. On a nonlinear
-/// circuit the step is also allowed how far the solve's last iteration moved it: Newton stops
-/// within its own tolerance of the level, and an error under that is the solve's, not the step's.
-///
-/// The predictor is the polynomial of the formula's order through the points the formula
-/// reads: the state and the slope at a segment's start for backward Euler, and for BDF2 the
-/// last two points with the slope at the start, or the last three. With `h` the step, `h1`
-/// the one before and `h2` the one before that, 0 where the start's slope stands in for a
-/// point, the error is the step's state less the predictor's, times `1/2` for backward Euler and
-/// `h (h + h1) / (h (h + h1) + (2h + h1)(h + h1 + h2))` for BDF2, `2/11` at a constant step.
-///
-/// Its one caller, the step's check, inlines it wherever the crate's code units split.
-#[inline]
-pub(crate) fn error(
-    stores: &Stores,
-    past: &Past,
-    at: Time,
-    last: &Solution,
-    h_ps: u64,
-    (next, moved): (&Solution, &[f64]),
-    ranges: &Ranges,
-) -> Error {
-    error_with(stores, past, at, last, h_ps, (next, moved), ranges)
+/// What one order would make of a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Reach {
+    /// The worst store's error over its tolerance.
+    pub(crate) ratio: f64,
+    /// How far, in radians, the worst store's ring turned in the step, and 0 when it does not
+    /// ring.
+    pub(crate) turn: f64,
 }
 
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn error_with(
-    stores: &Stores,
-    past: &Past,
-    at: Time,
-    last: &Solution,
-    h_ps: u64,
-    (next, moved): (&Solution, &[f64]),
-    ranges: &Ranges,
-) -> Error {
-    let h = seconds(h_ps);
-    let since = |then: Time| seconds(at.as_ps() - then.as_ps());
-    let mut ratio = 0.0f64;
-    let mut worst = None;
-    for (k, (store, (&(lo, hi), &until))) in stores
-        .stores
-        .iter()
-        .zip(ranges.spans.iter().zip(&ranges.until))
-        .enumerate()
-    {
-        let x0 = store.state(last);
-        let x = store.state(next);
-        let predicted = |h1: f64, h2: f64, d1: f64, d2: f64| {
-            let curve = (d1 - d2) / (h1 + h2);
-            x0 + h * d1 + h * (h + h1) * curve
-        };
-        let error = match past {
-            Past::Start => (x - (x0 + h * store.slope(last))) / 2.0,
-            Past::One {
-                start: (then, start),
-                ..
-            } => {
-                let h1 = since(*then);
-                let d1 = (x0 - store.state(start)) / h1;
-                let p = predicted(h1, 0.0, d1, store.slope(start));
-                (x - p) * h / (3.0 * h + h1)
-            }
-            Past::Two {
-                before: (then, before),
-                older: (old, older),
-                ..
-            } => {
-                let h1 = since(*then);
-                let h2 = seconds(then.as_ps() - old.as_ps());
-                let d1 = (x0 - store.state(before)) / h1;
-                let d2 = (store.state(before) - store.state(older)) / h2;
-                let p = predicted(h1, h2, d1, d2);
-                let near = h * (h + h1);
-                (x - p) * near / (near + (2.0 * h + h1) * (h + h1 + h2))
-            }
-        };
-        let answers = at.as_ps() < until;
-        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(moved);
-        let over = error.abs() / tolerance;
-        if over > ratio {
-            worst = Some(k);
+/// One order's estimate for one step, as every store reads it.
+#[derive(Clone, Copy)]
+struct Estimate {
+    order: usize,
+    /// The share of the step's departure from the predictor that is the formula's error.
+    share: f64,
+    /// The step's departure from the predictor over this is the state's derivative of the next
+    /// order, times the step to the same power.
+    bend: f64,
+    /// The predictor's weight on the latest point, each point before it and the start's slope.
+    weights: [f64; MAX_ORDER + 2],
+    slope: f64,
+}
+
+impl Estimate {
+    /// The predictor of `order` is the polynomial through the latest `order + 1` points, the
+    /// start's slope standing in for the one before the start.
+    fn new(past: &Past, at: Time, h: u64, order: usize) -> Estimate {
+        let mut back = [0.0; MAX_ORDER + 1];
+        for (k, back) in back.iter_mut().enumerate().take(order + 1) {
+            *back = past.since(at, h, k);
         }
-        ratio = ratio.max(over);
+        let back = &back[..=order];
+        let mut weights = [0.0; MAX_ORDER + 2];
+        let mut slope = 0.0;
+        let doubled = order > past.points.len();
+        let nodes = back.len() - usize::from(doubled);
+        for i in 0..nodes {
+            let own = back[i];
+            let mut weight = 1.0;
+            // The sum of `1 / (own - other)`, which is how the weight bends at its own point.
+            let mut bend = 0.0;
+            for (j, &other) in back[..nodes].iter().enumerate() {
+                if j != i {
+                    weight *= other / (other - own);
+                    bend += 1.0 / (other - own);
+                }
+            }
+            if doubled {
+                let start = back[nodes - 1];
+                if i == nodes - 1 {
+                    slope = weight * own;
+                    weight *= 1.0 - own * bend;
+                } else {
+                    weight *= start / (start - own);
+                }
+            }
+            weights[i] = weight;
+        }
+        let step = back[0];
+        let bend = (back.iter().enumerate())
+            .fold(1.0, |bend, (k, back)| bend * back / (step * (k + 1) as f64));
+        let formula = 1.0 / back[..order].iter().map(|back| 1.0 / back).sum::<f64>();
+        Estimate {
+            order,
+            share: formula / (formula + back[order]),
+            bend,
+            weights,
+            slope,
+        }
     }
-    Error {
-        ratio,
-        worst,
-        order: past.order(),
+
+    /// How far a store whose state is `x` at the step's end is from the predictor. `share` of it
+    /// is the formula's error.
+    fn departure(&self, store: &Store, past: &Past, last: &Solution, x: f64) -> f64 {
+        let mut predicted = self.weights[0] * store.state(last);
+        for ((_, point), weight) in past.points.iter().zip(&self.weights[1..]).take(self.order) {
+            predicted += weight * store.state(point);
+        }
+        if self.slope != 0.0 {
+            let start = past.points.last().map_or(last, |(_, start)| start);
+            predicted += self.slope * store.slope(start);
+        }
+        x - predicted
+    }
+}
+
+/// A solved step, as its error is read.
+#[derive(Clone, Copy)]
+pub(crate) struct Taken<'s> {
+    pub(crate) stores: &'s Stores,
+    pub(crate) past: &'s Past,
+    /// Where it starts, and the solution there.
+    pub(crate) at: Time,
+    pub(crate) last: &'s Solution,
+    pub(crate) h_ps: u64,
+    /// The solution at its end, and how far the last Newton iteration moved each unknown.
+    pub(crate) next: &'s Solution,
+    pub(crate) moved: &'s [f64],
+    pub(crate) ranges: &'s Ranges,
+}
+
+impl Taken<'_> {
+    /// The step's error. Each store's state is held to `SHARE` of its range, the step's end
+    /// included, plus its floor, so a store whose range is still 0 is held to a few nanovolts. A
+    /// device capacitance that answers a chip's or a core's edge at `at` may use its charge
+    /// floor, and a capacitor part its ripple's. On a nonlinear circuit the step is also allowed
+    /// how far the solve's last iteration moved it: Newton stops within its own tolerance of the
+    /// level, and an error under that is the solve's, not the step's.
+    ///
+    /// The predictor is the polynomial of the formula's order through the points before the
+    /// step's end: the state and the slope at a segment's start for backward Euler, and one more
+    /// point for each order more, the start's slope standing in for the point before the start.
+    /// With `T` how long before the step's end its oldest point is, and `1 / H` the sum over the
+    /// others of one over the same, the error is the step's state less the predictor's, times
+    /// `H / (H + T)`. At a constant step that is `1/2`, `2/11`, `3/25` and `12/137` at orders 1
+    /// to 4.
+    #[inline]
+    pub(crate) fn error(&self) -> Error {
+        let order = self.past.order;
+        let (ratio, worst) = self.worst(&self.estimate(order));
+        Error {
+            ratio,
+            worst,
+            order,
+        }
+    }
+
+    /// What `order` would make of the step, whose own error is `own`. `None` for an order under
+    /// 2, over one more than the step's own, or with too few points.
+    pub(crate) fn reach(&self, own: &Error, order: usize) -> Option<Reach> {
+        let highest = MAX_ORDER.min(own.order + 1).min(self.past.known() - 1);
+        if !(2..=highest).contains(&order)
+            || order > 2 && !self.past.reads_near(self.at, self.h_ps, order)
+        {
+            return None;
+        }
+        let limited = MOST_TURN[order].is_finite();
+        if order == own.order && !limited {
+            let turn = 0.0;
+            return Some(Reach {
+                ratio: own.ratio,
+                turn,
+            });
+        }
+        let estimate = self.estimate(order);
+        let (ratio, worst) = match order == own.order {
+            true => (own.ratio, own.worst),
+            false => self.worst(&estimate),
+        };
+        let turn = match worst {
+            Some(k) if limited => self.turn(&estimate, &self.stores.stores[k]),
+            _ => 0.0,
+        };
+        Some(Reach { ratio, turn })
+    }
+
+    fn estimate(&self, order: usize) -> Estimate {
+        Estimate::new(self.past, self.at, self.h_ps, order)
+    }
+
+    /// The worst store's error over its tolerance as `estimate` has it, and that store.
+    #[inline]
+    fn worst(&self, estimate: &Estimate) -> (f64, Option<usize>) {
+        let mut ratio = 0.0f64;
+        let mut worst = None;
+        let ranges = self.ranges.spans.iter().zip(&self.ranges.until);
+        for (k, (store, (&(lo, hi), &until))) in self.stores.stores.iter().zip(ranges).enumerate() {
+            let x = store.state(self.next);
+            let answers = self.at.as_ps() < until;
+            let tolerance =
+                store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(self.moved);
+            let error = estimate.departure(store, self.past, self.last, x) * estimate.share;
+            let over = error.abs() / tolerance;
+            if over > ratio {
+                worst = Some(k);
+            }
+            ratio = ratio.max(over);
+        }
+        (ratio, worst)
+    }
+
+    /// How far, in radians, the ring `store` is on turned in the step, and 0 when it is on none.
+    /// Two orders apart the derivatives of a ring that turns `a` a step are `-a^2` apart, and
+    /// those of a decay have one sign.
+    fn turn(&self, estimate: &Estimate, store: &Store) -> f64 {
+        let x = store.state(self.next);
+        let bend = |estimate: &Estimate| {
+            estimate.departure(store, self.past, self.last, x) / estimate.bend
+        };
+        let squared = -bend(estimate) / bend(&self.estimate(estimate.order - 2));
+        match squared > 0.0 {
+            true => squared.sqrt(),
+            false => 0.0,
+        }
     }
 }
 
@@ -678,6 +802,45 @@ fn seconds(ps: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn error(
+        stores: &Stores,
+        past: &Past,
+        at: Time,
+        last: &Solution,
+        h_ps: u64,
+        (next, moved): (&Solution, &[f64]),
+        ranges: &Ranges,
+    ) -> Error {
+        reaches(stores, past, at, last, h_ps, (next, moved), ranges).0
+    }
+
+    /// The step's error, and what each order would make of it.
+    fn reaches(
+        stores: &Stores,
+        past: &Past,
+        at: Time,
+        last: &Solution,
+        h_ps: u64,
+        (next, moved): (&Solution, &[f64]),
+        ranges: &Ranges,
+    ) -> (Error, [Option<Reach>; MAX_ORDER + 1]) {
+        let taken = Taken {
+            stores,
+            past,
+            at,
+            last,
+            h_ps,
+            next,
+            moved,
+            ranges,
+        };
+        let error = taken.error();
+        (
+            error,
+            std::array::from_fn(|order| taken.reach(&error, order)),
+        )
+    }
 
     impl Ranges {
         /// Spans with no store answering an edge.
@@ -708,49 +871,122 @@ mod tests {
         (Time::from_ps(t), Solution::from(vec![v(s), dv(s)]))
     }
 
-    /// The estimate against the true local error of each formula on `v = t^3`, whose third
-    /// derivative is constant, so each estimate is exact up to rounding.
+    /// The estimate against the true local error of each formula on `v = t^(p+1)`, whose last
+    /// derivative is constant, so each estimate is exact up to rounding. With one point fewer
+    /// the slope at the segment's start stands in for it.
     #[test]
-    fn the_estimate_is_the_local_error_of_bdf2_on_a_cubic() {
+    fn the_estimate_is_the_local_error_of_each_order() {
+        let stores = one_cap();
+        let wide = Ranges::of(vec![(-1e9, 1e9)]);
+        // Steps of 2, 3, 4, 5 and 6 s, in ps.
+        let t = [1, 3, 6, 10, 15, 21].map(|s| s * 1_000_000_000_000u64);
+        for order in 1..=MAX_ORDER {
+            for from_start in [false, true] {
+                let p = order as i32;
+                let v = |t: f64| (0..=p).map(|_| t).product::<f64>();
+                let dv = |t: f64| f64::from(p + 1) * (0..p).map(|_| t).product::<f64>();
+                let points = t[4 - order + usize::from(from_start)..4]
+                    .iter()
+                    .rev()
+                    .map(|&t| point(v, dv, t))
+                    .collect();
+                let past = Past {
+                    points,
+                    from_start,
+                    since_edge: 0,
+                    order,
+                };
+                let (at, last) = point(v, dv, t[4]);
+                // The formula's own step to the end from the exact past, solved for v' there.
+                let step = past.integration(at, &last, t[5] - t[4]);
+                let (g, rhs) = step.companion(1.0, |x| x.get(0));
+                let x = (dv(seconds(t[5])) - rhs) / g;
+                let next = Solution::from(vec![x, dv(seconds(t[5]))]);
+                let wanted = (x - v(seconds(t[5]))).abs();
+                let got = error(
+                    &stores,
+                    &past,
+                    at,
+                    &last,
+                    t[5] - t[4],
+                    (&next, &[0.0; 2]),
+                    &wide,
+                );
+                let estimated = got.ratio * SHARE * 2e9;
+                assert!(
+                    (estimated - wanted).abs() <= 1e-9 * wanted,
+                    "order {order}, start {from_start}: {estimated} vs {wanted}"
+                );
+                assert_eq!(got.order, order);
+            }
+        }
+    }
+
+    /// A step may leave for any order from 2 to one over its own that has its points.
+    #[test]
+    fn each_order_a_step_may_leave_for_is_estimated_where_the_points_reach() {
         let v = |t: f64| t * t * t;
         let dv = |t: f64| 3.0 * t * t;
         let stores = one_cap();
         let wide = Ranges::of(vec![(-1e9, 1e9)]);
-        // Steps of 2, 3 and 5 s, in ps.
-        let t = [
-            1_000_000_000_000u64,
-            3_000_000_000_000,
-            6_000_000_000_000,
-            11_000_000_000_000,
-        ];
-        let [p0, p1, p2, _] = t.map(|t| point(v, dv, t));
-        let past = Past::Two {
-            before: p1.clone(),
-            older: p0.clone(),
-            since_edge: 2,
+        let t = [1, 2, 3, 4, 5].map(|s| s * 1_000_000_000_000u64);
+        let beside = |points: &[u64], from_start: bool, order: usize| {
+            let past = Past {
+                points: points.iter().map(|&t| point(v, dv, t)).collect(),
+                from_start,
+                since_edge: 0,
+                order,
+            };
+            let (at, last) = point(v, dv, t[3]);
+            let (_, next) = point(v, dv, t[4]);
+            let h = t[4] - t[3];
+            let next = (&next, &[0.0; 2][..]);
+            reaches(&stores, &past, at, &last, h, next, &wide)
+                .1
+                .map(|reach| reach.map(|reach| reach.ratio))
         };
-        // BDF2's own step to t3 from the exact past, solved for v'(t3) = 3 t3^2.
-        let step = past.integration(p2.0, &p2.1, t[3] - t[2]);
-        let h = step.h();
-        let [a0, a1, a2] = step.coefficients;
-        let x = (h * dv(seconds(t[3])) - a1 * v(seconds(t[2])) - a2 * v(seconds(t[1]))) / a0;
-        let next = Solution::from(vec![x, dv(seconds(t[3]))]);
-        let wanted = (x - v(seconds(t[3]))).abs();
-        let got = error(
-            &stores,
-            &past,
-            p2.0,
-            &p2.1,
-            t[3] - t[2],
-            (&next, &[0.0; 2]),
-            &wide,
-        );
-        let estimated = got.ratio * SHARE * 2e9;
-        assert!(
-            (estimated - wanted).abs() <= 1e-9 * wanted,
-            "{estimated} vs {wanted}"
-        );
-        assert_eq!(got.order, 2);
+        let [_, _, second, third, fourth] = beside(&[t[2], t[1], t[0]], false, 3);
+        // The third difference of t^3 is 6, and BDF2's share of it is 2/11.
+        let second = second.unwrap() * SHARE * 2e9;
+        assert!((second - 12.0 / 11.0).abs() < 1e-9, "{second}");
+        assert!(third.unwrap() * SHARE * 2e9 < 1e-9);
+        assert_eq!(fourth, None, "three points and no slope reach order 3");
+        assert!(beside(&[t[2], t[1], t[0]], true, 3)[4].is_some());
+        assert!(beside(&[t[2], t[1], t[0]], true, 2)[4].is_none());
+        assert!(beside(&[t[2], t[1], t[0]], true, 4)[2].is_some());
+        let [_, first, second, third, _] = beside(&[t[2]], true, 2);
+        assert_eq!((first, third), (None, None));
+        assert!(second.is_some());
+    }
+
+    /// A ring turns by its angular frequency times the step, at both orders that ask. A decay
+    /// does not ring, however fast.
+    #[test]
+    fn a_ring_s_turn_is_read_from_the_points_and_a_decay_s_is_none() {
+        let stores = one_cap();
+        let wide = Ranges::of(vec![(-1.0, 1.0)]);
+        let turns = |v: &dyn Fn(f64) -> f64, dv: &dyn Fn(f64) -> f64| {
+            let at = |k: u64| point(v, dv, k * 100_000_000_000);
+            let past = Past {
+                points: vec![at(13), at(12), at(11), at(10)],
+                from_start: false,
+                since_edge: 4,
+                order: 4,
+            };
+            let ((now, last), (_, next)) = (at(14), at(15));
+            let next = (&next, &[0.0; 2][..]);
+            let h = 100_000_000_000;
+            let (_, orders) = reaches(&stores, &past, now, &last, h, next, &wide);
+            [2, 3, 4].map(|order: usize| orders[order].unwrap().turn)
+        };
+        // 2 rad/s and 0.1 s a step.
+        let [second, third, fourth] =
+            turns(&|t| libm::cos(2.0 * t), &|t| -2.0 * libm::sin(2.0 * t));
+        assert_eq!(second, 0.0, "order 2 has no limit and does not ask");
+        assert!((third - 0.2).abs() < 0.04, "{third}");
+        assert!((fourth - 0.2).abs() < 0.04, "{fourth}");
+        let decay = turns(&|t| libm::exp(-2.0 * t), &|t| -2.0 * libm::exp(-2.0 * t));
+        assert_eq!(decay, [0.0; 3]);
     }
 
     /// From a segment's start, backward Euler's estimate is half its step's departure from the
@@ -767,7 +1003,7 @@ mod tests {
         let next = Solution::from(vec![5.0, 4.0]);
         let got = error(
             &stores,
-            &Past::Start,
+            Past::START,
             at,
             &last,
             h,
@@ -792,16 +1028,7 @@ mod tests {
         let next = Solution::from(vec![5.0, 4.0]);
         let ratio = |moved: [f64; 2]| {
             let h = 1_000_000_000_000;
-            error(
-                &stores,
-                &Past::Start,
-                at,
-                &last,
-                h,
-                (&next, &moved),
-                &ranges,
-            )
-            .ratio
+            error(&stores, Past::START, at, &last, h, (&next, &moved), &ranges).ratio
         };
         // Backward Euler's error is half of 5 against the tangent's 3, and the range is 0 to 5.
         let tolerance = SHARE * 5.0 + VNTOL;
@@ -972,7 +1199,7 @@ mod tests {
             let ranges = Ranges::of(vec![(level - 1.0, level + 1.0)]);
             error(
                 &stores,
-                &Past::Start,
+                Past::START,
                 Time::from_ps(1),
                 &last,
                 1_000_000_000_000,
@@ -989,22 +1216,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_step_more_than_twice_the_last_leaves_the_last_point_out() {
-        let a = (Time::from_ps(0), Solution::from(vec![0.0]));
-        let b = (Time::from_ps(10), Solution::from(vec![1.0]));
-        let one = Past::Start.advance(a.0, a.1.clone(), true);
-        assert!(matches!(&one, Past::One { start, .. } if start.0 == a.0));
-        let same = one.clone().advance(b.0, b.1.clone(), false);
-        assert!(matches!(&same, Past::One { start, .. } if start.0 == a.0));
-        let two = one.advance(b.0, b.1, true);
-        assert!(
-            matches!(&two, Past::Two { before, older, .. } if before.0 == b.0 && older.0 == a.0)
-        );
-        assert!(matches!(Past::Start.advance(a.0, a.1, false), Past::Start));
-    }
-
-    /// A prediction reads the points since the last edge, up to three, and is exact on a
+    /// A prediction reads the points since the last edge, up to the order, and is exact on a
     /// polynomial of as many.
     #[test]
     fn a_prediction_reads_no_point_before_an_edge() {
@@ -1012,10 +1224,11 @@ mod tests {
             let t = k as f64;
             (Time::from_ps(k), Solution::from(vec![t * t]))
         };
-        let mut past = Past::Start;
+        let plan = Plan { h: 1, order: 2 };
+        let mut past = Past::START.clone();
         assert_eq!(past.predict(Time::from_ps(0), &at(0).1, 1), None);
         for k in 0..3 {
-            past = past.advance(at(k).0, at(k).1, true);
+            past = past.advance(at(k), Time::from_ps(k + 1), plan);
         }
         let ahead = |past: &Past| {
             past.predict(Time::from_ps(3), &at(3).1, 2)
@@ -1024,9 +1237,84 @@ mod tests {
         assert!((ahead(&past).unwrap() - 25.0).abs() < 1e-12);
         let crossed = past.across_edge();
         assert_eq!(ahead(&crossed), None);
-        let one = crossed.advance(at(3).0, at(3).1, true);
+        let one = crossed.advance(at(3), Time::from_ps(4), plan);
         // The line through 9 at 3 and 16 at 4.
         let line = one.predict(Time::from_ps(4), &at(4).1, 1).unwrap().get(0);
         assert!((line - 23.0).abs() < 1e-12);
+    }
+
+    fn times(past: &Past) -> Vec<u64> {
+        past.points.iter().map(|(at, _)| at.as_ps()).collect()
+    }
+
+    #[test]
+    fn a_step_more_than_twice_the_last_leaves_the_last_point_out() {
+        let solution = Solution::from(vec![0.0]);
+        let plan = |h: u64| Plan { h, order: 2 };
+        let from = |at: u64| (Time::from_ps(at), solution.clone());
+        let now = Time::from_ps;
+        let one = Past::START.clone().advance(from(0), now(10), plan(20));
+        assert_eq!((times(&one), one.order), (vec![0], 2));
+        let same = one.clone().advance(from(10), now(20), plan(21));
+        assert_eq!(times(&same), [0]);
+        let two = one.advance(from(10), now(20), plan(20));
+        assert_eq!((times(&two), two.order), (vec![10, 0], 2));
+        let start = Past::START.clone().advance(from(0), now(10), plan(21));
+        assert_eq!((times(&start), start.order), (vec![], 1));
+    }
+
+    #[test]
+    fn an_order_over_2_waits_until_its_estimate_reads_near_points_alone() {
+        let solution = Solution::from(vec![0.0]);
+        // Three steps of 100 ps that follow a point `gap` ps before them.
+        let orders = |gap: u64| {
+            let mut past = Past::START.clone();
+            let mut at = 0;
+            let mut orders = Vec::new();
+            for landed in [gap, 100, 100, 100] {
+                let from = (Time::from_ps(at), solution.clone());
+                at += landed;
+                let plan = Plan { h: 100, order: 4 };
+                past = past.advance(from, Time::from_ps(at), plan);
+                orders.push(past.order);
+            }
+            orders
+        };
+        assert_eq!(orders(100), [2, 3, 4, 4]);
+        // Its end is 200 ps from where the step before it starts and 1000 ps, or 1001, from the
+        // point before that.
+        assert_eq!(orders(800), [2, 3, 4, 4]);
+        assert_eq!(orders(801), [2, 2, 4, 4]);
+        assert_eq!(orders(100_000), [2, 2, 2, 3]);
+    }
+
+    #[test]
+    fn the_order_waits_for_its_points_and_for_a_step_its_growth_allows() {
+        let solution = Solution::from(vec![0.0]);
+        let mut past = Past::START.clone();
+        let mut orders = Vec::new();
+        for k in 0..6 {
+            let from = (Time::from_ps(100 * k), solution.clone());
+            let now = Time::from_ps(100 * (k + 1));
+            let after = |h: u64| {
+                past.clone()
+                    .advance(from.clone(), now, Plan { h, order: 4 })
+            };
+            orders.push([after(100), after(126), after(151)].map(|past| past.order));
+            past = after(100);
+        }
+        assert_eq!(
+            orders,
+            [
+                [2, 2, 2],
+                [3, 3, 2],
+                [4, 3, 2],
+                [4, 3, 2],
+                [4, 3, 2],
+                [4, 3, 2]
+            ]
+        );
+        assert_eq!(times(&past), [500, 400, 300, 200]);
+        assert!(!past.from_start);
     }
 }

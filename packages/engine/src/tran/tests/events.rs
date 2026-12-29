@@ -161,6 +161,7 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
         .filter(|at| steps.time().binary_search(at).is_err())
         .count();
     assert_eq!(lines.len(), off_steps);
+    let mut compared = 0;
     for line in &lines {
         let at = line.at().unwrap();
         let k = steps.time().partition_point(|&t| t < at) - 1;
@@ -183,6 +184,12 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
         );
         let share = (at.as_ps() - from.as_ps()) as f64 / (to.as_ps() - from.as_ps()) as f64;
         let row = trace.time().binary_search(&at).unwrap();
+        // From a step an output turned on, the line starts at the restart's solve and not its row.
+        let logic = trace.logic().unwrap();
+        if logic.changes().iter().any(|change| change.at == from) {
+            continue;
+        }
+        compared += 1;
         for (j, quantity) in trace.columns().iter().enumerate() {
             let a = steps.column(j)[k];
             let b = steps.column(j)[k + 1];
@@ -194,6 +201,7 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
             );
         }
     }
+    assert!(compared > 0);
 }
 
 /// Every probe is the run's row at its time, and only a probe between steps can be the line.
@@ -467,8 +475,12 @@ fn a_source_jump_on_a_switch_edge_restarts_once() {
     assert!((both - switch_only).abs() > 1e-4, "{both} vs {switch_only}");
     // A second restart would take another 1 ns. This step has already left that.
     assert!(rows[k + 2] - rows[k + 1] > EDGE_STEP, "{rows:?}");
-    let h = rows[k + 2] - rows[k + 1];
-    let bdf2 = bdf2(2.0, (vout[k], got), EDGE_STEP, h, closed);
+    let bdf2 = bdf(
+        2.0,
+        &[(rows[k + 1], got), (rows[k], vout[k])],
+        rows[k + 2],
+        closed,
+    );
     assert!(
         (vout[k + 2] - bdf2).abs() < 1e-8,
         "{} vs {bdf2}",
@@ -535,10 +547,10 @@ fn a_source_jump_on_a_located_chip_event_restarts_once() {
     assert!((euler - held).abs() > 1e-6, "{euler} vs {held}");
     // Steps of a few tens of picoseconds do not separate the two rules.
     let rule = |j: usize| {
-        let (h0, h) = (rows[j] - rows[j - 1], rows[j + 1] - rows[j]);
+        let past = [(rows[j], vs[j]), (rows[j - 1], vs[j - 1])];
         (
-            bdf2(1.0, (vs[j - 1], vs[j]), h0, h, gmin),
-            backward_euler(1.0, vs[j], h, gmin),
+            bdf(1.0, &past, rows[j + 1], gmin),
+            backward_euler(1.0, vs[j], rows[j + 1] - rows[j], gmin),
         )
     };
     let j = (k + 1..rows.len() - 1)

@@ -27,7 +27,7 @@ use crate::active::native::Hosted;
 use crate::active::{self, Actives};
 use crate::chip;
 use crate::inputs::Inputs;
-use crate::lte::{self, Past, Ranges, Stores};
+use crate::lte::{self, Past, Ranges, Stores, Taken};
 use crate::mna::{Solution, Solver};
 use crate::newton::{
     Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton, newton_from_prediction,
@@ -756,7 +756,7 @@ impl Session {
             iterate: start.iterate,
             row,
             restart_row: None,
-            past: Past::Start,
+            past: Past::START.clone(),
             ranges,
             chips: start.chips,
             levels: start.levels,
@@ -2100,16 +2100,8 @@ impl Session {
             let solved = self.solver.solves.total() - solves;
             let fault = match tried {
                 Ok(converged) => {
-                    let past = if euler { &Past::Start } else { &from.past };
-                    let error = lte::error(
-                        &self.stores,
-                        past,
-                        from.at,
-                        &from.iterate.solution,
-                        h,
-                        (&converged.iterate.solution, &converged.moved),
-                        &from.ranges,
-                    );
+                    let past = if euler { Past::START } else { &from.past };
+                    let error = taken(&self.stores, from, past, h, &converged).error();
                     // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
@@ -2213,7 +2205,7 @@ impl Session {
                     self.stats.stalls += 1;
                     self.stats.failed_iterations += solved;
                     iterations += stall.iterations;
-                    if let Some(next) = Plan::halve(h) {
+                    if let Some(next) = plan.halve(h) {
                         plan = next;
                         continue;
                     }
@@ -2396,15 +2388,15 @@ impl Session {
                 Err(state) => return *state,
             }
         } else {
-            let landed = at.as_ps() - accepted.at.as_ps();
-            // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
-            // started from is dropped from the past when the next step would be more than twice the
-            // one it took.
+            // A step cut short by a breakpoint or a watch keeps the step it wanted.
             let planned = || match h == plan.h && !cut {
-                true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+                true => {
+                    let taken = taken(stores, &accepted, &accepted.past, h, &converged);
+                    let reach = |order| taken.reach(&error, order);
+                    Plan::accepted(h, &error, reach, transient.max_step)
+                }
                 false => plan,
             };
-            let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
             // The landing's error sets the next step where `planned` is taken and not `plan`.
             let sets_next = h == plan.h && !cut && !euler;
             let paced = sets_next.then_some(error.worst).flatten();
@@ -2435,11 +2427,11 @@ impl Session {
             let next = Accepted {
                 at,
                 past: if euler {
-                    Past::Start
+                    Past::START.clone()
                 } else {
                     accepted
                         .past
-                        .advance(accepted.at, accepted.iterate.solution, keep(self.plan))
+                        .advance((accepted.at, accepted.iterate.solution), at, self.plan)
                 },
                 ranges,
                 iterate: converged.iterate,
@@ -2531,14 +2523,15 @@ impl Session {
         let stores = &self.stores;
         let transient = &self.transient;
         let landed = at.as_ps() - accepted.at.as_ps();
-        // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
-        // started from is dropped from the past when the next step would be more than twice the
-        // one it took.
+        // A step cut short by a breakpoint or a watch keeps the step it wanted.
         let planned = || match h == plan.h && !cut {
-            true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+            true => {
+                let taken = taken(stores, &accepted, &accepted.past, h, &converged);
+                let reach = |order| taken.reach(&error, order);
+                Plan::accepted(h, &error, reach, transient.max_step)
+            }
             false => plan,
         };
-        let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
         // The landing's error sets the next step where `planned` is taken and not `plan`.
         let sets_next = h == plan.h && !cut && !euler;
         let paced = sets_next.then_some(error.worst).flatten();
@@ -2683,9 +2676,9 @@ impl Session {
         let past = match smooth && !euler {
             true => accepted
                 .past
-                .advance(accepted.at, accepted.iterate.solution, keep(self.plan))
+                .advance((accepted.at, accepted.iterate.solution), at, self.plan)
                 .across_edge(),
-            false => Past::Start,
+            false => Past::START.clone(),
         };
         if euler {
             self.plan = Plan::RESTART;
@@ -2743,6 +2736,26 @@ impl Session {
             to,
             probes: Cell::new(Probes::default()),
         }
+    }
+}
+
+/// The step of `h` ps from `from` to `end`, by the formula `past` gives, as its error is read.
+fn taken<'s>(
+    stores: &'s Stores,
+    from: &'s Accepted,
+    past: &'s Past,
+    h_ps: u64,
+    end: &'s Converged,
+) -> Taken<'s> {
+    Taken {
+        stores,
+        past,
+        at: from.at,
+        last: &from.iterate.solution,
+        h_ps,
+        next: &end.iterate.solution,
+        moved: &end.moved,
+        ranges: &from.ranges,
     }
 }
 
@@ -3087,7 +3100,7 @@ fn conditions_of<'a>(
     h: u64,
     euler: bool,
 ) -> Conditions<'a> {
-    let past = if euler { &Past::Start } else { &from.past };
+    let past = if euler { Past::START } else { &from.past };
     Conditions {
         at: Time::from_ps(from.at.as_ps() + h),
         history: History::Step(past.integration(from.at, &from.iterate.solution, h)),
