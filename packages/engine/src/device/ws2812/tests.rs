@@ -238,13 +238,23 @@ fn a_bit_is_told_by_its_high_alone() {
             (800_000, 400_000),
         ),
         (
+            "FastLED on an ESP32",
+            (200_000, 1_000_000),
+            (800_000, 300_000),
+        ),
+        (
+            "FastLED on an Uno",
+            (250_000, 1_000_000),
+            (875_000, 375_000),
+        ),
+        (
             "T0H max over T0L min",
-            (400_000, 580_000),
+            (430_000, 580_000),
             (850_000, 400_000),
         ),
         (
             "T0H min over T0L max",
-            (220_000, 1_000_000),
+            (150_000, 1_000_000),
             (580_000, 220_000),
         ),
         ("T1H max", (220_000, 50_000), (1_000_000, 3_000_000)),
@@ -287,7 +297,7 @@ fn a_low_of_up_to_280_us_between_bits_ends_the_bit_and_does_not_latch() {
 
 #[test]
 fn a_high_outside_both_windows_warns_once_and_drops_the_bit() {
-    for high in [219_999, 400_001, 579_999, 1_000_001] {
+    for high in [149_999, 430_001, 579_999, 1_000_001] {
         let mut pulses = vec![(true, high), (false, ZERO.1)];
         pulses.extend(train(&[0x0F, 0xF0, 0x3C], ZERO, ONE));
         pulses.extend([(true, high), (false, ZERO.1)]);
@@ -302,6 +312,22 @@ fn a_high_outside_both_windows_warns_once_and_drops_the_bit() {
             );
         }
     }
+}
+
+/// The sketch's pin starts to drive the line, whose wire still holds a high, and the line falls as
+/// the pin pulls it down. The pixel saw that high all along, so its end is no pulse. The next high
+/// is one.
+#[test]
+fn a_high_the_wire_held_before_the_pin_drove_it_is_no_pulse() {
+    let mut core = Core::new(1);
+    core.input(Time::ZERO, &[false, false]);
+    core.input(Time::from_ps(START), &[true, true]);
+    core.input(Time::from_ps(START + 1_000), &[false, true]);
+    assert_eq!(core.broke(), None);
+    core.input(Time::from_ps(START + 2_000), &[true, true]);
+    core.input(Time::from_ps(START + 3_000), &[false, true]);
+    let fall = Time::from_ps(START + 3_000);
+    assert_eq!(core.broke(), Some((ProtocolRule::Bit, fall)));
 }
 
 #[test]

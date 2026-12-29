@@ -92,6 +92,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
         let release = model::RELEASE_FRACTION * min;
         watches.push(Watch::supply(pins[VCC], pins[GND], min, release));
     }
+    watches.push(Watch::driven(pins[DIN]));
     Chip {
         part: Some(part),
         outputs,
