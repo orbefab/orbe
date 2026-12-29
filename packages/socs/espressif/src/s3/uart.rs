@@ -391,9 +391,6 @@ impl Port {
             {
                 Some("clock")
             }
-            CLK if shifting && value & (1 << 23 | 1 << 26 | 1 << 27) != 0 => {
-                Some("reset_while_sending")
-            }
             _ => None,
         }
     }
@@ -430,7 +427,10 @@ impl Port {
             self.rx = None;
             self.tout_at = None;
         }
-        // A core reset empties the FIFO and keeps its pointers, as a board capture on
+        // A core reset drops the byte in the shifter with the rest of the transmitter or receiver
+        // it resets (TRM v1.8, `UART_CLK_CONF_REG`). No source says what the line does then. The
+        // model puts it back to mark at once. The reset empties the FIFO too and keeps its
+        // pointers, as a board capture on
         // 2026-11-18 showed for UART0's TX side. Only `txfifo_rst` and `rxfifo_rst` zero them.
         if value & (1 << 23 | 1 << 26) != 0 {
             self.tx_fifo.clear();
@@ -1553,6 +1553,23 @@ mod tests {
             port.write(Tick(10_002), FIFO, 0x00, apb()),
             Err("fifo_pointers")
         );
+    }
+
+    /// `Serial1.end()` and `begin()` in the middle of a byte reset the core under it. The byte is
+    /// not logged and the line is back at mark.
+    #[test]
+    fn a_core_reset_drops_the_byte_under_way() {
+        let mut port = Port::new(0);
+        megabaud(&mut port);
+        port.write(Tick(0), FIFO, 0x00, apb()).unwrap();
+        port.write(Tick(1), FIFO, 0x00, apb()).unwrap();
+        assert!(!port.wire);
+        let clk = port.words[slot(CLK)];
+        port.write(Tick(1000), CLK, clk | 1 << 23, apb()).unwrap();
+        assert!(port.wire && port.tx.is_none() && port.tx_fifo.is_empty());
+        port.write(Tick(1001), CLK, clk, apb()).unwrap();
+        port.settle(Tick(100_000), apb());
+        assert!(port.sent.is_empty());
     }
 
     #[test]
