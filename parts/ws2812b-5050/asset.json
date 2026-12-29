@@ -2,13 +2,13 @@
   "part": "ws2812b-5050",
   "source": {
     "script": "model.py",
-    "sha256": "c2271ceb230ca7311999c46c9b4d9e600a49bee9cd6eab41e3ef7200299bdb38",
-    "bytes": 2226
+    "sha256": "bc7dc913e3e4de579293ec73a6488447ce4bd0d07760656f49e6c8178cc0c652",
+    "bytes": 2620
   },
   "files": {
     "ws2812b-5050.glb": {
-      "sha256": "3ccdc6c9b2b98a541c73705d0f81fd42443e461e1f0946cef2ade34f8f3997c5",
-      "bytes": 16476
+      "sha256": "8806de2b02219c76f2018de54120ca9745d624fcc7ea0962a559c48068311625",
+      "bytes": 17848
     },
     "ws2812b-5050.anchors.json": {
       "sha256": "41609c70effca8652827e2a775879ec6d7fe579b84be229e02f865f4adb067cc",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-2.7, -2.5, 0],
-    "max": [2.7, 2.5, 1.57]
+    "max": [2.7, 2.5, 1.58]
   },
   "kept_nodes": ["lens"],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["lens"]
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 3
+      "primitives_in": 7,
+      "primitives_out": 4
     }
   }
 }

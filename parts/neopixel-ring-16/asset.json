@@ -2,13 +2,13 @@
   "part": "neopixel-ring-16",
   "source": {
     "script": "model.py",
-    "sha256": "dcce12759e94fff73bc412f82c89bc8811cfff7bac3a7b7720eb20c5591bb14f",
-    "bytes": 2788
+    "sha256": "2b0385e9b1b9d290e531c972af48043cf646fea4f0d7603851694bae4f839296",
+    "bytes": 6071
   },
   "files": {
     "neopixel-ring-16.glb": {
-      "sha256": "26037b7754816ec0c089ba7991a92a775bf879f2e0a00440e2dd05eaf40789b9",
-      "bytes": 17448
+      "sha256": "1ac29a29d8b8518e802f7b711e33d59245905ad7c097a8ee97e3defe28eef6ce",
+      "bytes": 150368
     },
     "neopixel-ring-16.anchors.json": {
       "sha256": "b6f42b2e261c67a10e1fa5126d0f5162034e68c31a938af924d71010f03aaeb3",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-32.000002, -22.218945, 0],
-    "max": [22.164688, 22.218945, 4.14]
+    "max": [22.164688, 22.218945, 4.16]
   },
   "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "pin-1", "pin-2", "pin-3", "pin-4"],
-  "draw_calls": 9,
+  "draw_calls": 13,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -30,21 +30,21 @@
       "largest_miss_mm": 0.000002
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 0
+      "lowest_node": "back-print",
+      "z_mm": 0.02
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 9,
-      "primitives_out": 9
+      "primitives_in": 15,
+      "primitives_out": 13
     },
     "composition": {
       "children": 16,
-      "lowest_node": "pcb",
-      "z_mm": 0,
-      "draw_calls": 57
+      "lowest_node": "back-print",
+      "z_mm": 0.02,
+      "draw_calls": 77
     }
   }
 }
