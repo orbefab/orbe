@@ -935,11 +935,15 @@ fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
         let port = snapshot.serial.iter().find(|port| port.port == usart);
         port.expect("the port sent").text.replace("\r", "")
     };
-    assert_eq!(sent("UART0"), "ended\ndone");
+    // Each byte that `end()` cut is missing, as its line never carried it whole.
     assert_eq!(
         sent("UART1"),
-        "a linea lia line at 38400\na line ththe last line"
+        "a lina lia line at 38400\na line ththe last line"
     );
+    // The line falls for 20 us after the byte on Serial2. That is no start bit, so the byte still
+    // reaches the sketch.
+    assert_eq!(sent("UART2"), "K");
+    assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
 }
 
 /// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as

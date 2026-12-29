@@ -27,7 +27,8 @@
 //! either.
 //!
 //! Turning the baud clock off drops a frame that has not finished, and that byte is
-//! not logged. A peripheral reset returns the port to power-on, apart from the FIFO pointers.
+//! not logged. Nor is one whose pad lets go of TXD before its stop bit, as `Serial1.end()` makes it
+//! do. A peripheral reset returns the port to power-on, apart from the FIFO pointers.
 //! Neither it nor a core reset moves them, as a board capture on 2026-11-18 showed for UART0's
 //! TX pointers (RX takes the same resets and is treated the same): only
 //! `txfifo_rst` and `rxfifo_rst` zero them. So after a reset that followed traffic, a TX FIFO
@@ -148,6 +149,12 @@ impl Bits {
         Tick(*self.at.last().expect("a frame's end"))
     }
 
+    /// Where the first stop bit begins.
+    fn stop_start(&self) -> Tick {
+        let longer = usize::from(self.stop > 1);
+        Tick(self.at[self.at.len() - 2 - longer])
+    }
+
     /// Gives the bits from the one under way at `now` on the lengths of `new`. It ends no sooner than
     /// `soonest`.
     fn follow(&mut self, now: Tick, soonest: u64, new: &Bits) {
@@ -171,6 +178,8 @@ struct Tx {
     bits: Bits,
     /// Wire levels that differ from the level already driven, in time order.
     edges: VecDeque<(Tick, bool)>,
+    /// Its pad let go of TXD before the stop bit, so the line never carried the whole byte.
+    cut: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -191,6 +200,8 @@ struct Rx {
     parity_bad: bool,
     /// Every sample so far was low.
     low: bool,
+    /// The port's `tout_at` as the start bit fell, which a false start gives back.
+    tout_at: Option<Tick>,
 }
 
 impl Rx {
@@ -589,6 +600,7 @@ impl Port {
             start_moved: false,
             bits: times,
             edges,
+            cut: false,
         }
     }
 
@@ -658,13 +670,15 @@ impl Port {
                 return;
             }
             let tx = self.tx.take().expect("the frame");
-            self.sent.push_back(Sent {
-                port: 0,
-                byte: tx.byte,
-                start: tx.start,
-                end: tx.bits.end(),
-                start_moved: tx.start_moved,
-            });
+            if !tx.cut {
+                self.sent.push_back(Sent {
+                    port: 0,
+                    byte: tx.byte,
+                    start: tx.start,
+                    end: tx.bits.end(),
+                    start_moved: tx.start_moved,
+                });
+            }
             self.wire = true ^ self.txd_inv();
             if self.tx_fifo.is_empty() {
                 self.idle_until = self.idle_end(tx.bits.end(), apb);
@@ -721,7 +735,6 @@ impl Port {
             self.refused = Some(("clock_off", at));
             return;
         };
-        self.tout_at = None;
         let data_bits = self.data_bits();
         let whole = 1 + usize::from(data_bits) + usize::from(self.parity_en());
         let bits = self.bits(at, whole, self.stop(), period);
@@ -736,6 +749,7 @@ impl Port {
             parity: self.parity_en().then_some(self.odd()),
             parity_bad: false,
             low: true,
+            tout_at: self.tout_at.take(),
         });
     }
 
@@ -758,7 +772,11 @@ impl Port {
             let end = rx.bits.end();
             if bit == 0 {
                 if logical {
+                    // The line rose before the middle of the start bit, so no byte came and the
+                    // wait for one goes on.
+                    let waited = rx.tout_at.filter(|_| !self.rx_fifo.is_empty());
                     self.rx = None;
+                    self.tout_at = waited;
                 }
                 continue;
             }
@@ -1148,6 +1166,21 @@ impl Uarts {
         let port = &mut self.ports[index];
         port.rx = None;
         port.tout_at = None;
+    }
+
+    /// The ports whose byte under way is on a pad.
+    pub(crate) fn on_pads(&self, gpio: &Gpio) -> [bool; 3] {
+        std::array::from_fn(|index| {
+            self.ports[index].tx.is_some() && gpio.routed(SIGNAL[index]).is_some()
+        })
+    }
+
+    /// No pad carries port `index`'s TXD from `now` on. A byte that has not reached its stop bit is
+    /// cut there.
+    pub(crate) fn let_go(&mut self, index: usize, now: Tick) {
+        if let Some(tx) = self.ports[index].tx.as_mut() {
+            tx.cut |= now < tx.bits.stop_start();
+        }
     }
 
     /// A byte is in the shifter, or a received frame is still being sampled.
