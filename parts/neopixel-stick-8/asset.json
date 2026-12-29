@@ -2,8 +2,8 @@
   "part": "neopixel-stick-8",
   "source": {
     "script": "model.py",
-    "sha256": "ed72ea37471c4c6ef6a2e424c7f2d0e5c63fcc8d9306168aa9c90147fb2a66dc",
-    "bytes": 4202
+    "sha256": "22bb23a74ddd2c3890b43617cddd994fed41e26470122c1724da23c4a75a3d44",
+    "bytes": 4239
   },
   "files": {
     "neopixel-stick-8.glb": {

@@ -4,7 +4,7 @@
 Part frame: z = 0 is the 1x5 header plastic's underside, so the board's
 underside is at z = PLASTIC (2.54 mm) and its top at PLASTIC + PCB_T (4.14 mm).
 The headers are child parts on that underside, opposite the LED faces.
-32.0 x 32.0 mm green PCB, as wide as its matrix, so modules chain edge to edge. The
+32.0 x 32.0 mm blue PCB, as wide as its matrix, so modules chain edge to edge. The
 matrix plugs into two 8-way socket strips and covers the four 3.0 mm mounting holes.
 The FC-16 photo in the MD_MAX72XX library's documentation, scaled on the matrix pads (24.0 x 17.78 mm),
 gives the holes, to about 0.5 mm. Sellers give the module 13 to 15 mm of height,
@@ -93,7 +93,7 @@ def _back():
     for x, y in HOLES:
         ink += board.ring(-x, -y, mark.PRINT_T, HOLE_D / 2.0 + 0.25, HOLE_D / 2.0 + 0.5, 12)
     # The links between two sections: the DOUT of the one upstream feeds the DIN of the next.
-    for one, other in zip(MODULES, MODULES[1:]):
+    for one, other in zip(MODULES, MODULES[1:], strict=False):
         x = (one + other) / 2.0
         for lead in range(1, 6):
             y = row(lead)

@@ -67,7 +67,8 @@ def _chips():
     top = BOARD_Z + PCB_T
     caps = [box(x, CHIPS_Y, top + 0.4, 2.0, 1.25, 0.8) for x in CAPS_X]
     windows = [board.rect(x - 0.45, PIXEL_Y, PIXEL_TOP + 0.01, 0.75, 1.0) for x in PIXELS_X]
-    windows += [board.disc(x + 0.55, PIXEL_Y + dy, PIXEL_TOP + 0.01, 0.14, 6) for x in PIXELS_X for dy in (-0.42, 0.0, 0.42)]
+    dots = [(x + 0.55, PIXEL_Y + dy) for x in PIXELS_X for dy in (-0.42, 0.0, 0.42)]
+    windows += [board.disc(x, y, PIXEL_TOP + 0.01, 0.14, 6) for x, y in dots]
     return [
         paint(bd.Compound(caps), "caps", _CERAMIC),
         paint(box(RESISTOR_X, CHIPS_Y, top + 0.25, 2.0, 1.25, 0.5), "r1", _RESISTOR),

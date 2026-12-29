@@ -4,7 +4,7 @@
 Part frame: z = 0 is the 1x5 header plastic's underside, so the board's
 underside is at z = PLASTIC (2.54 mm) and its top at PLASTIC + PCB_T (4.14 mm).
 The headers are child parts on that underside, opposite the LED faces.
-128.0 x 32.0 mm green PCB, four 32 mm FC-16 sections as long as their four matrices.
+128.0 x 32.0 mm blue PCB, four 32 mm FC-16 sections as long as their four matrices.
 Each matrix plugs into two 8-way socket strips and covers its section's four 3.0 mm
 mounting holes. The FC-16 photo in the MD_MAX72XX library's documentation, scaled
 on the matrix pads (24.0 x 17.78 mm),
@@ -95,7 +95,7 @@ def _back():
     for x, y in HOLES:
         ink += board.ring(-x, -y, mark.PRINT_T, HOLE_D / 2.0 + 0.25, HOLE_D / 2.0 + 0.5, 12)
     # The links between two sections: the DOUT of the one upstream feeds the DIN of the next.
-    for one, other in zip(MODULES, MODULES[1:]):
+    for one, other in zip(MODULES, MODULES[1:], strict=False):
         x = (one + other) / 2.0
         for lead in range(1, 6):
             y = row(lead)

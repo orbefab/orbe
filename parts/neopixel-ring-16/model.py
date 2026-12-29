@@ -67,7 +67,10 @@ BACK_NAMES = (
     ("5V DC", -42.0, 20.2),
     ("Ground", -133.0, 19.0),
 )
-CAPS = ((20.07, 3.81, 11.3), (3.91, -20.12, 281.3), (-11.42, -17.0, 235.3), (11.43, 16.94, 56.3), (-17.03, 11.42, 146.3))
+CAPS = (
+    *((20.07, 3.81, 11.3), (3.91, -20.12, 281.3), (-11.42, -17.0, 235.3)),
+    *((11.43, 16.94, 56.3), (-17.03, 11.42, 146.3)),
+)
 RESISTOR = (-3.84, 19.3, 281.3)
 
 _PCB = plastic("#141414")
@@ -99,7 +102,8 @@ def neopixel_ring_16_anchors():
 
 def _board():
     ring = cyl_z(0, 0, BACK, PCB_T, OUTER_R) - cyl_z(0, 0, -0.2, PCB_T + 0.2, INNER_R)
-    tab = box((HDR_X_OUTER + (-19.0)) / 2.0, 0, (PCB_T + BACK) / 2.0, abs(HDR_X_OUTER - (-19.0)), 4 * PITCH + 1.6, PCB_T - BACK)
+    long, mid = abs(HDR_X_OUTER - (-19.0)), (HDR_X_OUTER + (-19.0)) / 2.0
+    tab = box(mid, 0, (PCB_T + BACK) / 2.0, long, 4 * PITCH + 1.6, PCB_T - BACK)
     return fuse([ring, tab]).clean()
 
 

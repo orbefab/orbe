@@ -62,7 +62,10 @@ SOIC_AT = (8.0, 1.0)  # verify
 REGULATOR = (3.6, 6.4, 1.6)  # verify
 REGULATOR_AT = (-9.5, 1.0)  # verify
 JUMPER = (14.2, -7.2)  # verify, its 3 pins along Y
-SMALL = ((3.2, 5.6), (-3.2, 3.0), (0.0, 3.0), (3.2, 3.0), (-3.2, 0.0), (0.0, 0.0), (-3.2, -2.6), (0.0, -2.6), (3.2, -2.6))
+SMALL = (
+    *((3.2, 5.6), (-3.2, 3.0), (0.0, 3.0), (3.2, 3.0), (-3.2, 0.0)),
+    *((0.0, 0.0), (-3.2, -2.6), (0.0, -2.6), (3.2, -2.6)),
+)
 
 _PCB = plastic("#1F6B3B")
 _LENS = plastic("#F1F0EA", roughness=0.6)
@@ -98,7 +101,9 @@ def _pots():
     front = POT_Y - deep / 2.0
     bodies = [box(x, POT_Y, UNDER - tall / 2.0, wide, deep, tall) for x in POT_X]
     cross = [
-        box(x, front - 0.02, UNDER - tall / 2.0, long, 0.04, high) for x in POT_X for long, high in ((2.6, 0.6), (0.6, 2.6))
+        box(x, front - 0.02, UNDER - tall / 2.0, long, 0.04, high)
+        for x in POT_X
+        for long, high in ((2.6, 0.6), (0.6, 2.6))
     ]
     return [paint(fuse(bodies), "pots", _POT), paint(bd.Compound(cross), "slots", _BLACK)]
 
@@ -113,7 +118,10 @@ def _parts():
     x, y = SOIC_AT
     sx, sy, sz = SOIC
     black = [box(x, y, UNDER - sz / 2.0, sx, sy, sz)]
-    legs = [box(x + side * (sx / 2.0 + 0.45), y + (k - 3.5) * 1.27, UNDER - 0.15, 0.9, 0.42, 0.3) for side in (-1, 1) for k in range(8)]
+    reach = sx / 2.0 + 0.45
+    legs = [
+        box(x + side * reach, y + (k - 3.5) * 1.27, UNDER - 0.15, 0.9, 0.42, 0.3) for side in (-1, 1) for k in range(8)
+    ]
     x, y = REGULATOR_AT
     black.append(box(x, y, UNDER - REGULATOR[2] / 2.0, *REGULATOR))
     legs += [box(x + REGULATOR[0] / 2.0 + 0.6, y + k * 2.3, UNDER - 0.15, 1.2, 0.8, 0.3) for k in (-1, 0, 1)]

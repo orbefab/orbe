@@ -2,12 +2,12 @@
   "part": "neopixel-ring-16",
   "source": {
     "script": "model.py",
-    "sha256": "2b0385e9b1b9d290e531c972af48043cf646fea4f0d7603851694bae4f839296",
-    "bytes": 6071
+    "sha256": "e86c8b075f6d165e8aff616d18c9fc0bb7df9c97bcaa0ada39c068cff7fea04a",
+    "bytes": 6114
   },
   "files": {
     "neopixel-ring-16.glb": {
-      "sha256": "1ac29a29d8b8518e802f7b711e33d59245905ad7c097a8ee97e3defe28eef6ce",
+      "sha256": "271a5e157a18b0671aaabe9ddbd1dd553c8e9c1d26f651afa94c5b05d2952457",
       "bytes": 150368
     },
     "neopixel-ring-16.anchors.json": {

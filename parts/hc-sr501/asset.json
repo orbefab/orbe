@@ -2,12 +2,12 @@
   "part": "hc-sr501",
   "source": {
     "script": "model.py",
-    "sha256": "725e9999653fb62ed84e4dea9c8522dcaacba9fd43b8c44c1b768be9ae33a7e8",
-    "bytes": 7321
+    "sha256": "488bc5eb5f51050a89dc58a4d9a63caa0fee2ef7410f47acd65da0b7a1451a04",
+    "bytes": 7384
   },
   "files": {
     "hc-sr501.glb": {
-      "sha256": "59827ef9c518103072e3859308166c7275aa24d9a2e7ad4d92d19d3f5402ee97",
+      "sha256": "86a7d957204b052429b64fec640e1bef87de7c1f9eb256a5cd319d9f5c2137ee",
       "bytes": 139360
     },
     "hc-sr501.anchors.json": {
