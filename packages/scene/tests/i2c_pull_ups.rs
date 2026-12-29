@@ -300,6 +300,53 @@ fn a_reset_button_in_an_esp32s3s_transfer_warns_as_on_the_edges() {
     }
 }
 
+/// A reset lets `SCL` rise in the middle of a bit, which makes its 100 kHz clock no faster. Lines that
+/// rise in time for that clock, and not for a 400 kHz one, don't warn. Lines too slow for it still do.
+#[test]
+fn a_reset_in_the_middle_of_a_bit_does_not_make_the_clock_look_faster() {
+    let s3 = two_buses_json(
+        &[("m", "gy-521")],
+        "b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
+    );
+    let block = common::repo().join("blocks/esp32-bmp280-oled/scene.jsonc");
+    let read = orbe_scene::read(&Files::disk(), &block).unwrap_or_else(|e| panic!("{e:#?}"));
+    let esp32 = (serde_json::from_str(&read.json).unwrap(), read.blobs);
+    let slow = |of: &(serde_json::Value, orbe_engine::blob::Blobs),
+                lines: [&str; 2],
+                farads: f64,
+                (reset, ns): (&str, u64)| {
+        let mut json = of.0.clone();
+        for line in lines {
+            json["wiring"][line] = farads.into();
+        }
+        json["analysis"]["transient"]["max_step_ps"] = 1_000_000_000u64.into();
+        json["analysis"]["transient"]["stop_ps"] = ((ns + 100_000) * 1000).into();
+        json["parts"].as_array_mut().unwrap().push(press(reset, ns));
+        let mut edges = json.clone();
+        keep_on_edges(&mut edges, lines);
+        [json, edges].map(|json| {
+            let ((_, warned), _) = told(&json, &of.1);
+            let slow = warned.iter().filter(|warned| warned.0 == "net.slow_edge");
+            slow.count()
+        })
+    };
+    for after in [1_100, 3_300] {
+        for (of, lines, reset, ns) in [
+            (&s3, ["b__GPIO8", "b__GPIO9"], "b__RST", 9_400_000),
+            (
+                &esp32,
+                ["board__GPIO32", "board__GPIO33"],
+                "board__EN",
+                206_060_000,
+            ),
+        ] {
+            let slow = |farads| slow(of, lines, farads, (reset, ns + after));
+            assert_eq!(slow(150e-12), [0, 0], "{reset}, {after} ns on");
+            assert_eq!(slow(500e-12), [2, 2], "{reset}, {after} ns on");
+        }
+    }
+}
+
 /// A button to ground on `net`, pressed at `ns`.
 fn press(net: &str, ns: u64) -> serde_json::Value {
     serde_json::json!({ "name": "press", "kind": "switch", "pins": { "a": net, "b": "GND" },

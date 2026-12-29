@@ -1622,12 +1622,17 @@ impl Session {
                 crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
                     let (lines, end) = ([*scl, *sda], row.record.end);
                     let cores = self.actives.cores();
-                    let before = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
+                    let rises = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
                         || (self.edge_check).released(lines, end, netlist, chips, cores),
                         |&(_, ohms)| ohms,
                     );
-                    let edges = (&i2c.edges[..], end);
-                    (self.edge_check).recorded(edges, lines, before, netlist, chips, cores);
+                    // A reset lets the lines go at any moment of a bit, which is no clock edge.
+                    let reset = matches!(
+                        i2c.ops.last(),
+                        Some(orbe_mcu::I2cOp::Cut { reset: true, .. })
+                    );
+                    let edges = i2c.edges.iter().filter(|edge| !reset || edge.at < end);
+                    (self.edge_check).recorded(edges, lines, rises, chips, cores);
                 }
                 _ => {}
             }

@@ -2714,3 +2714,22 @@ fn a_transfer_that_loses_its_supply_goes_on_on_the_pads() {
         assert_eq!(word(&mut chip, INT_RAW) & NACK, 0);
     }
 }
+
+/// Each watermark sets where its FIFO goes past the threshold and stays set until `I2C_INT_CLR`
+/// clears it. A clear while the FIFO is still past it sets it again.
+#[test]
+fn a_fifo_watermark_stays_until_it_is_cleared() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    clock_on(&mut chip);
+    let raw = |chip: &mut Esp32s3| word(chip, INT_RAW) & (TXFIFO_WM | 1);
+    // The TX threshold is 4 at reset.
+    assert_eq!(raw(&mut chip), TXFIFO_WM);
+    poke(&mut chip, INT_CLR, TXFIFO_WM);
+    assert_eq!(raw(&mut chip), TXFIFO_WM, "the FIFO is still empty");
+    for byte in 0..4 {
+        poke(&mut chip, DATA, byte);
+    }
+    assert_eq!(raw(&mut chip), TXFIFO_WM, "full enough, and not cleared");
+    poke(&mut chip, INT_CLR, TXFIFO_WM);
+    assert_eq!(raw(&mut chip), 0);
+}
