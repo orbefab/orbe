@@ -30,7 +30,7 @@
     "auto-program-hold": "0.1.1", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-sod123": "0.2.2",
     "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.6", "pin-header-1x22": "0.2.1",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "solder-jumper": "0.1.0", "tactile-switch-ntc013": "0.2.3",
-    "usb-c-socket": "0.1.0", "ws2812b-5050": "0.1.4"
+    "usb-c-socket": "0.1.0", "ws2812b-5050": "0.1.5"
   },
   "params": {
     "app": {}, "partitions": {},
