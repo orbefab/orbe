@@ -1354,7 +1354,10 @@ impl Open {
     }
 
     /// The screen(s) a `shows` condition reads, as its label and its engine part(s).
-    fn screen_target(&self, r: &crate::target::Ref) -> Result<(String, Vec<String>), Error> {
+    pub(super) fn screen_target(
+        &self,
+        r: &crate::target::Ref,
+    ) -> Result<(String, Vec<String>), Error> {
         match self.resolve(r)? {
             Target::Screen {
                 path,
@@ -1515,7 +1518,7 @@ struct Pixels {
 }
 
 /// A glass colour as RGB565, each channel's top bits.
-fn narrow([red, green, blue]: [u8; 3]) -> u16 {
+pub fn narrow([red, green, blue]: [u8; 3]) -> u16 {
     u16::from(red >> 3) << 11 | u16::from(green >> 2) << 5 | u16::from(blue >> 3)
 }
 

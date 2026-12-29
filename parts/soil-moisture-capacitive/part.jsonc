@@ -88,11 +88,11 @@
     "load": { "at": [35.6, -1.0, 0.4] },
   },
   "not_simulated": [
-    { "what": "R4 off ground", "why": "Many boards have this fault: AOUT is over 3 V in air and takes over 35 s to fall in water. Solder 1 Mohm from AOUT to GND.", "look": true },
-    { "what": "your own dry and wet values", "why": "Boards and soils differ. Read your sensor in dry soil and in wet soil and use those two numbers in your sketch.", "look": true },
+    { "what": "R4 off ground", "why": "Many have this fault: AOUT is over 3 V in air and takes over 35 s to fall in water. Solder 1 Mohm from AOUT to GND.", "look": true },
+    { "what": "your own dry and wet values", "why": "Boards and soils differ. Read yours in dry and wet soil and use those two numbers in your sketch.", "look": true },
     { "what": "water content", "why": "A real reading bends with the soil, its salt and how deep the blade sits, and `moisture` here is only the share of the way from dry to wet." },
-    { "what": "wet electronics", "why": "Water on the chips at the top kills a real sensor. Keep the soil and the water below the line across the blade.", "look": true },
-    { "what": "NE555 copies", "why": "Some boards carry an NE555, which needs 4.5 V and gives no steady reading from a 3.3 V supply. This part follows the TLC555.", "look": true },
-    { "what": "the two kinds", "why": "This one is a solid black blade with 3 wires and no DO. The resistive one has two bare metal prongs and a separate board.", "look": true },
+    { "what": "wet electronics", "why": "Water on the top chips kills it. Keep soil and water below the line across the blade.", "look": true },
+    { "what": "NE555 copies", "why": "Some carry an NE555, not this part's TLC555. It needs 4.5 V and gives no steady reading from 3.3 V.", "look": true },
+    { "what": "the two kinds", "why": "This is a solid black blade with 3 wires and no DO. Two bare metal prongs and a separate board are the resistive one, which reads differently.", "look": true },
   ],
 }

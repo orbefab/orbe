@@ -10,6 +10,7 @@
 
 mod card;
 mod daemon;
+mod film;
 mod gestures;
 mod page;
 mod place;
@@ -29,7 +30,9 @@ use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use orbe_scene::Text;
-use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State, speed_note};
+use orbe_session::{
+    Code, Command, Data, Error, Reading, Ref, Reply, Show, Spec, State, speed_note,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -61,8 +64,13 @@ enum Ask {
     /// A picture of the layout as it stands, written to a file.
     Render(Render),
     /// `get --out`. The process writes an SD card's files to `out` itself, since a reply cannot
-    /// hold them. Anything else comes back in the reply, for the client to write.
-    Out { command: Command, out: PathBuf },
+    /// hold them. It films `screen`, or the scene's only one, while `step --out` runs. Anything
+    /// else comes back in the reply, for the client to write.
+    Out {
+        command: Command,
+        out: PathBuf,
+        screen: Option<Box<Ref>>,
+    },
 }
 
 /// The longest line either side reads.
@@ -136,8 +144,11 @@ struct Invocation {
     browser: bool,
     /// `step --edges` and `get --art`: what the reply prints beyond its default.
     show: Show,
-    /// `get --out <file>`: where the screen, the serial text or an SD card's files go.
+    /// `get --out <file>`: where the screen, the serial text or an SD card's files go, or
+    /// `step --out <file>`: where the film of the screen goes.
     out: Option<String>,
+    /// `step --out <file> --screen <ref>`: the screen to film.
+    screen: Option<Box<Ref>>,
 }
 
 impl Invocation {
@@ -150,6 +161,7 @@ impl Invocation {
             browser: true,
             show: Show::default(),
             out: None,
+            screen: None,
         };
         let (words, flags) = crate::split_live(spec.name, args);
         invocation.words = words;
@@ -168,6 +180,10 @@ impl Invocation {
                     let file = value.ok_or("`--out` takes a file, such as `--out lcd.png`")?;
                     invocation.out = Some(file.to_string());
                 }
+                "--screen" => {
+                    let screen = value.ok_or("`--screen` takes a screen, such as `@oled`")?;
+                    invocation.screen = Some(Ref::parse(screen)?.into());
+                }
                 _ => {
                     if let Some(name) = flag.strip_prefix("--session=") {
                         one_session(&mut invocation.session, name)?;
@@ -180,12 +196,17 @@ impl Invocation {
                         );
                     } else if let Some(file) = flag.strip_prefix("--out=") {
                         invocation.out = Some(file.to_string());
+                    } else if let Some(screen) = flag.strip_prefix("--screen=") {
+                        invocation.screen = Some(Ref::parse(screen)?.into());
                     }
                 }
             }
         }
         if invocation.all && !invocation.words.is_empty() {
             return Err("`close --all` takes no other arguments".into());
+        }
+        if invocation.screen.is_some() && invocation.out.is_none() {
+            return Err("`--screen` goes with `--out <file>.gif`".into());
         }
         if !invocation.browser && !invocation.headed {
             return Err("`--no-browser` goes with `--headed`".into());
@@ -233,16 +254,14 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             if invocation.all {
                 return client.close_all().map(Answer::All);
             }
-            let done = client
-                .run(spec, &invocation.words, invocation.out.as_deref())
-                .map_err(|mut refused| {
-                    if spec.name == "open"
-                        && let Some(note) = client.still_open()
-                    {
-                        refused.error.hint = with_note(&refused.error.hint, &note);
-                    }
-                    refused
-                })?;
+            let done = client.run(spec, &invocation).map_err(|mut refused| {
+                if spec.name == "open"
+                    && let Some(note) = client.still_open()
+                {
+                    refused.error.hint = with_note(&refused.error.hint, &note);
+                }
+                refused
+            })?;
             let ok = matches!(&done, Done::Reply(reply) if reply.ok()) || done.exit() == 0;
             let note = if spec.name == "open" && !ok {
                 client.still_open()
@@ -251,7 +270,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             };
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
-                && !matches!(reply.data, Data::Taken { .. })
+                && !matches!(reply.data, Data::Taken { .. } | Data::Stepped(_))
             {
                 let wrote = write_out(reply, Path::new(file))
                     .map_err(|message| client.refuse(Code::IoError, message, ""))?;
@@ -275,8 +294,15 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
         });
     match answer {
         Ok(Answer::One(done, show, note)) => {
+            let film = match &done {
+                Done::Reply(reply) => reply.film.as_ref(),
+                _ => None,
+            };
             if json {
                 let mut envelope = done.json_with(&show);
+                if let Some(film) = film {
+                    envelope["data"]["wrote"] = json!(film);
+                }
                 if let (Some(note), Some(error)) = (&note, envelope.get_mut("error")) {
                     let hint = error["hint"].as_str().unwrap_or_default();
                     error["hint"] = with_note(hint, note).into();
@@ -284,6 +310,9 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 print_json(&envelope);
             } else {
                 crate::out::line(&done.text_with(&show));
+                if let Some(film) = film {
+                    println!("wrote {film}");
+                }
                 if let Some(note) = note {
                     println!("{note}");
                 }
@@ -338,6 +367,16 @@ fn with_note(hint: &str, note: &str) -> String {
     }
 }
 
+/// An RGB565 colour as red, green and blue, as the pictures and films orbe writes show it.
+fn rgb(colour: u16) -> [u8; 3] {
+    let (r, g, b) = (colour >> 11, (colour >> 5) & 0x3f, colour & 0x1f);
+    [
+        (r * 255 / 31) as u8,
+        (g * 255 / 63) as u8,
+        (b * 255 / 31) as u8,
+    ]
+}
+
 /// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, or the serial text
 /// to any file. The text says what it wrote, such as `lcd.png, 240x240`.
 fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
@@ -371,17 +410,11 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
             let size = format!("{}x{}", glass.width, glass.height);
             let bytes = match extension {
                 "png" => {
-                    let mut rgb = Vec::with_capacity(pixels.len() * 3);
+                    let mut bytes = Vec::with_capacity(pixels.len() * 3);
                     for pixel in &pixels {
-                        let p = pixel.unwrap_or(0);
-                        let (r, g, b) = ((p >> 11) & 0x1f, (p >> 5) & 0x3f, p & 0x1f);
-                        rgb.extend_from_slice(&[
-                            (r * 255 / 31) as u8,
-                            (g * 255 / 63) as u8,
-                            (b * 255 / 31) as u8,
-                        ]);
+                        bytes.extend_from_slice(&rgb(pixel.unwrap_or(0)));
                     }
-                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb, "")
+                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &bytes, "")
                 }
                 "rgb565" => pixels
                     .iter()
@@ -660,6 +693,7 @@ impl Refusal {
             error: Some(self.error.clone()),
             previous_crash: self.previous_crash.as_deref().map(str::to_string),
             pace: None,
+            film: None,
         }
     }
 
@@ -911,9 +945,9 @@ impl Client {
         refusal(self.name.as_str(), code, message, hint)
     }
 
-    /// `out` is where `get --out` writes.
-    fn run(&self, spec: &Spec, words: &[String], out: Option<&str>) -> Result<Done, Refusal> {
-        let command = match spec.command(words, Path::new("")) {
+    fn run(&self, spec: &Spec, invocation: &Invocation) -> Result<Done, Refusal> {
+        let out = invocation.out.as_deref();
+        let command = match spec.command(&invocation.words, Path::new("")) {
             Ok(command) => command,
             Err(message) => return Err(self.usage(Error::new(Code::Usage, message, ""))),
         };
@@ -921,7 +955,10 @@ impl Client {
             Command::Get(r) if out.is_some() => Command::GetPixels(r),
             command
                 if out.is_some()
-                    && !matches!(command, Command::GetSerial(_) | Command::GetFile { .. }) =>
+                    && !matches!(
+                        command,
+                        Command::GetSerial(_) | Command::GetFile { .. } | Command::Step(_)
+                    ) =>
             {
                 return Err(self.usage(Error::new(
                     Code::Usage,
@@ -940,6 +977,7 @@ impl Client {
                         Some(out) => Ask::Out {
                             command,
                             out: out.into(),
+                            screen: invocation.screen.clone(),
                         },
                         None => Ask::Run(Ok(command)),
                     };
@@ -1231,7 +1269,7 @@ impl Client {
         #[cfg(not(debug_assertions))]
         let stop: Option<String> = None;
         #[cfg(debug_assertions)]
-        let step_budget = matches!(ask, Ask::Run(Ok(Command::Step(_))))
+        let step_budget = steps(&ask)
             .then(|| std::env::var("ORBE_TEST_STEP_BUDGET").ok())
             .flatten();
         #[cfg(not(debug_assertions))]
@@ -1243,6 +1281,15 @@ impl Client {
             step_budget,
         };
         let deadline = reply_deadline(&request.ask);
+        // What goes on with the film, for the hint of a step that ran too long.
+        let film = match &request.ask {
+            Ask::Out { out, screen, .. } => {
+                let out = orbe_scene::shell_word(&out.display().to_string());
+                let screen = screen.as_ref().map(|r| format!(" --screen {r}"));
+                format!(" --out {out}{}", screen.unwrap_or_default())
+            }
+            _ => String::new(),
+        };
         let mut wire = serde_json::to_string(&request).map_err(|error| {
             self.refuse(
                 Code::IoError,
@@ -1296,9 +1343,10 @@ impl Client {
             match error.code {
                 Code::NoSession => return Err(self.no_session()),
                 Code::Ended => error.hint = self.open_hint("to start again"),
-                Code::StepTimeout if self.flagged => {
+                Code::StepTimeout => {
                     if let Some((before, after)) = error.hint.rsplit_once("` to ") {
-                        error.hint = format!("{before}{}` to {after}", self.session_flag());
+                        let session = self.session_flag();
+                        error.hint = format!("{before}{film}{session}` to {after}");
                     }
                 }
                 Code::Cancelled if error.message.starts_with("the session was closed at ") => {
@@ -1754,10 +1802,21 @@ fn listen_wait() -> Duration {
     LISTEN
 }
 
+fn steps(ask: &Ask) -> bool {
+    matches!(
+        ask,
+        Ask::Run(Ok(Command::Step(_)))
+            | Ask::Out {
+                command: Command::Step(_),
+                ..
+            }
+    )
+}
+
 fn reply_deadline(ask: &Ask) -> Duration {
     let slack = Duration::from_secs(30);
     match ask {
-        Ask::Run(Ok(Command::Step(_))) => orbe_session::STEP_BUDGET + slack,
+        ask if steps(ask) => orbe_session::STEP_BUDGET + slack,
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
         Ask::Render(_) => Duration::from_secs(120),

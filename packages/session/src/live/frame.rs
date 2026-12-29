@@ -20,7 +20,7 @@ use crate::built::Course;
 use crate::currents::{Link, links};
 use crate::reply::{Code, Diagnostic, Error, Level};
 use crate::target::{
-    QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
+    QUANTITIES, Ref, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
 };
 use crate::viewer;
 
@@ -394,6 +394,44 @@ impl Live {
         self.open.is_some()
     }
 
+    /// The panels of the screen `r` names, left to right, or of the scene's only screen: what
+    /// [`Self::glass`] reads. A chain of LED matrices in one part is one screen of several panels.
+    pub fn panels(&self, r: Option<&Ref>) -> Result<Vec<usize>, Error> {
+        let none = || Error::new(Code::NoSession, "no session is open", "run `open` first");
+        let open = self.open.as_ref().ok_or_else(none)?;
+        let engines = match r {
+            Some(r) => open.screen_target(r)?.1,
+            None => {
+                let mut screens: Vec<(&String, Vec<String>)> = (open.refs.top.iter())
+                    .map(|top| (top, open.ordered_screen_engines(top)))
+                    .filter(|(_, engines)| !engines.is_empty())
+                    .collect();
+                if screens.len() > 1 {
+                    let names: Vec<String> =
+                        (screens.iter().map(|(top, _)| format!("`--screen @{top}`"))).collect();
+                    return Err(Error::new(
+                        Code::Usage,
+                        format!("the scene has {} screens", names.len()),
+                        format!("name one with {}", names.join(" or ")),
+                    ));
+                }
+                let none = || Error::new(Code::NoReading, "the scene has no screen to film", "");
+                screens.pop().ok_or_else(none)?.1
+            }
+        };
+        let panel = |engine: &String| {
+            (open.channels.screens.iter())
+                .position(|screen| screen.engine == *engine)
+                .expect("each screen has a channel")
+        };
+        Ok(engines.iter().map(panel).collect())
+    }
+
+    /// What each of `panels` shows now.
+    pub fn glass(&self, panels: &[usize]) -> Vec<Glass> {
+        (self.open.as_ref()).map_or(Vec::new(), |open| open.glasses(panels))
+    }
+
     /// The URL of each part model the open scene's `scene` message names, read without building
     /// that message, whose wire search takes a while.
     pub fn model_urls(&self) -> impl Iterator<Item = &str> {
@@ -513,6 +551,11 @@ impl Progress<'_> {
     /// Every network line since `open`, as [`Live::network`] reads them.
     pub fn network(&self) -> super::NetworkLines<'_> {
         self.open.network_lines()
+    }
+
+    /// What each of `panels`, from [`Live::panels`], shows at this slice's end.
+    pub fn glass(&self, panels: &[usize]) -> Vec<Glass> {
+        self.open.glasses(panels)
     }
 
     /// A sample taken inside a step. It reads `stepping` unless the slice it follows stopped or
@@ -767,6 +810,11 @@ impl Open {
         };
         drawn[k] = Some((source, rgba));
         glass
+    }
+
+    fn glasses(&self, panels: &[usize]) -> Vec<Glass> {
+        let glass = |&k: &usize| self.glass(k, &self.channels.screens[k]);
+        panels.iter().map(glass).collect()
     }
 
     pub(super) fn mid_tick(&self) -> bool {

@@ -75,7 +75,7 @@
   },
   "pins": { "GND": [1], "VCC": [2], "MISO": [3], "MOSI": [4], "SCK": [5], "CS": [6] },
   "not_simulated": [
-    { "what": "which blue module you have", "why": "No photo shows it, and most blue modules hold MISO. Until a test says yours lets go, use microsd-module-5v.", "look": true },
+    { "what": "which blue module you have", "why": "No photo shows it. Most hold MISO, so nothing else on their bus can answer. Until a test says yours lets go, use microsd-module-5v.", "look": true },
     { "what": "the test", "why": "Feed 5 V to VCC and CS. Join MISO to 5 V and to GND, 1k each, and measure it. About 2.5 V: it lets go. Near 0 or 3.3 V: it holds.", "look": true },
     { "what": "the 74LVC125A and its resistors", "why": "The card stands in for them: its pins take 5 V, and MISO comes straight from the card, with no delay." },
     { "what": "write pauses", "why": "A real card pauses now and then, up to 250 ms. The simulated one takes `write_time` each block, so try a logger with 250ms too." },
