@@ -6,7 +6,7 @@ use crate::ahead::tests::{
     CoreState, core_state, patched_function, random_program, store_in_parts,
 };
 use crate::ahead::tests::{
-    compare_seeds, compare_stops, handler, interrupt_for_a_moment, lock_let_go,
+    compare_seeds, compare_stops, handler, interrupt_for_a_moment, late_accesses, lock_let_go,
 };
 use crate::ahead::{Ahead, Chip};
 use crate::s3::events::Peripheral;
@@ -500,4 +500,18 @@ fn a_core_that_stops_at_a_register_sees_no_interrupt_taken_back_before() {
 fn a_store_that_stops_between_its_parts_leaves_none() {
     let (starts, stops) = ((800..1200).step_by(16), std::iter::once(32));
     stopped(LEVEL, starts, stops, Some(spi(true)), store_in_parts);
+}
+
+/// A step that starts a cycle before SPI is done can settle it with its access. A core that waits
+/// in a spin sees that as one that polls would.
+#[test]
+fn a_core_that_waits_sees_what_a_late_access_settles() {
+    let (starts, stops) = ((800..2000).step_by(48), std::iter::once(32));
+    stopped(
+        LEVEL,
+        starts,
+        stops,
+        Some(spi(true)),
+        |board, core, wait, parts| late_accesses(board, 1 - core, wait, parts),
+    );
 }

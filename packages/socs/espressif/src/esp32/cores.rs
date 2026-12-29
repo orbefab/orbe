@@ -9,8 +9,9 @@
 //! that order, and the slices run the steps it leaves.
 //!
 //! A core in `WAITI`, or in a spin on one SRAM word, parks until the first cycle at which a poll
-//! can latch what no access changed. A store by the other core that may change what it would see
-//! puts it back where it would stand had it polled after each of the other's steps.
+//! can latch what no access changed. A store by the other core that may change what it would see,
+//! or an access that reaches that cycle in a step that starts before it, puts it back where it
+//! would stand had it polled after each of the other's steps.
 //!
 //! Unlike on the S3, either core can hold or reset the other, since a restart from the APP CPU
 //! resets and stalls the PRO CPU. Both cores exist from power-on, with the APP CPU held. `CCOUNT`
@@ -302,15 +303,19 @@ impl Cores {
                 return None;
             }
             let other = other_core(pick);
-            let limit = keys[other as usize].map_or(until, |key| {
-                until.min(Cycle(key.0 + u64::from(pick == CoreId::Pro)))
-            });
             let waiting = &self.lanes[other as usize];
+            let sleeps =
+                !waiting.held && matches!(waiting.run, Run::Parked { .. } | Run::Spinning(_));
+            let limit = keys[other as usize].map_or(until, |at| {
+                // A step that reaches a parked core's wake may wake it, so it ends the slice.
+                let ties = pick == CoreId::Pro && (!sleeps || key == at);
+                until.min(Cycle(at.0 + u64::from(ties)))
+            });
             let step = Step {
                 core: pick,
                 start: key,
-                other_sleeps: !waiting.held
-                    && matches!(waiting.run, Run::Parked { .. } | Run::Spinning(_)),
+                other_sleeps: sleeps,
+                other_wakes: (waiting.key().filter(|_| sleeps)).unwrap_or(Cycle(u64::MAX)),
                 watched: match waiting.run {
                     Run::Spinning(spin) => Some(spin.word() & !3),
                     _ => None,

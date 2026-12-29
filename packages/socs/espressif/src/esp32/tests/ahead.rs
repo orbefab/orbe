@@ -6,7 +6,8 @@ use super::super::{flash, i2c, ledc, pcnt, pins, rmt, rsa, spi, timers, uart};
 use super::*;
 use crate::ahead::Ahead;
 use crate::ahead::tests::{
-    Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, random_program,
+    Board, LEVEL, OTHER_CORES, PARTS, Part, Rig, compare_seeds, compare_stops, handler,
+    late_accesses, random_program,
 };
 use crate::ahead::tests::{CoreState, Random, core_state, patched_function};
 use crate::program::Program;
@@ -263,39 +264,29 @@ fn reset_code(pro: &Program, app: &Program) -> Vec<u8> {
     code.image()
 }
 
-/// A chip that runs random programs from SRAM or from flash.
-fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
-    let mut board = BOARD;
-    let flashed = random.below(2) == 0;
-    if flashed {
-        board.code = [flash::CODE.start + 0x8000, flash::CODE.start + 0xa000];
-        board.constant = flash::DATA.start + 0x100;
-    }
-    let mut taken: [Vec<Part>; 2] = Default::default();
-    let mut routes = Vec::new();
-    for (part, source) in parts(random) {
-        if random.below(4) == 0 {
-            let core = random.below(2) as usize;
-            taken[core].push(part);
-            routes.push((DPORT + [0x104, 0x218][core] + 4 * source, PARTS));
-        }
-    }
-    let [pro, app] = [0, 1].map(|core| random_program(&board, core, &taken[core], random, calls));
+/// A chip that runs `programs`, the PRO CPU's first, from SRAM or from flash. Each core's interrupt
+/// from the other comes in at its CPU interrupt in `lines`, and `routes` are stores of the rest.
+fn chip_of(
+    programs: &[Program; 2],
+    handlers: &[Program; 2],
+    lines: [u32; 2],
+    routes: Vec<(u32, u32)>,
+) -> Esp32 {
+    let [pro, app] = programs;
     let mut bytes: Vec<u8> = (0..1u32 << 22).map(|n| (n * 7) as u8).collect();
     let mut patched = Program::at(PATCHED, &[]);
     patched.raw(&patched_function());
-    let handlers = [0, 1].map(|core| handler(&board, core, &taken[core]));
     let mut images = vec![&patched, &handlers[0], &handlers[1]];
-    if flashed {
-        for program in [&pro, &app] {
+    if pro.base >= flash::CODE.start {
+        for program in [pro, app] {
             let at = (program.base & 0xffff) as usize;
             let image = program.image();
             bytes[at..at + image.len()].copy_from_slice(&image);
         }
     } else {
-        images.extend([&pro, &app]);
+        images.extend([pro, app]);
     }
-    let rom = Rom::with_reset_code(&reset_code(&pro, &app));
+    let rom = Rom::with_reset_code(&reset_code(pro, app));
     let flash = Flash::new(bytes.into()).unwrap();
     let mut soc = Soc::new(rom, flash, Revision::V3, &[4]);
     for program in images {
@@ -310,8 +301,8 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
         (DPORT + 0x1c, 7),
         (DPORT + 0x20, 0),
         (DPORT + 0x5a8, 1 << 2),
-        (DPORT + 0x104 + 4 * 24, random.of(&OTHER_CORES)),
-        (DPORT + 0x218 + 4 * 25, random.of(&OTHER_CORES)),
+        (DPORT + 0x104 + 4 * 24, lines[0]),
+        (DPORT + 0x218 + 4 * 25, lines[1]),
         // Each CPU's cache on, with its window to code and to data open.
         (DPORT + 0x40, 1 << 3),
         (DPORT + 0x44, 0),
@@ -327,6 +318,7 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
         core: CoreId::Pro,
         start: Cycle(0),
         other_sleeps: false,
+        other_wakes: Cycle(u64::MAX),
         watched: None,
     };
     for (at, value) in stores {
@@ -337,8 +329,49 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
     Esp32::from_soc(soc)
 }
 
+/// A chip that runs random programs from SRAM or from flash.
+fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
+    let mut board = BOARD;
+    if random.below(2) == 0 {
+        board.code = [flash::CODE.start + 0x8000, flash::CODE.start + 0xa000];
+        board.constant = flash::DATA.start + 0x100;
+    }
+    let mut taken: [Vec<Part>; 2] = Default::default();
+    let mut routes = Vec::new();
+    for (part, source) in parts(random) {
+        if random.below(4) == 0 {
+            let core = random.below(2) as usize;
+            taken[core].push(part);
+            routes.push((DPORT + [0x104, 0x218][core] + 4 * source, PARTS));
+        }
+    }
+    let programs = [0, 1].map(|core| random_program(&board, core, &taken[core], random, calls));
+    let handlers = [0, 1].map(|core| handler(&board, core, &taken[core]));
+    let lines = [0, 1].map(|_| random.of(&OTHER_CORES));
+    chip_of(&programs, &handlers, lines, routes)
+}
+
 #[test]
 fn random_programs_on_the_classic_esp32_run_ahead_as_in_the_strict_order() {
     let counts: Vec<u32> = (0..10).map(|n| COUNTS + 4 * n).collect();
     compare_seeds(200, &counts, random_chip);
+}
+
+/// A step that starts a cycle before a timer is done can settle it with its access. A core that
+/// waits in a spin sees that as one that polls would.
+#[test]
+fn a_core_that_waits_sees_what_a_late_access_settles() {
+    let words = [DATA + 8, COUNTS];
+    let (starts, stops) = ((800..2000).step_by(48), std::iter::once(32));
+    for core in 0..2 {
+        compare_stops(&words, starts.clone(), stops.clone(), |wait| {
+            let (part, source) = parts(&mut Random::new(wait.into())).swap_remove(0);
+            let parts = [part];
+            let programs = late_accesses(&BOARD, core, wait, &parts);
+            let handlers =
+                [0, 1].map(|id| handler(&BOARD, id, if id == core { &parts } else { &[] }));
+            let route = (DPORT + [0x104, 0x218][core] + 4 * source, PARTS);
+            chip_of(&programs, &handlers, [LEVEL; 2], vec![route])
+        });
+    }
 }

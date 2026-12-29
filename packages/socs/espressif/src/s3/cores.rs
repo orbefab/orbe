@@ -24,10 +24,11 @@
 //!
 //! A core in `WAITI` parks until its wake, the first cycle at which a poll can latch what no
 //! access changed. Each slice of the other core then runs up to that wake, not one step. A store
-//! to a peripheral register other than a quiet SYSTIMER snapshot, a steer of the APP CPU, and
-//! each return from a run put a parked core where it would stand had it polled after each step
-//! of the other, so it runs every poll that can see a change at the cycle it would have run it. So no core is parked between runs,
-//! and an input from the seam never meets one. A core in `WAITI` polls on the first cycle after
+//! to a peripheral register other than a quiet SYSTIMER snapshot, an access that reaches the wake
+//! in a step that starts before it, a steer of the APP CPU, and each return from a run put a
+//! parked core where it would stand had it polled after each step of the other, so it runs every
+//! poll that can see a change at the cycle it would have run it. So no core is parked between
+//! runs, and an input from the seam never meets one. A core in `WAITI` polls on the first cycle after
 //! the input's tick, where a core that polled at each run's limit would read it. A change that
 //! keeps a core parked across runs must rouse it at an input, with a test that pins its cycle.
 //!
@@ -452,6 +453,8 @@ impl Cores {
                 }
             };
             let other = keys[1 - pick as usize];
+            let waiting = self.lane(other_core(pick)).map(|lane| lane.run);
+            let parked = matches!(waiting, Some(Run::Parked { .. } | Run::Spinning(_)));
             let mut limit = if let Some((stopped, key)) = rerun {
                 if key >= until {
                     self.rerun = Some(stopped);
@@ -467,7 +470,9 @@ impl Cores {
                     return (pick, Stop::Limit);
                 }
                 other.map_or(until, |key| {
-                    until.min(Cycle(key.0 + u64::from(pick == CoreId::Pro)))
+                    // A step that reaches a parked core's wake may wake it, so it ends the slice.
+                    let ties = pick == CoreId::Pro && (!parked || keys[0] == other);
+                    until.min(Cycle(key.0 + u64::from(ties)))
                 })
             };
             if pick == CoreId::Pro
@@ -478,7 +483,7 @@ impl Cores {
             if let Some(at) = self.boot_bound() {
                 limit = limit.min(at);
             }
-            let watched = match self.lane(other_core(pick)).map(|lane| lane.run) {
+            let watched = match waiting {
                 Some(Run::Spinning(spin)) => {
                     Some(Soc::sram_word(spin.word()).expect("a spin watches SRAM"))
                 }
@@ -489,9 +494,8 @@ impl Cores {
                 start: Cycle(0),
                 paired: matches!(self.app, App::Started(_)),
                 app_released: self.app_released(),
-                other_sleeps: self
-                    .lane(other_core(pick))
-                    .is_some_and(|lane| lane.run != Run::Ready),
+                other_sleeps: waiting.is_some_and(|run| run != Run::Ready),
+                other_wakes: other.filter(|_| parked).unwrap_or(Cycle(u64::MAX)),
                 watched,
             };
             #[cfg(test)]

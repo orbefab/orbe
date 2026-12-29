@@ -384,6 +384,8 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
+    /// The other core's wake while it is parked, past every cycle otherwise.
+    pub(crate) other_wakes: Cycle,
     /// The SRAM word offset the other core spins on while it is parked there. A store to it, or
     /// one that moves the code version, wakes that core.
     pub(crate) watched: Option<u32>,
@@ -1251,6 +1253,7 @@ impl Soc {
                 paired: false,
                 app_released: None,
                 other_sleeps: false,
+                other_wakes: Cycle(u64::MAX),
                 watched: None,
             },
         )
@@ -3941,6 +3944,16 @@ impl CoreBus<'_> {
         }
     }
 
+    /// Wakes a parked core when an access at `now` reaches its wake. A step's refetch can put its
+    /// access a cycle past its start, and what the access settles there shows at once in a poll
+    /// that comes later in the order, even one at a cycle before the wake.
+    #[inline]
+    fn wake_other(&mut self, now: Cycle) {
+        if now >= self.step.other_wakes {
+            self.soc.steer(Steer::Wake(self.step.start));
+        }
+    }
+
     /// The start of the slice's last step. A step that kept its lines and made no access has
     /// not stamped it, so this stamps it now. The other core's next access then finds the tick
     /// it found when every step polled.
@@ -3965,6 +3978,7 @@ impl Bus for CoreBus<'_> {
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
         self.stamp_start();
+        self.wake_other(now);
         self.soc.load(now, addr, width)
     }
 
@@ -3972,6 +3986,7 @@ impl Bus for CoreBus<'_> {
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
+        self.wake_other(now);
         if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
         }

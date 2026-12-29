@@ -200,6 +200,7 @@ fn the_setup_of_the_psram_is_named() {
             core: CoreId::Pro,
             start: Cycle(0),
             other_sleeps: false,
+            other_wakes: Cycle(u64::MAX),
             watched: None,
         };
         // `SPI_EXT3_REG` of SPI0, where the ROM stores 3 and IDF's PSRAM driver 1.
@@ -223,6 +224,7 @@ fn a_store_to_flash_is_a_crash() {
         core: CoreId::Pro,
         start: Cycle(0),
         other_sleeps: false,
+        other_wakes: Cycle(u64::MAX),
         watched: None,
     };
     let mut store =
@@ -244,6 +246,7 @@ fn the_words_a_skipped_pass_may_load_hold_still() {
         core: CoreId::Pro,
         start: Cycle(0),
         other_sleeps: false,
+        other_wakes: Cycle(u64::MAX),
         watched: None,
     };
     let bus = CoreBus::new(&mut chip.soc, step);

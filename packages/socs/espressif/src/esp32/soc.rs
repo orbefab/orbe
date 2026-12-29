@@ -179,6 +179,8 @@ pub(crate) struct Step {
     pub(crate) start: Cycle,
     /// Whether the other core is parked, so a store it may see wakes it.
     pub(crate) other_sleeps: bool,
+    /// The other core's wake while it is parked, past every cycle otherwise.
+    pub(crate) other_wakes: Cycle,
     /// The address of the RAM word the other core spins on while it is parked there.
     pub(crate) watched: Option<u32>,
 }
@@ -1650,6 +1652,14 @@ impl<'a> CoreBus<'a> {
         self.step.start
     }
 
+    /// Wakes a parked core when an access at `now` reaches its wake. A step's refetch can put its
+    /// access a cycle past its start, and what the access settles there shows at once in a poll
+    /// that comes later in the order, even one at a cycle before the wake.
+    #[inline]
+    fn wake_other(&mut self, now: Cycle) {
+        self.soc.steer |= now >= self.step.other_wakes;
+    }
+
     fn watches(&self, addr: u32) -> bool {
         let watched = self.step.watched.and_then(memory::place);
         watched.is_some() && memory::place(addr & !3) == watched
@@ -1666,12 +1676,14 @@ impl Bus for CoreBus<'_> {
     }
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
+        self.wake_other(now);
         self.soc.load(self.step.core, now, addr, width)
     }
 
     /// A store to the word the other core spins on, or one that moves the code version, wakes
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
+        self.wake_other(now);
         if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
         }

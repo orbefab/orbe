@@ -47,7 +47,7 @@ const LOCKS: [u8; 2] = [32, 36];
 pub(crate) struct Random(u64);
 
 impl Random {
-    fn new(seed: u64) -> Random {
+    pub(crate) fn new(seed: u64) -> Random {
         Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     }
 
@@ -466,6 +466,45 @@ pub(crate) fn interrupt_for_a_moment(board: &Board, core: usize, wait: u8) -> [P
                 return;
             }
             program.s32i(10, 11, 0).nop().nop().s32i(8, 11, 0);
+            program.delay(7, wait).j(top);
+        })
+    })
+}
+
+/// Goes on at a three-byte op that crosses a word's end. Its fetch after the jump takes a cycle
+/// more, so its access comes a cycle after its step starts. Returns where it is.
+fn jump_across(program: &mut Program) -> u32 {
+    let next = program.pc() + 3;
+    let to = if next & 3 < 2 { next + 2 } else { next };
+    program.j(to);
+    if to != next {
+        // `nop.n`.
+        program.raw(&[0x3d, 0xf0]);
+    }
+    to
+}
+
+/// Two programs in which `core` waits in a spin for a word that holds, and `parts` interrupt it.
+/// The other stores to RAM and reads a register in steps whose access comes a cycle late. `wait`
+/// sets how long both loops are.
+pub(crate) fn late_accesses(board: &Board, core: usize, wait: u8, parts: &[Part]) -> [Program; 2] {
+    let lock = LOCKS[0];
+    [0, 1].map(|id| {
+        let parts = if id == core { parts } else { &[] };
+        program(board, id, parts, |program| {
+            if id == core {
+                program.movi(10, 1).s32i(10, 2, lock);
+                let top = program.pc();
+                nops(program.l32i(10, 2, lock), u64::from(wait % 4)).bnez(10, top);
+                return;
+            }
+            let top = program.pc();
+            for n in 0..4 {
+                jump_across(program);
+                nops(program.s32i(3, 2, 0), n);
+                jump_across(program);
+                nops(program.l32i(4, 14, 0x04), n);
+            }
             program.delay(7, wait).j(top);
         })
     })
