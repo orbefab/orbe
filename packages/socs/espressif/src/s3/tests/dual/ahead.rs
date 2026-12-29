@@ -86,13 +86,15 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             )
         }
         Peripheral::Spi => {
+            // From its own words without DMA, and else from the list.
+            let dma = random.below(2) as u32 * (1 << 28);
             let start = [link(0, true, 0), (SPI2, 1 << 23), (SPI2, 1 << 24)];
             let mut setup = list(0, SENT, 8).to_vec();
             setup.extend([
                 (GDMA + 0xa8, 0),
                 (SPI2 + 0x10, 1 << 27),
                 (SPI2 + 0x1c, 63),
-                (SPI2 + 0x30, 1 << 28),
+                (SPI2 + 0x30, dma),
                 (SPI2 + 0xe8, 0x3),
                 (SPI2 + 0x34, 1 << 12),
             ]);
