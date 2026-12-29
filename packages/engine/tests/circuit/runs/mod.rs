@@ -34,6 +34,7 @@ mod ngspice;
 mod op_amp;
 mod op_amp_sheet;
 mod pixel_chain;
+mod qmi8658;
 mod regulator;
 mod relay;
 pub(crate) mod run;

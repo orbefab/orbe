@@ -2,6 +2,9 @@
 //! scaling. This file is its netlist struct, its JSON wire type, its live inputs and the
 //! electrical side. `SDA` is open drain. `SCL` and `AD0` are inputs. The host's I2C engine runs
 //! the bus. `AD0` low is address 0x68 and `AD0` high is 0x69.
+//!
+//! The [`qmi8658`](super::qmi8658) has the same fields and live inputs and the same first six
+//! pins, so [`MotionSensor`] and what builds and reads it here serve both.
 
 pub(crate) mod model;
 #[cfg(test)]
@@ -11,7 +14,7 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use orbe_model::{Device, Fields};
+use orbe_model::{Device, Fields, Quantity};
 
 use super::{InputKind, InputSpec, LiveInputs, Row, resolve_live_input};
 use crate::active::i2c::{Bus, Engine};
@@ -30,11 +33,13 @@ use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMax, SupplyMin};
 use crate::watch::{Guaranteed, Signal, Watch};
 
 const VDD: usize = 0;
-const VLOGIC: usize = 1;
-const GND: usize = 2;
-const SCL: usize = 3;
-const SDA: usize = 4;
-const AD0: usize = 5;
+/// `VDDIO` on a QMI8658.
+pub(super) const VLOGIC: usize = 1;
+pub(super) const GND: usize = 2;
+pub(super) const SCL: usize = 3;
+pub(super) const SDA: usize = 4;
+/// `SA0` on a QMI8658.
+pub(super) const AD0: usize = 5;
 
 /// `AD0` selects the address bit. A supply below its minimum holds the bus as in reset, so the
 /// part releases SDA the moment it loses power.
@@ -43,7 +48,7 @@ const BUS: Bus = Bus {
     scl: model::WATCH_SCL,
     sda: model::WATCH_SDA,
     reset: None,
-    address_high: Some(model::WATCH_AD0),
+    address_high: Some((model::WATCH_AD0, model::ADDRESS + 1)),
     power: &[model::WATCH_VDD_MIN, model::WATCH_VLOGIC_MIN],
 };
 
@@ -65,29 +70,39 @@ const fn accel(name: &'static str, initial: &'static str, events: &'static str) 
     }
 }
 
-/// One gyroscope axis in degrees per second, over the widest full-scale range, ±2000 °/s
-/// (PS-MPU-6000A-00 Rev 3.4 §6.1).
-const fn gyro(name: &'static str, initial: &'static str, events: &'static str) -> InputSpec {
+/// One gyroscope axis in degrees per second, up to `most` either way.
+const fn gyro(
+    name: &'static str,
+    initial: &'static str,
+    events: &'static str,
+    most: f64,
+) -> InputSpec {
     InputSpec {
         name,
         initial_field: initial,
         events_field: events,
         unit: "deg/s",
         kind: InputKind::Range {
-            min: Some(-2000.0),
-            max: Some(2000.0),
+            min: Some(-most),
+            max: Some(most),
         },
     }
 }
 
-pub(crate) const INPUTS: [InputSpec; 6] = [
-    accel("accel_x", "accel_x.initial", "accel_x.events"),
-    accel("accel_y", "accel_y.initial", "accel_y.events"),
-    accel("accel_z", "accel_z.initial", "accel_z.events"),
-    gyro("gyro_x", "gyro_x.initial", "gyro_x.events"),
-    gyro("gyro_y", "gyro_y.initial", "gyro_y.events"),
-    gyro("gyro_z", "gyro_z.initial", "gyro_z.events"),
-];
+/// The six live inputs of a motion sensor whose gyroscope goes to `dps` degrees per second.
+pub(super) const fn inputs(dps: f64) -> [InputSpec; 6] {
+    [
+        accel("accel_x", "accel_x.initial", "accel_x.events"),
+        accel("accel_y", "accel_y.initial", "accel_y.events"),
+        accel("accel_z", "accel_z.initial", "accel_z.events"),
+        gyro("gyro_x", "gyro_x.initial", "gyro_x.events", dps),
+        gyro("gyro_y", "gyro_y.initial", "gyro_y.events", dps),
+        gyro("gyro_z", "gyro_z.initial", "gyro_z.events", dps),
+    ]
+}
+
+/// Over the widest full-scale range, ±2000 °/s (PS-MPU-6000A-00 Rev 3.4 §6.1).
+const INPUTS: [InputSpec; 6] = inputs(2000.0);
 
 /// Each input's value when the netlist gives none: level and still, 1 g up the Z axis.
 const DEFAULTS: [f64; 6] = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
@@ -98,44 +113,46 @@ pub(crate) const ROW: Row = Row::with_inputs(&[], &INPUTS);
 const _: () = ROW.check_inputs(model::Mpu6050::INPUTS);
 
 pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
+    let core = Core::Device(Box::new(Native::new(
+        model::Mpu6050::new(&Fields::NONE).expect("an mpu6050 takes no params"),
+        Engine::new(BUS),
+        model::OUTPUTS,
+    )));
+    let supplies = [
+        (model::VDD_MIN_V, model::VDD_RELEASE_V),
+        (model::VLOGIC_MIN_V, model::VLOGIC_RELEASE_V),
+    ];
+    chip_of(part, dev, &Mpu6050::PINS, supplies, core)
+}
+
+/// The electrical side of a motion sensor around its `core`, which watches `SCL`, `SDA`, `AD0` and
+/// the two supplies in that order, then any pin past those six, and drives `SDA`. `supplies` are
+/// the volts each supply starts at and stops at.
+pub(super) fn chip_of<const N: usize>(
+    part: PartId,
+    dev: &MotionSensor<N>,
+    names: &[&'static str; N],
+    supplies: [(f64, f64); 2],
+    core: Core,
+) -> Chip {
     let pins = dev.pins;
     let low = Stage {
         drop: 0.0,
         resistance: dev.low_resistance.si.get(),
     };
-    let against = |pin: usize, fraction: f64| Signal {
-        terms: vec![
-            (Node::from(pins[pin]), 1.0),
-            (Node::from(pins[VLOGIC]), -fraction),
-            (Node::from(pins[GND]), fraction - 1.0),
-        ],
-        offset: 0.0,
-    };
-    let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.rise()),
-        fall: against(pin, dev.input_threshold.fall()),
-        gate: None,
-        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
-            (against(pin, high), against(pin, low))
-        }),
-    };
-    let mut signals = [
-        (Mpu6050::PINS[SCL], model::WATCH_SCL),
-        (Mpu6050::PINS[SDA], model::WATCH_SDA),
-        (Mpu6050::PINS[AD0], model::WATCH_AD0),
+    let mut signals = vec![
+        (names[SCL], model::WATCH_SCL),
+        (names[SDA], model::WATCH_SDA),
+        (names[AD0], model::WATCH_AD0),
     ];
     signals.sort_unstable();
+    let [vdd, vlogic] = supplies;
     let watches = vec![
-        watch(SCL),
-        watch(SDA),
-        watch(AD0),
-        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, model::VDD_RELEASE_V),
-        Watch::supply(
-            pins[VLOGIC],
-            pins[GND],
-            model::VLOGIC_MIN_V,
-            model::VLOGIC_RELEASE_V,
-        ),
+        watch(dev, SCL),
+        watch(dev, SDA),
+        watch(dev, AD0),
+        Watch::supply(pins[VDD], pins[GND], vdd.0, vdd.1),
+        Watch::supply(pins[VLOGIC], pins[GND], vlogic.0, vlogic.1),
     ];
     Chip {
         part: Some(part),
@@ -151,7 +168,7 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
             leakage: None,
         }],
         watches,
-        signals: signals.to_vec(),
+        signals,
         samples: Vec::new(),
         usarts: &[],
         twi: false,
@@ -159,11 +176,28 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         supply: None,
         draw: Some((pins[VDD], pins[GND])),
         takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(
-            model::Mpu6050::new(&Fields::NONE).expect("an mpu6050 takes no params"),
-            Engine::new(BUS),
-            model::OUTPUTS,
-        ))),
+        core,
+    }
+}
+
+/// How a motion sensor reads the logic input `pin`.
+pub(super) fn watch<const N: usize>(dev: &MotionSensor<N>, pin: usize) -> Watch {
+    let pins = dev.pins;
+    let against = |fraction: f64| Signal {
+        terms: vec![
+            (Node::from(pins[pin]), 1.0),
+            (Node::from(pins[VLOGIC]), -fraction),
+            (Node::from(pins[GND]), fraction - 1.0),
+        ],
+        offset: 0.0,
+    };
+    Watch {
+        rise: against(dev.input_threshold.rise()),
+        fall: against(dev.input_threshold.fall()),
+        gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(high), against(low))
+        }),
     }
 }
 
@@ -174,19 +208,24 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
 /// is off once either falls below 90 % of its own. It reads the netlist's `temperature` and its six
 /// live inputs, `accel_x`, `accel_y` and `accel_z` in g and `gyro_x`, `gyro_y` and `gyro_z` in
 /// degrees per second. `VDD` draws the typical current of its mode.
+pub type Mpu6050 = MotionSensor<6>;
+
+/// A motion sensor with `N` pins: an [`Mpu6050`] or a [`Qmi8658`](super::Qmi8658).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Mpu6050 {
-    pub pins: [NetId; 6],
-    /// Ohm.
+pub struct MotionSensor<const N: usize> {
+    pub pins: [NetId; N],
+    /// Ohm, of the low side of `SDA`, and of both sides of a push-pull pin.
     pub low_resistance: Value,
     pub input_threshold: Threshold,
     pub inputs: LiveInputs,
-    pub ratings: Mpu6050Ratings,
+    pub ratings: MotionSensorRatings,
 }
 
 impl Mpu6050 {
     pub const PINS: [&'static str; 6] = ["VDD", "VLOGIC", "GND", "SCL", "SDA", "AD0"];
+}
 
+impl<const N: usize> MotionSensor<N> {
     /// The supply pins that power the part, `VDD` and `VLOGIC`, each with its ground.
     pub(crate) fn supplies(&self) -> Vec<(NetId, NetId)> {
         vec![
@@ -199,9 +238,10 @@ impl Mpu6050 {
 /// The product specification's absolute maximums and operating ranges. `supply_voltage` is the
 /// ceiling on `VDD` over `GND`. `pin_margin` is how far a pin may sit below `GND`, and `VLOGIC`,
 /// `SCL`, `SDA` and `AD0` above `VDD`. `supply_min` and `io_supply_min` are the operating
-/// minimums on `VDD` and `VLOGIC`, and `supply_max` the operating maximum on `VDD`.
+/// minimums on `VDD` and `VLOGIC`, and `supply_max` the operating maximum on `VDD`. On a QMI8658
+/// `supply_voltage` is `VDDIO`'s ceiling too, and `pin_margin` is over `VDDIO`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Mpu6050Ratings {
+pub struct MotionSensorRatings {
     /// Volt, greater than 0.
     pub supply_voltage: Value,
     /// Volt, greater than 0.
@@ -218,8 +258,16 @@ pub struct Mpu6050Ratings {
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
 pub(crate) fn input_bands(dev: &Mpu6050) -> Vec<crate::inputs::Band> {
+    bands_of(dev, &Mpu6050::PINS, [SCL, SDA, AD0])
+}
+
+pub(super) fn bands_of<const N: usize, const READ: usize>(
+    dev: &MotionSensor<N>,
+    names: &[&'static str; N],
+    pins: [usize; READ],
+) -> Vec<crate::inputs::Band> {
     crate::inputs::Band::of(
-        [SCL, SDA, AD0].map(|pin| (Mpu6050::PINS[pin], dev.pins[pin])),
+        pins.map(|pin| (names[pin], dev.pins[pin])),
         dev.pins[VLOGIC],
         dev.pins[GND],
         &dev.input_threshold,
@@ -230,18 +278,35 @@ pub(crate) fn input_bands(dev: &Mpu6050) -> Vec<crate::inputs::Band> {
 /// `VDD` uses `supply_voltage` over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` use `pin_margin`
 /// over `VDD`. Every pin but `GND` also uses `pin_margin` below `GND`.
 pub(crate) fn pin_ratings(dev: &Mpu6050) -> Option<PinRatings> {
+    Some(ratings_of(
+        dev,
+        &Mpu6050::PINS,
+        VDD,
+        vec![Mpu6050::PINS[SDA]],
+    ))
+}
+
+/// The ratings of a motion sensor whose pins are held under the supply at `rail`. The supplies up
+/// to that one have `supply_voltage` for a ceiling.
+pub(super) fn ratings_of<const N: usize>(
+    dev: &MotionSensor<N>,
+    names: &[&'static str; N],
+    rail: usize,
+    outputs: Vec<&'static str>,
+) -> PinRatings {
     let margin = dev.ratings.pin_margin.si.get();
     let supply = dev.ratings.supply_voltage.si.get();
-    let window = |pin: usize, above: Ceiling| PinWindow {
-        pin: Mpu6050::PINS[pin],
+    let window = |pin: usize| PinWindow {
+        pin: names[pin],
         net: dev.pins[pin],
         below: Some(margin),
-        above: Some(above),
+        above: Some(if pin <= rail {
+            Ceiling::Fixed(supply)
+        } else {
+            Ceiling::OverSupply(margin)
+        }),
     };
-    let mut windows = vec![window(VDD, Ceiling::Fixed(supply))];
-    for pin in [VLOGIC, SCL, SDA, AD0] {
-        windows.push(window(pin, Ceiling::OverSupply(margin)));
-    }
+    let windows = (0..N).filter(|&pin| pin != GND).map(window).collect();
     let mut supply_mins = Vec::new();
     for (pin, min) in [
         (VDD, &dev.ratings.supply_min),
@@ -249,7 +314,7 @@ pub(crate) fn pin_ratings(dev: &Mpu6050) -> Option<PinRatings> {
     ] {
         if let Some(min) = min {
             supply_mins.push(SupplyMin {
-                pin: Mpu6050::PINS[pin],
+                pin: names[pin],
                 net: dev.pins[pin],
                 gnd: dev.pins[GND],
                 min: min.si.get(),
@@ -258,22 +323,22 @@ pub(crate) fn pin_ratings(dev: &Mpu6050) -> Option<PinRatings> {
         }
     }
     let supply_max = dev.ratings.supply_max.as_ref().map(|max| SupplyMax {
-        pin: Mpu6050::PINS[VDD],
+        pin: names[VDD],
         net: dev.pins[VDD],
         gnd: dev.pins[GND],
         max: max.si.get(),
         abs_max: Some(supply),
     });
-    Some(PinRatings {
-        outputs: vec![Mpu6050::PINS[SDA]],
+    PinRatings {
+        outputs,
         pin_current: None,
         supply_current: None,
-        vcc: (Mpu6050::PINS[VDD], dev.pins[VDD]),
-        gnd: (Mpu6050::PINS[GND], dev.pins[GND]),
+        vcc: (names[rail], dev.pins[rail]),
+        gnd: (names[GND], dev.pins[GND]),
         windows,
         supply_mins,
         supply_max,
-    })
+    }
 }
 
 #[derive(Deserialize)]
@@ -314,6 +379,17 @@ struct WireRatings {
 }
 
 pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mpu6050> {
+    resolve(ctx, wire, Mpu6050::PINS, &INPUTS, model::Mpu6050::WORLD)
+}
+
+/// A motion sensor with pins of these `names` and these `inputs`, which reads `reads`.
+pub(super) fn resolve<const N: usize>(
+    ctx: ParseCtx<'_>,
+    wire: WireMpu6050,
+    names: [&'static str; N],
+    inputs: &'static [InputSpec; 6],
+    reads: &[Quantity],
+) -> Option<MotionSensor<N>> {
     let ParseCtx {
         name,
         part: part_ref,
@@ -322,7 +398,7 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
         out,
         ..
     } = ctx;
-    let pins = resolve_pins(name, Mpu6050::PINS, &wire.pins.0, nets, out);
+    let pins = resolve_pins(name, names, &wire.pins.0, nets, out);
     let low_resistance = resolve_value(
         part_ref,
         "low_resistance",
@@ -345,9 +421,9 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
         wire.gyro_y,
         wire.gyro_z,
     ];
-    let mut schedules = Vec::with_capacity(INPUTS.len());
+    let mut schedules = Vec::with_capacity(inputs.len());
     let mut inputs_ok = true;
-    for ((spec, wire), default) in INPUTS.iter().zip(wires).zip(DEFAULTS) {
+    for ((spec, wire), default) in inputs.iter().zip(wires).zip(DEFAULTS) {
         let schedule = match wire {
             Some(wire) => resolve_live_input(part_ref, spec, wire, out),
             None => Some(Schedule {
@@ -384,7 +460,7 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
     let supply_max = resolve_limit(part_ref, "ratings.supply_max", "V", supply_max, out);
     let temperature = resolve_temperature_range(part_ref, temperature, out);
     let mut declared = true;
-    for &quantity in model::Mpu6050::WORLD {
+    for &quantity in reads {
         if world.schedule(quantity).is_none() {
             declared = false;
             out.push(Diagnostic::NetlistWorld {
@@ -395,12 +471,12 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
             });
         }
     }
-    let mpu6050 = Mpu6050 {
+    let sensor = MotionSensor {
         pins: pins?,
         low_resistance: low_resistance?,
         input_threshold: input_threshold?,
         inputs: LiveInputs::new(schedules),
-        ratings: Mpu6050Ratings {
+        ratings: MotionSensorRatings {
             supply_voltage: supply_voltage?,
             pin_margin: pin_margin?,
             supply_min: supply_min?,
@@ -409,5 +485,5 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
             temperature: temperature?,
         },
     };
-    (declared && inputs_ok).then_some(mpu6050)
+    (declared && inputs_ok).then_some(sensor)
 }

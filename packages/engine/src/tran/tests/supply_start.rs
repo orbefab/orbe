@@ -68,6 +68,10 @@ fn start(kind: &str) -> Option<Start> {
         "ws2812" => Start::Gate(&[ws2812::model::WATCH_SUPPLY]),
         // Its latch has no supply level: RESET is read over GND, and OUT follows VCC at any volts.
         "ne555" => Start::Always,
+        "qmi8658" => Start::Watches(&[
+            mpu6050::model::qmi8658::WATCH_VDD_MIN,
+            mpu6050::model::qmi8658::WATCH_VDDIO_MIN,
+        ]),
         "cst9217" => Start::Watches(&[cst816::model::cst9217::WATCH_VCC_MIN]),
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"

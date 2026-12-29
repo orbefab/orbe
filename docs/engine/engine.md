@@ -90,6 +90,8 @@ A `cst816`'s first data byte of a write sets the register pointer. Each later wr
 
 A `cst9217` has the same electrical side at address 0x5A and a pull-up on `RST`, and reports a touch at its next scan, as [netlist.md](netlist.md#cst9217) says.
 
+A `qmi8658` shares the electrical side and the live inputs of an `mpu6050`, is at address 0x6B or 0x6A by `SA0`, and drives `INT1` and `INT2`, as [netlist.md](netlist.md#qmi8658) says.
+
 A touch is a breakpoint on the part. The drive image is unchanged at the touch's time. `INT` falls 1 ps later and stays low for 100 us, then releases. That width is a guess. A second touch during the pulse extends the one release. A touch while `RST` reads low is consumed and pulses nothing. `RST` going low restores the register file on that edge. `INT` releases 1 ps later. `SDA` releases 300 ns later, whatever `SCL` reads, on the same hold as any other `SDA` change.
 
 ## Pulse targets

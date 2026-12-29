@@ -3,7 +3,8 @@
 //! wire type and its [`Row`], which `Model::device` maps its parts to. The `hd44780_i2c`
 //! backpack has no `model.rs` of its own: its device sits beside the HD44780U controller it
 //! shares with `hd44780`, in `hd44780/backpack.rs`, which `hd44780/model.rs` includes.
-//! So does the `cst9217`, whose device is `cst816/cst9217.rs`.
+//! So does the `cst9217`, whose device is `cst816/cst9217.rs`, and the `qmi8658`, whose device is
+//! `mpu6050/qmi8658.rs`.
 
 pub(crate) mod ahct125;
 pub(crate) mod bmp280;
@@ -20,6 +21,7 @@ pub mod hd44780_i2c;
 pub mod max7219;
 pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
+pub(crate) mod qmi8658;
 pub(crate) mod quadrature_encoder;
 pub mod sd_card;
 pub(crate) mod sg90;
@@ -45,6 +47,7 @@ pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
 pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
+pub use qmi8658::Qmi8658;
 pub use quadrature_encoder::QuadratureEncoder;
 pub use sd_card::SdCard;
 pub use sg90::Sg90;
@@ -73,6 +76,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,
+        "qmi8658" => mpu6050::model::qmi8658::Qmi8658::WORLD,
         _ => &[],
     }
 }

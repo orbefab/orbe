@@ -77,6 +77,17 @@ of an Arduino library, and the compile sets CONFIG_ESP_LCD_TOUCH_MAX_POINTS to 5
 CONFIG_ESP_LCD_TOUCH_MAX_BUTTONS to 1, the defaults of its Kconfig. Both compiles map the library's
 path, the sketch's and the core's to /arduino and /arduino15.
 
+The qmi8658sensor app also links SensorLib 0.5.2 from that same commit, under the MIT license whose
+notice is in cst9217sensor/LICENSE-sensorlib. The qmi8658idf app also links Waveshare's qmi8658
+2.0.3, by Waveshare, under the Apache License 2.0. Its source is sensor/qmi8658 of
+https://github.com/waveshareteam/Waveshare-ESP32-components at commit
+fd97775dc0454748f80cc2af7117c480c464b31f. Its .c file and header were copied into the src folder of an
+Arduino library. The qmi8658accel app also links SensorLib 0.3.3, under the MIT license with that same
+notice. Its source is examples/arduino/libraries/SensorLib of
+https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C at commit
+82f19733b9480e1c5f4fd843e996497605f286be. The three compiles map the library's path, the sketch's and
+the core's to /arduino and /arduino15.
+
 The station, setmac, macswap, adc2wifi, lightsleep, tcp, http, https and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
 Apache License 2.0, and more of Mbed TLS, under the terms above. The mqtt app also links ESP-IDF's
@@ -100,7 +111,7 @@ their partition tables are kept in a hard-case pack case instead, named below, i
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor and esp32s3-stock-cst9217lcd fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
+The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf and esp32s3-stock-qmi8658accel fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
 blink        packages/scene/tests/fixtures/esp32s3-stock-blink
@@ -193,6 +204,12 @@ cst9217sensor packages/scene/tests/fixtures/esp32s3-stock-cst9217sensor
              app 337136 d8bce5534bf8d72400b67d21599da055979d579293380a5f65c6c23a96925a4a
 cst9217lcd   packages/scene/tests/fixtures/esp32s3-stock-cst9217lcd
              app 300272 b27a0790b181ee0a4c83ae8911c956eb8c274bba0ab545e99d74e819a5f60b5b
+qmi8658sensor packages/scene/tests/fixtures/esp32s3-stock-qmi8658sensor
+             app 341408 1fb672939307e2ace111d100e5797501c1e25ff420ca9cd15c4bef22a5d3d7b1
+qmi8658idf   packages/scene/tests/fixtures/esp32s3-stock-qmi8658idf
+             app 295296 abd73785fcc51b4cbe583ccdd865cea5c41173bd40ff6e41659f00b48d7f9081
+qmi8658accel packages/scene/tests/fixtures/esp32s3-stock-qmi8658accel
+             app 330560 e9d12fcf5a271b0fcae07fce58980b3a88fd9eeeefea581010f18126da774efd
 hspi         packages/scene/tests/fixtures/esp32s3-stock-hspi
              app 283120 0c098c9779dbabd8af6484d2a46ea39e5556cf2626b18078d2f77ec0a3303d64
 station      packages/scene/tests/fixtures/esp32s3-stock-station
