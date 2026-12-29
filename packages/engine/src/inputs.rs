@@ -1,7 +1,7 @@
 use orbe_model::{Drive, Time};
 
 use crate::active::{self, Core};
-use crate::chip::{self, Relay};
+use crate::chip::{self, HBridge, Relay};
 use crate::diagnostic::{Diagnostic, InputLevel};
 use crate::finite::Finite;
 use crate::name::{Name, Ref};
@@ -558,6 +558,7 @@ pub fn banded_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
         .parts()
         .filter_map(|(_, part)| match &part.model {
             Model::Chip(chip) => Some((part, crate::chip::input_bands(chip))),
+            Model::HBridge(bridge) => Some((part, bridge.input_bands())),
             _ => None,
         })
         .flat_map(|(part, bands)| {
@@ -575,6 +576,7 @@ pub fn output_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
         .parts()
         .filter_map(|(_, part)| match &part.model {
             Model::Chip(chip) => Some((part, crate::chip::pin_ratings(chip)?.outputs)),
+            Model::HBridge(_) => Some((part, HBridge::OUTPUTS.map(|k| HBridge::PINS[k]).into())),
             _ => None,
         })
         .flat_map(|(part, outputs)| {
@@ -594,16 +596,19 @@ impl Inputs {
     ) -> Inputs {
         let mut bands_out = Vec::new();
         for (_, part) in netlist.parts() {
-            let Model::Chip(chip) = &part.model else {
-                continue;
+            let (bands, mins) = match &part.model {
+                Model::Chip(chip) => (
+                    crate::chip::input_bands(chip),
+                    crate::chip::pin_ratings(chip)
+                        .map(|rated| rated.supply_mins)
+                        .unwrap_or_default(),
+                ),
+                Model::HBridge(bridge) => (bridge.input_bands(), bridge.supply_mins()),
+                _ => continue,
             };
-            let bands = crate::chip::input_bands(chip);
             if bands.is_empty() {
                 continue;
             }
-            let mins = crate::chip::pin_ratings(chip)
-                .map(|rated| rated.supply_mins)
-                .unwrap_or_default();
             for band in bands {
                 let floor = mins
                     .iter()

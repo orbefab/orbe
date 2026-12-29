@@ -676,6 +676,7 @@ mod tests {
             layout: &circuit.layout,
             part: id,
             x: &x,
+            chips: &[],
         };
         let mut next = [f64::NAN; 2];
         let report = update(bjt, polarity, &probe, &prior, &mut next);
@@ -909,6 +910,7 @@ mod tests {
             layout: &circuit.layout,
             part: id,
             x: &x,
+            chips: &[],
         };
         let mut next = [f64::NAN; 2];
         let report = mos_update(mosfet, channel, &probe, &prior, &mut next);

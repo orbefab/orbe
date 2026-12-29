@@ -67,9 +67,29 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[test]
 fn every_example_matches_its_ngspice_reference_within_a_tenth_of_a_percent() {
-    assert!(!examples().is_empty());
-    for example in examples() {
+    let rest: Vec<_> = (examples().into_iter())
+        .filter(|example| !is_h_bridge(example))
+        .collect();
+    assert!(!rest.is_empty());
+    for example in rest {
         matches_its_reference(&example);
+    }
+}
+
+fn is_h_bridge(example: &Path) -> bool {
+    (example.file_name()).is_some_and(|name| name.to_string_lossy().starts_with("h-bridge-"))
+}
+
+/// Both control tables, bipolar and MOSFET stages, at 490 Hz and at 20 kHz. Apart from the other
+/// examples, so the two run beside each other.
+#[test]
+fn each_h_bridge_example_matches_its_ngspice_reference_within_a_tenth_of_a_percent() {
+    let bridges: Vec<_> = (examples().into_iter())
+        .filter(|example| is_h_bridge(example))
+        .collect();
+    assert_eq!(bridges.len(), 6);
+    for bridge in bridges {
+        matches_its_reference(&bridge);
     }
 }
 
@@ -410,6 +430,8 @@ fn check_tran(
         .flat_map(|list| list.as_array().unwrap())
         .map(|edge| edge["t_ps"].as_u64().unwrap())
         .chain(jumps(input))
+        // The times a bridge's stages turn, by the script's own reading of its table and delays.
+        .chain((reference["flips"].as_array().into_iter().flatten()).map(|at| at.as_u64().unwrap()))
         .collect();
     edges.sort_unstable();
     edges.dedup();
@@ -451,6 +473,10 @@ fn check_tran(
     let gate = reference.get("gate").and_then(|value| value.as_object());
     let mut gates = BTreeSet::new();
     for (_, part) in netlist.parts() {
+        // A bridge's power is in its reference, since its pins' currents are no columns.
+        if matches!(part.model, Model::HBridge(_)) {
+            continue;
+        }
         let name = format!("#{}.p", part.name.as_str());
         if !trace
             .columns()

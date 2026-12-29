@@ -1,0 +1,354 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 30600000000,
+      "max_step_ps": 100000000,
+      "grid_ps": 30000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vs",
+    "vcc",
+    "en",
+    "in1",
+    "in2",
+    "out1",
+    "out2",
+    "sense",
+    "stby"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vs",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 6.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "v2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vcc",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "ven",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "en",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 3.3,
+          "unit": "V"
+        },
+        "delay_ps": 510000000,
+        "width_ps": 1020000000,
+        "period_ps": 2040000000
+      }
+    },
+    {
+      "name": "vin1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "in1",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 3.3,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 11628000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "vin2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "in2",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 21828000000,
+            "level": {
+              "value": 3.3,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "h_bridge",
+      "pins": {
+        "vs": "vs",
+        "vcc": "vcc",
+        "gnd": "gnd",
+        "enable": "en",
+        "in1": "in1",
+        "in2": "in2",
+        "standby": "stby",
+        "out1": "out1",
+        "out2": "out2",
+        "sense": "sense"
+      },
+      "control": "in_in_pwm",
+      "source": {
+        "resistance": {
+          "value": 0.25,
+          "unit": "ohm"
+        }
+      },
+      "sink": {
+        "resistance": {
+          "value": 0.25,
+          "unit": "ohm"
+        }
+      },
+      "clamps": {
+        "drop": {
+          "value": 0.8,
+          "unit": "V"
+        },
+        "resistance": {
+          "value": 0.2,
+          "unit": "ohm"
+        }
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.3,
+          "unit": "1",
+          "typical": {
+            "value": 0.5,
+            "unit": "1"
+          }
+        },
+        "high": {
+          "value": 0.7,
+          "unit": "1",
+          "typical": {
+            "value": 0.5,
+            "unit": "1"
+          }
+        }
+      },
+      "input_resistance": {
+        "value": 200000.0,
+        "unit": "ohm"
+      },
+      "input_delays": {
+        "source_on": {
+          "value": 240000,
+          "unit": "ps"
+        },
+        "source_off": {
+          "value": 10000,
+          "unit": "ps"
+        },
+        "sink_on": {
+          "value": 60000,
+          "unit": "ps"
+        },
+        "sink_off": {
+          "value": 10000,
+          "unit": "ps"
+        }
+      },
+      "enable_delays": {
+        "source_on": {
+          "value": 240000,
+          "unit": "ps"
+        },
+        "source_off": {
+          "value": 10000,
+          "unit": "ps"
+        },
+        "sink_on": {
+          "value": 60000,
+          "unit": "ps"
+        },
+        "sink_off": {
+          "value": 10000,
+          "unit": "ps"
+        }
+      },
+      "vs": {
+        "min": {
+          "value": 4.5,
+          "unit": "V"
+        },
+        "release": {
+          "value": 1.9,
+          "unit": "V"
+        },
+        "off_current": {
+          "value": 1e-07,
+          "unit": "A"
+        },
+        "low_current": {
+          "value": 1e-07,
+          "unit": "A"
+        },
+        "high_current": {
+          "value": 1e-07,
+          "unit": "A"
+        }
+      },
+      "vcc": {
+        "min": {
+          "value": 2.7,
+          "unit": "V"
+        },
+        "release": {
+          "value": 1.9,
+          "unit": "V"
+        },
+        "off_current": {
+          "value": 1e-07,
+          "unit": "A"
+        },
+        "low_current": {
+          "value": 0.00055,
+          "unit": "A"
+        },
+        "high_current": {
+          "value": 0.00055,
+          "unit": "A"
+        }
+      }
+    },
+    {
+      "name": "rs",
+      "kind": "resistor",
+      "pins": {
+        "a": "sense",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 0.5,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "m1",
+      "kind": "dc_motor",
+      "pins": {
+        "a": "out1",
+        "b": "out2"
+      },
+      "resistance": {
+        "value": 7.692,
+        "unit": "ohm"
+      },
+      "inductance": {
+        "value": 0.001,
+        "unit": "H"
+      },
+      "loss_resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "motor_constant": {
+        "value": 0.007723,
+        "unit": "V*s/rad"
+      },
+      "inertia": {
+        "value": 1.8e-07,
+        "unit": "kg*m^2"
+      },
+      "friction_torque": {
+        "value": 0.0001699,
+        "unit": "N*m"
+      }
+    },
+    {
+      "name": "c1",
+      "kind": "capacitor",
+      "pins": {
+        "a": "out1",
+        "b": "gnd"
+      },
+      "capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "initial": null
+    },
+    {
+      "name": "c2",
+      "kind": "capacitor",
+      "pins": {
+        "a": "out2",
+        "b": "gnd"
+      },
+      "capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "initial": null
+    },
+    {
+      "name": "vstby",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "stby",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    }
+  ]
+}

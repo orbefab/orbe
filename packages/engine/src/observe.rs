@@ -2,6 +2,7 @@ use orbe_model::Time;
 
 use crate::netlist::{NetId, Netlist};
 
+use crate::chip::State;
 use crate::diagnostic::Diagnostic;
 use crate::finite::Finite;
 use crate::name::Ref;
@@ -59,16 +60,17 @@ impl Columns {
     }
 }
 
-/// One solution as a row aligned with `columns`. A part quantity that is not
+/// One solution, solved with `chips`, as a row aligned with `columns`. A part quantity that is not
 /// finite is `solver.nonfinite` at `at`, naming the part.
 pub(crate) fn observe(
     circuit: &Circuit,
     columns: &Columns,
     x: &Solution,
+    chips: &[State],
     at: Time,
     side: Side,
 ) -> Result<Vec<Finite>, Diagnostic> {
-    row(circuit, columns, x, at, side)
+    row(circuit, columns, x, chips, at, side)
         .map_err(|unknown| Diagnostic::SolverNonFinite { at, unknown })
 }
 
@@ -77,6 +79,7 @@ pub(crate) fn row(
     circuit: &Circuit,
     columns: &Columns,
     x: &Solution,
+    chips: &[State],
     at: Time,
     side: Side,
 ) -> Result<Vec<Finite>, Ref> {
@@ -89,6 +92,7 @@ pub(crate) fn row(
             layout: &circuit.layout,
             part: id,
             x,
+            chips,
         };
         for value in part.model.observe(&probe, at, side).into_iter().flatten() {
             row.push(Finite::new(value).ok_or_else(|| Ref::Part(part.name.clone()))?);

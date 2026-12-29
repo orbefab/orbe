@@ -118,6 +118,9 @@ ENGINE_GMIN = 1e-12
 VT = 1.380649e-23 * 298.15 / 1.602176634e-19
 # The engine's first step after a contact edge or a source jump. The Rust test pins both.
 EDGE_RAMP_PS = 1000
+# A bridge's stage ramps faster. Its output slews at tens of volts a microsecond, so a row on
+# the slope reads half a ramp late.
+STAGE_RAMP_PS = 100
 # Knots strictly before the stop, including the one at t = 0. This bounds the
 # deck's size. The engine's rows come from its grid, not from the knots, so a
 # skipped deck can still be a run that finishes.
@@ -157,6 +160,15 @@ class Negated:
     """A vector whose ref reads the other way round, such as a current source's current."""
 
     ref: str
+
+
+@dataclass(frozen=True)
+class BridgeBranch:
+    """A current inside a bridge from net `a` to net `b`, whose power is part of the heat `ref`."""
+
+    ref: str
+    a: str
+    b: str
 
 
 @dataclass(frozen=True)
@@ -544,6 +556,7 @@ def generate(example, version):
     passed = {}
     grounded = {}
     back = {}
+    bridged = []
     for variable, column in vectors.items():
         if transient and variable == "time":
             continue
@@ -564,6 +577,8 @@ def generate(example, version):
             back[ref.ref] = column
         elif isinstance(ref, RegulatorGround):
             grounded[ref.ref] = column
+        elif isinstance(ref, BridgeBranch):
+            bridged.append((ref, column))
         else:
             values[ref] = column
     for stem, column in passed.items():
@@ -574,6 +589,10 @@ def generate(example, version):
     if transient:
         count = len(vectors["time"])
         values[f"#net.{netlist['ground']}"] = [0.0] * count
+        for branch, amps in bridged:
+            heat = values.get(branch.ref, [0.0] * count)
+            ends = values[branch.a], values[branch.b]
+            values[branch.ref] = [p + (a - b) * i for p, a, b, i in zip(heat, *ends, amps, strict=True)]
         part_voltages(example.name, netlist, values, count)
         times, spans = vectors["time"], None
         if store_on_engine_grid(netlist, count, bool(chips)):
@@ -594,6 +613,8 @@ def generate(example, version):
             "t_s": times,
             "values": values,
         }
+        if flips := stage_flips(netlist):
+            reference["tran"]["flips"] = flips
         if gate:
             reference["tran"]["gate"] = gate
         if spans:
@@ -650,10 +671,12 @@ def fixture_options(example, deck, options):
 
 def corner_times(netlist):
     """Each ramp corner in (0, stop], read from the netlist and not from the deck. A source jump
-    or a contact edge ramps over EDGE_RAMP_PS from its picosecond."""
+    or a contact edge ramps over EDGE_RAMP_PS from its picosecond, a bridge's stage over
+    STAGE_RAMP_PS."""
     stop = netlist["analysis"]["transient"]["stop_ps"]
     starts = source_jumps(netlist) + [edge["t_ps"] for edges in switches(netlist).values() for edge in edges]
-    return sorted({at for start in starts for at in (start, start + EDGE_RAMP_PS) if 0 < at <= stop})
+    ramps = [(at, EDGE_RAMP_PS) for at in starts] + [(at, STAGE_RAMP_PS) for at in stage_flips(netlist)]
+    return sorted({at for start, ramp in ramps for at in (start, start + ramp) if 0 < at <= stop})
 
 
 def missed_corners(label, corners, times):
@@ -742,7 +765,7 @@ def op_point(netlist, values):
 def part_voltages(label, netlist, values, count):
     """Each two-pin part's `.v` on every transient row, from its pin-order node voltages."""
     for part in netlist["parts"]:
-        if part["kind"] in NO_QUANTITIES or part["kind"] in TRANSISTORS or part["kind"] == "linear_regulator":
+        if part["kind"] in (*NO_QUANTITIES, *TRANSISTORS, "linear_regulator", "h_bridge"):
             continue
         try:
             first, second = (values[f"#net.{net}"] for net in voltage_nets(part))
@@ -767,6 +790,102 @@ def source_jumps(netlist):
                     break
                 times.append(at)
     return times
+
+
+# The stages of an `h_bridge`, each with the pins it goes between. `ENDS` in h_bridge.rs.
+BRIDGE_STAGES = (
+    ("source", "vs", "out1"),
+    ("sink", "out1", "sense"),
+    ("source", "vs", "out2"),
+    ("sink", "out2", "sense"),
+)
+
+
+def bridge_inputs(netlist, part):
+    """Each logic input's level from t = 0 and at each of its source's jumps, as `{pin: [(t, high)]}`.
+    An input here is on a voltage source over ground and both supplies stand."""
+    sources = {p["pins"]["p"]: p["voltage"] for p in netlist["parts"] if p["kind"] == "voltage_source"}
+    threshold = part["input_threshold"]
+    share = threshold["low"]["unit"] != "V"
+    vcc = float(sources[part["pins"]["vcc"]]["value"]) if share else 1.0
+    fall, rise = (float(threshold[key].get("typical", threshold[key])["value"]) * vcc for key in ("low", "high"))
+    out = {}
+    for pin in ("enable", "in1", "in2", "standby"):
+        wave = sources.get(part["pins"][pin])
+        if wave is None:
+            raise Skip(f"a bridge's {pin} is translated only on a voltage source")
+        high = (idle_level(wave) if "kind" in wave else float(wave["value"])) > rise
+        levels = [(0, high)]
+        for at, _old, new in jumps(wave) if "kind" in wave else ():
+            if at >= netlist["analysis"]["transient"]["stop_ps"]:
+                break
+            high = new > fall if high else new > rise
+            levels.append((at, high))
+        out[pin] = levels
+    return out
+
+
+def bridge_table(control, enable, in1, in2, standby):
+    """The level each output is driven to, or None for an output that is off."""
+    if control == "half_bridges":
+        return (in1, in2) if enable and standby else (None, None)
+    if not standby or not (in1 or in2):
+        return None, None
+    if in1 == in2 or not enable:
+        return False, False
+    return in1, in2
+
+
+def bridge_flips(netlist, part):
+    """Each stage's `[(t, on)]`, from the inputs' levels, the control table and the sheet's delays.
+
+    A stage that is asked for, or no longer asked for, turns after its delay unless it is asked
+    back before then. A stage waits for its half bridge's other one to be off. At t = 0 every delay
+    has passed."""
+    inputs = bridge_inputs(netlist, part)
+    times = sorted({at for levels in inputs.values() for at, _ in levels})
+
+    def levels(at):
+        return {pin: [high for t, high in seen if t <= at][-1] for pin, seen in inputs.items()}
+
+    def asked(now):
+        return [
+            level is not None and level == (stage[0] == "source")
+            for stage, level in zip(
+                BRIDGE_STAGES, [side for side in bridge_table(part["control"], **now) for _ in range(2)], strict=True
+            )
+        ]
+
+    last = levels(0)
+    flips = [[(0, on)] for on in asked(last)]
+    waiting = [None] * 4
+    stop = netlist["analysis"]["transient"]["stop_ps"]
+    for at, until in zip(times, [*times[1:], stop], strict=True):
+        now = levels(at)
+        by_enable = any(now[pin] != last[pin] for pin in ("enable", "standby"))
+        delays = part["enable_delays" if by_enable else "input_delays"]
+        last = now
+        for k, want in enumerate(asked(now)):
+            if want == flips[k][-1][1]:
+                waiting[k] = None
+            elif waiting[k] is None:
+                waiting[k] = at + delays[f"{BRIDGE_STAGES[k][0]}_{'on' if want else 'off'}"]["value"]
+        for k in range(4):
+            due = waiting[k]
+            if due is None or flips[k][-1][1] or not flips[k ^ 1][-1][1]:
+                continue
+            waiting[k] = max(due, waiting[k ^ 1])
+        for k, due in enumerate(waiting):
+            if due is not None and due < until:
+                flips[k].append((due, not flips[k][-1][1]))
+                waiting[k] = None
+    return flips
+
+
+def stage_flips(netlist):
+    """When any stage of any bridge turns before the stop, ascending."""
+    parts = [part for part in netlist["parts"] if part["kind"] == "h_bridge"]
+    return sorted({at for part in parts for flips in bridge_flips(netlist, part) for at, _ in flips if at > 0})
 
 
 def switches(netlist):
@@ -797,6 +916,7 @@ PIN_ORDER = {
     "relay": ("coil_a", "coil_b", "com", "no", "nc"),
     "switch": ("a", "b"),
     "dc_motor": ("a", "b"),
+    "h_bridge": ("vs", "vcc", "gnd", "enable", "in1", "in2", "standby", "out1", "out2", "sense"),
     "ne555": ("gnd", "trig", "out", "reset", "cont", "thres", "disch", "vcc"),
 }
 
@@ -866,7 +986,7 @@ def translate_shape(title, netlist):
     zeners = any(p.get("kind") == "zener" for p in parts)
     regulators = any(p.get("kind") == "linear_regulator" for p in parts)
     limits = any(p.get("current_limit") is not None for p in parts if p.get("kind") == "voltage_source")
-    junctions = any(p.get("kind") in ("diode", "led", "zener") or p.get("reverse_diode") for p in parts)
+    junctions = any(p.get("kind") in ("diode", "led", "zener", "h_bridge") or p.get("reverse_diode") for p in parts)
     cap_esrs = any(p.get("kind") == "capacitor" and p.get("series_resistance") is not None for p in parts)
     vs_inner = ("series_resistance", "current_limit", "limit_capacitance", "output_capacitor")
     vs_rs = any(p.get("kind") == "voltage_source" and any(p.get(k) is not None for k in vs_inner) for p in parts)
@@ -889,6 +1009,8 @@ def translate_shape(title, netlist):
         f"* {title}: generated by packages/engine/scripts/ngspice_refs.py from netlist.json. Do not edit.",
         f".options {deck_options(netlist)}",
     ]
+    if any(p.get("kind") == "h_bridge" for p in parts):
+        lines.append(f".func kn(v,g) {{v<=0 ? 0 : (v<{KNEE_V!r} ? g*v*v/{2 * KNEE_V!r} : g*(v-{KNEE_V / 2!r}))}}")
     if regulators or limits:
         lines.append(".func sp(x) {ln(1+exp(-abs(x))) + (x>0 ? x : 0)}")
     if regulators:
@@ -1134,6 +1256,18 @@ def translate_shape(title, netlist):
             lines.append(f"vctl_{name} ctl_{name} 0 pwl({text})")
             saves.append(f"@s{name}[i]")
             mapping[f"i(@s{name}[i])"] = ref
+        elif kind == "h_bridge":
+            if not transient:
+                raise Skip("a bridge is translated only for a transient analysis")
+            flips = bridge_flips(netlist, part)
+            stages, branches = bridge_lines(name, part, node, flips)
+            lines += stages
+            corners.update(at + ramp for stage in flips for at, _ in stage[1:] for ramp in (0, STAGE_RAMP_PS))
+            for device, ends in branches:
+                saves.append(f"@{device}[i]")
+                mapping[f"i(@{device}[i])"] = BridgeBranch(
+                    f"#{part['name']}.p", *(f"#net.{part['pins'][k]}" for k in ends)
+                )
         elif kind == "ne555":
             if not transient:
                 raise Skip("a chip is translated only for a transient analysis")
@@ -1249,6 +1383,48 @@ def ne555_lines(name, part, node):
             f"{number(discharge['off_resistance'])} : {number(discharge['on_resistance'])})"
         ),
     ]
+
+
+# How far past its drop a one-way law takes to reach its slope. `KNEE_V` in junction.rs.
+KNEE_V = 0.05
+
+
+def bridge_lines(name, part, node, flips):
+    """Each stage as a B source whose gate is a PWL source with that stage's flips, each output's two
+    diodes, the input resistances and the current each half bridge draws from both supplies. With the
+    name of each current's source and the pins it runs between, which make the heat."""
+    pins = {pin: node(part["pins"][pin]) for pin in PIN_ORDER["h_bridge"]}
+    lines, branches = [], []
+
+    def law(drop, ohm, across):
+        volts = float(drop["value"])
+        return f"kn({across}-{volts - min(KNEE_V, volts) / 2!r},{1 / float(ohm['value'])!r})"
+
+    def branch(label, a, b, amps):
+        lines.append(f"bx_{name}_{label} {pins[a]} {pins[b]} i = {amps}")
+        branches.append((f"bx_{name}_{label}", (a, b)))
+
+    gates = [f"v(x_{name}_g{k})" for k in range(4)]
+    clamps = part.get("clamps")
+    for k, (kind, a, b) in enumerate(BRIDGE_STAGES):
+        points = [(0, int(flips[k][0][1]))]
+        for at, on in flips[k][1:]:
+            points += [(at, int(not on)), (at + STAGE_RAMP_PS, int(on))]
+        lines.append(f"vx_{name}_g{k} x_{name}_g{k} 0 pwl({' '.join(f'{at}p {level}' for at, level in points)})")
+        stage, ohm = part[kind], part[kind]["resistance"]
+        across, back = f"v({pins[a]},{pins[b]})", f"v({pins[b]},{pins[a]})"
+        amps = law(stage["drop"], ohm, across) if stage.get("drop") else f"{across}/{number(ohm)}"
+        branch(f"s{k}", a, b, f"{gates[k]}*({amps})")
+        if clamps:
+            branch(f"d{k}", b, a, law(clamps["drop"], clamps["resistance"], back))
+    for supply in ("vs", "vcc"):
+        off, low, high = (float(part[supply][f"{state}_current"]["value"]) for state in ("off", "low", "high"))
+        halves = [f"{off!r}+{gates[k]}*{high - off!r}+{gates[k + 1]}*{low - off!r}" for k in (0, 2)]
+        branch(supply, supply, "gnd", "+".join(halves))
+    inputs = ["enable", "in1", "in2"] + (["standby"] if pins["standby"] != pins["enable"] else [])
+    for pin in inputs:
+        branch(pin, pin, "gnd", f"v({pins[pin]},{pins['gnd']})/{number(part['input_resistance'])}")
+    return lines, branches
 
 
 def relay_lines(name, part, node):
@@ -1545,7 +1721,8 @@ def on_engine_grid(netlist, times, values, gate):
         if len(series) != len(times):
             raise SystemExit(f"{key} has {len(series)} points, time has {len(times)}")
         skip = int(key in held)
-        return [series[0]] * skip + [interpolate_series(row, at_ps[skip:], series[skip:]) for row in rows[skip:]]
+        t, column = at_ps[skip:], series[skip:]
+        return [series[0]] * skip + [interpolate_series(row, t, column) for row in rows[skip:]]
 
     return (
         [row / 1e12 for row in rows],
@@ -1576,6 +1753,8 @@ def dense_spans(netlist, values, gate):
 def transient_power(part, values, gate):
     """The part's power at each point, by the Rust comparison's formula."""
     ref = f"#{part['name']}"
+    if part["kind"] == "h_bridge":
+        return values[f"{ref}.p"]
     if part["kind"] in BJT_KINDS:
         c, b, e = (values[f"#net.{net}"] for net in pin_nets(part))
         ic, ib = values[f"{ref}.ic"], values[f"{ref}.ib"]

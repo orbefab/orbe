@@ -239,6 +239,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::OpAmp(_)
             | WirePart::AnalogTempSensor(_)
             | WirePart::DcMotor(_)
+            | WirePart::HBridge(_)
             | WirePart::Ne555(_)
             | WirePart::Atmega328p(_)
             | WirePart::SpiReplay(_)
@@ -658,24 +659,27 @@ fn resolve_part(
 /// A field that is not a positive reciprocal, checked by `rule` after its unit. Zero can be legal.
 pub(crate) fn bounded(
     part: &Ref,
-    field: &'static str,
+    field: impl Into<Cow<'static, str>>,
     unit: &'static str,
     value: WireValue,
     rule: impl FnOnce(f64) -> Option<ValueRule>,
     out: &mut Vec<Diagnostic>,
 ) -> Option<Value> {
+    let field = field.into();
     let number = value.value.get();
-    resolve_value(part, field, unit, false, value, out).and_then(|value| match rule(number) {
-        Some(rule) => {
-            out.push(Diagnostic::NetlistValue {
-                part: part.clone(),
-                field: field.into(),
-                value: number,
-                rule,
-            });
-            None
+    resolve_value(part, field.clone(), unit, false, value, out).and_then(|value| {
+        match rule(number) {
+            Some(rule) => {
+                out.push(Diagnostic::NetlistValue {
+                    part: part.clone(),
+                    field,
+                    value: number,
+                    rule,
+                });
+                None
+            }
+            None => Some(value),
         }
-        None => Some(value),
     })
 }
 

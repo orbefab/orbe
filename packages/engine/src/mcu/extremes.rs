@@ -211,7 +211,8 @@ fn farads(netlist: &Netlist, master: PartId, several: bool) -> Option<f64> {
             | Model::ChangeoverSwitch(_)
             | Model::OpAmp(_)
             | Model::AnalogTempSensor(_)
-            | Model::DcMotor(_) => return None,
+            | Model::DcMotor(_)
+            | Model::HBridge(_) => return None,
         }
     }
     Some(farads)
@@ -549,9 +550,10 @@ impl Extremes {
                 solves.push(settled);
             }
             let at = Conditions::NOMINAL.at;
-            let read =
-                |x: &Solution| observe::observe(circuit, &self.columns, x, at, Side::Before).ok();
-            let rows = solves.iter().map(|now| read(&now.iterate.solution));
+            let read = |x: &Solution, chips: &[crate::chip::State]| {
+                observe::observe(circuit, &self.columns, x, chips, at, Side::Before).ok()
+            };
+            let rows = (solves.iter()).map(|now| read(&now.iterate.solution, &now.chips));
             let rows: Vec<Vec<Finite>> = rows.collect::<Option<_>>()?;
             if high.is_empty() {
                 high = rows.clone();
@@ -562,7 +564,7 @@ impl Extremes {
                 .any(|(high, row)| self.moves(high, row));
             for (x, chips) in past_the_ends(&solves) {
                 let x = &x;
-                let row = read(x)?;
+                let row = read(x, chips)?;
                 let mut ratings = self.ratings.clone();
                 ratings.sample(at, &row, &walk.3, chips);
                 let warned: BTreeSet<_> = (ratings.findings().iter())

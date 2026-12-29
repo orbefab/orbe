@@ -77,6 +77,7 @@ fn solve(
         &circuit,
         columns,
         &settled.iterate.solution,
+        &settled.chips,
         Time::ZERO,
         Side::Before,
     )?;
@@ -135,6 +136,7 @@ pub(crate) fn settle(
     let mut start = start;
     let mut guess = guess;
     let mut guessed = false;
+    let at = prior.map(|_| base.at);
     let mut prior = prior.cloned();
     let mut changed = Vec::new();
     // The chip whose supply gate alone switched in the last round, and in the one before too.
@@ -185,7 +187,7 @@ pub(crate) fn settle(
         let levels = circuit
             .watches
             .levels(&iterate.solution, prior.as_ref(), &undriven);
-        let next = circuit.react(&chips, prior.as_ref().unwrap_or(&levels), &levels);
+        let next = circuit.react(&chips, at, prior.as_ref().unwrap_or(&levels), &levels);
         let newly_switched = circuit.switched_gates(&chips, &next, &levels);
         if !newly_switched.is_empty() {
             image_changed = true;
@@ -225,10 +227,10 @@ pub(crate) fn settle(
                 repowered_changed.push(*k);
             }
         }
-        if next == chips && repowered_changed.is_empty() {
+        if chip::State::same_stamps(&chips, &next) && repowered_changed.is_empty() {
             return Ok(Settled {
                 iterate,
-                chips,
+                chips: next,
                 levels,
                 guessed,
                 switched,
