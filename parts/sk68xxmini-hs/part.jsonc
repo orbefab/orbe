@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "sk68xxmini-hs",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "title": "SK68XXMINI-HS addressable RGB LED",
   "summary": "SK68XXMINI-HS addressable RGB LED in a 3.7 x 3.5 mm package. It takes a 24-bit colour on DIN and passes the rest of the chain on to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812"],
@@ -164,7 +164,7 @@
     },
     {
       "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns."
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns."
     }
   ]
 }

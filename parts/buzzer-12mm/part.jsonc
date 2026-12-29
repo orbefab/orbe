@@ -43,7 +43,7 @@
   },
   "not_simulated": [
     { "what": "sound", "why": "The real buzzer makes sound, and the simulation gives only the pitch it plays, not how loud it is." },
-    { "what": "coil inductance", "why": "The sheet gives no inductance, so the coil is a plain 42 ohm. A real coil kicks as its transistor turns off, and a missing diode across it reads clean here." },
+    { "what": "coil inductance", "why": "A real coil kicks as its transistor turns off. The simulated one is a plain 42 ohm, so a missing diode across it reads clean here." },
     { "what": "resonance", "why": "A real coil's impedance peaks near its rated 2,048 Hz, and the simulated coil is 42 ohm at every frequency." },
     { "what": "self oscillation", "why": "This is the externally driven kind of buzzer, quiet on DC, and the self-oscillating kind that beeps on DC is a different part." },
   ],

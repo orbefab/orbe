@@ -1,6 +1,6 @@
 # What orbe does not simulate yet
 
-Results are for typical parts at room temperature. Your own parts vary a little, so check a real build on the bench too.
+Results are for typical parts at room temperature, whatever the temperature your scene gives a sensor to read. Your own parts vary a little, so check a real build on the bench too.
 
 ## Not simulated yet
 
@@ -14,6 +14,8 @@ Results are for typical parts at room temperature. Your own parts vary a little,
 - **Batteries running down.** A battery stays fresh for the whole run.
 - **Heat.** Parts do not warm up in a run. A part over its power rating gets a warning.
 - **Noise, and the start of a servo.** An analog read has no noise of its own, and a servo starts to move with no burst of current.
+- **How hard you press.** A press moves the contact, whatever force and travel the real button needs.
+- **Every detail of a drawing.** A 3D model may leave out small marks, a loose cable or a small indicator light.
 - **Whether a case fits.** orbe checks the circuit, and leaves the case to you.
 
 ## Where orbe tells you

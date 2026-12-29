@@ -22,7 +22,7 @@
   ],
   "uses": {
     "atmega328p-tqfp32": "0.2.9", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.6", "led-0603": "0.2.4",
-    "mic5205-sot23-5": "0.1.0", "pin-header-1x12": "0.1.0", "pin-header-1x2": "0.1.0", "pin-header-1x6": "0.1.1",
+    "mic5205-sot23-5": "0.1.1", "pin-header-1x12": "0.1.0", "pin-header-1x2": "0.1.0", "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2",
   },
   "params": {
@@ -150,11 +150,11 @@
     { "what": "the regulator (RAW)", "look": true, "pins": ["RAW"], "why": "SparkFun's MIC5205 takes up to 16 V and gives 150 mA. Another maker's may take less and burn out, so read the marking on yours." },
     { "what": "the bootloader's wait", "why": "At power-on or reset the real board waits a moment for an upload before the sketch starts, and the simulated one starts the sketch at once." },
     { "what": "loading a sketch", "look": true, "why": "You need a 5 V USB serial adapter on the six end pins. Unplug the battery or other supply before you connect it, so two supplies don't fight." },
-    { "what": "supply current asleep", "why": "A real ATmega328P draws far less in a sleep mode, and the simulated one draws its running current all the time, so it cannot tell battery life." },
+    { "what": "supply current asleep", "why": "A real ATmega328P draws far less in a sleep mode. This one draws its running current all the time, so it can't tell battery life." },
     { "what": "the green LED during SPI bursts", "pins": ["D13"], "why": "While SPI or shiftOut on D13 sends a burst as records, the green LED shows D13's level from before it, and the real LED flickers." },
-    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
-    { "what": "hardware SPI modes as records", "pins": ["D11", "D13"], "why": "A display's bus stops the run on SPI mode 1 or 2 or a pin-change interrupt on D11 or D13, and a MAX7219 chain takes those bytes on their edges." },
-    { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
-    { "what": "hardware I2C pin reads", "pins": ["A4", "A5"], "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit." },
+    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "On wires or resistors alone, a display takes each burst whole, its levels settled into 10 pF a pin plus the scene's wiring." },
+    { "what": "hardware SPI modes as records", "pins": ["D11", "D13"], "why": "SPI mode 1 or 2, or a pin-change interrupt on D11 or D13, stops the run on a display's bus. A MAX7219 chain still runs." },
+    { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "On a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
+    { "what": "hardware I2C pin reads", "pins": ["A4", "A5"], "why": "Code that reads A4 or A5 during a transfer can see the line idle high, where the real pins move with each bit." },
   ],
 }

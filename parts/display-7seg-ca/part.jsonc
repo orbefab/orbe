@@ -2,7 +2,7 @@
 {
   "format": 14,
   "part": "display-7seg-ca",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "0.56 in 7-segment display, common anode",
   "summary": "One-digit 0.56 inch seven-segment LED display with a decimal point, common anode, 10 pins on 2.54 mm: the TOPLITE A-5161BS. Its digit reading holds at 100 Hz multiplexing or faster.",
   "tags": ["display", "7-segment", "5161bs", "through-hole"],
@@ -124,7 +124,6 @@
   },
   "not_simulated": [
     { "what": "light", "why": "Real segments glow with a brightness in candela, and the simulation gives each segment's current and draws its glow from that." },
-    { "what": "temperature", "why": "Real segments shift their forward voltage and brightness with temperature, and the simulated segments keep their 25 C curves." },
     { "what": "reverse breakdown", "why": "A real segment conducts in reverse once it breaks down past about 5 V, and the simulated segment never does." },
     { "what": "the digit", "why": "A real digit flickers when multiplexed below about 100 Hz, and the simulated digit reading can show its dark part then." }
   ]

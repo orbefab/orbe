@@ -56,7 +56,7 @@
   "view": { "screen": [{ "node": "glass", "by": "screen" }] },
   "not_simulated": [
     { "what": "the touch lines", "pins": ["TP_INT", "TP_RST", "TP_SDA", "TP_SCL", "TP_VDD"], "why": "On the real panel these reach the touch controller on its FPC, and here they reach only the cst816s-qfn20 a board wires to them." },
-    { "what": "the backlight LED", "pins": ["LEDA"], "why": "The real panel lights from current through LEDA to LEDK, and the simulated one reads LEDK as a level, lit while high, as a low-side switch's gate." },
+    { "what": "the backlight LED", "pins": ["LEDA"], "why": "The real panel lights from current through LEDA to LEDK. This one reads LEDK as a level, lit while high, as a low-side switch's gate." },
     { "what": "the exact TE timing", "pins": ["TE"], "why": "Estimated: 60 pulses a second, each 1 ms high, whatever the frame rate registers say. The real pulse can be longer." },
     { "what": "start-up waits", "why": "The real panel needs 120 ms after SWRESET and SLPOUT, and the simulated one takes commands at once." },
     { "what": "reading the panel", "why": "The real ST77916 answers read commands, and the simulated one takes writes only." },

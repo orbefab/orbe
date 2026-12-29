@@ -192,7 +192,7 @@
     },
     {
       "what": "sample rate, low-pass filter and start-up time",
-      "why": "A real MPU-6050 samples at its set rate through its filter after a 30 ms gyro start-up, and the simulated one reads the set value at each transfer."
+      "why": "A real MPU-6050 samples at its set rate through its filter after a 30 ms gyro start-up. This one reads the set value at each transfer."
     },
     {
       "what": "low-power cycling, axis standby and self-test",
@@ -200,7 +200,7 @@
     },
     {
       "what": "noise, offsets and cross-axis error",
-      "why": "A real MPU-6050 reads with noise, a zero offset up to 80 mg and 20 deg/s, and 3% scale error, and the simulated one reads the set values exactly."
+      "why": "A real one has noise, a zero offset up to 80 mg and 20 deg/s, and 3% scale error. This one reads the set values exactly."
     },
     {
       "what": "the current of each mode",

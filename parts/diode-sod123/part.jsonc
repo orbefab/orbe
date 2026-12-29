@@ -1,7 +1,7 @@
 // The Nano's USB diode. Arduino's Nano 3.0 schematic names an MBR0520 between VUSB and +5V, and
 // the CH340 clones keep that layout. A clone may fit another SOD-123 Schottky.
 {
-  "format": 5, "part": "diode-sod123", "version": "0.2.2", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "diode-sod123", "version": "0.2.3", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
   "summary": "Schottky diode in SOD-123, the MBR0520. The band marks the cathode, lead 1.",
   "tags": ["diode", "schottky", "smd"],
   "docs": { "onsemi MBR0520LT1/D, Rev. 7, October 2024": "https://www.onsemi.com/download/data-sheet/pdf/mbr0520lt1-d.pdf" },
@@ -18,11 +18,9 @@
     },
   },
   "not_simulated": [
-    { "what": "spread between parts", "why": "Real MBR0520 diodes and clone substitutes can drop some tens of millivolts more, and the simulated diode follows the typical curve." },
     { "what": "reverse breakdown", "why": "A real MBR0520 breaks down past 20 V reverse, and the simulated diode never does." },
     { "what": "reverse leakage", "why": "A real MBR0520 leaks 5 uA to 10 uA in reverse, more when hot, and the simulated diode levels off near 2 uA." },
     { "what": "junction capacitance", "why": "A real MBR0520 has about 180 pF of junction capacitance, and the simulated diode has none." },
-    { "what": "temperature", "why": "A warm MBR0520 drops less, and the simulated diode keeps its 25 C curve." },
     { "what": "power rating", "why": "The real MBR0520 is rated by average current rather than power, so the simulation checks only its current." },
   ],
 }

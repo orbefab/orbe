@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "ldr-5mm",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "Photoresistor, 5 mm CdS (GL5528)",
   "summary": "5 mm cadmium-sulphide light-dependent resistor. Its resistance falls as light rises, from 1 MΩ in the dark to 10 to 20 kΩ at 10 lx.",
   "tags": ["ldr", "photoresistor", "photocell", "cds", "light sensor", "light", "brightness", "sensor", "voltage divider", "analog", "through-hole"],
@@ -37,7 +37,6 @@
     { "what": "response time", "why": "A real LDR takes tens of milliseconds to follow light and much longer in the dark, and the simulated one follows at once." },
     { "what": "spread between cells", "why": "Real LDRs vary by up to a third at 10 lx, and every simulated cell sits at the middle of the sheet's range." },
     { "what": "light history and color", "why": "A real LDR's resistance depends on the light's color and its recent history, and the simulated one reads only the scene's lux." },
-    { "what": "temperature", "why": "A real LDR's resistance drifts with temperature, and the simulated one keeps its 25 C curve." },
     { "what": "maximum voltage", "why": "A real LDR can fail above 150 V, and the simulation checks only its power." },
   ],
 }

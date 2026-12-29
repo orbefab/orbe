@@ -705,7 +705,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
             .as_array()
             .unwrap()
             .len(),
-        3,
+        2,
         "{stdout}"
     );
 

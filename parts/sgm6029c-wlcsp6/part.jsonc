@@ -3,7 +3,7 @@
 // current limit and input range stands in for it, so OUT is the 3.3 V after the inductor, and the
 // sheet's VOS pin, which senses that point, is on the same net.
 {
-  "format": 14, "part": "sgm6029c-wlcsp6", "version": "0.1.0", "title": "SGM6029C buck converter at 3.3 V, WLCSP-6", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "sgm6029c-wlcsp6", "version": "0.1.1", "title": "SGM6029C buck converter at 3.3 V, WLCSP-6", "license": "MIT OR Apache-2.0",
   "summary": "SG Micro SGM6029C step-down converter set to 3.3 V, for loads up to 1 A from 2.3 V to 5.5 V in. A linear regulator stands in for its switching.",
   "tags": ["regulator", "buck", "step-down", "converter", "power", "3.3v"],
   "docs": { "SG Micro SGM6029, REV. A.1, NOVEMBER 2022": "https://www.sg-micro.com/rect/assets/3323f5dc-718f-4b81-b820-398ddb702989/SGM6029.pdf" },
@@ -35,8 +35,8 @@
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },
   "not_simulated": [
-    { "what": "input current", "pins": ["IN"], "why": "A real buck draws about four fifths of its output current from 5 V, and the simulated one draws all of it, so a 5 V supply's rating warns early." },
-    { "what": "switching", "pins": ["SW"], "why": "The real SW pin switches at 4 MHz into an inductor and leaves a small ripple on the output. The simulated output is smooth and SW does nothing." },
+    { "what": "input current", "pins": ["IN"], "why": "A real buck draws about four fifths of its output current from 5 V. This one draws all of it, so a 5 V supply's rating warns early." },
+    { "what": "switching", "pins": ["SW"], "why": "The real SW switches at 4 MHz into an inductor and leaves a small ripple on the output. Here the output is smooth and SW does nothing." },
     { "what": "enable and the set voltage", "pins": ["EN", "MODE"], "why": "The real chip switches off with EN low and reads its output voltage from a resistor on MODE, and the simulated one is always on at 3.3 V." },
     { "what": "heat", "why": "A real SGM6029 loses little power and shuts down when it gets too hot, and the simulated one checks its current only." },
   ],

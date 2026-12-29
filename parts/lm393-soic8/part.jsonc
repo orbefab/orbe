@@ -53,7 +53,7 @@
   },
   "marks": [{ "what": "dimple beside lead 1", "pin": "OUT1" }],
   "not_simulated": [
-    { "what": "noise and offset", "why": "A real comparator switches up to 5 mV off and chatters on a slow input without hysteresis, and the simulated one switches once, at the exact level." },
+    { "what": "noise and offset", "why": "A real comparator switches up to 5 mV off and chatters on a slow input without hysteresis. This one switches once, at the exact level." },
     { "what": "output current limit", "why": "A real output is damaged past 20 mA, and the simulated one holds at 16 mA and does not warn." },
   ],
 }

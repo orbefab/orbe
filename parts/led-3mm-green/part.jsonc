@@ -2,7 +2,7 @@
 {
   "format": 14,
   "part": "led-3mm-green",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "3 mm LED, green",
   "summary": "Round 3 mm (T-1) through-hole LED, green and diffused, two leads on 2.54 mm. The longer lead is the anode, and the flat on the rim marks the cathode.",
   "tags": ["led", "light", "indicator", "through-hole", "green"],
@@ -36,7 +36,6 @@
   },
   "not_simulated": [
     { "what": "light", "why": "A real LED glows with a brightness in candela, and the simulation gives its current and draws the glow in proportion to it." },
-    { "what": "temperature", "why": "A real LED's forward voltage and brightness shift with temperature and self-heating, and the simulated LED keeps its 25 C curve." },
     { "what": "reverse breakdown", "why": "A real LED conducts in reverse once it breaks down, and the simulated LED never does, though it warns past 5 V reverse." },
   ],
 }

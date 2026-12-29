@@ -3,7 +3,7 @@
 {
   "format": 7,
   "part": "tmp36",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "Analog temperature sensor, TO-92 (TMP36)",
   "summary": "Low-voltage analog temperature sensor (750 mV at 25 °C, 10 mV/°C, 2.7 V to 5.5 V supply, -40 °C to 125 °C, TO-92).",
   "tags": ["tmp36", "temperature", "thermometer", "sensor", "analog", "to-92", "through-hole"],
@@ -164,12 +164,12 @@
     },
     {
       "what": "short-circuit current limit and capacitive load stability",
-      "why": "A real TMP36 limits a shorted output to a fraction of a milliamp and can ring with a large capacitive load, and the simulated output does neither.",
+      "why": "A real TMP36 limits a shorted output to a fraction of a milliamp and can ring with a large capacitive load. This one does neither.",
     },
     {
       "what": "reversed supply",
       "pins": ["VS", "GND"],
-      "why": "A real TMP36 has no rated reverse supply and can be damaged by one, and the simulated sensor warns, outputs 0 V and reads right again once the supply is.",
+      "why": "A reversed supply can damage a real TMP36, which has no rating for one. This one warns, outputs 0 V and reads right again once it is fixed.",
     },
     {
       "what": "self-heating and thermal response time",

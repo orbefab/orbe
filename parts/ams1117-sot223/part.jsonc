@@ -143,10 +143,6 @@
       "why": "A real AMS1117's dropout shrinks at light load and grows above 0.8 A, and the simulated one holds a fixed 1.1 V drop."
     },
     {
-      "what": "ground current shape",
-      "why": "A real AMS1117's ground current varies with load and input, and the simulated one draws a fixed 5 mA."
-    },
-    {
       "what": "thermal shutdown",
       "why": "A real AMS1117 shuts down when it overheats, and the simulated one keeps running while its power rating warns."
     }

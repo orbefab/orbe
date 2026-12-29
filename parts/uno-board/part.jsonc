@@ -43,8 +43,8 @@
   "uses": {
     "ams1117-sot223": "0.2.7", "atmega328p-dip28": "0.2.9", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
     "capacitor-electrolytic-smd": "0.2.4", "ch340g": "0.2.8", "crystal-hc49us": "0.2.2", "diode-cd1206": "0.2.2",
-    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.5",
-    "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.7", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
+    "diode-m7-sma": "0.2.3", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.5",
+    "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.8", "ptc-fuse-1812": "0.2.2", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.1", "socket-strip-1x6": "0.2.1", "socket-strip-1x8": "0.2.2",
     "tactile-switch-ts42": "0.2.4", "usb-b-socket": "0.3.3",
   },
@@ -389,9 +389,8 @@
     { "what": "the 5 V rail's capacitors", "pins": ["5V"], "why": "Without them a button that puts 5V on a small capacitor dips 5V further than on the real board and draws a higher USB peak." },
     { "what": "the 3.3 V rail's capacitor", "pins": ["3V3"], "why": "Without it a level shifter between 5V and 3V3 gets false voltage and current problems, and A4 and A5 read up to 6.5 V for some microseconds." },
     { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
-    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
-    { "what": "hardware I2C edges", "pins": ["A4", "A5", "SDA", "SCL"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
-    { "what": "hardware I2C pin reads", "pins": ["A4", "A5", "SDA", "SCL"], "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit." },
-    { "what": "the TX and RX LEDs", "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out." },
+    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "On wires or resistors alone, a display takes each burst whole, its levels settled into 10 pF a pin plus the scene's wiring." },
+    { "what": "hardware I2C edges", "pins": ["A4", "A5", "SDA", "SCL"], "why": "On a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
+    { "what": "hardware I2C pin reads", "pins": ["A4", "A5", "SDA", "SCL"], "why": "Code that reads A4 or A5 during a transfer can see the line idle high, where the real pins move with each bit." },
   ],
 }

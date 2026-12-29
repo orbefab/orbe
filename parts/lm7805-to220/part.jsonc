@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "lm7805-to220",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "LM7805 5 V regulator, TO-220",
   "summary": "Fixed 5 V linear regulator in TO-220 for loads up to 1.5 A. The metal tab is ground.",
   "tags": ["regulator", "linear", "power", "through-hole"],
@@ -135,10 +135,6 @@
     {
       "what": "dropout shape",
       "why": "A real 7805's dropout shrinks at light load, and the simulated one holds the 2 V drop it has at 1 A."
-    },
-    {
-      "what": "ground current shape",
-      "why": "A real 7805's ground current varies with load and temperature, and the simulated one draws a fixed 4.6 mA."
     },
     {
       "what": "foldback current limit",

@@ -147,7 +147,7 @@
     },
     {
       "what": "oscillator tolerance",
-      "why": "A real HD44780's clock varies from part to part, which moves its busy times and blink rate, and the simulated controller runs at the typical 270 kHz.",
+      "why": "A real HD44780's clock varies from part to part, which moves its busy times and blink rate. This one runs at the typical 270 kHz.",
     },
     {
       "what": "5x10 font",

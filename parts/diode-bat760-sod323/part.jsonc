@@ -1,5 +1,5 @@
 {
-  "format": 14, "part": "diode-bat760-sod323", "version": "0.1.0", "title": "Schottky diode, BAT760, SOD-323", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "diode-bat760-sod323", "version": "0.1.1", "title": "Schottky diode, BAT760, SOD-323", "license": "MIT OR Apache-2.0",
   "summary": "Schottky diode in SOD-323, the BAT760, for up to 1 A. It drops about 0.3 V at 100 mA. The band marks the cathode, lead 1.",
   "tags": ["diode", "schottky", "smd"],
   "docs": { "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026": "https://www.diodes.com/assets/Datasheets/ds30498.pdf" },
@@ -16,11 +16,9 @@
     },
   },
   "not_simulated": [
-    { "what": "spread between parts", "why": "A real BAT760 can drop up to 55 mV more at 1 A, and the simulated diode follows the typical row." },
     { "what": "reverse breakdown", "why": "A real BAT760 breaks down past 30 V reverse, and the simulated diode never does." },
     { "what": "reverse leakage", "why": "A real BAT760 leaks 3 uA to 5 uA in reverse, more when hot, and the simulated diode levels off near 1.5 uA." },
     { "what": "junction capacitance", "why": "A real BAT760 has about 25 pF of capacitance at 5 V reverse, and the simulated diode has none." },
-    { "what": "temperature", "why": "A warm BAT760 drops less, and the simulated diode keeps its 25 C curve." },
     { "what": "power rating", "why": "A real BAT760 on small pads is rated for 250 mW, about 0.6 A held, and the simulation checks only its 1 A current rating." },
   ],
 }

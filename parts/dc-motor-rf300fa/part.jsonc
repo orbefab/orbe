@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "dc-motor-rf300fa",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "DC motor, Mabuchi RF-300FA-12350",
   "summary": "24 mm brushed DC motor, 1.5 to 6 V. Unloaded it runs 7200 rpm at 6 V. Switched on there, it peaks at 0.76 A. Reads rpm.",
   "tags": ["motor", "dc-motor", "brushed", "rf-300", "mabuchi", "actuator", "pwm", "rpm"],
@@ -76,7 +76,6 @@
     { "what": "commutation", "why": "A real motor's current ripples as its brushes cross the commutator, and the simulated current is smooth." },
     { "what": "torque", "why": "One constant sets speed and torque, so the shaft makes 13% more torque per ampere than the sheet, 2.84 mN*m at stall, not 2.51." },
     { "what": "starting torque", "why": "A real motor sticks until its voltage beats static friction. The simulated one has none, and turns at any voltage above about 0.17 V." },
-    { "what": "speed-dependent losses", "why": "A real motor's no-load current rises a little with speed, and the simulated friction stays at the sheet's 0.022 A." },
     { "what": "estimates", "why": "Inductance, rotor inertia and iron loss are estimates, and coast speed, flyback current and speed at low duty lean on them." },
     { "what": "shaft in 3D", "why": "The shaft does not turn in the 3D view, and rpm reads its speed." },
   ],

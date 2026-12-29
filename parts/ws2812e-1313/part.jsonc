@@ -3,7 +3,7 @@
 {
   "format": 14,
   "part": "ws2812e-1313",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "WS2812E-1313 addressable RGB LED, 1313",
   "summary": "Worldsemi WS2812E-1313 addressable RGB LED, 1.3 x 1.3 mm. Latches 24-bit GRB on DIN, passes the rest to DOUT; VDD 3.7 to 5.3 V, 12 mA a channel.",
   "tags": ["led", "rgb", "addressable", "ws2812", "ws2812e", "1313", "smd"],
@@ -178,7 +178,7 @@
     },
     {
       "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns.",
     },
   ],
 }

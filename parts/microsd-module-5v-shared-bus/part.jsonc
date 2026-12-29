@@ -27,7 +27,7 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/microsd-card-module-with-level-shifter/", "checked": "2026-12-27" }
   ],
   "uses": {
-    "ams1117-3v3-sot223": "0.1.0",
+    "ams1117-3v3-sot223": "0.1.1",
     "capacitor-0603": "0.2.0",
     "microsd-card": "0.1.0",
   },

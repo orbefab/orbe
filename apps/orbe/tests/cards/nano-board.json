@@ -24,9 +24,6 @@
           "what": "dropout shape"
         },
         {
-          "what": "ground current shape"
-        },
-        {
           "what": "thermal shutdown"
         }
       ],
@@ -135,9 +132,6 @@
       "id": "diode-sod123",
       "not_simulated": [
         {
-          "what": "spread between parts"
-        },
-        {
           "what": "reverse breakdown"
         },
         {
@@ -145,9 +139,6 @@
         },
         {
           "what": "junction capacitance"
-        },
-        {
-          "what": "temperature"
         },
         {
           "what": "power rating"
@@ -451,7 +442,7 @@
         "D13"
       ],
       "what": "hardware SPI edges to a display",
-      "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring."
+      "why": "On wires or resistors alone, a display takes each burst whole, its levels settled into 10 pF a pin plus the scene's wiring."
     },
     {
       "pins": [
@@ -459,7 +450,7 @@
         "D13"
       ],
       "what": "hardware SPI modes as records",
-      "why": "A display's bus stops the run on SPI mode 1 or 2 or a pin-change interrupt on D11 or D13, and a MAX7219 chain takes those bytes on their edges."
+      "why": "SPI mode 1 or 2, or a pin-change interrupt on D11 or D13, stops the run on a display's bus. A MAX7219 chain still runs."
     },
     {
       "pins": [
@@ -467,7 +458,7 @@
         "A5"
       ],
       "what": "hardware I2C edges",
-      "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run."
+      "why": "On a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run."
     },
     {
       "pins": [
@@ -475,7 +466,7 @@
         "A5"
       ],
       "what": "hardware I2C pin reads",
-      "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit."
+      "why": "Code that reads A4 or A5 during a transfer can see the line idle high, where the real pins move with each bit."
     },
     {
       "what": "upload auto-reset",
@@ -685,7 +676,7 @@
     "capacitor-tantalum-3216": "0.2.6",
     "ch340g": "0.2.8",
     "crystal-3215": "0.2.1",
-    "diode-sod123": "0.2.2",
+    "diode-sod123": "0.2.3",
     "led-0603": "0.2.4",
     "pin-header-1x15": "0.2.1",
     "pin-header-2x3": "0.2.1",

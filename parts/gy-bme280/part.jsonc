@@ -31,7 +31,7 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/gy-bme280-pressure-humidity-temperature-sensor-module/", "checked": "2026-12-15" }
   ],
   "uses": {
-    "bme280": "0.1.1",
+    "bme280": "0.1.2",
     "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0"
@@ -96,7 +96,7 @@
     },
     {
       "what": "accuracy",
-      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth, and the simulated one reads the scene's exact values, limited only by its resolution."
+      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth. The simulated one reads the scene's exact value, to its resolution."
     }
   ]
 }

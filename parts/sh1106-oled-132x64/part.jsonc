@@ -4,7 +4,7 @@
 // 8. 19 and 20 are D1 and D2, which I2C joins as SDA, and 15 is D/C#, which I2C reads as SA0.
 // The model is the engine's sh1106 on I2C.
 {
-  "format": 14, "part": "sh1106-oled-132x64", "version": "0.1.1", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "sh1106-oled-132x64", "version": "0.1.2", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
   "summary": "1.3 inch 128 x 64 white OLED panel with an SH1106 controller on the glass and a 30-pin FPC, wired for I2C at address 0x3C. The glass shows RAM columns 2 to 129.",
   "tags": ["oled", "display", "screen", "sh1106", "128x64", "i2c", "1.3"],
   "docs": {
@@ -58,7 +58,7 @@
     { "what": "chip select", "why": "The SH1106 sheet asks for CS pulled low on I2C, so ground it, and the simulated panel answers whatever CS reads." },
     { "what": "the panel supply", "pins": ["VBAT", "C1P", "C1N", "C2P", "C2N", "VCC", "VCOMH", "IREF"], "why": "The real panel's DC-DC converter and drive pins make its glass voltage, and the simulation draws that current from VDD, so tie VBAT to VDD." },
     { "what": "interface select", "pins": ["BS0", "BS1", "BS2", "RW", "ERD", "D3", "D4", "D5", "D6", "D7", "NC"], "why": "On the real panel these pins pick the bus, and the simulated panel always talks I2C, so they do nothing." },
-    { "what": "SSD1306 commands", "why": "The sheet does not list 20h, 8Dh or 2Eh, which Adafruit SH110X and U8g2 send, and the simulated panel lets them pass quietly, as real modules do." },
+    { "what": "SSD1306 commands", "why": "Adafruit SH110X and U8g2 send 20h, 8Dh and 2Eh, which the sheet does not list. This panel lets them pass quietly, as real modules do." },
     { "what": "reads", "why": "A real SH1106 can be read back, and the simulated one warns and reads 0xFF." },
     { "what": "contrast, timing and power-on noise", "why": "A real panel dims with its contrast setting and powers on full of noise, and the simulated one never dims and starts blank." },
     { "what": "panel colour", "why": "Real panels also come in blue, and the simulated glass is always white on black." },

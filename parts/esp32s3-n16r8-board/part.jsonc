@@ -27,9 +27,9 @@
   },
   "real": { "generic": true, "maker": "VCC-GND Studio", "number": "YD-ESP32-S3 N16R8", "datasheet": "YD-ESP32-S3-COREBOARD V1.4 schematic, 2022-09-23" },
   "uses": {
-    "auto-program-hold": "0.1.1", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-sod123": "0.2.2",
-    "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.6", "pin-header-1x22": "0.2.1",
-    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "solder-jumper": "0.1.0", "tactile-switch-ntc013": "0.2.3",
+    "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-sod123": "0.2.3",
+    "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.7", "pin-header-1x22": "0.2.1",
+    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.5", "solder-jumper": "0.1.1", "tactile-switch-ntc013": "0.2.3",
     "usb-c-socket": "0.1.0", "ws2812b-5050": "0.1.5"
   },
   "params": {
@@ -247,16 +247,16 @@
     { "what": "the RGB pads", "pins": ["GPIO48"], "look": true, "why": "Many boards come with them open, so the LED stays dark. Solder them, or see yours are joined, and set rgb_jumper to closed." },
     { "what": "the IN-OUT pads", "pins": ["5Vin"], "look": true, "why": "Boards come with them open, so 5Vin takes 5 V in and gives none. Solder them, or see yours are joined, and set in_out_jumper to closed." },
     { "what": "a single breadboard", "why": "It covers every free hole beside one row of pins, so put it across two breadboards to reach both." },
-    { "what": "PSRAM", "why": "The real board has 8 MB of octal PSRAM and the simulated one has none, so an app built with PSRAM=opi stops at boot with chip.flash_command." },
+    { "what": "PSRAM", "why": "The real one has 8 MB of octal PSRAM and the simulated one has none, so an app built with PSRAM=opi stops at boot with chip.flash_command." },
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real board these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the USB chip and its driver", "why": "A CP2102N stands in for the real CH343P, or the CH340 of some boards. A computer needs the driver for the chip the real board has." },
-    { "what": "the regulator and the diodes", "pins": ["3V3"], "why": "An 800 mA SGM2212 stands in for the sheet's 1 A CJ6107, and a 500 mA MBR0520 for each diode marked D26, so a heavy load warns a little early." },
+    { "what": "the regulator and the diodes", "pins": ["3V3"], "why": "An 800 mA SGM2212 stands in for the 1 A CJ6107, and a 500 mA MBR0520 for each diode marked D26, so a heavy load warns a little early." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "the USB-OTG and USB-JTAG pads", "pins": ["GPIO3"], "why": "Two more pairs of pads feed the USB socket's 5 V out and pull GPIO3 up. The simulated board has them open, as sold." },
-    { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
+    { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
-    { "what": "I2C0 and I2C1 edges", "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." }
+    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." }
   ]
 }
