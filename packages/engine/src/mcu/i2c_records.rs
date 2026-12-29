@@ -52,8 +52,10 @@
 //! rail, and on the edges each low stops that push and pulls far more back out. So the chip's
 //! supply stamps both at the rail, by the share of the time up to the chip's next stop that its
 //! bit table and the targets' answer hold each line low. Between transfers the rail rises as it
-//! does on the edges. Only a chip whose own supply is fed through a board's fuse and switch, as
-//! an Uno's, does this.
+//! does on the edges. With pull-ups to several rails a [`Low`] stamps this at each of them, and
+//! only where [`super::extremes`] finds that the lows move a held reading past its bar, since it
+//! takes many more steps. With pull-ups to one rail, only a chip whose own supply is fed through a
+//! board's fuse and switch, as an Uno's, does it whatever they move.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -86,7 +88,7 @@ use super::Mcu;
 use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
-use crate::active::{Chip, Core, I2cTake, Output, Supply};
+use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
@@ -169,7 +171,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut watches = Vec::new();
         let mut armed = Vec::new();
         let mut gates = Vec::new();
-        let mut lows = [None; 2];
+        let mut lows = [None, None];
         let mut inputs = Vec::new();
         for (scl, sda) in buses {
             let Some((lanes, taken)) = bus_qualifies(netlist, &lines, actives, k, [scl, sda])
@@ -178,7 +180,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             };
             inputs.extend(taken);
             armed.push((scl, sda));
-            lows = [lanes[0].low, lanes[1].low];
+            lows = [lanes[0].low.clone(), lanes[1].low.clone()];
             let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
             let lifts = feeds().filter_map(|feed| feed.lifts(chip));
             if !s3 && !avr {
@@ -231,7 +233,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 let watches = watches.pop().expect("its one bus");
                 host.mcu
                     .watch_i2c_supply(watches, &windows(netlist), &inputs);
-                if lows != [None; 2] {
+                if lows != [None, None] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
                     let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
@@ -339,9 +341,8 @@ fn nets_of(chip: &Chip, outputs: Vec<(usize, usize)>) -> Vec<[NetId; 2]> {
 #[derive(Default)]
 struct Lane {
     feed: Option<Feed>,
-    /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
-    /// as [`Supply::lows`] takes it.
-    low: Option<(usize, NetId, f64)>,
+    /// What its lows change, on a chip that draws it, as [`Supply::lows`] takes it.
+    low: Option<Low>,
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -472,6 +473,8 @@ fn bus_qualifies(
     // with pull-ups to several rails.
     let mut close = false;
     let mut several = false;
+    // Whether the master's own supply comes through a board's fuse and switch.
+    let mut fused = false;
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -480,6 +483,7 @@ fn bus_qualifies(
         let mut siemens = 0.0;
         let mut amps = 0.0;
         let mut rails: Vec<NetId> = Vec::new();
+        let mut to: Vec<(NetId, f64)> = Vec::new();
         let mut chips: Vec<PartId> = vec![master];
         for (id, part) in netlist.parts() {
             for (pin, &on) in part.model.pins().iter().enumerate() {
@@ -506,6 +510,7 @@ fn bus_qualifies(
                 }
                 amps += rail_volts(netlist, lines, other)? / ohms;
                 siemens += 1.0 / ohms;
+                to.push((other, 1.0 / ohms));
             }
         }
         // The line's released level, its Thevenin source, from the resistors to the rails and
@@ -538,6 +543,13 @@ fn bus_qualifies(
             return None;
         }
         let vcc = chip.outputs[outputs[lane]].vcc;
+        if tells_lows {
+            let output = &chip.outputs[outputs[lane]];
+            let own = output.pull_up.map(|ohms| (vcc, 1.0 / ohms));
+            let low = Low::new(outputs[lane], &to, own, output.low.resistance);
+            lanes[lane].low = Some(low);
+        }
+        fused |= set_volts(netlist, vcc).is_none();
         match rails[..] {
             [] => return None,
             [rail] => {
@@ -549,10 +561,6 @@ fn bus_qualifies(
                     share: to_rail / siemens,
                     vcc,
                 });
-                if set_volts(netlist, vcc).is_none() {
-                    let low = chip.outputs[outputs[lane]].low.resistance;
-                    lanes[lane].low = Some((outputs[lane], rail, 1.0 / (1.0 / to_rail + low)));
-                }
             }
             // What feeds them all stays on through the run, as `lows_decide_nothing` asks.
             _ => several = true,
@@ -590,11 +598,18 @@ fn bus_qualifies(
             }
         }
     }
-    let inputs = if close || several {
+    let (inputs, moves) = if close || several {
         lows_decide_nothing(netlist, master, nets, several, tells_lows)?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
+    if moves && !tells_lows {
+        return None;
+    }
+    // Drawing them takes the solver many more steps, so a run does only where they show.
+    if !moves && (several || !fused) {
+        lanes.iter_mut().for_each(|lane| lane.low = None);
+    }
     Some((lanes, inputs))
 }
 

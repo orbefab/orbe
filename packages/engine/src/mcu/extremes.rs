@@ -51,24 +51,29 @@ const MARGIN: f64 = 0.1;
 /// Codes whose warnings start when a current or a power has been over for long enough.
 const HEATS: [&str; 3] = ["rating.current", "rating.power", "regulator.current_limit"];
 
+/// The share of a held reading, and the volt under it, that a change may move it by, as
+/// `docs/engine/bars.md` sets them.
+const READING_BAR: [f64; 2] = [0.01, 1e-4];
+
 /// Whether whole bytes on `lines`, the bus of `master`, tell what its edges would in `netlist`.
 /// `several` says that its pull-ups go to several rails, and `measures` that `master` reads analog
 /// voltages against the supply the lows load. `None` when they may not. Otherwise the outputs of
 /// `master` that the solves take for inputs, as [`groups`] says, so the bus goes to its edges once
-/// the sketch drives one.
+/// the sketch drives one, and whether the lows move a held voltage past its bar, so that a run
+/// without them reads it wrong.
 pub(super) fn lows_decide_nothing(
     netlist: &Netlist,
     master: PartId,
     lines: [NetId; 2],
     several: bool,
     measures: bool,
-) -> Option<Vec<usize>> {
+) -> Option<(Vec<usize>, bool)> {
     let farads = farads(netlist, master, several)?;
     if measures && farads > SETTLED_FARADS {
         return None;
     }
     let (extremes, inputs) = Extremes::new(netlist, master, lines, measures)?;
-    extremes.tell_the_same().then_some(inputs)
+    Some((inputs, extremes.tell_the_same()?))
 }
 
 /// Farad of every capacitor a rail charges, a supply's own input too. With pull-ups to one rail,
@@ -324,6 +329,9 @@ struct Extremes {
     rated: Option<PinRatings>,
     drawn: Vec<Drawn>,
     rails: Vec<NetId>,
+    /// The nets off the lines whose voltage is a held reading: the scene's own, and a board's or a
+    /// module's pins. The name of one inside a module has more than one `__`.
+    held: Vec<NetId>,
     groups: Vec<Group>,
 }
 
@@ -385,6 +393,12 @@ impl Extremes {
         let Model::Chip(chip) = &netlist.part(master).model else {
             return None;
         };
+        let held = (netlist.nets())
+            .filter(|(net, name)| {
+                !lines.contains(net) && name.as_str().matches("__").nth(1).is_none()
+            })
+            .map(|(net, _)| net)
+            .collect();
         let (groups, inputs) = groups(&circuit, slot, lines, &rails, measures)?;
         let mut extremes = Extremes {
             columns,
@@ -396,6 +410,7 @@ impl Extremes {
             drawn,
             groups,
             rails: rails.into_iter().collect(),
+            held,
             circuit,
         };
         extremes.measure()?;
@@ -456,10 +471,16 @@ impl Extremes {
             .then_some(())
     }
 
-    /// Whether every load and every low tell the same in every round.
-    fn tell_the_same(&self) -> bool {
-        let tells = |round, pull_ups| self.same_in(round, pull_ups) == Some(true);
-        (0..self.rounds()).all(|round| tells(round, false) && tells(round, true))
+    /// Whether the lows move a held voltage in any round. `None` when a load or a low tells
+    /// something else in one.
+    fn tell_the_same(&self) -> Option<bool> {
+        let mut moves = false;
+        for round in 0..self.rounds() {
+            for pull_ups in [false, true] {
+                moves |= self.same_in(round, pull_ups)?;
+            }
+        }
+        Some(moves)
     }
 
     /// [`Self::drawn`], and what all the groups draw past what they draw in round `round`.
@@ -482,13 +503,16 @@ impl Extremes {
         drawn
     }
 
-    /// Whether every load and every low tell the same in round `round`, with the chips' pull-ups on
-    /// the bus as `pull_ups` says. `None` when a solve fails.
+    /// Whether the lows move a held voltage in round `round`, with the chips' pull-ups on the bus as
+    /// `pull_ups` says. `None` when a load or a low tells something else, or when a solve fails.
     fn same_in(&self, round: usize, pull_ups: bool) -> Option<bool> {
         let circuit = &self.circuit;
         let drawn = self.drawn_in(round);
         let mut walk = walk(circuit);
         let mut first: Option<Told> = None;
+        // Each load's solve with both lines high.
+        let mut high: Vec<Solution> = Vec::new();
+        let mut moves = false;
         // The most each regulator has at its input, drops and gives.
         let mut regulated = vec![[0.0f64; 3]; circuit.netlist.parts().count()];
         for low in [[false, false], [true, false], [false, true], [true, true]] {
@@ -501,10 +525,15 @@ impl Extremes {
                 };
                 let settled = settle(circuit, &mut walk, base)?;
                 if !(first.is_none() && solves.is_empty() || settled.switched.is_empty()) {
-                    return Some(false);
+                    return None;
                 }
                 solves.push(settled);
             }
+            let now = || solves.iter().map(|settled| &settled.iterate.solution);
+            if high.is_empty() {
+                high = now().cloned().collect();
+            }
+            moves |= high.iter().zip(now()).any(|(high, x)| self.moves(high, x));
             for (x, chips) in past_the_ends(&solves) {
                 let x = &x;
                 let at = Conditions::NOMINAL.at;
@@ -516,7 +545,7 @@ impl Extremes {
                     .collect();
                 let heats = warned.iter().any(|(code, _)| HEATS.contains(code));
                 if heats || self.passes_a_pin(round, x) || self.reads_between(round, x) {
-                    return Some(false);
+                    return None;
                 }
                 for ((_, part), most) in circuit.netlist.parts().zip(&mut regulated) {
                     let Model::LinearRegulator(reg) = &part.model else {
@@ -531,7 +560,7 @@ impl Extremes {
                     let own = input * crate::chip::regulator::evaluate(reg, gives, input).ig;
                     let limit = reg.max_power.as_ref();
                     if limit.is_some_and(|limit| drops * gives + own > limit.si.get()) {
-                        return Some(false);
+                        return None;
                     }
                 }
                 let levels = circuit.watches.levels(x, None, Undriven::NONE);
@@ -548,11 +577,20 @@ impl Extremes {
                     }
                 }
                 if first != told {
-                    return Some(false);
+                    return None;
                 }
             }
         }
-        Some(true)
+        Some(moves)
+    }
+
+    /// Whether a held voltage is further from `high` in `x` than its bar.
+    fn moves(&self, high: &Solution, x: &Solution) -> bool {
+        let [share, volt] = READING_BAR;
+        self.held.iter().any(|&net| {
+            let [high, x] = [high, x].map(|of| of.voltage(net));
+            (high - x).abs() > (share * x.abs()).max(volt)
+        })
     }
 
     /// What the circuit has besides itself in round `round` with the lines `low`, and each of

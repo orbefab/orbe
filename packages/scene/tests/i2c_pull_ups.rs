@@ -589,17 +589,94 @@ fn a_rail_the_chips_pull_ups_lift_is_no_lost_supply() {
         if edges {
             keep_on_edges(&mut json, ["b__A4", "b__A5"]);
         }
-        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
-        let mut session = Session::open(netlist).unwrap();
-        let mut steps = 0;
-        while let Some(at) = (session.next_at()).filter(|at| at.as_ps() < 69_000_000_000) {
-            session.advance_to(at);
-            steps += 1;
-        }
-        steps
+        steps_to(&json, &blobs, 69)
     };
     let (records, edges) = (steps(false), steps(true));
     assert!(records * 3 < edges, "{records} steps against {edges}");
+}
+
+/// How many steps the solver takes to `ms`.
+fn steps_to(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs, ms: u64) -> usize {
+    let netlist = parse_with(json.to_string().as_bytes(), blobs).unwrap();
+    let mut session = Session::open(netlist).unwrap();
+    let mut steps = 0;
+    while let Some(at) = (session.next_at()).filter(|at| at.as_ps() < ms * 1_000_000_000) {
+        session.advance_to(at);
+        steps += 1;
+    }
+    steps
+}
+
+/// A GY-521 on 5 V with module `n` of type `other`, whose supply is on `rail`, and `more` parts and
+/// `wires` on `board`.
+fn beside_a_gy_521(
+    [board, other, rail]: [&str; 3],
+    [more, wires]: [&str; 2],
+    sketch: &str,
+) -> (serde_json::Value, orbe_engine::blob::Blobs) {
+    let parts = format!(r#""m": {{ "type": "gy-521" }}, "n": {{ "type": "{other}" }}{more}"#);
+    let wires = format!(
+        r#"["b.5V", "m.VCC"], ["{rail}", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"],
+        ["b.A4", "n.SDA"]{wires}"#
+    );
+    module_json(board, &parts, &wires, sketch)
+}
+
+/// A sensor's 3.3 V rail beside a GY-521 on 5 V. The lines lift that rail and their lows pull it
+/// back, so it reads as on its edges only when both count: 3.300 V while a sketch keeps the bus
+/// busy, and more between the calls of one that asks for a missing module every 3 ms. It is an
+/// Uno's `3V3`, or a regulator of its own on a Nano's 5 V.
+#[test]
+fn a_rail_two_modules_lift_reads_as_on_the_edges() {
+    let own = [
+        r#", "reg": { "type": "xc6206-sot23" }"#,
+        r#", ["b.5V", "reg.VIN"], ["b.GND", "reg.VSS"]"#,
+    ];
+    let cases = [
+        (
+            ["uno", "gy-bmp280", "b.3V3"],
+            ["", ""],
+            "i2c_display_and_sensor",
+            69,
+        ),
+        (["uno", "gy-bmp280", "b.3V3"], ["", ""], "i2c_missing", 80),
+        (["uno", "gy-bme280", "b.3V3"], ["", ""], "i2c_missing", 80),
+        (["nano", "gy-bmp280", "reg.VOUT"], own, "i2c_missing", 80),
+    ];
+    for (on, more, sketch, ms) in cases {
+        let (mut json, blobs) = beside_a_gy_521(on, more, sketch);
+        json["analysis"]["transient"]["stop_ps"] = (ms * 1_000_000_000u64).into();
+        let rail = (json["parts"].as_array().unwrap().iter())
+            .find(|part| part["name"] == "n__u__sensor")
+            .map(|part| format!("#net.{}", part["pins"]["VDD"].as_str().unwrap()))
+            .unwrap();
+        let rail: Ref = rail.parse().unwrap();
+        let reads = |json: &serde_json::Value, records: bool| {
+            let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+            assert_eq!(armed(&netlist), records, "{on:?}");
+            let mut session = Session::open(netlist).unwrap();
+            session.advance_to(Time::from_ps(ms * 1_000_000_000));
+            session.probe().unwrap().get(&rail).unwrap().get()
+        };
+        let found = reads(&json, true);
+        keep_on_edges(&mut json, ["b__A4", "b__A5"]);
+        let edges = reads(&json, false);
+        assert!(
+            (found - edges).abs() < 1e-3,
+            "{on:?} {sketch}: {found} V against {edges} V"
+        );
+    }
+}
+
+/// Counting the lows takes many steps on a rail with a capacitor. Where they move no pin's voltage
+/// by its bar, a run leaves them out. These took 40,000 steps with them, and take about 1,000.
+#[test]
+fn two_modules_whose_rails_stay_put_take_few_steps() {
+    for on in [["uno", "gy-bme280", "b.5V"], ["nano", "gy-bmp280", "b.3V3"]] {
+        let (json, blobs) = beside_a_gy_521(on, ["", ""], "i2c_display_and_sensor");
+        let steps = steps_to(&json, &blobs, 72);
+        assert!(steps < 4_000, "{on:?}: {steps} steps");
+    }
 }
 
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could
