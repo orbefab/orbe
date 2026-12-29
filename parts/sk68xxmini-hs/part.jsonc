@@ -162,9 +162,5 @@
       "what": "bit times",
       "why": "A real LED's bit timing tolerance varies, and the simulated one accepts a 0 high of 220 ns to 400 ns and a 1 high of 580 ns to 1 us."
     },
-    {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns."
-    }
   ]
 }

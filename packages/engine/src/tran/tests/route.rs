@@ -12,11 +12,13 @@ use orbe_model::Time;
 
 use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
+use crate::finite::Finite;
 use crate::name::{Name, Ref};
-use crate::netlist::Netlist;
-use crate::session::{BUDGET, Session, Status};
+use crate::netlist::{Appended, Netlist};
+use crate::session::{BUDGET, Input, Session, Setting, Status};
+use crate::tran::{self, Rows};
 
-use super::active::{US, capacitor, circuit, resistor};
+use super::active::{US, capacitor, circuit, resistor, volts};
 use super::fixtures::open;
 use super::spi::{jedec_id_program, jedec_id_spi3_program};
 
@@ -586,29 +588,16 @@ fn s3_spi_netlist_until(
     crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
 }
 
+/// MOSI on MISO is no fault: the transfer goes out on the pads, and the chip reads them back.
 #[test]
-fn s3_spi2_mosi_shorted_to_miso_faults_at_the_first_record() {
+fn s3_spi2_mosi_shorted_to_miso_runs() {
     let netlist = s3_spi_netlist(&[], "cs", "mosi", "sclk", "mosi", &[]);
     let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Faulted);
-    let Some(Diagnostic::ChipLinkUnsupported {
-        pin,
-        other,
-        peripheral,
-        kind,
-        ..
-    }) = session.fault()
-    else {
-        panic!("expected ChipLinkUnsupported, got {:?}", session.fault());
-    };
-    assert_eq!(pin.to_string(), "#u1.pin.GPIO11");
-    assert_eq!(other.to_string(), "#u1.pin.GPIO13");
-    assert_eq!(*peripheral, "SPI2");
-    assert_eq!(*kind, LinkKind::Spi);
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
 }
 
-#[test]
-fn s3_spi2_into_hc595_faults_at_the_first_record() {
+/// SPI2 into a 74HC595, with `extra` parts.
+fn s3_spi2_into_hc595(extra: &[String]) -> Netlist {
     let hc595 = format!(
         r#"{{ "name": "sr1", "kind": "hc595",
           "pins": {{ "VCC": "vdd", "GND": "gnd", "SER": "mosi", "SRCLK": "sclk", "RCLK": "cs",
@@ -618,37 +607,81 @@ fn s3_spi2_into_hc595_faults_at_the_first_record() {
           "output": {STAGE}, "serial_output": {STAGE}, "input_threshold": {THRESHOLD},
           "ratings": {{ "pin_current": null, "supply_current": null, "input_margin": null, "output_margin": null }} }}"#
     );
-    let netlist = s3_spi_netlist(
+    let mut parts = vec![hc595];
+    parts.extend(extra.iter().cloned());
+    s3_spi_netlist(
         &["qa", "qb", "qc", "qd", "qe", "qf", "qg", "qh", "qhp"],
         "cs",
         "mosi",
         "sclk",
         "miso",
-        &[hc595],
-    );
+        &parts,
+    )
+}
+
+#[test]
+fn s3_spi2_shifts_into_an_hc595() {
+    let netlist = s3_spi2_into_hc595(&[]);
     let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Faulted);
-    let Some(Diagnostic::ChipLinkUnsupported {
-        pin,
-        other,
-        peripheral,
-        kind,
-        ..
-    }) = session.fault()
-    else {
-        panic!("expected ChipLinkUnsupported, got {:?}", session.fault());
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    // The read's clocks shift the last bit of 0x9F, a 1, through all eight stages.
+    let results = super::session::finish(session);
+    for net in ["qa", "qb", "qc", "qd", "qe", "qf", "qg", "qh"] {
+        let level = volts(results.trace().unwrap(), net).last().unwrap().1;
+        assert!(level > 3.0, "{net} at {level} V");
+    }
+}
+
+/// A transfer on the pads is the same in one call and cut anywhere, with MISO changed where the
+/// chip has run ahead, so that it goes back and plays on.
+#[test]
+fn an_s3_transfer_on_its_pads_split_and_rewound_writes_the_batch_folder() {
+    let pot = r#"{ "name": "pot1", "kind": "potentiometer",
+          "pins": { "a": "vdd", "b": "gnd", "wiper": "miso" },
+          "resistance": { "value": 1000.0, "unit": "ohm" },
+          "position": { "value": 0.05, "unit": "1" } }"#;
+    let base = s3_spi2_into_hc595(&[pot.to_string()]);
+    let crate::netlist::Analysis::Transient(transient) = *base.analysis() else {
+        unreachable!();
     };
-    assert_eq!(pin.to_string(), "#u1.pin.GPIO10");
-    assert_eq!(other.to_string(), "#sr1.pin.RCLK");
-    assert_eq!(*peripheral, "SPI2");
-    assert_eq!(*kind, LinkKind::Spi);
-    let message = session.fault().unwrap().message_with(&|r| r.to_string());
-    assert!(
-        message.contains("does not take SPI records there")
-            && message.contains("this is orbe's limit, not a fault it found in the build")
-            && message.contains("ask the maker before you change the sketch"),
-        "{message}"
-    );
+    let mut straight = tran::record(base.clone(), &transient, Rows::Steps).unwrap();
+    straight.advance_to(Time::from_ps(STOP));
+    let straight = super::session::finish(straight);
+    let cs = volts(straight.trace().unwrap(), "cs");
+    let low: Vec<u64> = (cs.iter().filter(|(_, v)| *v < 0.5))
+        .map(|&(at, _)| at)
+        .collect();
+    let (fall, rise) = (low[0], *low.last().unwrap());
+    assert!(rise - fall > US / 4, "CS is low from {fall} to {rise}");
+    let part = |share: u64| fall + (rise - fall) * share / 100;
+
+    let mut session = tran::record(base.clone(), &transient, Rows::Grid).unwrap();
+    let mut batch = base;
+    let pot = batch.part_id(&Name::new("pot1").unwrap()).unwrap();
+    for (run_to, at, position) in [(30, 31, 0.95), (52, 55, 0.05), (90, 91, 0.95)] {
+        let running = session.advance_to(Time::from_ps(part(run_to)));
+        assert_eq!(running, Status::Running);
+        let value = Finite::new(position).unwrap();
+        let applied = session
+            .apply(&Input {
+                part: Name::new("pot1").unwrap(),
+                at: Time::from_ps(part(at)),
+                setting: Setting::Level {
+                    field: "position".to_string(),
+                    value,
+                },
+            })
+            .unwrap();
+        assert_eq!(applied.at, Time::from_ps(part(at)));
+        let field = "position".to_string();
+        batch.append(pot, applied.at, Appended::Level { field, value });
+    }
+    for at in [part(93), part(99) + 1, rise + 7] {
+        session.advance_to(Time::from_ps(at));
+    }
+    assert_eq!(session.advance_to(Time::from_ps(STOP)), Status::Stopped);
+    let reference = crate::simulate(&batch);
+    super::session::assert_same_folder(&[], &batch, &reference, &super::session::finish(session));
 }
 
 /// An ST77916 on SPI2 with `ohm` in series on CS, SCLK and MOSI: the run's status and its
@@ -789,20 +822,33 @@ fn s3_spi2_miso_through_a_series_resistor_faults_on_read() {
     assert_eq!(other.to_string(), "#rmiso.pin.a");
     assert_eq!(*peripheral, "SPI2");
     assert_eq!(*kind, LinkKind::Spi);
+    let message = session.fault().unwrap().message_with(&|r| r.to_string());
+    assert!(
+        message.contains("this is orbe's limit, not a fault it found in the build")
+            && message.contains("it runs without #rmiso.pin.a on that net"),
+        "{message}"
+    );
 }
 
 #[test]
 fn s3_spi3_routing_faults_name_spi3_and_direct_st77916_succeeds() {
-    let loopback = s3_spi_netlist_with(
+    let panel = format!(
+        r#"{{ "name": "lcd1", "kind": "st77916",
+          "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
+                    "D0": "mosi", "D1": "miso", "D2": "d2", "D3": "d3",
+                    "RST": "vdd", "TE": "te", "BLK": "gnd" }},
+          "output": {STAGE}, "input_threshold": {THRESHOLD} }}"#
+    );
+    let looped = s3_spi_netlist_with(
         jedec_id_spi3_program().elf(),
-        &[],
+        &["d2", "d3", "te", "miso2"],
         "cs",
         "mosi",
         "sclk",
         "mosi",
-        &[],
+        &[panel.replace("miso", "miso2")],
     );
-    let session = run_session(&loopback);
+    let session = run_session(&looped);
     assert_eq!(session.status(), Status::Faulted);
     assert!(matches!(
         session.fault(),
@@ -813,13 +859,6 @@ fn s3_spi3_routing_faults_name_spi3_and_direct_st77916_succeeds() {
         })
     ));
 
-    let panel = format!(
-        r#"{{ "name": "lcd1", "kind": "st77916",
-          "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
-                    "D0": "mosi", "D1": "miso", "D2": "d2", "D3": "d3",
-                    "RST": "vdd", "TE": "te", "BLK": "gnd" }},
-          "output": {STAGE}, "input_threshold": {THRESHOLD} }}"#
-    );
     let pull = r#"{ "name": "rcs", "kind": "resistor", "pins": { "a": "cs", "b": "vdd" },
         "resistance": { "value": 10000.0, "unit": "ohm" }, "ratings": { "power": null } }"#
         .to_string();

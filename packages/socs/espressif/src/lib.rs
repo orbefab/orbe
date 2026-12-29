@@ -13,6 +13,7 @@ mod host;
 mod program;
 mod running;
 pub mod s3;
+mod shift;
 mod sleep;
 
 pub use built_for::built_for;

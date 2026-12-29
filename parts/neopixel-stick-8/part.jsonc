@@ -86,10 +86,6 @@
       "why": "The simulation leaves out the real stick's DIN resistor and supply capacitors, and a scene can add the resistor on DIN."
     },
     {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns."
-    },
-    {
       "what": "the LED package",
       "why": "The real stick uses 5050 LEDs, and this model draws smaller SK68XXMINI-HS pixels on the same pitch, seated on a header."
     },
