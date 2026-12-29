@@ -1422,8 +1422,9 @@ def bridge_lines(name, part, node, flips):
         halves = [f"{off!r}+{gates[k]}*{high - off!r}+{gates[k + 1]}*{low - off!r}" for k in (0, 2)]
         branch(supply, supply, "gnd", "+".join(halves))
     inputs = ["enable", "in1", "in2"] + (["standby"] if pins["standby"] != pins["enable"] else [])
+    rail = "vcc" if part.get("open_input") == "high" else "gnd"
     for pin in inputs:
-        branch(pin, pin, "gnd", f"v({pins[pin]},{pins['gnd']})/{number(part['input_resistance'])}")
+        branch(pin, pin, rail, f"v({pins[pin]},{pins[rail]})/{number(part['input_resistance'])}")
     return lines, branches
 
 

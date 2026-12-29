@@ -133,6 +133,16 @@ fn a_value_no_driver_has_is_refused_by_name() {
     }
 }
 
+/// `open_input` is `low`, `high` or left out, and nothing else.
+#[test]
+fn an_open_input_reads_low_or_high() {
+    let mut bridge = bridge();
+    for (open, refused) in [("low", false), ("high", false), ("floating", true)] {
+        bridge["open_input"] = open.into();
+        assert_eq!(!findings(&bridge).is_empty(), refused, "{open}");
+    }
+}
+
 /// A MOSFET stage has no drop, a bridge may have no diodes, no ceiling and no ratings, and its
 /// inputs may switch at a share of `vcc`.
 #[test]

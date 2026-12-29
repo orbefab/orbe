@@ -301,12 +301,16 @@ close
 ";
 
 fn driven() -> TempDir {
+    drives(DRIVEN, DRIVES)
+}
+
+fn drives(scene: &str, test: &str) -> TempDir {
     let hex = common::repo().join("apps/orbe/tests/firmware/drive/drive.hex");
     project(&[
-        ("scene.jsonc", DRIVEN.as_bytes()),
+        ("scene.jsonc", scene.as_bytes()),
         ("driver/part.jsonc", DRIVER.as_bytes()),
         ("build/drive.hex", &fs::read(hex).unwrap()),
-        ("tests/a.test", DRIVES.as_bytes()),
+        ("tests/a.test", test.as_bytes()),
     ])
 }
 
@@ -315,6 +319,23 @@ fn driven() -> TempDir {
 fn an_l298_drives_brakes_and_reverses_a_motor() {
     let test = orbe(driven().path(), &["test", "-v"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+/// The wire from D8 to IN1 is missing, so the motor stands still.
+#[cfg(feature = "preview")]
+#[test]
+fn a_driver_s_input_with_no_wire_fails_the_test_and_names_its_net() {
+    let wire = r#"["nano.D8", "drv.IN1"], "#;
+    assert!(DRIVEN.contains(wire));
+    let test = "open\nstep 100ms\nexpect @motor.rpm < 1rpm\nclose\n";
+    let dir = drives(&DRIVEN.replace(wire, ""), test);
+    let test = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(test.code, 1, "{}", test.stdout);
+    assert!(
+        test.stdout.contains("net.floating") && test.stdout.contains("drv.IN1"),
+        "{}",
+        test.stdout
+    );
 }
 
 #[cfg(not(feature = "preview"))]

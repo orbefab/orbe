@@ -545,13 +545,16 @@ At the operating point the inductance is a short and the shaft is held at rest, 
 | `source.resistance`, `sink.resistance` | `ohm` | greater than 0 |
 | `clamps.drop`, `clamps.resistance` | `V`, `ohm` | greater than 0. `clamps` is optional, the chip's own diodes |
 | `input_threshold` | `V` or `1` | `low` and `high`, each with its `typical`, in volts over `gnd` or in shares of `vcc` |
-| `input_resistance` | `ohm` | greater than 0, from each input to `gnd` |
+| `input_resistance` | `ohm` | greater than 0, from each input to `gnd`, or to `vcc` with `open_input` `high` |
+| `open_input` | | `low` or `high`, optional, what an input with no wire reads by the sheet |
 | `input_delays`, `enable_delays` | `ps` | `source_on`, `source_off`, `sink_on` and `sink_off` of each |
 | `vs`, `vcc` | | the levels and the draw of each supply |
 | `min`, `release`, `max` | `V` | greater than 0, with `release` at most `min` and `max` optional |
 | `off_current`, `low_current`, `high_current` | `A` | at least 0 |
 
 A stage with a `drop` is bipolar. It passes current one way, `(v - drop) / resistance` once past a knee 50 mV wide, and nothing back. A stage without one is a MOSFET's channel, a resistance both ways. Each clamp follows the bipolar law, from an output to `vs` and from `sense` to an output, whether the stage beside it is on or off. A stage that is off passes nothing.
+
+`open_input` is `low` on a chip with pull-downs, such as the TB6612FNG with its 200 kohm. That joins each input to `gnd` for [`net.floating`](diagnostics.md#netfloating), so an input left open warns of nothing. It is `high` on a chip whose input current runs out of the pin, such as the L293D, and left out when the sheet does not say, such as the L298's. An open input of either warns `net.floating`. It reads high on the first and low on the second.
 
 Each stage turns after its own delay, to the picosecond. The delays count from the input that moved, `enable_delays` when that is `enable` or `standby` or a supply came up. An input that comes back before a delay ends leaves that stage as it was. A stage does not turn on before the other one of its half bridge is off, so the two never short the supply.
 

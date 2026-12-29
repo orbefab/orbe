@@ -176,6 +176,7 @@
         "value": 200000.0,
         "unit": "ohm"
       },
+      "open_input": "low",
       "input_delays": {
         "source_on": {
           "value": 240000,

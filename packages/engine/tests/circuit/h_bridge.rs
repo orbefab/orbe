@@ -73,6 +73,23 @@ fn l298() -> Value {
     })
 }
 
+/// Half an L293D, TI SLRS008D, with the values of the `h-bridge-l293d` circuits. 3 uA runs out of
+/// an input at 0 V, typical.
+fn l293d() -> Value {
+    let input = [800 * NS, 400 * NS, 400 * NS, 800 * NS];
+    let mut bridge = l298();
+    bridge["source"] = json!({ "drop": val(0.9, "V"), "resistance": val(0.8333, "ohm") });
+    bridge["sink"] = json!({ "drop": val(0.7, "V"), "resistance": val(0.8333, "ohm") });
+    bridge["clamps"] = json!({ "drop": val(0.7, "V"), "resistance": val(1.0, "ohm") });
+    bridge["input_resistance"] = val(1_666_667.0, "ohm");
+    bridge["open_input"] = "high".into();
+    bridge["input_delays"] = delays(input);
+    bridge["enable_delays"] = delays(input);
+    bridge["vs"] = supply(4.5, 2.5, [0.0005, 0.0005, 0.0035]);
+    bridge["vcc"] = supply(4.5, 2.5, [0.002, 0.00875, 0.00325]);
+    bridge
+}
+
 /// One TB6612FNG channel, Toshiba 2007-06-30: 0.5 ohm over both of its MOSFETs and body diodes
 /// that drop 1 V at 1 A.
 fn tb6612() -> Value {
@@ -89,15 +106,15 @@ fn tb6612() -> Value {
             "low": { "value": 0.3, "unit": "1", "typical": val(0.5, "1") },
             "high": { "value": 0.7, "unit": "1", "typical": val(0.5, "1") },
         },
-        "input_resistance": val(200_000.0, "ohm"),
+        "input_resistance": val(200_000.0, "ohm"), "open_input": "low",
         "input_delays": delays(quick), "enable_delays": delays(quick),
         "vs": supply(4.5, 1.9, [1e-7; 3]),
         "vcc": supply(2.7, 1.9, [1e-7, 5.5e-4, 5.5e-4]),
     })
 }
 
-/// A bridge on `vs`, `vcc` and four inputs, each from a source, with `sense` on ground through
-/// 1 mohm.
+/// A bridge on `vs`, `vcc` and four inputs, each from a source or with no wire when null, with
+/// `sense` on ground through 1 mohm.
 struct Rig {
     bridge: Value,
     vs: Value,
@@ -131,7 +148,8 @@ impl Rig {
             self.bridge.clone(),
             resistor("rs", "sense", "gnd", 1e-3),
         ];
-        for (net, wave) in ["en", "in1", "in2", "stby"].into_iter().zip(&self.inputs) {
+        let inputs = ["en", "in1", "in2", "stby"].into_iter().zip(&self.inputs);
+        for (net, wave) in inputs.filter(|(_, wave)| !wave.is_null()) {
             parts.push(source(&format!("v_{net}"), net, wave.clone()));
         }
         parts.extend(self.extra.iter().cloned());
@@ -176,7 +194,11 @@ fn warnings(session: &Session) -> Vec<String> {
 
 /// `H`, `L` or `Z` of each output, from where 10 kohm to `vs` and to ground leave an open one.
 fn outputs(bridge: Value, vcc: f64, levels: [bool; 4]) -> String {
-    let mut rig = Rig::new(bridge, vcc, levels);
+    settled(Rig::new(bridge, vcc, levels)).0
+}
+
+/// The outputs of `rig`, as [`outputs`] reads them, and its warnings.
+fn settled(mut rig: Rig) -> (String, Vec<String>) {
     for (out, name) in [("out1", "a"), ("out2", "b")] {
         rig.extra
             .push(resistor(&format!("up_{name}"), "vs", out, 10_000.0));
@@ -190,7 +212,8 @@ fn outputs(bridge: Value, vcc: f64, levels: [bool; 4]) -> String {
         volts if (volts - 4.5).abs() < 1e-3 => 'Z',
         volts => panic!("{net} at {volts} V"),
     };
-    [level("#net.out1"), level("#net.out2")].iter().collect()
+    let read = [level("#net.out1"), level("#net.out2")].iter().collect();
+    (read, warnings(&session))
 }
 
 /// L298 figure 6 and L293D's function table: each output follows its input while the enable is
@@ -226,6 +249,28 @@ fn both_control_tables_drive_what_their_sheets_say() {
     ] {
         let got = outputs(tb6612(), 3.3, [pwm, in1, in2, stby]);
         assert_eq!(got, want, "{pwm} {in1} {in2} {stby}");
+    }
+}
+
+/// Forward, with one input's wire missing. The L298's sheet does not say what an open input
+/// reads, and here it reads low. The L293D's reads high. Both warn. The TB6612FNG's 200 kohm
+/// pulls it low, which its sheet guarantees, so it warns of nothing.
+#[test]
+fn an_open_input_warns_unless_the_chip_pulls_it_down() {
+    let (en, in1) = (["net.floating #net.en"], ["net.floating #net.in1"]);
+    for (bridge, vcc, open, want, warned) in [
+        (l298(), 5.0, 0, "ZZ", &en[..]),
+        (l298(), 5.0, 1, "LL", &in1),
+        (l293d(), 5.0, 0, "HL", &en),
+        (l293d(), 5.0, 1, "HL", &in1),
+        (tb6612(), 3.3, 0, "LL", &[]),
+        (tb6612(), 3.3, 1, "ZZ", &[]),
+    ] {
+        let mut rig = Rig::new(bridge, vcc, [true, true, false, true]);
+        rig.inputs[open] = Value::Null;
+        let (got, found) = settled(rig);
+        assert_eq!(got, want, "{vcc} V, input {open}");
+        assert_eq!(found, warned, "{vcc} V, input {open}");
     }
 }
 

@@ -180,9 +180,10 @@
         }
       },
       "input_resistance": {
-        "value": 35000000.0,
+        "value": 1666667.0,
         "unit": "ohm"
       },
+      "open_input": "high",
       "input_delays": {
         "source_on": {
           "value": 800000,

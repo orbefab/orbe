@@ -1,7 +1,7 @@
 {
   "deck_sha256": "4181782024621bf2991c31f4b4f53ced0b12297e574333b81b8d6220dc7736b4",
   "format": 0,
-  "netlist_sha256": "024ed2b2bf4df53b02173a26bbc344797f9a9ff8eda9fd7447856e5bb450664c",
+  "netlist_sha256": "7e5df8743905056f71574cf8634b53e7bc3c4cff2907c9abfc60c2211d65e923",
   "ngspice": "ngspice-42",
   "options": "temp=25 tnom=25 reltol=1e-5 abstol=1e-15 vntol=1e-12 gmin=1e-12",
   "tran": {

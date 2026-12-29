@@ -101,6 +101,17 @@ pub enum Control {
     InInPwm,
 }
 
+/// What a logic input with no wire reads, when the sheet says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenInput {
+    /// The chip has a pull-down, as the TB6612FNG's 200 kohm.
+    Low,
+    /// The input's own current runs out of the pin, as a TTL input's does. The L293D, whose
+    /// SLRS008D figure 3 has the base of a PNP on the pin.
+    High,
+}
+
 /// Which stages the inputs ask for, from the levels of its watches.
 fn asked(control: Control, levels: &[bool]) -> [bool; 4] {
     let [enable, in1, in2, standby] = [ENABLE, IN1, IN2, STANDBY].map(|k| levels[k]);
@@ -267,8 +278,10 @@ pub struct HBridge {
     pub input_threshold: Threshold,
     /// Whether `input_threshold` is in volts over `gnd`, not in fractions of `vcc`.
     pub threshold_in_volts: bool,
-    /// Ohm, greater than 0. From each logic input to `gnd`.
+    /// Ohm, greater than 0. From each logic input to `gnd`, or to `vcc` when an open one is high.
     pub input_resistance: Value,
+    /// `None` when the sheet does not say. Only a pull-down holds a net with nothing else on it.
+    pub open_input: Option<OpenInput>,
     pub input_delays: Delays,
     pub enable_delays: Delays,
     pub vs: Supply,
@@ -478,6 +491,14 @@ impl HBridge {
         (INPUT_PINS.into_iter()).filter(move |&pin| pin != HBridge::STANDBY || !same)
     }
 
+    /// The pin each logic input's resistance goes to.
+    fn input_rail(&self) -> usize {
+        match self.open_input {
+            Some(OpenInput::High) => HBridge::VCC,
+            Some(OpenInput::Low) | None => HBridge::GND,
+        }
+    }
+
     /// The ampere out of `out1` or `out2` in `state`, with each pin of the bridge at `volts`.
     pub(crate) fn output_current(
         &self,
@@ -508,7 +529,7 @@ impl HBridge {
         let siemens = 1.0 / self.input_resistance.si.get();
         let inputs = (self.loading()).map(|pin| {
             let line = Line { siemens, amps: 0.0 };
-            watt(pin, HBridge::GND, line)
+            watt(pin, self.input_rail(), line)
         });
         stages.sum::<f64>()
             + watt(HBridge::VS, HBridge::GND, vs)
@@ -607,7 +628,7 @@ pub(crate) fn stamp(bridge: &HBridge, state: &State, stamp: &mut Stamp<'_>) {
     }
     let input = 1.0 / bridge.input_resistance.si.get();
     for k in bridge.loading() {
-        stamp.conductance(pin(k), gnd, input);
+        stamp.conductance(pin(k), pin(bridge.input_rail()), input);
     }
 }
 
@@ -623,6 +644,8 @@ pub(crate) struct WireHBridge {
     clamps: Option<WireClamp>,
     input_threshold: WireThreshold,
     input_resistance: WireValue,
+    #[serde(default)]
+    open_input: Option<OpenInput>,
     input_delays: WireDelays,
     enable_delays: WireDelays,
     vs: WireSupply,
@@ -830,6 +853,7 @@ pub(crate) fn resolve_h_bridge(ctx: ParseCtx<'_>, wire: WireHBridge) -> Option<H
         input_threshold,
         threshold_in_volts,
         input_resistance: input_resistance?,
+        open_input: wire.open_input,
         input_delays: input_delays?,
         enable_delays: enable_delays?,
         vs: vs?,
@@ -902,8 +926,10 @@ impl Kind for HBridge {
             was.siemens == is.siemens && current_settled(was.amps, is.amps)
         })
     }
+    /// An input joins ground only through a pull-down. The input current of a part without one
+    /// holds no level against noise.
     fn dc_paths(&self) -> &'static [(usize, usize)] {
-        &[
+        const PATHS: [(usize, usize); 10] = [
             (HBridge::VS, HBridge::OUT1),
             (HBridge::OUT1, HBridge::SENSE),
             (HBridge::VS, HBridge::OUT2),
@@ -914,7 +940,11 @@ impl Kind for HBridge {
             (HBridge::IN1, HBridge::GND),
             (HBridge::IN2, HBridge::GND),
             (HBridge::STANDBY, HBridge::GND),
-        ]
+        ];
+        match self.open_input {
+            Some(OpenInput::Low) => &PATHS,
+            Some(OpenInput::High) | None => PATHS.split_at(6).0,
+        }
     }
     /// The heat in it.
     fn quantities(&self) -> &'static [Quantity] {
