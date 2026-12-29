@@ -27,6 +27,7 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)

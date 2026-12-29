@@ -90,6 +90,7 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Cst9217(_)
             | Chip::Esp32(_)
             | Chip::Esp32s3(_)
             | Chip::Ws2812(_)

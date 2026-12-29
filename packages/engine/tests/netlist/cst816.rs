@@ -1,5 +1,5 @@
 //! A `cst816` touch schedule: each point is after t = 0, at least 2000 ps after the previous
-//! one, and each coordinate is from 0 to 4095.
+//! one, and each coordinate is from 0 to 4095. A `cst9217`'s is on its glass of 466 by 466.
 
 use orbe_engine::netlist::{self};
 
@@ -70,8 +70,25 @@ fn a_coordinate_past_4095_is_span() {
         d,
         Diagnostic::NetlistValue {
             field,
-            rule: ValueRule::Span,
+            rule: ValueRule::Span { max: 4095 },
             ..
         } if field == "touches[0].x"
     )));
+}
+
+#[test]
+fn a_touch_off_a_cst9217_s_glass_is_span() {
+    let on = |x: u16, y: u16| {
+        let touches = format!(r#"[{{ "t_ps": 2000, "x": {x}, "y": {y}, "down": true }}]"#);
+        netlist::parse(chip(&touches).replace("cst816", "cst9217").as_bytes())
+    };
+    assert!(on(465, 465).is_ok());
+    for (x, y, field) in [(466, 0, "x"), (0, 466, "y")] {
+        let found = on(x, y).unwrap_err();
+        let said: Vec<_> = (found.iter())
+            .map(|found| serde_json::to_value(found).unwrap()["message"].clone())
+            .collect();
+        let want = format!("#u2 touches[0].{field} is 466.0; it must be from 0 to 465");
+        assert_eq!(said, [want]);
+    }
 }

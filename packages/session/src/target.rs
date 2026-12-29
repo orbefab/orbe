@@ -192,7 +192,7 @@ pub(crate) fn screen_reading(part: &MapPart) -> Option<&str> {
 }
 
 /// The engine kinds that take a finger: a `touch` event with a point `x`, `y` and `down`.
-pub(crate) const TOUCH_KINDS: [&str; 1] = ["cst816"];
+pub(crate) const TOUCH_KINDS: [&str; 2] = ["cst816", "cst9217"];
 
 /// The part's own engine part when it is a touch controller.
 pub(crate) fn touch_engine(part: &MapPart) -> Option<&str> {

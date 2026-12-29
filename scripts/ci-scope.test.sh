@@ -211,10 +211,11 @@ tracked=$(git ls-files | awk -F/ '{
   }
 }' | LC_ALL=C sort)
 # Named and never read. The Rust files name these scripts in messages, and the two Blocks'
-# firmware runs in circuit tests that the Rust tests run and the engine circuit checks do not.
+# firmware and the programs of packages/scene/tests/fixtures run in circuit tests that the Rust
+# tests run and the engine circuit checks do not.
 declare -A not_read=(
   [rust]="scripts/bless.sh scripts/model.sh scripts/site.sh scripts/tone-cases.sh"
-  [engine]="blocks/nano-button-led/build/button.ino.hex blocks/nano-oled/build/hello.ino.hex"
+  [engine]="blocks/nano-button-led/build/button.ino.hex blocks/nano-oled/build/hello.ino.hex packages/scene/tests/fixtures"
 )
 reads() {
   local job=$1 path named

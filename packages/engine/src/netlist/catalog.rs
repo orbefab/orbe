@@ -549,7 +549,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
         Chip::Hd44780(_) => &Hd44780::PINS,
-        Chip::Cst816(_) => &Cst816::PINS,
+        Chip::Cst816(_) | Chip::Cst9217(_) => &Cst816::PINS,
         Chip::Dht22(_) => &Dht22::PINS,
         Chip::Ds18b20(_) => &Ds18b20::PINS,
         Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
@@ -582,7 +582,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Ssd1306(part) | Chip::Sh1106(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
         Chip::Hd44780(part) => &part.pins,
-        Chip::Cst816(part) => &part.pins,
+        Chip::Cst816(part) | Chip::Cst9217(part) => &part.pins,
         Chip::Dht22(part) => &part.pins,
         Chip::Ds18b20(part) => &part.pins,
         Chip::HcSr501(part) => &part.pins,
@@ -730,6 +730,9 @@ define_kinds! {
             &crate::device::Hd44780::PINS;
         Cst816, "cst816",
             crate::device::cst816::WireCst816, crate::device::cst816::resolve_cst816,
+            &crate::device::Cst816::PINS;
+        Cst9217, "cst9217",
+            crate::device::cst816::WireCst816, crate::device::cst9217::resolve_cst9217,
             &crate::device::Cst816::PINS;
         Dht22, "dht22",
             crate::device::dht22::WireDht22, crate::device::dht22::resolve_dht22,
