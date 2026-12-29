@@ -2,13 +2,13 @@
   "part": "relay-srd-05vdc-sl-c",
   "source": {
     "script": "model.py",
-    "sha256": "2ac67539b80ebefe4979e2cb9c0cdd1cab06c41caecbff3a494e2ea8f45d60e2",
-    "bytes": 2064
+    "sha256": "4b0db883cad0af2d27721d2850e828602885665483ac8902ab2a54ebce774030",
+    "bytes": 3265
   },
   "files": {
     "relay-srd-05vdc-sl-c.glb": {
-      "sha256": "7c4a3b726b14bc0013831c367d8bf59f7778a04ceedc9af36c9ba401c4a407b4",
-      "bytes": 3136
+      "sha256": "0749d3b46ef745bdc4b41f42f405ab332441b8595bb49b1fe11a25491fc0e324",
+      "bytes": 49812
     },
     "relay-srd-05vdc-sl-c.anchors.json": {
       "sha256": "1d98a05c7da215fd3a1bca7807e5a60d9131143af5b42898fde82b42dfe6f4a0",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-9.5, -7.75, -3],
-    "max": [9.5, 7.75, 15.3]
+    "max": [9.5, 7.75, 15.32]
   },
   "kept_nodes": ["pin-1", "pin-2", "pin-3", "pin-4", "pin-5"],
-  "draw_calls": 6,
+  "draw_calls": 8,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_in": 8,
+      "primitives_out": 8
     }
   }
 }
