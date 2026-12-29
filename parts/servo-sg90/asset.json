@@ -2,13 +2,13 @@
   "part": "servo-sg90",
   "source": {
     "script": "model.py",
-    "sha256": "2c007a95d46d8bc13848baf6853f3011db55e4b35d7cda2bcbc0a6d9fc88245a",
-    "bytes": 7292
+    "sha256": "985a5c26fc7aee1d56aeb216ca7a5dce138e85eb657fccd71402d9324d8e7aa8",
+    "bytes": 7303
   },
   "files": {
     "servo-sg90.glb": {
-      "sha256": "69e32f232dbc4d8ab09bdd9bd3b79dc05cd94177282da7593a31d61f6dda0eeb",
-      "bytes": 214312
+      "sha256": "62909a8b99e48f677049f2942d9d41f4ce7458721f7a56cf000521b545e2cc0a",
+      "bytes": 134668
     },
     "servo-sg90.anchors.json": {
       "sha256": "4e2292e45e2b015ee198603cacaf38984ccf7a8846cf8a999da0e492794aef3e",

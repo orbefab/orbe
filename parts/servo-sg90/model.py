@@ -152,7 +152,7 @@ def _wire_path(lead):
 def _wire(lead):
     path = _wire_path(lead)
     plane = bd.Plane(origin=path @ 0, z_dir=path % 0)
-    return bd.sweep(plane * bd.Circle(WIRE_D / 2.0), path)
+    return bd.sweep(plane * bd.RegularPolygon(WIRE_D / 2.0, 8), path)
 
 
 def _connector():
