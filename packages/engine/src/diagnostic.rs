@@ -1849,9 +1849,14 @@ pub enum Diagnostic {
     /// `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`,
     /// or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`,
     /// `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of
-    /// `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set
-    /// `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
+    /// `RTC_CNTL_INT_ENA_RTC_REG`. These register settings end the run too:
     ///
+    /// - `modem_pd`, `cpu_pd`, `dig_peri_pd`, `rtc_peri_pd`, `vddsdio_pd`, `rtc_mem_pd`,
+    ///   `slow_clock`, `timer_not_armed`, `ext0_unpowered`, `deep_sleep` and a name that starts with
+    ///   `wakeup_`, with `peripheral` `RTC_CNTL`: the store set `RTC_CNTL_SLEEP_EN` for a light sleep
+    ///   that powers part of the chip down, a sleep that takes RTC memory's power, on another slow
+    ///   clock than `RC_SLOW_CLK`, with the timer on and no alarm or `ext0` on and the RTC pins' power
+    ///   off, a deep sleep of a chip not booted from flash, or with that wakeup source on.
     /// - `auto_wait_idle`, `auto_suspend`, `suspend` and `interrupt`, with `peripheral` `SPI1`: the
     ///   store set `SPI_MEM_WAITI_EN` in `SPI_MEM_FLASH_WAITI_CTRL_REG`, `SPI_MEM_FLASH_PES_EN` in
     ///   `SPI_MEM_FLASH_SUS_CTRL_REG`, a suspend or resume bit in `SPI_MEM_FLASH_SUS_CMD_REG`, or
@@ -2293,12 +2298,11 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store.
     ///
     /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a
-    /// chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
-    /// cycle the core runs no further and each pad drives as at power-on, while the rest of the
-    /// circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart
-    /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
-    /// neither.
+    /// `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` in `RTC_CNTL_OPTIONS0_REG` on a chip not
+    /// booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as
+    /// `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at
+    /// power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is
+    /// `chip.fault_restart`. A chip booted from flash boots again after either, which is neither.
     ChipRestart {
         part: Ref,
         at: Time,
@@ -2403,10 +2407,10 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
     ///
     /// `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose
-    /// restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what
-    /// ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
+    /// `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, and
+    /// `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset,
+    /// `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is
+    /// one of these.
     ///
     /// - `panic`: the hint `ESP_RST_PANIC`, which IDF's panic handler records after an abort, an
     ///   assert or an unhandled exception.
@@ -5088,9 +5092,6 @@ impl Diagnostic {
                     }
                     ("CPU", Setting::Sleep) => {
                         "put the chip to sleep in a reserved sleep mode".to_string()
-                    }
-                    ("RTC_CNTL", Setting::Register("pin_hold")) => {
-                        "enabled pin hold (gpio_hold_en)".to_string()
                     }
                     ("CHIP_PU", Setting::Register("download_boot")) => {
                         "came out of CHIP_PU reset with GPIO0 low, the strap for download boot,"

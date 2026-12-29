@@ -14,7 +14,7 @@ use orbe_engine::{SerialCursor, Session, Status};
 const MS: u64 = 1_000_000_000;
 const ROM: &str = "packages/scene/rom/esp32s3_rev0_rom.elf";
 
-fn volt(value: f64) -> Value {
+pub(super) fn volt(value: f64) -> Value {
     json!({ "value": value, "unit": "V" })
 }
 
@@ -24,15 +24,30 @@ fn ohm(value: f64) -> Value {
 
 /// 3.3 V, then each level of `supply` from its time on, in ms.
 fn steps(supply: &[(u64, f64)]) -> Value {
-    let events: Vec<Value> = (supply.iter())
+    steps_from(3.3, supply)
+}
+
+pub(super) fn steps_from(initial: f64, levels: &[(u64, f64)]) -> Value {
+    let events: Vec<Value> = (levels.iter())
         .map(|&(at, level)| json!({ "t_ps": at * MS, "level": volt(level) }))
         .collect();
-    json!({ "kind": "steps", "initial": volt(3.3), "events": events })
+    json!({ "kind": "steps", "initial": volt(initial), "events": events })
 }
 
 /// The stock sketch `sketch` on a chip whose supply takes each level of `supply` at its time, in
 /// ms. GPIO4 and TX each sit on a net of its own name.
 fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
+    let (netlist, blobs) = circuit(sketch, supply);
+    open_netlist(&netlist, &blobs)
+}
+
+pub(super) fn open_netlist(netlist: &Value, blobs: &Blobs) -> Session {
+    let json = serde_json::to_vec(netlist).unwrap();
+    Session::open_json(&json, blobs).unwrap_or_else(|refused| panic!("{refused:?}"))
+}
+
+/// The netlist of [`open`]'s circuit and its blobs.
+pub(super) fn circuit(sketch: &str, supply: &[(u64, f64)]) -> (Value, Blobs) {
     let fixture = repo("packages/scene/tests/fixtures").join(sketch);
     let mut blobs = Blobs::new();
     let mut blob = |bytes: Vec<u8>| {
@@ -64,7 +79,8 @@ fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
                     "high_drop": volt(0.0), "high_resistance": ohm(17.0),
                     "low_drop": volt(0.0), "low_resistance": ohm(17.0),
                 },
-                "pull_up_resistance": ohm(45_000.0), "leakage_resistance": ohm(66e6),
+                "pull_up_resistance": ohm(45_000.0), "pull_down_resistance": ohm(45_000.0),
+                "leakage_resistance": ohm(66e6),
                 "input_threshold": {
                     "low": { "value": 0.25, "unit": "1" }, "high": { "value": 0.75, "unit": "1" },
                 },
@@ -75,8 +91,7 @@ fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
             "passphrase": "orbe-password", "epoch_s": 1_773_480_360,
         },
     });
-    let json = serde_json::to_vec(&netlist).unwrap();
-    Session::open_json(&json, &blobs).unwrap_or_else(|refused| panic!("{refused:?}"))
+    (netlist, blobs)
 }
 
 /// Runs to `ms`, with no fault and nothing to tell.
@@ -87,7 +102,7 @@ fn run_to(session: &mut Session, ms: u64) {
 }
 
 /// What the chip has printed on the port that printed last, without the first `skip` bytes.
-fn printed(session: &Session, skip: usize) -> String {
+pub(super) fn printed(session: &Session, skip: usize) -> String {
     let (bytes, _) = (session.serial_since(SerialCursor::default())).expect("no byte forgotten");
     let port = bytes.last().map(|byte| byte.usart);
     let sent = bytes.iter().filter(|byte| Some(byte.usart) == port);
@@ -95,7 +110,7 @@ fn printed(session: &Session, skip: usize) -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
-fn volts(session: &Session, net: &str) -> f64 {
+pub(super) fn volts(session: &Session, net: &str) -> f64 {
     let net: Ref = format!("#net.{net}").parse().unwrap();
     session.probe().unwrap().get(&net).unwrap().get()
 }
@@ -146,10 +161,31 @@ fn an_esp32s3_whose_supply_goes_off_as_it_starts_starts_again() {
     starts_again("esp32s3-stock-serial", &[(3, 1)], 0.0, 300);
 }
 
-/// 2.44 V stops the chip, and only 3.0 V starts it.
+/// 2.3 V turns the chip off, and only 3.0 V starts it.
 #[test]
-fn an_esp32s3_starts_again_after_a_dip_to_its_brown_out_level() {
-    starts_again("esp32s3-stock-serial", &[(250, 20)], 2.44, 300);
+fn an_esp32s3_starts_again_after_a_dip_that_turns_it_off() {
+    starts_again("esp32s3-stock-serial", &[(250, 20)], 2.3, 300);
+}
+
+/// The sketch stays up from its seventh start on, which its count in RTC memory says. IDF's detector
+/// is set to 2.44 V. Its handler prints and restarts the chip, which it finds too low again until
+/// the supply is back.
+#[test]
+fn a_short_dip_browns_an_esp32s3_out_and_it_keeps_its_rtc_memory() {
+    let supply = [(3000, 2.35), (3020, 3.3), (3200, 2.42), (3220, 3.3)];
+    let mut session = open("esp32s3-stock-crash", &supply);
+    session.advance_to(Time::from_ps(3000 * MS));
+    let mut read = printed(&session, 0);
+    assert!(read.ends_with("start 7, reason 4\nup\r\n"), "{read}");
+    for (until, back) in [(3200, "8, reason 9"), (3400, "9, reason 9")] {
+        session.advance_to(Time::from_ps(until * MS));
+        assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+        let text = printed(&session, read.len());
+        let (low, up) = text.split_once("start ").expect("starts again");
+        assert!(low.contains("Brownout detector was triggered"), "{text}");
+        assert_eq!(up, format!("{back}\nup\r\n"), "{text}");
+        read = printed(&session, 0);
+    }
 }
 
 /// The sketch sleeps from soon after its start to 50 ms later, and twice more.
@@ -236,7 +272,7 @@ fn an_esp32s3_lets_go_of_its_pins_while_its_supply_is_off() {
     assert!(volts(&session, "GPIO4") > 3.2 && volts(&session, "TX") > 3.2);
 }
 
-/// One call and calls at random times give one run.
+/// One call and calls at random times give one run, over a brown-out too.
 #[test]
 fn an_esp32s3_run_in_any_steps_is_the_same_run_over_its_power_cycles() {
     let supply = [

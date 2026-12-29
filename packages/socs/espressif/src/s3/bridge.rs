@@ -89,6 +89,8 @@ pub struct Bridge {
     /// The chip starts again and has not read the boot strap on GPIO0 yet. The first run after
     /// the start reads it, once the power-on pull-up has landed.
     strap_pending: bool,
+    /// Its brown-out detector, set to reset the chip by itself, holds it off.
+    browned: bool,
     /// When the flash ends the program or erase that `CHIP_PU` cut the chip off from.
     flash_free: Option<Time>,
     /// Its program had started before the chip last turned off.
@@ -124,6 +126,7 @@ impl Clone for Bridge {
             power: self.power,
             load: self.load,
             strap_pending: self.strap_pending,
+            browned: self.browned,
             flash_free: self.flash_free,
             ran: self.ran,
             drove: self.drove,
@@ -153,6 +156,7 @@ impl Clone for Bridge {
             power,
             load,
             strap_pending,
+            browned,
             flash_free,
             ran,
             drove,
@@ -178,6 +182,7 @@ impl Clone for Bridge {
         *power = source.power;
         *load = source.load;
         *strap_pending = source.strap_pending;
+        *browned = source.browned;
         *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
@@ -262,6 +267,7 @@ impl Bridge {
             power: Power::Init,
             load: 0,
             strap_pending: false,
+            browned: false,
             flash_free: None,
             ran: false,
             drove: Drove::default(),
@@ -552,6 +558,10 @@ impl Bridge {
                 self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
                 return self.take_held(limit);
             }
+            Halt::Down(_) => {
+                self.go_down(at);
+                return self.take_held(limit);
+            }
             Halt::Fault(_, fault) => {
                 // A Moved landing of this tick is already 1 ps later, and the input there can
                 // refuse a pulse. The refusal stays on the tick, so its stop is the next
@@ -674,7 +684,7 @@ impl Bridge {
             let after = match halt {
                 Halt::Change { .. } => false,
                 Halt::Moved(tick) => self.tick_time(tick) == at,
-                Halt::Fault(..) => true,
+                Halt::Down(_) | Halt::Fault(..) => true,
             };
             assert!(after, "a cut at {at:?} meets {halt:?}, a stop by then");
         }
@@ -857,6 +867,25 @@ impl Bridge {
         self.strap_pending = false;
     }
 
+    /// The chip's digital core goes down at `at`, its tick 0 from there on, for a deep sleep or a
+    /// reset, as [`Bridge::turn_off`] has it. 1 ps later the pads do what they do from there.
+    fn go_down(&mut self, at: Time) {
+        self.ran = self.started();
+        self.drove = Drove {
+            since_reset: 0,
+            boot: Tick(0),
+            ..self.drove_by_now()
+        };
+        self.archive_before_reset(at);
+        self.cut_i2c(at);
+        self.chip.go_down();
+        self.queue_console(at);
+        self.rebase_i2c_moves(at);
+        self.power = Power::On { origin: at };
+        self.served = Some(at);
+        self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+    }
+
     /// Puts the chip back to the one that starts at a power-on, off from `at` on.
     fn reset(&mut self, at: Time) {
         let origin = self.origin();
@@ -878,7 +907,9 @@ impl Bridge {
             let booted = self.tick_time(self.chip.booted());
             at.as_ps().saturating_sub(booted.as_ps()) >= START_UP
         });
-        matches!(self.power, Power::On { .. }) && (up || self.chip.os_ticks())
+        matches!(self.power, Power::On { .. })
+            && !self.chip.sleeps_deep()
+            && (up || self.chip.os_ticks())
     }
 }
 
@@ -967,17 +998,21 @@ impl Mcu for Bridge {
 
     /// Its GPIOs' levels, in watch order, followed by the optional supply watch (high once
     /// `VCC - GND` reaches [`OPERATING_SUPPLY_MIN_V`](super::OPERATING_SUPPLY_MIN_V), low at or
-    /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)) and optional `CHIP_PU` watch (high above
+    /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)), the brown-out detector's (low at or below
+    /// [`BROWN_OUT_V`](super::BROWN_OUT_V)) and the optional `CHIP_PU` watch (high above
     /// `0.75 * VDD`, low below `0.25 * VDD`), then the [`I2cWatches`].
     fn input(&mut self, at: Time, levels: &[bool]) {
         let own = levels.len().min(self.i2c_watches.0);
         debug_assert!(
-            own >= self.gpios.len() && own <= self.gpios.len() + 2,
-            "expected one watch per GPIO plus optional supply and CHIP_PU watches"
+            own >= self.gpios.len() && own <= self.gpios.len() + 3,
+            "expected one watch per GPIO plus optional supply, brown-out and CHIP_PU watches"
         );
         let own = &levels[..own];
-        let powered = own.get(self.gpios.len()).copied().unwrap_or(true);
-        let chip_pu = own.get(self.gpios.len() + 1).copied().unwrap_or(true);
+        let power = |k: usize| own.get(self.gpios.len() + k).copied().unwrap_or(true);
+        let (supplied, over, chip_pu) = (power(0), power(1), power(2));
+        // A detector that resets the chip by itself holds it off, as a lost supply does.
+        self.browned = !over && (self.browned || self.chip.brown_out_resets());
+        let powered = supplied && !self.browned;
         let gpio_levels = &levels[..self.gpios.len()];
         let on = powered && chip_pu;
         match self.power {
@@ -1017,6 +1052,9 @@ impl Mcu for Bridge {
         if !powered {
             // The flash loses its supply too, and what it was in the middle of.
             self.flash_free = None;
+        }
+        if matches!(self.power, Power::On { .. }) {
+            self.chip.supply(!over);
         }
         self.hold_load(at);
         for (k, watches) in self.i2c_watches.1.iter().enumerate() {
@@ -1059,9 +1097,9 @@ impl Mcu for Bridge {
         for (port, scl, sda, out) in self.chip.take_i2c() {
             sent(self.i2c(port, [scl, sda], out));
         }
-        if !matches!(self.held, Some((_, Held::PowerDown))) {
-            self.cut_i2c.drain(..).for_each(&mut sent);
-        }
+        let served = self.served.unwrap_or(Time::ZERO);
+        let cut = self.cut_i2c.extract_if(.., |cut| cut.end <= served);
+        cut.for_each(&mut sent);
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {
             sent(self.duty(duty));
@@ -1457,7 +1495,7 @@ mod tests {
         let mut rebased = chip(&[], &[]);
         rebased.receive(tick_at_or_after(us(5)), b"b");
         assert_eq!(
-            usb(&[true, false]),
+            usb(&[true, true, false]),
             rebased.soc.usb,
             "CHIP_PU released at 10 us"
         );
@@ -2395,7 +2433,7 @@ mod tests {
         let mut core = bridge(&[0, 20], &stores);
 
         // Powered and CHIP_PU high at t = 0: GPIO0 drives high, GPIO20 holds USB D+ pull-up.
-        core.input(Time::ZERO, &[false, true, true, true]);
+        core.input(Time::ZERO, &[false, true, true, true, true]);
         let mut drove_high = false;
         while let Some(stop) = core.run_until(Time::from_ps(5_000_000)) {
             if core.drive()[0] == Drive::High {
@@ -2411,7 +2449,7 @@ mod tests {
 
         // Pull CHIP_PU low at 5 us: `input` leaves drives unchanged; 1 ps later all pads go Off.
         let fall_at = Time::from_ps(5_000_000);
-        core.input(fall_at, &[true, true, true, false]);
+        core.input(fall_at, &[true, true, true, true, false]);
         assert_eq!(core.drive()[0], Drive::High, "input leaves drive unchanged");
         let release = core
             .run_until(Time::from_ps(55_000_000))
@@ -2430,7 +2468,7 @@ mod tests {
         // Release CHIP_PU high at 55 us: restores power-on drives 1 ps later, restarts firmware,
         // and sets RTC_CNTL_RESET_STATE_REG to POWERON_RESET (0x01) for both cores.
         let rise_at = Time::from_ps(55_000_000);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         assert_eq!(core.drive(), &[Drive::Off, Drive::Off]);
         let power_on = core
             .run_until(Time::from_ps(65_000_000))
@@ -2439,7 +2477,7 @@ mod tests {
         assert_eq!(core.drive(), &[Drive::PullUp, Drive::PullUp]);
         assert!(core.strong_pull_up()[1]);
         // The pull-ups raise both pads, and GPIO0 straps the app's SPI boot.
-        core.input(power_on.at, &[true, true, true, true]);
+        core.input(power_on.at, &[true, true, true, true, true]);
 
         let mut drove_high_again = false;
         while let Some(stop) = core.run_until(Time::from_ps(65_000_000)) {
@@ -2478,8 +2516,8 @@ mod tests {
         const IO_MUX: u32 = 0x6000_9000;
         let us = |us: u64| Time::from_ps(us * 1_000_000);
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
-        let on = [true, true, true, true];
-        let off = [false, false, true, false];
+        let on = [true, true, true, true, true];
+        let off = [false, false, true, true, false];
         let mut held = bridge(&[0, 20], &stores);
         held.input(Time::ZERO, &on);
         while held.run_until(us(5)).is_some() {}
@@ -2489,12 +2527,12 @@ mod tests {
 
         for step in [1000, 7] {
             let mut core = held.clone();
-            core.input(us(55), &[false, false, true, true]);
+            core.input(us(55), &[false, false, true, true, true]);
             // A second pulse while it waits changes nothing.
             assert_eq!(core.run_until(us(60)), None);
             core.input(us(60), &off);
             assert_eq!(core.run_until(us(70)), None);
-            core.input(us(70), &[false, false, true, true]);
+            core.input(us(70), &[false, false, true, true, true]);
             let mut stops = Vec::new();
             let mut at = 70;
             while at < 200 {
@@ -2512,15 +2550,15 @@ mod tests {
         // The erase ends before the release.
         let mut core = held.clone();
         assert_eq!(core.run_until(us(120)), None);
-        core.input(us(120), &[false, false, true, true]);
+        core.input(us(120), &[false, false, true, true, true]);
         let stop = core.run_until(us(130)).expect("the power-on drives");
         assert_eq!(stop.at.as_ps(), us(120).as_ps() + 1);
 
         let mut core = held.clone();
-        core.input(us(55), &[false, false, true, true]);
-        core.input(us(56), &[false, false, false, false]);
+        core.input(us(55), &[false, false, true, true, true]);
+        core.input(us(56), &[false, false, false, false, false]);
         assert_eq!(core.run_until(us(80)), None, "no start without a supply");
-        core.input(us(80), &[false, false, true, true]);
+        core.input(us(80), &[false, false, true, true, true]);
         let stop = core.run_until(us(130)).expect("the power-on drives");
         assert_eq!(stop.at.as_ps(), us(80).as_ps() + 1);
     }
@@ -2534,18 +2572,18 @@ mod tests {
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
         let mut core = bridge(&[0, 20], &stores);
 
-        core.input(Time::ZERO, &[false, false, true, false]);
+        core.input(Time::ZERO, &[false, false, true, true, false]);
         let release = core.run_until(Time::from_ps(10_000_000)).expect("release");
         assert_eq!(release.at, Time::from_ps(1));
         assert_eq!(core.drive(), &[Drive::Off, Drive::Off]);
         assert_eq!(core.run_until(Time::from_ps(10_000_000)), None);
 
         let rise_at = Time::from_ps(10_000_000);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         let restore = core.run_until(Time::from_ps(20_000_000)).expect("restore");
         assert_eq!(restore.at, Time::from_ps(rise_at.as_ps() + 1));
         assert_eq!(core.drive(), &[Drive::PullUp, Drive::PullUp]);
-        core.input(restore.at, &[true, true, true, true]);
+        core.input(restore.at, &[true, true, true, true, true]);
         let mut drove_high = false;
         while core.run_until(Time::from_ps(20_000_000)).is_some() {
             if core.drive()[0] == Drive::High {
@@ -2573,18 +2611,18 @@ mod tests {
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
         let mut core = bridge(&[0, 20], &stores);
 
-        core.input(Time::ZERO, &[false, false, true, false]);
+        core.input(Time::ZERO, &[false, false, true, true, false]);
         assert_eq!(
             core.run_until(Time::from_ps(1)).map(|s| s.at),
             Some(Time::from_ps(1))
         );
         let rise_at = Time::from_ps(10_000_000);
         assert_eq!(core.run_until(rise_at), None);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         let restore = core.run_until(Time::from_ps(20_000_000)).expect("restore");
         assert_eq!(restore.at, Time::from_ps(rise_at.as_ps() + 1));
         // A button holds GPIO0 low against the pull-up; GPIO20 rises.
-        core.input(restore.at, &[false, true, true, true]);
+        core.input(restore.at, &[false, true, true, true, true]);
         let refused = core.run_until(Time::from_ps(20_000_000)).expect("refusal");
         assert_eq!(refused.at, Time::from_ps(rise_at.as_ps() + 2));
         let Some((
@@ -2613,13 +2651,13 @@ mod tests {
         let mut chip = chip(&[2], &[]);
         chip.follow_load();
         let mut core = Bridge::new(chip, vec![2], []);
-        core.input(Time::ZERO, &[false, true, true]);
+        core.input(Time::ZERO, &[false, true, true, true]);
         let running = core.load();
         assert_ne!(running, Load::Off.index());
 
         let fall = Time::from_ps(10_000_000);
         assert_eq!(core.run_until(fall), None);
-        core.input(fall, &[false, true, false]);
+        core.input(fall, &[false, true, true, false]);
         let held = core
             .run_until(Time::from_ps(20_000_000))
             .expect("held stop");
@@ -2629,7 +2667,7 @@ mod tests {
 
         let rise = Time::from_ps(20_000_000);
         assert_eq!(core.run_until(rise), None);
-        core.input(rise, &[false, true, true]);
+        core.input(rise, &[false, true, true, true]);
         let released = core
             .run_until(Time::from_ps(30_000_000))
             .expect("release stop");
@@ -2662,7 +2700,7 @@ mod tests {
 
         let run_with_splits = |splits: &[Time], rewind_at: Option<Time>| {
             let mut core = build();
-            core.input(Time::ZERO, &[true, true, true]);
+            core.input(Time::ZERO, &[true, true, true, true]);
             let mut stops = Vec::new();
             let mut frames = Vec::new();
             let mut checkpoints = vec![Time::ZERO];
@@ -2688,9 +2726,9 @@ mod tests {
                     |_| {},
                 );
                 if limit == fall {
-                    core.input(fall, &[true, true, false]);
+                    core.input(fall, &[true, true, true, false]);
                 } else if limit == rise {
-                    core.input(rise, &[false, true, true]);
+                    core.input(rise, &[false, true, true, true]);
                 }
                 if rewind_at == Some(limit)
                     && let Some((_, snap)) = saved.take()
@@ -2712,9 +2750,9 @@ mod tests {
                         |_| {},
                     );
                     if limit == fall {
-                        core.input(fall, &[true, true, false]);
+                        core.input(fall, &[true, true, true, false]);
                     } else if limit == rise {
-                        core.input(rise, &[false, true, true]);
+                        core.input(rise, &[false, true, true, true]);
                     }
                 }
                 i += 1;
@@ -2791,7 +2829,7 @@ mod tests {
                 [0, 1].map(|output| bridge.drove_since_reset(output)),
             ]
         };
-        bridge.input(Time::ZERO, &[false, false, true, true]);
+        bridge.input(Time::ZERO, &[false, false, true, true, true]);
         for (to, chip_pu, want) in [
             (1, false, [[false, true], [false, true]]),
             (2, true, [[false, true], [false, false]]),
@@ -2799,7 +2837,7 @@ mod tests {
         ] {
             while bridge.run_until(ms(to)).is_some() {}
             assert_eq!(drove(&bridge), want, "at {to} ms");
-            bridge.input(ms(to), &[false, false, true, chip_pu]);
+            bridge.input(ms(to), &[false, false, true, true, chip_pu]);
         }
     }
 

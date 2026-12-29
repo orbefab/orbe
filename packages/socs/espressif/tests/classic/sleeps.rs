@@ -70,6 +70,40 @@ fn each_source_wakes_the_chip_from_a_deep_sleep_with_its_cause() {
     });
 }
 
+/// The sketch holds its wake pins as inputs before it sets up the sleep, as ESPHome does. Each still
+/// follows its net, for `digitalRead` as for a wake.
+#[test]
+fn a_held_pin_wakes_the_chip() {
+    on_both_roms(|rom| {
+        let awake = awake(rom);
+        let seen = |letter: u8| {
+            let mut inputs = UART0.send(3, Tick(210 * MS), &[b'k', letter]);
+            inputs.extend(heard(letter).into_iter().filter(|&(_, pad, _)| pad != 3));
+            inputs.push((Tick(205 * MS), 18, true));
+            inputs.extend(UART0.send(3, Tick(1700 * MS), b"v"));
+            let seen = run(&mut awake.clone(), &inputs, Tick(2000 * MS));
+            assert_eq!(seen.fault(), None, "{}, {}", rom.name, char::from(letter));
+            seen
+        };
+        for (letter, cause, ext1) in [
+            (b'0', 2, "0"),
+            (b'a', 3, "200000000"),
+            (b'l', 3, "200000010"),
+        ] {
+            let app = seen(letter).app();
+            let woke = format!("reset 8, cause {cause}, ext1 {ext1}, ");
+            assert!(app[0].contains(&woke), "{}: {app:?}", rom.name);
+        }
+        for (letter, cause) in [(b'E', 2), (b'X', 3), (b'G', 7)] {
+            let text = seen(letter).text(0);
+            let woke = format!("light\r\n0, cause {cause}, ");
+            assert!(text.contains(&woke), "{}: {text}", rom.name);
+        }
+        let text = seen(b'v').text(0);
+        assert_eq!(text, "k done\nGPIO33 0\nv done\nGPIO33 1\nv done\n");
+    });
+}
+
 /// IDF times the sleep by a calibration over 10 cycles of the slow clock, which reads 0.025% short,
 /// so the hour ends 0.9 s late.
 #[test]

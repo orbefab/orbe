@@ -180,11 +180,6 @@ fn sens_settings_the_model_does_not_run_end_the_run_at_their_store() {
             "{refused:?}: {last:?}"
         );
     }
-    let program = stores(&[(SENS + 0x104, 1 << 31 | 1 << 30)]);
-    let mut chip = program.chip();
-    while chip.run_until(c(200)).is_some() {}
-    let listed: Vec<u32> = chip.unmodeled().map(|(address, _)| address).collect();
-    assert_eq!(listed, [SENS + 0x104], "IOMUX_CLK_EN is kept, not run");
 }
 
 const MEAS2_CTRL2: u32 = SENS + 0x30;

@@ -26,6 +26,11 @@ pub(crate) const DC_PATHS: [(usize, usize); 80] = {
     paths
 };
 
+/// Volt. How far over a level of its brown-out detector the supply rises before the detector takes
+/// it as back over it. No Espressif document gives a figure, so this is an assumption, a fifth of
+/// the 0.05 V a chip's level may be off by.
+pub(crate) const BROWN_OUT_BAND_V: f64 = 0.01;
+
 /// How many of a part's `names` are GPIOs. `VCC` and `GND` come before them, and `CHIP_PU` after
 /// them where the part wires it.
 pub(crate) fn gpio_count(names: &[&str]) -> usize {

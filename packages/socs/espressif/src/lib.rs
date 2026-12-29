@@ -7,6 +7,7 @@ mod ahead;
 mod built_for;
 mod crypto;
 pub mod esp32;
+mod holds;
 mod host;
 #[cfg(test)]
 mod program;

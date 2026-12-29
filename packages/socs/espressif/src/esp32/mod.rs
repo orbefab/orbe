@@ -304,7 +304,8 @@ impl Esp32 {
     /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
     pub fn input(&mut self, at: Tick, pad: u8, level: bool) {
         if let Some(asleep) = &mut self.sleeping {
-            asleep.look(at, self.soc.input_asleep(at, pad, level));
+            let up = self.soc.input_asleep(at, pad, level);
+            asleep.look(at, up, rtc::runs(asleep, at));
             return;
         }
         self.soc.input(at, pad, level);
@@ -602,7 +603,7 @@ impl Esp32 {
             }
         } else {
             asleep.reached = at;
-            asleep.look(at, self.soc.wakes(at));
+            asleep.look(at, self.soc.wakes(at), rtc::runs(&asleep, at));
             self.sleeping = Some(asleep);
         }
         true
