@@ -24,6 +24,8 @@ PIN_ABOVE = 3.0  # verify, the tail above the plastic, through a 1.6 board
 ICSP_PIN_ABOVE = 3.2  # verify
 BEND = 1.4  # how far above its plastic a bent pin turns  # verify
 
+NOTCH = (0.6, 0.35)  # wide and deep, between two pins  # verify
+
 STRIP_HEIGHT = 8.5
 STRIP_SOCKET = (1.0, 6.0)  # square opening, deep  # verify
 STRIP_WALL = 0.1
@@ -41,23 +43,36 @@ def _x(lead, count):
     return (lead - 1 - (count - 1) / 2.0) * PITCH
 
 
+def _notched_bar(count):
+    """A header's plastic: one bar with a V notch down each side between two pins, where it
+    breaks apart."""
+    half, end = PITCH / 2.0, count * PITCH / 2.0
+    wide, deep = NOTCH
+    near = [(-end, -half)]
+    for k in range(1, count):
+        x = -end + k * PITCH
+        near += [(x - wide / 2.0, -half), (x, -half + deep), (x + wide / 2.0, -half)]
+    near.append((end, -half))
+    points = near + [(x, -y) for x, y in reversed(near)]
+    wire = bd.Wire.make_polygon([bd.Vector(x, y, 0.0) for x, y in points], close=True)
+    return bd.extrude(bd.Face(wire), amount=PLASTIC, dir=(0, 0, 1))
+
+
 def row_shape(count):
-    """One square plastic bar. Each pin owns the segment it stands in, and
-    the segments meet, so a hover on one pin is not claimed by another.
-    Each pin runs `PIN_BELOW` under the plastic and stands `PIN_ABOVE`
-    proud of its top."""
+    """One plastic bar, `housing`, notched between the pins, and the pins, `pins`, each drawn as
+    one mesh. Each pin runs `PIN_BELOW` under the plastic and stands `PIN_ABOVE` proud of its top."""
     top = PLASTIC + PIN_ABOVE
-    children = []
-    for lead in range(1, count + 1):
-        x = _x(lead, count)
-        children.append(paint(box(x, 0, PLASTIC / 2.0, PITCH, PITCH, PLASTIC), f"housing-{lead}", _BLACK))
-        children.append(paint(box(x, 0, (top - PIN_BELOW) / 2.0, PIN, PIN, top + PIN_BELOW), f"pin-{lead}", _TIN))
+    pins = [box(_x(lead, count), 0, (top - PIN_BELOW) / 2.0, PIN, PIN, top + PIN_BELOW) for lead in range(1, count + 1)]
+    children = [
+        paint(_notched_bar(count), "housing", _BLACK),
+        paint(bd.Compound(pins), "pins", _TIN),
+    ]
     return bd.Compound(children=children, label=f"pin_header_1x{count}")
 
 
 def row_anchors(count):
     return [
-        glb.Anchor(lead, f"pin-{lead}", (_x(lead, count), 0.0, -PIN_BELOW), also=(f"housing-{lead}",))
+        glb.Anchor(lead, "pins", (_x(lead, count), 0.0, -PIN_BELOW), also=("housing",))
         for lead in range(1, count + 1)
     ]
 
@@ -106,46 +121,40 @@ def _icsp_xy(lead):
 
 
 def block_2x3_shape():
-    """One block. Pins stand `ICSP_PIN_ABOVE` above its top."""
-    children = [paint(box(0, 0, PLASTIC / 2.0, 2 * PITCH, 3 * PITCH, PLASTIC), "housing", _BLACK)]
-    for lead in range(1, 7):
-        children.append(
-            paint(
-                box(*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE / 2.0, PIN, PIN, ICSP_PIN_ABOVE),
-                f"pin-{lead}",
-                _TIN,
-            )
-        )
+    """One block, `housing`, and its pins, `pins`, which stand `ICSP_PIN_ABOVE` above its top."""
+    pins = [
+        box(*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE / 2.0, PIN, PIN, ICSP_PIN_ABOVE) for lead in range(1, 7)
+    ]
+    children = [
+        paint(box(0, 0, PLASTIC / 2.0, 2 * PITCH, 3 * PITCH, PLASTIC), "housing", _BLACK),
+        paint(bd.Compound(pins), "pins", _TIN),
+    ]
     return bd.Compound(children=children, label="pin_header_2x3")
 
 
 def block_2x3_anchors():
     return [
-        glb.Anchor(
-            lead,
-            f"pin-{lead}",
-            (*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE),
-            axis=(0.0, 0.0, 1.0),
-        )
+        glb.Anchor(lead, "pins", (*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE), axis=(0.0, 0.0, 1.0))
         for lead in range(1, 7)
     ]
 
 
 def socket_strip_shape(count):
-    """A housing `STRIP_HEIGHT` tall. Each contact is a liner `socket-<n>`
-    and a tail `tail-<n>` through the board."""
+    """A housing `STRIP_HEIGHT` tall, the contacts' liners, `sockets`, and their tails through
+    the board, `tails`, each drawn as one mesh."""
     opening, deep = STRIP_SOCKET
     tail, below = STRIP_TAIL
     hole = opening + 2.0 * STRIP_WALL
     housing = box(0, 0, STRIP_HEIGHT / 2.0, count * PITCH, PITCH, STRIP_HEIGHT)
-    housing = housing.cut(
-        *[box(_x(n, count), 0, STRIP_HEIGHT - deep / 2.0, hole, hole, deep) for n in range(1, count + 1)]
-    )
-    children = [paint(housing, "housing", _BLACK)]
-    for n in range(1, count + 1):
-        x = _x(n, count)
-        children.append(paint(socket_liner(x, 0, STRIP_HEIGHT, opening, deep, STRIP_WALL), f"socket-{n}", _GOLD))
-        children.append(paint(box(x, 0, -below / 2.0, tail, tail, below), f"tail-{n}", _TIN))
+    at = [_x(n, count) for n in range(1, count + 1)]
+    housing = housing.cut(*[box(x, 0, STRIP_HEIGHT - deep / 2.0, hole, hole, deep) for x in at])
+    sockets = [socket_liner(x, 0, STRIP_HEIGHT, opening, deep, STRIP_WALL) for x in at]
+    tails = [box(x, 0, -below / 2.0, tail, tail, below) for x in at]
+    children = [
+        paint(housing, "housing", _BLACK),
+        paint(bd.Compound(sockets), "sockets", _GOLD),
+        paint(bd.Compound(tails), "tails", _TIN),
+    ]
     return bd.Compound(children=children, label=f"socket_strip_1x{count}")
 
 
@@ -153,11 +162,11 @@ def socket_strip_anchors(count):
     return [
         glb.Anchor(
             n,
-            f"socket-{n}",
+            "sockets",
             (_x(n, count), 0.0, STRIP_HEIGHT),
             axis=(0.0, 0.0, 1.0),
             kind="socket",
-            also=(f"tail-{n}",),
+            also=("tails",),
         )
         for n in range(1, count + 1)
     ]

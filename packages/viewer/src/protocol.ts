@@ -109,6 +109,8 @@ export interface BuiltLead {
   readonly ref: Ref;
   /** Why its net is not simulated. */
   readonly why?: string;
+  /** Where a lead that shares its node is, in mm in its part's frame. */
+  readonly at?: Vec3;
 }
 
 /** A node that shows the glass of the screen on its `channels.screens` channel. */

@@ -85,7 +85,6 @@ def _back():
     for lead in range(1, 6):
         ink += word(right - NAME_IN, row(lead), IN_NAMES[lead - 1], 1.2, 3.6)
         ink += word(left + NAME_IN, row(lead), OUT_NAMES[lead - 1], 1.2, 3.6)
-        pads += [board.disc(-x, -row(lead), 0.01, 0.8, 8) for x in (right, left)]
     for centre in MODULES:
         ink += word(centre + 7.4, -14.3, "IN <", 1.7, 7.0)
         ink += word(centre - 7.4, -14.3, "< OUT", 1.7, 8.0)
@@ -93,7 +92,7 @@ def _back():
             x = centre + (k - 3.5) * PITCH
             pads += [board.disc(-x, -y, 0.01, 0.6, 6) for y in (-STRIP_Y, STRIP_Y)]
     for x, y in HOLES:
-        ink += board.ring(-x, -y, mark.PRINT_T, HOLE_D / 2.0 + 0.25, HOLE_D / 2.0 + 0.5, 12)
+        ink += board.ring(-x, -y, mark.PRINT_T, HOLE_D / 2.0 + 0.25, HOLE_D / 2.0 + 0.5, 10)
     # The links between two sections: the DOUT of the one upstream feeds the DIN of the next.
     for one, other in zip(MODULES, MODULES[1:], strict=False):
         x = (one + other) / 2.0

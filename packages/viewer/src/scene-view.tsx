@@ -24,7 +24,7 @@ import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
 import { DialPacer, shownParam } from "./dial";
 import { CLICK_PX, tiltBy, turnBy } from "./drag";
-import { type DrawnScene, disposeDrawn, drawScene, fromGltf, type GlowBinding, hitOn, showPrinted, type Tag, tagOf } from "./draw";
+import { type DrawnScene, disposeDrawn, drawScene, fromGltf, type GlowBinding, hitOn, pinAt, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
 import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
@@ -761,7 +761,7 @@ export function SceneView({
       return {
         x: event.nativeEvent.clientX,
         y: event.nativeEvent.clientY,
-        ref: hole?.ref ?? found.tag.ref,
+        ref: hole?.ref ?? pinAt(hit.object, hit.point)?.ref ?? found.tag.ref,
         part: instance.tag.ref,
         at: hit.point.toArray() as Vec3,
         touch: finger,
@@ -849,7 +849,9 @@ export function SceneView({
     }
     const at = { object: found.object, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
+    const pin = hole === undefined && control === undefined ? pinAt(hit.object, hit.point) : undefined;
     if (hole !== undefined) hover.set(hole);
+    else if (pin !== undefined) hover.set({ ref: pin.ref, why: pin.why, error: undefined, ...at });
     else if (control !== undefined) hover.set({ ref: control.ref, does: control.does, control: control.ref, why: found.tag.why, error: found.tag.error, ...at });
     else hover.set({ ref: found.tag.ref, ...(presses && found.tag.instance !== undefined ? { does: `Press ${found.tag.ref.slice(1)}` } : {}), why: found.tag.why, error: found.tag.error, ...at });
   };

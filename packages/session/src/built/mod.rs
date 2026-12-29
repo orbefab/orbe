@@ -15,10 +15,10 @@ mod refs;
 mod tests;
 mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbe_scene::{Instance, MountedOn, PartData, Placement, View};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::currents::{Link, LinkKind};
@@ -124,6 +124,10 @@ pub(crate) struct BuiltLead {
     /// Why its net is not simulated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) why: Option<String>,
+    /// Where a lead that shares its node with others is, in mm in its part's frame, so hover
+    /// finds it in the one mesh they are drawn as. Such a lead names no node here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<[f64; 3]>,
 }
 
 /// A colour on every mesh under a node, as CSS text such as `#d12b2b`.
@@ -589,6 +593,14 @@ impl<'v> Builder<'v> {
                 .ok_or_else(|| format!("{}: the GLB has no node \"{node}\"", instance.part))
         };
         let mut body = Body::default();
+        // Leads that name one node are one mesh, which hover can't tell apart.
+        let mut seen = BTreeSet::new();
+        let shared: BTreeSet<&str> = part
+            .anchors
+            .iter()
+            .filter_map(|anchor| anchor["node"].as_str())
+            .filter(|node| !seen.insert(*node))
+            .collect();
         for anchor in &part.anchors {
             let Some(lead) = anchor["lead"].as_u64() else {
                 continue;
@@ -601,12 +613,19 @@ impl<'v> Builder<'v> {
                 continue;
             };
             let also = anchor["also"].as_array().into_iter().flatten();
+            let merged = anchor["node"]
+                .as_str()
+                .is_some_and(|node| shared.contains(node));
             let nodes = anchor["node"]
                 .as_str()
                 .into_iter()
                 .chain(also.filter_map(Value::as_str))
+                .filter(|_| !merged)
                 .map(String::from)
                 .collect();
+            let at = merged
+                .then(|| <[f64; 3]>::deserialize(&anchor["at"]).ok())
+                .flatten();
             let why = self
                 .pin_reasons
                 .get(hover.as_str())
@@ -615,6 +634,7 @@ impl<'v> Builder<'v> {
                 nodes,
                 r#ref: hover,
                 why,
+                at,
             });
         }
         let view = &part.view;

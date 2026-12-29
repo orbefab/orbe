@@ -87,6 +87,13 @@ function anchorShape(anchors) {
  * A lead is the mesh of the node an anchor names, so its tip is taken from that node's own
  * vertices, not its children's.
  */
+/** How far `point` is from the line through `at` along the unit vector `axis`. */
+function offLine(point, at, axis) {
+  const to = point.map((v, i) => v - at[i]);
+  const along = to.reduce((sum, v, i) => sum + v * axis[i], 0);
+  return Math.hypot(...to.map((v, i) => v - along * axis[i]));
+}
+
 export function anchorCheck(part, anchors, nodes) {
   anchorShape(anchors);
   if (anchors.part !== part.id || anchors.units !== 'mm') {
@@ -100,6 +107,9 @@ export function anchorCheck(part, anchors, nodes) {
   const extra = leads.filter((lead) => !part.leads.has(lead));
   if (extra.length) fail('anchors', `the anchors have ${leadList(extra)}, which \`pins\` does not have`);
 
+  // Leads that name one node are drawn as one mesh, so each one's tip is looked for near it.
+  const named = anchors.anchors.map((a) => a.node).filter((node) => node !== null);
+  const shared = new Set(named.filter((node, i) => named.indexOf(node) !== i));
   let largest = 0;
   const vertices = anchors.anchors.some((a) => a.node === null) ? nodes.flatMap((n) => n.points) : [];
   for (const a of anchors.anchors) {
@@ -116,7 +126,9 @@ export function anchorCheck(part, anchors, nodes) {
     if (!points.length) {
       fail('anchors', `lead ${a.lead}'s node \`${a.node}\` has no vertices of its own; a lead's mesh must be on the node its anchor names`);
     }
-    const at = tip(points, a.axis);
+    const own = shared.has(a.node) ? points.filter((p) => offLine(p, a.at, a.axis) <= CUT_REACH) : points;
+    if (!own.length) fail('anchors', `lead ${a.lead}'s node \`${a.node}\` has no vertex within ${CUT_REACH} mm of its axis`);
+    const at = tip(own, a.axis);
     const miss = distance(at, a.at);
     if (!(miss <= TIP_TOLERANCE)) {
       fail(
