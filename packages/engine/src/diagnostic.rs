@@ -1902,22 +1902,22 @@ pub enum Diagnostic {
     ///   bit, or changed the APB clock rate while an operation ran.
     /// - `hw_flow`, `sw_flow`, `sw_rts`, `sw_dtr`, `rs485`, `irda`, `autobaud`, `break`,
     ///   `power_down`, `glitch`, `stop_bits`, `fifo_size`, `high_speed`, `divider`, `clock`,
-    ///   `sclk_frac`, `clock_off`, `mem_clock`, `reset_while_sending`, `baud_while_sending` and
+    ///   `sclk_frac`, `clock_off`, `mem_clock`, `reset_while_sending`, `invert_while_sending` and
     ///   `clock_change_while_sending`, with `peripheral` `UART0`, `UART1` or `UART2`: the store set
     ///   hardware or software flow control (except `UART_SW_FLOW_CON_EN` with `UART_FORCE_XOFF`
     ///   alone, which ESP-IDF's light sleep writes before `RTC_CNTL_SLEEP_EN`, unless a TX FIFO
     ///   write follows), set `sw_rts` or `sw_dtr`, RS485, IrDA (CONF0 bits 9 to 13 and bit 16;
     ///   loopback, bit 14, is run), autobaud, a break or `mem_force_pd`, enabled the glitch filter,
     ///   wrote a stop-bit field of 0, wrote an `rx_size` or `tx_size` other than 1, cleared
-    ///   `high_speed`, would start a frame at a divider of 0, selected a baud clock other than APB
-    ///   or the crystal, wrote a nonzero `sclk_div_a` or `sclk_div_b`, wrote the TX FIFO while the
-    ///   baud clock was off and the module clock still ran, read or wrote the FIFO or would start a
-    ///   frame while the module was running and `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear,
-    ///   reset a FIFO or the baud core while a frame was shifting, changed the divider, the frame,
-    ///   the idle count, an inversion, loopback or the baud-clock divider or source while a frame
-    ///   was shifting, or changed the APB rate while an APB-clocked port was shifting. A module
-    ///   clock that is off, or a peripheral reset that holds the port, does not end the run. The
-    ///   access completes and the shifter stops, as [esp32s3.md](esp32s3.md#what-it-models) says.
+    ///   `high_speed`, would start a frame at a divider of 0 or set it while one was shifting,
+    ///   selected a baud clock other than APB or the crystal, wrote a nonzero `sclk_div_a` or
+    ///   `sclk_div_b`, wrote the TX FIFO while the baud clock was off and the module clock still
+    ///   ran, read or wrote the FIFO or would start a frame while the module was running and
+    ///   `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear, reset the baud core while a frame was
+    ///   shifting, changed an inversion or loopback while a frame was shifting, or changed the APB
+    ///   rate while an APB-clocked port was shifting. A module clock that is off, or a peripheral
+    ///   reset that holds the port, does not end the run. The access completes and the shifter
+    ///   stops, as [esp32s3.md](esp32s3.md#what-it-models) says.
     /// - `fifo_pointers`, with `peripheral` `UART0`, `UART1` or `UART2`: the store wrote the TX
     ///   FIFO, or the load read the RX FIFO, after a peripheral or core reset of that port that
     ///   came after a byte entered that FIFO, with no reset bit for that FIFO since: `txfifo_rst`
