@@ -33,7 +33,7 @@
   },
   "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
-    { "what": "the order of the legs", "why": "Common PN2222A and 2N2222A parts in this body have collector and emitter swapped, and switch poorly wired as here, so check the sheet of yours.", "pins": ["collector", "emitter"], "look": true },
+    { "what": "the order of the legs", "why": "Common PN2222A and 2N2222A parts in this body have collector and emitter swapped. Wired as here, those switch poorly, so check the sheet of yours.", "pins": ["collector", "emitter"], "look": true },
     { "what": "high-current beta", "why": "Above about 300 mA a real 2N2222 needs about a tenth of its load current in the base. The simulated one switches on with less and stays cooler." },
     { "what": "low-current beta", "why": "A real 2N2222's gain falls below about 1 mA, and the simulated one keeps its gain, so it needs less base current there." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
