@@ -21,13 +21,11 @@
 //! factory modes, the low-power modes, or the bootloader that takes new firmware. An access to one
 //! of those warns `chip.unmodeled_feature` once and does nothing.
 
-#[path = "../cst816/finger.rs"]
-mod finger;
-
-use finger::{IntPulse, Point};
 use orbe_model::{
     Ack, Cx, Device, Dir, Drives, Error, Event, I2cTarget, Levels, Params, State, Stop, Time,
 };
+
+use super::finger::{IntPulse, Point};
 
 /// Watch order: SCL, SDA, INT, which the model does not read, RST, then the supply.
 pub const WATCH_SCL: usize = 0;

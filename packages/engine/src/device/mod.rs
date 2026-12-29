@@ -3,7 +3,7 @@
 //! wire type and its [`Row`], which `Model::device` maps its parts to. The `hd44780_i2c`
 //! backpack has no `model.rs` of its own: its device sits beside the HD44780U controller it
 //! shares with `hd44780`, in `hd44780/backpack.rs`, which `hd44780/model.rs` includes.
-//! The two touch controllers share `cst816/finger.rs` the same way.
+//! So does the `cst9217`, whose device is `cst816/cst9217.rs`.
 
 pub(crate) mod ahct125;
 pub(crate) mod bmp280;

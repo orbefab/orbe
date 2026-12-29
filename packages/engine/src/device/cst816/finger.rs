@@ -1,6 +1,5 @@
 //! What the touch controllers share: a finger's point, as a touch event gives it, and the pulse
-//! on `INT` that tells the host to read it. The `model.rs` of `cst816` and that of `cst9217` each
-//! include this file.
+//! on `INT` that tells the host to read it.
 
 use orbe_model::{Drive, Fields, Time};
 

@@ -1,14 +1,14 @@
-//! The `cst9217` touch controller part. [`model`] is the device: its registers, `INT`, `RST` and
-//! its supply. Its pins, its netlist fields and its electrical side are those of the
-//! [`cst816`](super::cst816), and this file holds what differs: the bus address, the supply it
-//! starts at, and a glass that a touch must be on.
+//! The `cst9217` touch controller part. Its device sits beside the CST816's, in
+//! `cst816/cst9217.rs`: its registers, `INT`, `RST` and its supply. Its pins, its netlist fields
+//! and its electrical side are those of the [`cst816`](super::cst816), and this file holds what
+//! differs: the bus address, the supply it starts at, and a glass that a touch must be on.
 
-pub(crate) mod model;
 #[cfg(test)]
 mod tests;
 
 use orbe_model::{Device, Fields};
 
+use super::cst816::model::cst9217 as model;
 use super::cst816::{self, Cst816, WireCst816};
 use super::{EventSpec, FieldSpec, Row};
 use crate::active::i2c::{Bus, Engine};

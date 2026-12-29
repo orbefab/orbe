@@ -4,7 +4,7 @@
 //! hold. The host's I2C engine runs the bus at address 0x15. The `cst9217` has the same netlist
 //! struct and electrical side.
 
-mod model;
+pub(crate) mod model;
 #[cfg(test)]
 mod tests;
 

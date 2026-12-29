@@ -1295,7 +1295,7 @@ A `cst816` has no `ratings` object and no `i`, `v`, or `p`. Its logic signals ar
 
 `kind` is `cst9217`, a Hynitron touch controller for one finger on a round glass of 466 by 466 points. It is an I2C target at address 0x5A. Its pins, its fields, its open-drain `SDA` and `INT` and its logic signals are those of a [`cst816`](#cst816), and so is its `touches` list, except that `x` and `y` run from 0 to 465, else rule `span`.
 
-No CST9217 datasheet is public. The model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst9217/model.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
+No CST9217 datasheet is public. The model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst816/cst9217.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
 
 A transfer starts with a register address of two bytes, high first. Each byte read moves the address on by one.
 

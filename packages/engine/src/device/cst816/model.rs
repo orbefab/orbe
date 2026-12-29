@@ -3,7 +3,11 @@
 //!
 //! A touch is an event. The drives do not change then. `INT` falls 1 ps later and rises after
 //! [`INT_PULSE_PS`](finger::INT_PULSE_PS). That width is a guess.
+//!
+//! [`cst9217`] is the CST9217, which shares [`finger`].
 
+#[path = "cst9217.rs"]
+pub mod cst9217;
 #[path = "finger.rs"]
 mod finger;
 
