@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-water-alarm` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-water-alarm",
+  "version": "0.1.0",
+  "title": "Water alarm on a Nano",
+  "summary": "Let the water rise in the Inputs card and the buzzer beeps until the sensor is dry again. A water level sensor feeds A0, and the Nano prints what it reads.",
+  "board": "nano-board",
+  "tags": ["water", "leak", "flood", "alarm", "water level", "sensor", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

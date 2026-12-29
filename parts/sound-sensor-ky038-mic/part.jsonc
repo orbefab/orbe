@@ -1,0 +1,74 @@
+// Unlisted: the electret microphone of the KY-038 and the sound it hears, set by a person.
+//
+// A quiet microphone draws a steady current through the trimmer, here `body`. Sound makes that
+// current swing. `tone` is a 555 inside the model that stands for a steady loud sound of about
+// 1 kHz, and `reach` passes its swing on to SIG. While it is quiet, `loud` is open and `tone` rests.
+{
+  "format": 14,
+  "part": "sound-sensor-ky038-mic",
+  "version": "0.1.0",
+  "title": "Microphone of the KY-038 (internal)",
+  "summary": "Unlisted microphone inside sound-sensor-ky038. A loud sound makes SIG swing.",
+  "tags": ["microphone", "sound", "electret", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Joy-IT KY-038 microphone sound sensor": "https://sensorkit.joy-it.net/en/sensors/ky-038" },
+  "real": { "generic": true, "maker": null, "number": "Electret microphone", "datasheet": "Joy-IT KY-038 microphone sound sensor" },
+  "pins": { "SIG": [1], "GND": [2], "FEED": [3], "WAVE": [4], "CAP": [5], "DIS": [6], "CONT": [7] },
+  "params": {
+    "loud": { "bool": true, "default": false, "sets": "/voice/closed", "live": true },
+  },
+  "model": {
+    "body": {
+      "kind": "resistor",
+      "resistance": { "value": 49300, "unit": "ohm", "source": { "estimate": { "note": "With the trimmer in the middle it holds AO at 0.52 of VCC, just over the level where DO turns, as a set up board is." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "SIG", "b": "GND" },
+    },
+    "reach": {
+      "kind": "resistor",
+      "resistance": { "value": 500000, "unit": "ohm", "source": { "estimate": { "note": "Lets a loud sound swing AO by 5 % of VCC, some 50 of 1023 counts. Boards differ a lot." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "WAVE", "b": "SIG" },
+    },
+    "voice": {
+      "kind": "switch",
+      "on_resistance": { "value": 100000, "unit": "ohm", "source": { "closed_form": { "note": "As charge, for about 1 kHz" } } },
+      "off_resistance": { "value": 1e13, "unit": "ohm", "source": { "estimate": { "note": "Quiet, so nothing charges." } } },
+      "closed": { "value": 0, "unit": "1", "source": "user" },
+      "bounce": null,
+      "pins": { "a": "FEED", "b": "DIS" },
+    },
+    "charge": {
+      "kind": "resistor",
+      "resistance": { "value": 1000000, "unit": "ohm", "source": { "closed_form": { "note": "With 687 pF and the 100 kohm of voice, 1.44 / ((100k + 2 x 1M) x 687 pF) is 998 Hz, a tone a phone can play" } } },
+      "ratings": { "power": null },
+      "pins": { "a": "DIS", "b": "CAP" },
+    },
+    "store": {
+      "kind": "capacitor",
+      "capacitance": { "value": 6.87e-10, "unit": "F", "source": { "closed_form": { "note": "As charge, for about 1 kHz" } } },
+      "initial": { "value": 0, "unit": "V", "source": "user" },
+      "pins": { "a": "CAP", "b": "GND" },
+    },
+    "tone": {
+      "kind": "ne555",
+      "ladder_resistance": { "value": 1000000, "unit": "ohm", "source": { "estimate": { "note": "High, so it draws next to nothing." } } },
+      "reset_threshold": { "value": 0.7, "unit": "V", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+      "discharge": {
+        "on_resistance": { "value": 20, "unit": "ohm", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+        "off_resistance": { "value": 250000000, "unit": "ohm", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+      },
+      "supply_resistance": { "value": 10000000, "unit": "ohm", "source": { "estimate": { "note": "High, so it draws next to nothing." } } },
+      "output": {
+        "high_drop": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+        "high_resistance": { "value": 100, "unit": "ohm", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+        "low_drop": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+        "low_resistance": { "value": 100, "unit": "ohm", "source": { "estimate": { "note": "A stage inside the simulated microphone, close to ideal." } } },
+      },
+      "pins": { "gnd": "GND", "trig": "CAP", "out": "WAVE", "reset": "FEED", "cont": "CONT", "thres": "CAP", "disch": "DIS", "vcc": "FEED" },
+    },
+  },
+  "not_simulated": [
+    { "what": "real sound", "why": "The simulated sound is one steady tone, on or off. Speech and claps swing AO less evenly." },
+  ],
+}

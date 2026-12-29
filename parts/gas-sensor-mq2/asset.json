@@ -1,0 +1,50 @@
+{
+  "part": "gas-sensor-mq2",
+  "source": {
+    "script": "model.py",
+    "sha256": "5d1f5bcc7d7651e013cff093e6de7a8f1923c2cc6a1c9ae085392dd77412ea12",
+    "bytes": 5993
+  },
+  "files": {
+    "gas-sensor-mq2.glb": {
+      "sha256": "f5518de17bda3932f7677232416f302f80769f7364ab87f690a8f04b18d94d5c",
+      "bytes": 83248
+    },
+    "gas-sensor-mq2.anchors.json": {
+      "sha256": "b2dc42217f9cc46bbfda399165612a00ca5611dcd7f9c1cc3134fbf6d5d675c5",
+      "bytes": 565
+    }
+  },
+  "box": {
+    "min": [-16.000001, -10, 0.74],
+    "max": [22.82, 10, 7.2]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "pin-1", "pin-2", "pin-3", "pin-4"],
+  "draw_calls": 12,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "solder",
+      "z_mm": 4.55
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 13,
+      "primitives_out": 12
+    },
+    "composition": {
+      "children": 12,
+      "lowest_node": "rv1/(unnamed)",
+      "z_mm": 0.12,
+      "draw_calls": 53
+    }
+  }
+}

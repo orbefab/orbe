@@ -452,3 +452,115 @@ fn the_soil_sensors_take_dry_and_wet_and_settle_as_the_real_ones() {
     }
     ok(&mut live, "expect no diagnostics");
 }
+
+/// Each set of these six sensors on 5 V at its two ends, with the level its card gives.
+#[test]
+fn the_sensor_boards_answer_what_a_person_sets() {
+    let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts");
+    let boards = [
+        ("water", "water-level-sensor"),
+        ("touch", "touch-ttp223"),
+        ("ir", "ir-obstacle-fc51"),
+        ("flame", "flame-sensor-ky026"),
+        ("sound", "sound-sensor-ky038"),
+        ("gas", "gas-sensor-mq2"),
+    ];
+    let types: Vec<String> = boards
+        .iter()
+        .map(|(name, id)| format!(r#""{name}": {{ "type": "{id}" }}"#))
+        .collect();
+    let wires: Vec<String> = boards
+        .iter()
+        .map(|(name, _)| format!(r#"["vcc.pos", "{name}.VCC"], ["{name}.GND", "vcc.neg"]"#))
+        .collect();
+    let scene = format!(
+        r#"{{ "format": 1, "parts": {{ "vcc": {{ "type": "./supply.jsonc" }}, {} }}, "wires": [{}], "ground": "vcc.neg" }}"#,
+        types.join(", "),
+        wires.join(", ")
+    );
+    let mut files = vec![
+        ("scene.jsonc".to_string(), scene.into_bytes()),
+        ("supply.jsonc".to_string(), SUPPLY_PART.as_bytes().to_vec()),
+    ];
+    let inner = [
+        "capacitor-0603",
+        "flame-sensor-ky026-eye",
+        "gas-sensor-mq2-element",
+        "ir-obstacle-fc51-eyes",
+        "led-0603",
+        "lm393-soic8",
+        "npn-l8050-sot23",
+        "resistor-0603",
+        "sound-sensor-ky038-mic",
+        "trimmer-3296w",
+        "trimmer-3362p",
+        "ttp223-sot23-6",
+        "water-level-sensor-comb",
+    ];
+    for id in boards.iter().map(|(_, id)| *id).chain(inner) {
+        let bytes = std::fs::read(parts.join(id).join("part.jsonc")).unwrap();
+        files.push((format!("parts/{id}/part.jsonc"), bytes));
+    }
+    let mut live = Live::new("sensor-boards", Files::memory(files));
+    let reply = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
+    assert!(reply.ok(), "{}", reply.text());
+
+    // Dry, untouched, clear, dark, silent and in clean air.
+    let rest = |live: &mut Live| {
+        ok(live, "expect @water.S < 0.05V");
+        ok(live, "expect @touch.SIG < 0.1V");
+        ok(live, "expect @ir.OUT > 4.8V");
+        ok(live, "expect @flame.AO > 4.9V");
+        ok(live, "expect @flame.DO < 0.1V");
+        ok(live, "expect @sound.DO < 0.1V");
+        ok(live, "expect @sound.l2 off");
+        ok(live, "expect @gas.AO > 0.95V");
+        ok(live, "expect @gas.AO < 1.05V");
+        ok(live, "expect @gas.DO > 4.8V");
+    };
+    ok(&mut live, "step 50ms");
+    rest(&mut live);
+
+    // A finger in the first half second does nothing yet.
+    ok(&mut live, "set @touch.touched true");
+    ok(&mut live, "step 300ms");
+    ok(&mut live, "expect @touch.SIG < 0.1V");
+    ok(&mut live, "set @touch.touched false");
+    ok(&mut live, "step 3s");
+
+    ok(&mut live, "set @water.water 1");
+    ok(&mut live, "set @touch.touched true");
+    ok(&mut live, "set @ir.obstacle true");
+    ok(&mut live, "set @flame.flame 1");
+    ok(&mut live, "set @gas.gas 1");
+    ok(&mut live, "step 50ms");
+    ok(&mut live, "expect @touch.SIG < 0.1V");
+    ok(&mut live, "step 20ms");
+    ok(&mut live, "expect @water.S > 3V");
+    ok(&mut live, "expect @water.S < 3.2V");
+    ok(&mut live, "expect @touch.SIG > 4.8V");
+    ok(&mut live, "expect @ir.OUT < 0.3V");
+    ok(&mut live, "expect @flame.AO < 1V");
+    ok(&mut live, "expect @flame.DO > 4.8V");
+    ok(&mut live, "expect @gas.AO > 3.9V");
+    ok(&mut live, "expect @gas.AO < 4.1V");
+    ok(&mut live, "expect @gas.DO < 0.3V");
+
+    // DO pulses for as long as the sound lasts, which its LED shows as a dim light.
+    ok(&mut live, "set @sound.loud true");
+    ok(&mut live, "step 60ms");
+    ok(&mut live, "expect @sound.l2 dim");
+    ok(&mut live, "set @sound.loud false");
+    for (name, key, zero) in [
+        ("water", "water", "0"),
+        ("touch", "touched", "false"),
+        ("ir", "obstacle", "false"),
+        ("flame", "flame", "0"),
+        ("gas", "gas", "0"),
+    ] {
+        ok(&mut live, &format!("set @{name}.{key} {zero}"));
+    }
+    ok(&mut live, "step 100ms");
+    rest(&mut live);
+    ok(&mut live, "expect no diagnostics");
+}

@@ -1,0 +1,66 @@
+// The blue TTP223B touch board, 24 x 24 mm, with the rings. AZ-Delivery's datasheet gives the board
+// and SunFounder draws its circuit: the chip's Q goes straight to SIG, and the LED with its 1k sits
+// between VCC and GND. A finger is `touched`, set by a person.
+{
+  "format": 14,
+  "part": "touch-ttp223",
+  "version": "0.1.0",
+  "title": "Touch sensor module (TTP223B)",
+  "summary": "Capacitive touch board, 2 to 5.5 V. SIG is high while a finger is on the rings, 60 ms late, and blind for 0.5 s after power-on. Set @<id>.touched.",
+  "tags": ["touch", "touch sensor", "capacitive", "ttp223", "ttp223b", "button", "switch", "finger", "digital", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "AZ-Delivery TTP223B touch sensor module": "https://cdn.shopify.com/s/files/1/1509/1638/files/TTP223B_Touch_Sensor_Modul_Datenblatt_AZ-Delivery_Vertriebs_GmbH.pdf",
+    "Tontek TTP223-BA6 Ver 1.0": "https://binarytech-dz.com/wp-content/uploads/2022/03/TTP223B-Touch-Switch-Datasheet.pdf",
+    "SunFounder touch sensor module": "https://docs.sunfounder.com/projects/umsk/en/latest/01_components_basic/22-component_touch.html",
+  },
+  "real": { "generic": true, "maker": null, "number": "TTP223B module, 24 x 24 mm", "datasheet": "AZ-Delivery TTP223B touch sensor module" },
+  "buy": [
+    { "seller": "HandsOn Tech", "url": "https://handsontec.com/index.php/product/ttp223b-1-touch-capacitive-sensor-module-2/", "checked": "2026-12-29" },
+  ],
+  "uses": {
+    "capacitor-0603": "0.2.0",
+    "led-0603": "0.2.4",
+    "resistor-0603": "0.2.0",
+    "ttp223-sot23-6": "0.1.0",
+  },
+  "pins": { "SIG": [1], "VCC": [2], "GND": [3] },
+  "marks": [
+    { "what": "pin printed SIG", "pin": "SIG" },
+    { "what": "pin printed VCC", "pin": "VCC" },
+    { "what": "pin printed GND", "pin": "GND" },
+  ],
+  "params": {
+    // Whether a finger is on the rings.
+    "touched": { "default": false },
+  },
+  "parts": {
+    "u1": { "type": "ttp223-sot23-6", "touched": { "param": "touched" } },
+    "c1": { "type": "capacitor-0603", "capacitance": "100nF" },
+    "r2": { "type": "resistor-0603", "resistance": 1000 },
+    "led": { "type": "led-0603", "color": "green" },
+  },
+  "wires": [
+    ["VCC", "u1.VDD", { "kind": "trace" }],
+    ["GND", "u1.VSS", { "kind": "trace" }],
+    ["u1.Q", "SIG", { "kind": "trace" }],
+    ["VCC", "c1.a", { "kind": "trace" }],
+    ["GND", "c1.b", { "kind": "trace" }],
+    ["VCC", "r2.a", { "kind": "trace" }],
+    ["r2.b", "led.anode", { "kind": "trace" }],
+    ["led.cathode", "GND", { "kind": "trace" }],
+  ],
+  "layout": {
+    "u1": { "at": [6.4, -7.7, 1.6], "rotate": [0, 0, -90] },
+    "c1": { "at": [2.9, -8.3, 1.6], "rotate": [0, 0, 90] },
+    "r2": { "at": [5.0, 7.2, 1.6] },
+    "led": { "at": [5.2, 9.7, 1.6] },
+  },
+  "open": ["SIG"],
+  "not_simulated": [
+    { "what": "the first touch after a rest", "why": "After 12 s without a finger a real one sleeps, and the next touch takes up to 0.22 s to show. The simulated one always takes 60 ms." },
+    { "what": "a finger at power-on", "why": "A real one takes what lies on it at power-on as empty air. Keep your finger off for the first half second." },
+    { "what": "toggle and active-low boards", "why": "Some boards have pads that make SIG change once a touch, or go low on a touch. This one is as shops send it, high while touched.", "look": true },
+    { "what": "what covers it", "why": "A real one feels a finger through thin plastic or glass, and never through metal." },
+  ],
+}

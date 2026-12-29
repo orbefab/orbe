@@ -1,0 +1,72 @@
+// The red water level sensor board, marked HW-038 and sold with most starter kits. Circuit Digest
+// draws its circuit. Five traces hang on VCC through 100 ohm and five on the base of a transistor
+// marked J3Y, an S8050. Water between them turns it on, and its emitter is S, over 100 ohm to GND.
+// `comb` is the traces and the water. The transistor and the resistors are the board's own.
+{
+  "format": 14,
+  "part": "water-level-sensor",
+  "version": "0.1.0",
+  "title": "Water level sensor (red, S + -)",
+  "summary": "Red board with ten traces, 3 to 5 V. S is 0 V dry and rises with depth, to 3.1 V on 5 V. Set @<id>.water from 0 to 1.",
+  "tags": ["water", "water level", "water sensor", "rain", "leak", "flood", "tank", "liquid", "depth", "alarm", "hw-038", "analog", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Circuit Digest, water level sensor with Arduino": "https://circuitdigest.com/microcontroller-projects/interfacing-water-level-sensor-with-arduino",
+    "Blue Grays, water level sensor with Arduino": "https://bluegrays.com/en/blog/water-level-sensor-arduino",
+  },
+  "real": { "generic": true, "maker": null, "number": "HW-038", "datasheet": "Circuit Digest, water level sensor with Arduino" },
+  "buy": [
+    { "seller": "Easyelecmodule", "url": "https://easyelecmodule.com/product/analog-water-level-sensor-hw-038-for-arduino/", "checked": "2026-12-29" },
+  ],
+  "uses": {
+    "led-0603": "0.2.4",
+    "npn-l8050-sot23": "0.2.6",
+    "resistor-0603": "0.2.0",
+    "water-level-sensor-comb": "0.1.0",
+  },
+  "pins": { "S": [1], "VCC": [2], "GND": [3] },
+  "marks": [
+    { "what": "pin printed S", "pin": "S" },
+    { "what": "pin printed +", "pin": "VCC" },
+    { "what": "pin printed -", "pin": "GND" },
+  ],
+  "params": {
+    // How much of the traces is under water, from none to all 40 mm.
+    "water": { "default": 0 },
+  },
+  "parts": {
+    "comb": { "type": "water-level-sensor-comb", "position": { "param": "water" } },
+    "q1": { "type": "npn-l8050-sot23" },
+    "r1": { "type": "resistor-0603", "resistance": 100 },
+    "r2": { "type": "resistor-0603", "resistance": 100 },
+    "r3": { "type": "resistor-0603", "resistance": 1000 },
+    "d1": { "type": "led-0603", "color": "red" },
+  },
+  "wires": [
+    ["VCC", "r1.a", { "kind": "trace" }],
+    ["r1.b", "comb.FEED", { "kind": "trace" }],
+    ["comb.SENSE", "q1.base", { "kind": "trace" }],
+    ["VCC", "q1.collector", { "kind": "trace" }],
+    ["q1.emitter", "S", { "kind": "trace" }],
+    ["S", "r2.a", { "kind": "trace" }],
+    ["GND", "r2.b", { "kind": "trace" }],
+    ["VCC", "r3.a", { "kind": "trace" }],
+    ["r3.b", "d1.anode", { "kind": "trace" }],
+    ["d1.cathode", "GND", { "kind": "trace" }],
+  ],
+  "layout": {
+    "comb": { "at": [0, 0, 1.6] },
+    "q1": { "at": [19.4, 1.9, 1.6], "rotate": [0, 0, -90] },
+    "r1": { "at": [18.6, 5.6, 1.6] },
+    "r2": { "at": [18.5, -1.8, 1.6] },
+    "r3": { "at": [18.5, -4.5, 1.6] },
+    "d1": { "at": [23.2, -4.6, 1.6], "rotate": [0, 0, 180] },
+  },
+  "open": ["S"],
+  "not_simulated": [
+    { "what": "your own readings", "why": "The first drop already gives a real board about half of full scale, and boards and water differ. Read yours dry, just touched and deep, and use those numbers.", "look": true },
+    { "what": "corrosion", "why": "Left on in water, current eats the traces within weeks. Turn it on only to read, through a PNP such as a 2N3906, since S alone can take 30 mA.", "look": true },
+    { "what": "drops", "why": "Drops left on a real board hold its reading up after the water is gone." },
+    { "what": "wet electronics", "why": "Water on the parts or pins above the traces shorts a real board. Keep it below them.", "look": true },
+  ],
+}

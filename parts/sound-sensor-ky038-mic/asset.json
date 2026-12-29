@@ -1,0 +1,44 @@
+{
+  "part": "sound-sensor-ky038-mic",
+  "source": {
+    "script": "model.py",
+    "sha256": "d896198c19c42f7999396144ea5746450446baf85cbf6dbf720317e4fa7dde94",
+    "bytes": 2490
+  },
+  "files": {
+    "sound-sensor-ky038-mic.glb": {
+      "sha256": "7a227f90e4f06d031e29a2beb213d6349da523b7d837688ffce24e8306dc56b7",
+      "bytes": 23124
+    },
+    "sound-sensor-ky038-mic.anchors.json": {
+      "sha256": "0ee586cbc6e61050689ae99f9e12dace83b9b2486f9ab250439b5b976fecc23d",
+      "bytes": 851
+    }
+  },
+  "box": {
+    "min": [-7.2, -2.991611, 0],
+    "max": [0.225, 2.991611, 3.7]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 7,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "can",
+      "z_mm": 1
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 9,
+      "primitives_out": 3
+    }
+  }
+}

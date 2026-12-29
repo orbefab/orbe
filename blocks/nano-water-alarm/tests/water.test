@@ -1,0 +1,27 @@
+# Dry, the buzzer stays quiet.
+open
+step 600ms
+expect @bz1.hz < 1Hz
+expect @nano.A0 < 0.05V
+expect serial contains " dry"
+# The water reaches the first of the traces: it beeps, 300 ms on and 300 ms off.
+set @sensor.water 0.1
+step --until @bz1.hz > 1800Hz --timeout 1s
+expect @bz1.hz < 2300Hz
+step --until @bz1.hz < 1Hz --timeout 600ms
+step --until @bz1.hz > 1800Hz --timeout 600ms
+expect serial contains " water!"
+# It rises to the top.
+set @sensor.water 1
+step 100ms
+expect @nano.A0 > 2.5V
+step --until @bz1.hz > 1800Hz --timeout 1s
+# The water falls, and the alarm ends once the sensor is dry.
+set @sensor.water 0.3
+step 100ms
+step --until @bz1.hz > 1800Hz --timeout 1s
+set @sensor.water 0
+step 100ms
+expect @bz1.hz < 1Hz
+expect @nano.A0 < 0.05V
+expect no diagnostics

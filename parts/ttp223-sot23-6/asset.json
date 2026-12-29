@@ -1,0 +1,44 @@
+{
+  "part": "ttp223-sot23-6",
+  "source": {
+    "script": "model.py",
+    "sha256": "0c24d1a7a048d9ce2fb97cb0468ac9b58c2ed6f195bfd61a8a060858dec21821",
+    "bytes": 1692
+  },
+  "files": {
+    "ttp223-sot23-6.glb": {
+      "sha256": "07dd43bebc859f162e55a82281de58bdca6d1a95a066f5c2f5eaf23e5812150f",
+      "bytes": 19276
+    },
+    "ttp223-sot23-6.anchors.json": {
+      "sha256": "7cfa7cfa098cfaa2e3a58322d111c3a5b1b74b8bd4be3320c5c1c5cfe40020aa",
+      "bytes": 1071
+    }
+  },
+  "box": {
+    "min": [-1.45, -1.4, 0],
+    "max": [1.45, 1.4, 1.22]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 9,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.08
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 12,
+      "primitives_out": 4
+    }
+  }
+}

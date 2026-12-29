@@ -1,0 +1,84 @@
+// Unlisted: the touch chip on the TTP223 board. A finger on the pad is `closed`, set by a person.
+//
+// `out` is the chip's push-pull output Q. The rest gives it the sheet's two times, with points
+// inside the chip that no wire reaches. READY climbs after power-on, so Q stays low for the first
+// half second. FINGER follows the finger, and Q turns once it crosses LEVEL, 60 ms after a touch
+// and 60 ms after the finger leaves.
+{
+  "format": 14,
+  "part": "ttp223-sot23-6",
+  "version": "0.1.0",
+  "title": "TTP223-BA6 touch detector, SOT-23-6",
+  "summary": "Unlisted touch chip inside touch-ttp223. Q is high while a finger is on the pad.",
+  "tags": ["touch", "capacitive", "ttp223", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Tontek TTP223-BA6 Ver 1.0": "https://binarytech-dz.com/wp-content/uploads/2022/03/TTP223B-Touch-Switch-Datasheet.pdf" },
+  "real": { "maker": "Tontek", "number": "TTP223-BA6", "datasheet": "Tontek TTP223-BA6 Ver 1.0" },
+  "pins": { "Q": [1], "VSS": [2], "I": [3], "AHLB": [4], "VDD": [5], "TOG": [6], "READY": [7], "FINGER": [8], "LEVEL": [9] },
+  "params": {
+    "touched": { "bool": true, "default": false, "sets": "/press/closed", "live": true },
+  },
+  "model": {
+    "out": {
+      "kind": "op_amp",
+      "gain_bandwidth": { "value": 1e6, "unit": "Hz", "source": { "estimate": { "note": "The sheet gives no speed for Q's edge. This one turns within microseconds, against a 60 ms response." } } },
+      "slew_rate": { "value": 2e6, "unit": "V/s", "source": { "estimate": { "note": "As above." } } },
+      "open_loop_gain": { "value": 1e5, "unit": "1", "source": { "estimate": { "note": "Enough to turn Q fully on or off." } } },
+      "input_bias_current": { "value": 0, "unit": "A", "source": { "estimate": { "note": "A point inside the chip." } } },
+      "swing_high": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A CMOS output reaches its supply with no load, and output_resistance gives its drop." } } },
+      "swing_low": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A CMOS output reaches ground with no load, and output_resistance gives its drop." } } },
+      "output_resistance": { "value": 150, "unit": "ohm", "source": { "closed_form": { "note": "p3 DC/AC Characteristics, output port source current -4 mA typical at VDD 3 V and VOH 2.4 V, so 0.6 V / 4 mA. The sink side is stronger, 8 mA at 0.6 V." } } },
+      "short_circuit_current": { "value": 0.02, "unit": "A", "source": { "estimate": { "note": "The sheet gives none. 3 V over the 150 ohm of output_resistance." } } },
+      "supply_current": { "value": 2.5e-6, "unit": "A", "source": { "closed_form": { "note": "p3 DC/AC Characteristics, operating current 1.5 uA typical at VDD 3 V, times 5 V / 3 V, since the field is at 5 V" } } },
+      "input_headroom": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A point inside the chip, so no wire can take it past a limit." } } },
+      "ratings": {
+        "supply_voltage": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Tontek TTP223-BA6 Ver 1.0", "at": "p3 Absolute Maximum Ratings, power supply voltage VSS - 0.3 to VSS + 5.5 V", "basis": "absolute_max" } } },
+        "supply_min": { "value": 2.0, "unit": "V", "source": { "datasheet": { "doc": "Tontek TTP223-BA6 Ver 1.0", "at": "p3 DC/AC Characteristics, operating voltage 2.0 V min", "basis": "min" } }, "typical": { "value": 2.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+      },
+      "pins": { "in_p": "FINGER", "in_n": "LEVEL", "out": "Q", "vcc": "VDD", "gnd": "VSS" },
+    },
+    "wake": {
+      "kind": "resistor",
+      "resistance": { "value": 100000, "unit": "ohm", "source": { "closed_form": { "note": "With the 5 uF of wake_c, READY passes 0.62 of VDD, where a touch first counts, 0.48 s after power-on. p1 Features, about 0.5 sec stable-time after power-on, with the function disabled." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "VDD", "b": "READY" },
+    },
+    "wake_c": {
+      "kind": "capacitor",
+      "capacitance": { "value": 5e-6, "unit": "F", "source": { "closed_form": { "note": "As wake." } } },
+      "initial": { "value": 0, "unit": "V", "source": "user" },
+      "pins": { "a": "READY", "b": "VSS" },
+    },
+    "press": {
+      "kind": "switch",
+      "on_resistance": { "value": 10000000, "unit": "ohm", "source": { "closed_form": { "note": "As leave, so a touch and its end take the same time." } } },
+      "off_resistance": { "value": 1e13, "unit": "ohm", "source": { "estimate": { "note": "No finger, nothing on FINGER." } } },
+      "closed": { "value": 0, "unit": "1", "source": "user" },
+      "bounce": null,
+      "pins": { "a": "READY", "b": "FINGER" },
+    },
+    "leave": {
+      "kind": "resistor",
+      "resistance": { "value": 10000000, "unit": "ohm", "source": { "closed_form": { "note": "FINGER settles at half of VDD under a finger and crosses 0.309 of VDD, 0.618 of that half, 0.481 R C after the finger comes or goes. With 12.47 nF that is 60 ms. p3 DC/AC Characteristics, output response time 60 ms max in fast mode at VDD 3 V." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "FINGER", "b": "VSS" },
+    },
+    "leave_c": {
+      "kind": "capacitor",
+      "capacitance": { "value": 1.247e-8, "unit": "F", "source": { "closed_form": { "note": "As leave." } } },
+      "initial": { "value": 0, "unit": "V", "source": "user" },
+      "pins": { "a": "FINGER", "b": "VSS" },
+    },
+    "divider": {
+      "kind": "potentiometer",
+      "resistance": { "value": 100000000, "unit": "ohm", "source": { "estimate": { "note": "High, so it adds next to nothing to the chip's supply current." } } },
+      "position": { "value": 0.691, "unit": "1", "source": { "closed_form": { "note": "As leave, 1 - 0.309." } } },
+      "ratings": { "voltage": null },
+      "pins": { "a": "VDD", "wiper": "LEVEL", "b": "VSS" },
+    },
+  },
+  "marks": [{ "what": "dot beside lead 1", "pin": "Q" }],
+  "not_simulated": [
+    { "what": "the other modes", "why": "AHLB and TOG do nothing here, and the simulated chip is always high while touched, as with both open." },
+  ],
+}

@@ -68,6 +68,19 @@ def led_body(d, flange_d, flange_h, height, flat_x=None):
     return fuse([flange, barrel, dome]).clean()
 
 
+def lying_led(x, y, z, end, pitch=BREADBOARD_PITCH, leg=0.5):
+    """A round 5 mm body on its side, its dome toward -X, its flange at `x` and its axis at `z`,
+    and the two legs that run back over a board's edge and down through the pads at x = 0, `pitch`
+    apart, to `end`. The first leg is at -Y: (body, [leg, leg])."""
+    body = bd.Pos(x, y, z) * bd.Rot(0, -90, 0) * led_body(5.0, 5.8, 1.0, 8.6)
+    legs = []
+    for side in (-1, 1):
+        at = y + side * pitch / 2.0
+        run = box((x + leg / 2.0) / 2.0, at, z, leg / 2.0 - x, leg, leg)
+        legs.append((run + square_lead(0, at, end, z, leg)).clean())
+    return body, legs
+
+
 # Kingbright L-7113 (T-1 3/4): body Φ5.0, flange Φ5.8 × 1.0, 8.6 tall, leads
 # 0.5 square on 2.54, at least 25.4 long. The anode is drawn 2 longer. The
 # flat's x is on the cathode side.  # verify

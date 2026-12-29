@@ -1,0 +1,44 @@
+// Unlisted: the infrared LED and the receiver on the FC-51 board. An obstacle is `closed`, set by a
+// person. Then the LED's light comes back and the receiver carries current, as a switch does here.
+{
+  "format": 14,
+  "part": "ir-obstacle-fc51-eyes",
+  "version": "0.1.0",
+  "title": "Infrared LED and receiver of the FC-51 (internal)",
+  "summary": "Unlisted infrared pair inside ir-obstacle-fc51. The receiver carries current while an obstacle is near.",
+  "tags": ["infrared", "obstacle", "fc-51", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Everlight IR333-A, DIR-0000930 V5": "https://www.endrich.com/Datenbl%C3%A4tter/Sensoren/IR333-A.pdf",
+    "SunFounder IR obstacle avoidance sensor module": "https://docs.sunfounder.com/projects/umsk/en/latest/01_components_basic/08-component_ir_obstacle.html",
+  },
+  "real": { "generic": true, "maker": null, "number": "5 mm infrared LED and phototransistor", "datasheet": "Everlight IR333-A, DIR-0000930 V5" },
+  "pins": { "LED_A": [1], "LED_K": [2], "RX_C": [3], "RX_E": [4] },
+  "params": {
+    "obstacle": { "bool": true, "default": false, "sets": "/receiver/closed", "live": true },
+  },
+  "model": {
+    "emitter": {
+      "kind": "diode",
+      "saturation_current": { "value": 4.07e-10, "unit": "A", "source": { "datasheet": { "doc": "Everlight IR333-A, DIR-0000930 V5", "at": "Electro-Optical Characteristics, forward voltage, typical; fit through (1.2 V, 20 mA), (1.4 V, 100 mA), (2.6 V, 1 A) at kT/q for 298.15 K. The LED on the board has no name, so a common 940 nm one stands in.", "basis": "typical" } } },
+      "emission_coefficient": { "value": 2.586, "unit": "1", "source": { "datasheet": { "doc": "Everlight IR333-A, DIR-0000930 V5", "at": "The same fit", "basis": "typical" } } },
+      "series_resistance": { "value": 1.163, "unit": "ohm", "source": { "datasheet": { "doc": "Everlight IR333-A, DIR-0000930 V5", "at": "The same fit", "basis": "typical" } } },
+      "ratings": {
+        "current": { "value": 0.1, "unit": "A", "source": { "datasheet": { "doc": "Everlight IR333-A, DIR-0000930 V5", "at": "Absolute Maximum Ratings, continuous forward current 100 mA", "basis": "absolute_max" } } },
+        "power": null,
+      },
+      "pins": { "anode": "LED_A", "cathode": "LED_K" },
+    },
+    "receiver": {
+      "kind": "switch",
+      "on_resistance": { "value": 1500, "unit": "ohm", "source": { "estimate": { "note": "Low enough beside the board's 10k to take its input well under the trimmer's level, as a near obstacle does." } } },
+      "off_resistance": { "value": 10000000, "unit": "ohm", "source": { "estimate": { "note": "A receiver in the dark carries next to nothing." } } },
+      "closed": { "value": 0, "unit": "1", "source": "user" },
+      "bounce": null,
+      "pins": { "a": "RX_C", "b": "RX_E" },
+    },
+  },
+  "not_simulated": [
+    { "what": "the light", "why": "The simulated receiver only knows near or not. It sees no distance, color or sunlight." },
+  ],
+}
