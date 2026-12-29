@@ -131,7 +131,7 @@ pub(crate) fn update(junction: &Junction, probe: &Probe<'_>, prior: f64) -> (f64
     let (actual, _, cap_solved, _) = params.evaluate(solved);
     limited |= cap_prior || cap_solved;
     let mismatch = mismatch(linear, actual);
-    (next, Update { limited, mismatch })
+    (next, Update::whole(limited, mismatch))
 }
 
 /// How far a linearised current is from the device equation, over Newton's tolerance on it.

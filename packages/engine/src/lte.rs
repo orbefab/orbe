@@ -362,11 +362,18 @@ pub(crate) enum Past {
     Start,
     /// The segment's start, the one point before the latest. Its slopes are exact, so the
     /// estimate reads them.
-    One { start: (Time, Solution) },
+    One {
+        start: (Time, Solution),
+        since_edge: usize,
+    },
     /// The two points before the latest, the newer first.
+    ///
+    /// `since_edge` counts those since the last restart solve. The stores run on across one that
+    /// moves no slope, and every other unknown may jump there.
     Two {
         before: (Time, Solution),
         older: (Time, Solution),
+        since_edge: usize,
     },
 }
 
@@ -380,16 +387,32 @@ impl Past {
             return self;
         }
         match self {
-            Past::Start => Past::One { start: (at, last) },
-            Past::One { start } => Past::Two {
+            Past::Start => Past::One {
+                start: (at, last),
+                since_edge: 1,
+            },
+            Past::One { start, since_edge } => Past::Two {
                 before: (at, last),
                 older: start,
+                since_edge: since_edge + 1,
             },
-            Past::Two { before, .. } => Past::Two {
+            Past::Two {
+                before, since_edge, ..
+            } => Past::Two {
                 before: (at, last),
                 older: before,
+                since_edge: (since_edge + 1).min(2),
             },
         }
+    }
+
+    /// The same points before a restart solve that moved no store's slope.
+    pub(crate) fn across_edge(mut self) -> Past {
+        match &mut self {
+            Past::Start => {}
+            Past::One { since_edge, .. } | Past::Two { since_edge, .. } => *since_edge = 0,
+        }
+        self
     }
 
     /// 1 for backward Euler, 2 for BDF2.
@@ -398,6 +421,51 @@ impl Past {
             Past::Start => 1,
             Past::One { .. } | Past::Two { .. } => 2,
         }
+    }
+
+    /// Where the line through `last` at `at` and the one point before it, or the parabola through
+    /// it and the two before, leads after `h` ps. It reads no point before an edge. `None` when
+    /// the last edge was at `last`.
+    pub(crate) fn predict(&self, at: Time, last: &Solution, h: u64) -> Option<Solution> {
+        let ahead = |then: Time| (at.as_ps() + h - then.as_ps()) as f64;
+        let h = h as f64;
+        let of = |weight: f64, x: &Solution| -> Vec<f64> {
+            x.components().iter().map(|x| weight * x).collect()
+        };
+        let sum = |mut sum: Vec<f64>, weight: f64, x: &Solution| {
+            for (sum, x) in sum.iter_mut().zip(x.components()) {
+                *sum += weight * x;
+            }
+            sum
+        };
+        let predicted = match self {
+            Past::Start | Past::One { since_edge: 0, .. } | Past::Two { since_edge: 0, .. } => {
+                return None;
+            }
+            Past::One {
+                start: (then, near),
+                ..
+            }
+            | Past::Two {
+                before: (then, near),
+                since_edge: 1,
+                ..
+            } => {
+                let b1 = ahead(*then);
+                sum(of(b1 / (b1 - h), last), h / (h - b1), near)
+            }
+            Past::Two {
+                before: (then, before),
+                older: (old, older),
+                ..
+            } => {
+                let (b1, b2) = (ahead(*then), ahead(*old));
+                let own = b1 * b2 / ((b1 - h) * (b2 - h));
+                let near = sum(of(own, last), h * b2 / ((h - b1) * (b2 - b1)), before);
+                sum(near, h * b1 / ((h - b2) * (b1 - b2)), older)
+            }
+        };
+        Some(Solution::from(predicted))
     }
 
     /// The formula for a step of `h` ps from `previous` at `at`. BDF2 is the slope at the step's
@@ -412,7 +480,7 @@ impl Past {
     ) -> Integration<'p> {
         let before = match self {
             Past::Start => None,
-            Past::One { start: point } | Past::Two { before: point, .. } => Some(point),
+            Past::One { start: point, .. } | Past::Two { before: point, .. } => Some(point),
         };
         let (coefficients, before) = match before {
             None => ([1.0, -1.0, 0.0], None),
@@ -567,6 +635,7 @@ fn error_with(
             Past::Start => (x - (x0 + h * store.slope(last))) / 2.0,
             Past::One {
                 start: (then, start),
+                ..
             } => {
                 let h1 = since(*then);
                 let d1 = (x0 - store.state(start)) / h1;
@@ -576,6 +645,7 @@ fn error_with(
             Past::Two {
                 before: (then, before),
                 older: (old, older),
+                ..
             } => {
                 let h1 = since(*then);
                 let h2 = seconds(then.as_ps() - old.as_ps());
@@ -657,6 +727,7 @@ mod tests {
         let past = Past::Two {
             before: p1.clone(),
             older: p0.clone(),
+            since_edge: 2,
         };
         // BDF2's own step to t3 from the exact past, solved for v'(t3) = 3 t3^2.
         let step = past.integration(p2.0, &p2.1, t[3] - t[2]);
@@ -923,11 +994,39 @@ mod tests {
         let a = (Time::from_ps(0), Solution::from(vec![0.0]));
         let b = (Time::from_ps(10), Solution::from(vec![1.0]));
         let one = Past::Start.advance(a.0, a.1.clone(), true);
-        assert!(matches!(&one, Past::One { start } if start.0 == a.0));
+        assert!(matches!(&one, Past::One { start, .. } if start.0 == a.0));
         let same = one.clone().advance(b.0, b.1.clone(), false);
-        assert!(matches!(&same, Past::One { start } if start.0 == a.0));
+        assert!(matches!(&same, Past::One { start, .. } if start.0 == a.0));
         let two = one.advance(b.0, b.1, true);
-        assert!(matches!(&two, Past::Two { before, older } if before.0 == b.0 && older.0 == a.0));
+        assert!(
+            matches!(&two, Past::Two { before, older, .. } if before.0 == b.0 && older.0 == a.0)
+        );
         assert!(matches!(Past::Start.advance(a.0, a.1, false), Past::Start));
+    }
+
+    /// A prediction reads the points since the last edge, up to three, and is exact on a
+    /// polynomial of as many.
+    #[test]
+    fn a_prediction_reads_no_point_before_an_edge() {
+        let at = |k: u64| {
+            let t = k as f64;
+            (Time::from_ps(k), Solution::from(vec![t * t]))
+        };
+        let mut past = Past::Start;
+        assert_eq!(past.predict(Time::from_ps(0), &at(0).1, 1), None);
+        for k in 0..3 {
+            past = past.advance(at(k).0, at(k).1, true);
+        }
+        let ahead = |past: &Past| {
+            past.predict(Time::from_ps(3), &at(3).1, 2)
+                .map(|x| x.get(0))
+        };
+        assert!((ahead(&past).unwrap() - 25.0).abs() < 1e-12);
+        let crossed = past.across_edge();
+        assert_eq!(ahead(&crossed), None);
+        let one = crossed.advance(at(3).0, at(3).1, true);
+        // The line through 9 at 3 and 16 at 4.
+        let line = one.predict(Time::from_ps(4), &at(4).1, 1).unwrap().get(0);
+        assert!((line - 23.0).abs() < 1e-12);
     }
 }

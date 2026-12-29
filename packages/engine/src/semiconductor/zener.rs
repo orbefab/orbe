@@ -45,10 +45,10 @@ pub(crate) fn update(zener: &Zener, probe: &Probe<'_>, prior: &[f64]) -> ([f64; 
     let (mismatch_b, clamped_b) = junction_mismatch(&jb, prior[1], solved_b);
     (
         [next_f, next_b],
-        Update {
-            limited: limited_f || limited_b || clamped_f || clamped_b,
-            mismatch: mismatch_f.max(mismatch_b),
-        },
+        Update::whole(
+            limited_f || limited_b || clamped_f || clamped_b,
+            mismatch_f.max(mismatch_b),
+        ),
     )
 }
 

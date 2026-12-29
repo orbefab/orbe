@@ -247,14 +247,14 @@ pub(crate) fn update(
         |at: f64, d_be: f64, d_bc: f64| at + d_be * (vbe - old.vbe) + d_bc * (vbc - old.vbc);
     let collector = mismatch(linear(old.ic, old.ic_be, old.ic_bc), new.ic);
     let base = mismatch(linear(old.ib, old.ib_be, old.ib_bc), new.ib);
-    Update {
-        limited: be_limited
+    Update::whole(
+        be_limited
             || bc_limited
             || old.capped
             || new.capped
             || !knee_holds(-old.vbe - params.breakdown, -vbe - params.breakdown),
-        mismatch: collector.max(base),
-    }
+        collector.max(base),
+    )
 }
 
 /// `ib`, `ic` and `p`. Each current enters its pin through its series resistance, so it
@@ -391,10 +391,10 @@ pub(crate) fn mos_update(
     let (id, gm, gds) = model.id(prior[VGS], prior[VDS]);
     let linear = id + gm * (vgs - prior[VGS]) + gds * (vds - prior[VDS]);
     let (actual, _, _) = model.id(vgs, vds);
-    Update {
-        limited: !knee_holds(-prior[VDS] - model.vsd, -vds - model.vsd),
-        mismatch: mismatch(linear, actual),
-    }
+    Update::whole(
+        !knee_holds(-prior[VDS] - model.vsd, -vds - model.vsd),
+        mismatch(linear, actual),
+    )
 }
 
 #[cfg(test)]

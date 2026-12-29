@@ -29,7 +29,9 @@ use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
+use crate::newton::{
+    Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton, newton_from_prediction,
+};
 use crate::observe::{self, Columns};
 use crate::op;
 use crate::power_on;
@@ -2091,7 +2093,7 @@ impl Session {
                 from,
                 cores,
                 h,
-                &from.iterate,
+                None,
                 euler,
                 self.budget.step,
             );
@@ -2152,7 +2154,7 @@ impl Session {
                                     from,
                                     cores,
                                     h,
-                                    &from.iterate,
+                                    None,
                                     false,
                                     self.budget.probe,
                                 )
@@ -2681,7 +2683,8 @@ impl Session {
         let past = match smooth && !euler {
             true => accepted
                 .past
-                .advance(accepted.at, accepted.iterate.solution, keep(self.plan)),
+                .advance(accepted.at, accepted.iterate.solution, keep(self.plan))
+                .across_edge(),
             false => Past::Start,
         };
         if euler {
@@ -2797,8 +2800,8 @@ impl Span<'_> {
             ..probes
         });
         match self
-            .solve(at, &self.from.iterate)
-            .or_else(|_| self.solve(at, &self.to.converged.iterate))
+            .solve(at, None)
+            .or_else(|_| self.solve(at, Some(&self.to.converged.iterate)))
         {
             Ok(row) => Probed::Solved(row),
             Err(_) => {
@@ -2808,9 +2811,9 @@ impl Span<'_> {
         }
     }
 
-    /// The row at `at` solved from `start` the way the landing was. An error names the unknown
-    /// or the part the solve failed at.
-    pub(crate) fn solve(&self, at: Time, start: &Iterate) -> Result<Vec<Finite>, Ref> {
+    /// The row at `at` solved the way the landing was, from `start` as [`attempt`] takes it. An
+    /// error names the unknown or the part the solve failed at.
+    pub(crate) fn solve(&self, at: Time, start: Option<&Iterate>) -> Result<Vec<Finite>, Ref> {
         let (row, iterations) = self.solve_alone(at, start);
         let probes = self.probes.get();
         self.probes.set(Probes {
@@ -2821,7 +2824,7 @@ impl Span<'_> {
     }
 
     /// [`Self::solve`], and the iterations it took, which it does not count.
-    fn solve_alone(&self, at: Time, start: &Iterate) -> (Result<Vec<Finite>, Ref>, u64) {
+    fn solve_alone(&self, at: Time, start: Option<&Iterate>) -> (Result<Vec<Finite>, Ref>, u64) {
         debug_assert!(
             self.from.at < at && at < self.to.at,
             "a row at {at:?} is not inside the span"
@@ -2895,13 +2898,12 @@ impl StepRows for SpanRows<'_, '_> {
         let k = match self.solved.iter().position(|(t, _)| *t == at) {
             Some(k) => k,
             None => {
-                let mut solve = |start| {
+                let mut solve = |start: Option<&Iterate>| {
                     let (row, iterations) = self.span.solve_alone(at, start);
                     self.iterations += iterations;
                     row.ok()
                 };
-                let row = solve(&self.span.from.iterate)
-                    .or_else(|| solve(&self.span.to.converged.iterate));
+                let row = solve(None).or_else(|| solve(Some(&self.span.to.converged.iterate)));
                 self.probes += 1;
                 self.solved.push((at, row));
                 self.solved.len() - 1
@@ -3048,6 +3050,9 @@ fn line(from: (Time, &[Finite]), to: (Time, &[Finite]), at: Time) -> Vec<Finite>
 
 /// One step of `h` ps from `from`. `euler` uses backward Euler. Otherwise the step uses the
 /// formula `from`'s past gives. `from` is only read, so a retry calls this again.
+///
+/// Newton starts from `start`, or from where the points before the step lead, and from the last
+/// of them when that stalls. On a linear circuit the start does not matter.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attempt(
     circuit: &Circuit,
@@ -3055,12 +3060,23 @@ pub(crate) fn attempt(
     from: &Accepted,
     cores: &[active::Core],
     h: u64,
-    start: &Iterate,
+    start: Option<&Iterate>,
     euler: bool,
     budget: u32,
 ) -> Result<Converged, Failure> {
     let conditions = conditions_of(from, cores, h, euler);
-    newton(circuit, solver, &conditions, start.clone(), budget)
+    if start.is_none()
+        && !euler
+        && !circuit.linear
+        && let Some(ahead) = from.past.predict(from.at, &from.iterate.solution, h)
+    {
+        match newton_from_prediction(circuit, solver, &conditions, ahead, &from.iterate, budget) {
+            Err(Failure::Stalled(_)) => {}
+            solved => return solved,
+        }
+    }
+    let start = start.unwrap_or(&from.iterate).clone();
+    newton(circuit, solver, &conditions, start, budget)
 }
 
 /// What [`attempt`] solves the step of `h` from `from` with.

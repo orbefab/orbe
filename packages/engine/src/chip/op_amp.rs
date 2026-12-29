@@ -484,6 +484,7 @@ impl Kind for OpAmp {
             } else {
                 f64::INFINITY
             },
+            settled: false,
         }
     }
     fn stamp_settled(

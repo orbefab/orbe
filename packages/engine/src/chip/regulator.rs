@@ -1125,6 +1125,7 @@ impl Kind for LinearRegulator {
         let junction = diode.map_or(Update::default(), |diode| diode.update(probe, prior, next));
         Update {
             mismatch: mismatch.max(junction.mismatch),
+            settled: false,
             ..junction
         }
     }

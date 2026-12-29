@@ -340,18 +340,18 @@ fn led_charge() -> Netlist {
     crate::netlist::parse(json.as_bytes()).unwrap()
 }
 
-/// With two iterations some rows do not converge from the last accepted step and do from the
+/// With one iteration some rows do not converge from the last accepted step and do from the
 /// step's end, and the trace stores that second solve. A row that fails both is the line.
 #[test]
 fn a_row_whose_second_solve_converges_is_solved() {
     let netlist = led_charge();
-    let mut session = open(&netlist, Vec::new(), Budget { row: 2, ..BUDGET });
+    let mut session = open(&netlist, Vec::new(), Budget { row: 1, ..BUDGET });
     let mut retried = Vec::new();
     while let State::Running { accepted, next, .. } = &session.state {
         let span = session.span(accepted, next);
         for at in Rows::Grid.rows_in(transient(&netlist), accepted.at, next.at) {
-            if span.solve(at, &accepted.iterate).is_err() {
-                retried.push((at, span.solve(at, &next.converged.iterate)));
+            if span.solve(at, None).is_err() {
+                retried.push((at, span.solve(at, Some(&next.converged.iterate))));
             }
         }
         let landing = next.at;
