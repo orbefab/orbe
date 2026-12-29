@@ -1,214 +1,324 @@
-//! Two busy cores run ahead of each other as they run in the strict order: random programs
-//! that fight over a few words, under timer, SYSTIMER and cross-core interrupts, split at random cycles, leave the same chip at every split.
+//! The random programs of [`crate::ahead::tests`] on the S3.
 
-use super::waiting::arm_alarm;
 use super::*;
-use crate::s3::soc::SYSTIMER;
+use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, program};
+use crate::ahead::tests::{Random, patched_function};
+use crate::s3::events::Peripheral;
+use crate::s3::soc::{
+    AES, GDMA, IO_MUX, LEDC, PCNT, RMT, RSA, SHA, SPI2, SYSTIMER, TIMG1, USB_SERIAL_JTAG,
+};
+use crate::s3::{aes, ledc, matrix, pcnt, rsa, sha, uart, usb};
 
-const FROM_CPU_LINES: [u32; 2] = [INTERRUPT_CORE0 + 4 * 79, INTERRUPT_CORE1 + 4 * 80];
-const RFE: [u8; 3] = [0x00, 0x30, 0x00];
-const MEMW: [u8; 3] = [0xc0, 0x20, 0x00];
-const SCOMPARE1: u8 = 12;
+const VECTORS: [u32; 2] = [BASE + 0x4000, BASE + 0x5000];
+/// The function both cores patch, at the instruction bus and at the data bus.
+const PATCHED: u32 = 0x4037_9000;
+const PATCHED_DATA: u32 = PATCHED - 0x006f_0000;
+const IROM: u32 = 0x4200_0000;
+const DROM: u32 = 0x3c00_0000;
+const UART0: u32 = 0x6000_0000;
+const EXTMEM: u32 = 0x600c_4000;
 
-struct Random(u64);
+const BOARD: Board = Board {
+    data: DATA,
+    vectors: VECTORS,
+    code: [BASE + 0x100, APP],
+    raise: [SYSTEM + 0x30, SYSTEM + 0x34],
+    gpio: GPIO,
+    patched: [PATCHED_DATA, PATCHED],
+    constant: RESET,
+    slow: [DATA + 0x400; 3],
+    sent: SENT,
+};
 
-impl Random {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) % n
+/// Words an SPI transfer sends, and the descriptors of each list.
+const SENT: u32 = DATA + 0x140;
+const LISTS: u32 = DATA + 0x200;
+
+/// The stores that lay a list of one buffer, for the hardware to take, at `LISTS` + 16 `n`.
+fn list(n: u32, buffer: u32, bytes: u32) -> [(u32, u32); 3] {
+    let at = LISTS + 16 * n;
+    let head = 1 << 31 | 1 << 30 | bytes << 12 | bytes;
+    [(at, head), (at + 4, buffer), (at + 8, 0)]
+}
+
+/// The store that starts list `n` in GDMA channel `channel`, to a part or from it.
+fn link(channel: u32, to: bool, n: u32) -> (u32, u32) {
+    let start = (LISTS + 16 * n) & 0xf_ffff;
+    let at = GDMA + 0xc0 * channel;
+    match to {
+        true => (at + 0x80, start | 1 << 21),
+        false => (at + 0x20, start | 1 << 22),
     }
-
-    /// One of the data registers, a3 to a8.
-    fn reg(&mut self) -> u8 {
-        self.below(6) as u8 + 3
-    }
 }
 
-/// Every interrupt: clears its core's `FROM_CPU` and SYSTIMER's alarm 0, arms the timer again, adds one to a shared word.
-fn handler(at: u32, own: u32) -> Program {
-    let mut program = Program::at(at + 0x300 - 12, &[SYSTEM + own, DATA, SYSTIMER + 0x6c]);
-    program
-        .l32r(12, 0)
-        .movi(13, 0)
-        .s32i(13, 12, 0)
-        .l32r(12, 2)
-        .movi(13, 1)
-        .s32i(13, 12, 0)
-        .rsr(13, CCOUNT)
-        .addi(13, 13, 113)
-        .wsr(13, CCOMPARE0)
-        .l32r(12, 1)
-        .l32i(13, 12, 8)
-        .addi(13, 13, 1)
-        .s32i(13, 12, 8)
-        .raw(&RFE);
-    program
-}
-
-/// A loop of `ops` random ops for one core. `busy` leaves out what the strict order must run.
-fn body(program: &mut Program, random: &mut Random, ops: usize, busy: bool, other: u8) {
-    let top = program.pc();
-    for _ in 0..ops {
-        let (t, s) = (random.reg(), random.reg());
-        let word = random.below(6) as u8 * 4;
-        let byte = random.below(23) as u8;
-        match random.below(if busy { 19 } else { 26 }) {
-            0..=2 => program.l32i(t, 2, word),
-            3..=4 => program.s32i(t, 2, word),
-            5 => program.add(t, s, 3),
-            6 => program.addi(t, s, byte as i8),
-            7 => program.raw(&[t << 4 | 2, 2, byte]),
-            8 => program.raw(&[t << 4 | 2, 4 << 4 | 2, byte]),
-            // An unaligned word, which reaches two words.
-            9 => program.raw(&[t << 4 | 2, 2 << 4 | 9, word / 4]),
-            10 => program.raw(&[t << 4 | 2, 6 << 4 | 9, word / 4]),
-            // A read, then the compare and swap of what it read.
-            11 | 12 => program
-                .l32i(t, 2, word)
-                .wsr(t, SCOMPARE1)
-                .addi(t, t, 1)
-                .rri8(14, t, 2, word),
-            13 => program.rsr(t, CCOUNT),
-            14 => {
-                let to = program.pc() + 6;
-                program.beqz(s, to)
-            }
-            15 => program.raw(&MEMW),
-            16 => program.delay(10, random.below(9) as u8 + 1),
-            // `loop a10` over two ops.
-            17 => program
-                .movi(10, random.below(5) as u8 + 1)
-                .raw(&[0x76, 0x80 | 10, 8 - 2])
-                .l32i(t, 2, word)
-                .s32i(t, 2, 20),
-            // Words of its own.
-            18 => program.s32i(t, 2, 64 + other).l32i(s, 2, 64 + other),
-            19 => program.s32i(t, 11, other),
-            20 => program.s32i(5, 14, 0x08),
-            21 => program.s32i(5, 14, 0x0c),
-            // `rsil` to 3, a write, and back to level 0.
-            22 => program
-                .raw(&[t << 4, 0x63, 0x00])
-                .s32i(s, 2, word)
-                .movi(10, 0)
-                .wsr(10, PS)
-                .rsync(),
-            23 => program.raw(&WAITI),
-            24 => program.l32i(t, 14, 0x04),
-            _ => program.nop(),
-        };
-    }
-    program.j(top);
-}
-
-fn program(at: u32, core: usize, random: &mut Random, busy: bool) -> Program {
-    let vectors = [PRO_VECTORS, APP_VECTORS][core];
-    let mut program = Program::at(
-        at,
-        &[
-            DATA,
-            SYSTEM,
-            GPIO,
-            vectors,
-            FROM_CPU_LINES[core],
-            APP + 28,
-            GPIO4,
-        ],
-    );
-    program.l32r(2, 4).movi(3, 2).s32i(3, 2, 0);
-    if core == 0 {
-        program.l32r(2, 1).l32r(4, 5).release();
-    }
-    program
-        .l32r(2, 3)
-        .wsr(2, VECBASE)
-        .movi(3, 100)
-        .wsr(3, CCOMPARE0)
-        .movi(3, 1 << 6 | 1 << 2 | 1 << 1)
-        .wsr(3, INTENABLE)
-        .movi(3, 0)
-        .wsr(3, PS)
-        .rsync()
-        .l32r(2, 0)
-        .addi(9, 2, 1 + random.below(3) as i8)
-        .l32r(11, 1)
-        .l32r(14, 2)
-        .l32r(5, 6)
-        .s32i(5, 14, 0x24);
-    let ops = 20 + random.below(60) as usize;
-    // The store that interrupts the other core.
-    body(&mut program, random, ops, busy, [0x34, 0x30][core]);
-    program
-}
-
-fn text(chip: &Esp32s3) -> String {
-    // The two differ in the flag this test sets.
-    format!("{chip:?}").replace("strict: true", "strict: false")
-}
-
-/// Runs `make`'s chip in the strict order and ahead, split at the same random cycles. Returns
-/// how many stretches the second one ran.
-fn compared(make: impl Fn() -> Esp32s3, random: &mut Random, through: u64, seed: u64) -> u64 {
-    let (mut strict, mut ahead) = (make(), make());
-    strict.cores.strict = true;
-    let longest = [40, 700, 3000][random.below(3) as usize];
-    let mut limit = 0;
-    while limit < through {
-        limit += random.below(longest) + 1;
-        loop {
-            let halts = [strict.run_until(c(limit)), ahead.run_until(c(limit))];
-            assert_eq!(halts[0], halts[1], "seed {seed} by cycle {limit}");
-            if halts[0].is_none() {
-                break;
-            }
+/// How a program has `peripheral` act on its own, with the interrupt source it raises. A new
+/// peripheral does not compile until it has a program here.
+fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
+    let few = random.below(150) as u32 + 40;
+    let (part, source) = match peripheral {
+        Peripheral::Systimer => (
+            Part {
+                setup: vec![
+                    (SYSTIMER + 0x34, 1 << 30 | few),
+                    (SYSTIMER, 0x4600_0000 | 1 << 24),
+                    (SYSTIMER + 0x50, 1),
+                    (SYSTIMER + 0x64, 1),
+                ],
+                done: (SYSTIMER + 0x70, 1, 1),
+                again: vec![(SYSTIMER + 0x6c, 1)],
+            },
+            matrix::SYSTIMER_TARGET0,
+        ),
+        Peripheral::Timers => {
+            let config = 0x7 << 29 | 2 << 13 | 1 << 10;
+            (
+                Part {
+                    setup: vec![(TIMG1 + 0x10, few), (TIMG1 + 0x70, 1), (TIMG1, config)],
+                    done: (TIMG1 + 0x78, 1, 1),
+                    again: vec![(TIMG1 + 0x7c, 1), (TIMG1, config)],
+                },
+                53,
+            )
         }
+        Peripheral::Spi => {
+            let start = [link(0, true, 0), (SPI2, 1 << 23), (SPI2, 1 << 24)];
+            let mut setup = list(0, SENT, 8).to_vec();
+            setup.extend([
+                (GDMA + 0xa8, 0),
+                (SPI2 + 0x10, 1 << 27),
+                (SPI2 + 0x1c, 63),
+                (SPI2 + 0x30, 1 << 28),
+                (SPI2 + 0xe8, 0x3),
+                (SPI2 + 0x34, 1 << 12),
+            ]);
+            setup.extend(start);
+            let mut again = vec![(SPI2 + 0x38, 1 << 12)];
+            again.extend(start);
+            let done = (SPI2 + 0x40, 1 << 12, 1 << 12);
+            (Part { setup, done, again }, matrix::SPI[0])
+        }
+        Peripheral::Usb => {
+            let send = [(USB_SERIAL_JTAG, 0x55), (USB_SERIAL_JTAG + usb::EP1_CONF, 1)];
+            let mut setup = vec![(USB_SERIAL_JTAG + 0x10, 1 << 3)];
+            setup.extend(send);
+            let mut again = vec![(USB_SERIAL_JTAG + 0x14, 1 << 3)];
+            again.extend(send);
+            let done = (USB_SERIAL_JTAG + 0x0c, 1 << 3, 1 << 3);
+            (Part { setup, done, again }, usb::SOURCE)
+        }
+        Peripheral::Rmt => {
+            let start = (RMT + 0x20, 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 16);
+            (
+                Part {
+                    setup: vec![
+                        (RMT + 0xc0, 1 | 1 << 24 | 1 << 26),
+                        (RMT + 0x800, few | 1 << 15 | few << 16),
+                        (RMT + 0x804, 0),
+                        (RMT + 0x78, 1),
+                        start,
+                    ],
+                    done: (RMT + 0x74, 1, 1),
+                    again: vec![(RMT + 0x7c, 1), start],
+                },
+                matrix::RMT,
+            )
+        }
+        Peripheral::Uart => (
+            Part {
+                setup: vec![
+                    (UART0 + 0x78, 1 << 20 | 1 << 22 | 1 << 24 | 1 << 25),
+                    (UART0 + 0x14, 20),
+                    (UART0 + 0x48, 256),
+                    (UART0 + 0x0c, 1 << 14),
+                    (UART0, few),
+                ],
+                done: (UART0 + 0x08, 1 << 14, 1 << 14),
+                again: vec![(UART0 + 0x10, 1 << 14), (UART0, few)],
+            },
+            uart::SOURCES[0],
+        ),
+        Peripheral::Ledc => {
+            let timer = 5 | (256 + few) << 4;
+            (
+                Part {
+                    setup: vec![
+                        (LEDC + 0xd0, 1),
+                        (LEDC + ledc::INT_ENA, 1),
+                        (LEDC + 0xa0, timer),
+                        (LEDC + 0xa0, timer | 1 << 25),
+                    ],
+                    done: (LEDC + 0xc4, 1, 1),
+                    again: vec![(LEDC + 0xcc, 1)],
+                },
+                ledc::SOURCE,
+            )
+        }
+        // Counts what the programs do to GPIO4, and tells of every third rise late.
+        Peripheral::Pcnt => (
+            Part {
+                setup: vec![
+                    (IO_MUX + 4 + 4 * 4, 1 << 12 | 1 << 9),
+                    (GPIO + 0x154 + 4 * 33, 1 << 7 | 4),
+                    (PCNT, few & 0x1f | 1 << 10 | 1 << 12 | 1 << 18),
+                    (PCNT + 0x08, 3 | 0xfffd << 16),
+                    (PCNT + pcnt::INT_ENA, 1),
+                    (PCNT + 0x60, 0x54),
+                ],
+                done: (PCNT + 0x44, 1, 1),
+                again: vec![(PCNT + 0x4c, 1)],
+            },
+            pcnt::SOURCE,
+        ),
+        // Writes the words the programs fight over.
+        Peripheral::Aes => {
+            let mut start = list(1, DATA, 16).to_vec();
+            start.extend(list(2, DATA, 16));
+            start.extend([link(1, true, 1), link(1, false, 2), (AES + 0x48, 1)]);
+            let mut setup = vec![
+                (GDMA + 0xc0 + 0x48, aes::PERIPHERAL),
+                (GDMA + 0xc0 + 0xa8, aes::PERIPHERAL),
+                (AES + 0x90, 1),
+                (AES + 0x98, 1),
+                (AES + aes::INT_ENA, 1),
+            ];
+            setup.extend(&start);
+            let mut again = vec![(AES + 0xac, 1), (AES + 0xb8, 1)];
+            again.extend(&start);
+            let done = (AES + 0x4c, 3, 2);
+            (Part { setup, done, again }, aes::SOURCE)
+        }
+        Peripheral::Sha => {
+            let mut start = list(3, DATA, 64).to_vec();
+            start.extend([link(2, true, 3), (SHA + 0x1c, 1)]);
+            let mut setup = vec![
+                (GDMA + 2 * 0xc0 + 0xa8, sha::PERIPHERAL),
+                (SHA, 2),
+                (SHA + 0x0c, 1),
+                (SHA + sha::INT_ENA, 1),
+            ];
+            setup.extend(&start);
+            let mut again = vec![(SHA + 0x24, 1)];
+            again.extend(&start);
+            let done = (SHA + 0x18, 1, 0);
+            (Part { setup, done, again }, sha::SOURCE)
+        }
+        Peripheral::Rsa => (
+            Part {
+                setup: vec![(RSA + 0x804, 1), (RSA + rsa::INT_ENA, 1)],
+                done: (RSA + 0x808, 1, 1),
+                again: vec![(RSA + 0x81c, 1), (RSA + 0x814, 1)],
+            },
+            rsa::SOURCE,
+        ),
+        // Its registers take more than a few stores. The Wi-Fi sketches run it.
+        Peripheral::Radio => return None,
+    };
+    Some((part, source))
+}
+
+impl Rig for Esp32s3 {
+    fn run(&mut self, cycle: u64) -> Option<String> {
+        let halt = self.run_until(c(cycle)).map(|halt| format!("{halt:?}"));
         // The strict order takes more slices.
-        strict.cores.slices_left = 1_000_000;
-        ahead.cores.slices_left = 1_000_000;
-        let mut same = ahead.clone();
-        same.take_bookkeeping(&strict);
-        let (want, got) = (text(&strict), text(&same));
-        if want != got {
-            let at = want
-                .bytes()
-                .zip(got.bytes())
-                .position(|(a, b)| a != b)
-                .unwrap_or(0);
-            let near = at.saturating_sub(300)..at + 60;
-            panic!(
-                "seed {seed} at cycle {limit}\nstrict {}\nahead  {}",
-                &want[near.clone()],
-                &got[near]
-            );
+        self.cores.slices_left = 1_000_000;
+        halt
+    }
+
+    fn keep_strict(&mut self) {
+        self.cores.strict = true;
+    }
+
+    fn text(&self, like: &Self) -> String {
+        let mut same = self.clone();
+        same.take_bookkeeping(like);
+        format!("{same:?}").replace("strict: true", "strict: false")
+    }
+
+    fn go_back(&mut self, to: &Self) {
+        self.copy_from(to);
+    }
+
+    fn stretches(&self) -> u64 {
+        self.cores.ahead.stretches
+    }
+}
+
+/// A chip that runs random programs from SRAM, or from flash with or without PSRAM beside it.
+fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
+    let mut board = BOARD;
+    let place = random.below(4);
+    if place >= 2 {
+        board.code = [IROM + 0x8000, IROM + 0xa000];
+        board.constant = DROM + 0x100;
+    }
+    if place == 3 {
+        // Three lines that share a set of the data cache.
+        board.slow = [0, 1, 2].map(|n| DROM + 0x1_0000 + 0x2000 * n);
+    }
+    let mut parts: [Vec<Part>; 2] = Default::default();
+    let mut routes = Vec::new();
+    for peripheral in Peripheral::ALL {
+        if random.below(4) == 0
+            && let Some((part, source)) = part(peripheral, random)
+        {
+            let core = random.below(2) as usize;
+            parts[core].push(part);
+            routes.push(([INTERRUPT_CORE0, INTERRUPT_CORE1][core] + 4 * source, PARTS));
         }
     }
-    assert!(ahead.ended == strict.ended);
-    ahead.cores.ahead.stretches
+    routes.extend([
+        (INTERRUPT_CORE0 + 4 * 79, OTHER_CORES),
+        (INTERRUPT_CORE1 + 4 * 80, OTHER_CORES),
+    ]);
+    let [pro, app] = [0, 1].map(|core| program(&board, core, random, calls, &parts[core]));
+    let handlers = [0, 1].map(|core| handler(&board, core, &parts[core]));
+    let mut patched = Program::at(PATCHED, &[]);
+    patched.raw(&patched_function());
+    // The PRO CPU releases the APP CPU, and goes to its own program.
+    let mut boot = Program::new(&[SYSTEM, app.entry(), pro.entry()]);
+    boot.l32r(2, 0).l32r(4, 1).release().l32r(5, 2).jx(5);
+    let mut more = vec![&handlers[0], &handlers[1], &patched];
+    if place < 2 {
+        more.extend([&pro, &app]);
+    }
+    let mut chip = chip(&boot, rom, &more);
+    if place >= 2 {
+        let mut flash: Vec<u8> = (0..0x1_0000u32).map(|n| (n * 7) as u8).collect();
+        for program in [&pro, &app] {
+            let at = (program.base - IROM) as usize;
+            let image = program.image();
+            flash[at..at + image.len()].copy_from_slice(&image);
+        }
+        chip = psram::setup_chip_with_flash(chip, flash, place == 3, &[(0, 0), (1, 0x8000)]);
+    }
+    if place == 3 {
+        let mut stores = Vec::new();
+        psram::push_idf_80m_psram_regs(&mut stores);
+        // The data cache, and not the clock.
+        for (at, value) in stores.split_off(2) {
+            let stored = chip.soc.bus().store(Cycle(0), at, Width::Word, value);
+            stored.expect("a register of the cache");
+        }
+        assert_eq!(chip.load_word(EXTMEM), Ok(9));
+    }
+    for (at, value) in routes {
+        chip.soc.restore(at, value);
+    }
+    let gates = [
+        (SYSTEM + 0x18, u32::MAX),
+        (SYSTEM + 0x1c, 0x64e),
+        (SYSTEM + 0x20, 0),
+        (SYSTEM + 0x24, 0),
+        (SYSTEM + 0x40, 0),
+    ];
+    for (at, value) in gates {
+        chip.soc.restore(at, value);
+    }
+    chip
 }
 
 #[test]
-fn random_programs_on_two_busy_cores_run_ahead_as_in_the_strict_order() {
+fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
     let rom = boot_rom();
-    let seeds: u64 = std::env::var("ORBE_SEEDS").map_or(60, |n| n.parse().unwrap());
-    let from: u64 = std::env::var("ORBE_FROM").map_or(1, |n| n.parse().unwrap());
-    let mut stretches = 0;
-    for seed in from..from + seeds {
-        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let busy = seed % 2 == 0;
-        let pro = program(BASE, 0, &mut random, busy);
-        let app = program(APP, 1, &mut random, busy);
-        assert!(pro.image().len() < 0x1000 && app.image().len() < 0x1000);
-        let handlers = [handler(PRO_VECTORS, 0x30), handler(APP_VECTORS, 0x34)];
-        let alarmed = [CoreId::Pro, CoreId::App][random.below(2) as usize];
-        let period = random.below(150) as u32 + 40;
-        let make = || {
-            let mut chip = chip(&pro, &rom, &[&app, &handlers[0], &handlers[1]]);
-            arm_alarm(&mut chip, alarmed, 0, period);
-            chip
-        };
-        stretches += compared(make, &mut random, 20_000, seed);
-    }
-    assert!(stretches > 50 * seeds, "only {stretches} stretches ran");
+    compare_seeds(200, |random, calls| random_chip(&rom, random, calls));
 }

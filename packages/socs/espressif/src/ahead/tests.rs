@@ -1,0 +1,370 @@
+//! Random programs on two busy cores, which leave the same chip run ahead of each other as in the
+//! strict order.
+//!
+//! The two programs of a seed fight over a few words with loads, stores, spinlocks, atomics and
+//! waits. They interrupt each other, patch a function both call, and read constants and slow
+//! memory. A random few of the chip's own parts interrupt them too, and some of those parts
+//! write the words they fight over. Each run stops at random cycles, and at some of them goes
+//! back to an earlier copy.
+//!
+//! `ORBE_SEEDS` runs more seeds, and `ORBE_FROM` starts at another one:
+//!
+//! ```sh
+//! ORBE_SEEDS=5000 scripts/queue.sh cargo nextest run -p orbe-espressif random_programs
+//! ```
+
+use crate::program::Program;
+
+const RFE: [u8; 3] = [0x00, 0x30, 0x00];
+const MEMW: [u8; 3] = [0xc0, 0x20, 0x00];
+const WAITI: [u8; 3] = [0x00, 0x70, 0x00];
+const SCOMPARE1: u8 = 12;
+const INTENABLE: u8 = 228;
+const PS: u8 = 230;
+const VECBASE: u8 = 231;
+const CCOUNT: u8 = 234;
+const CCOMPARE0: u8 = 240;
+
+/// The CPU interrupts the other core's and the chip's parts' come in at, both of level 1.
+pub(crate) const OTHER_CORES: u32 = 1;
+pub(crate) const PARTS: u32 = 2;
+
+/// Where the locks lie from [`Board::data`], past the words the programs fight over.
+const LOCKS: [u8; 2] = [32, 36];
+
+pub(crate) struct Random(u64);
+
+impl Random {
+    fn new(seed: u64) -> Random {
+        Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % n
+    }
+
+    pub(crate) fn of<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.below(all.len() as u64) as usize]
+    }
+
+    /// One of the data registers, a3 to a8.
+    fn reg(&mut self) -> u8 {
+        self.below(6) as u8 + 3
+    }
+}
+
+/// Where a chip has what the programs use.
+pub(crate) struct Board {
+    /// The words they fight over.
+    pub(crate) data: u32,
+    pub(crate) vectors: [u32; 2],
+    pub(crate) code: [u32; 2],
+    /// The register that interrupts each core, by a store of 1.
+    pub(crate) raise: [u32; 2],
+    pub(crate) gpio: u32,
+    /// Where both cores store to patch a function, and where they call it.
+    pub(crate) patched: [u32; 2],
+    /// Words that hold still, and words behind a cache, which may be the same.
+    pub(crate) constant: u32,
+    pub(crate) slow: [u32; 3],
+    /// A word a transfer under way may read.
+    pub(crate) sent: u32,
+}
+
+/// A part of the chip that acts on its own, and what a program does to run it again and again.
+pub(crate) struct Part {
+    pub(crate) setup: Vec<(u32, u32)>,
+    /// The part is done where this register, under this mask, reads this value.
+    pub(crate) done: (u32, u32, u32),
+    /// Clears its interrupt and starts it again.
+    pub(crate) again: Vec<(u32, u32)>,
+}
+
+/// A chip under test, at a crystal cycle.
+pub(crate) trait Rig: Clone {
+    /// Runs to `cycle`, or to a halt, which it tells of.
+    fn run(&mut self, cycle: u64) -> Option<String>;
+    fn keep_strict(&mut self);
+    /// Everything a later output reads, as text, once `self` took `like`'s bookkeeping.
+    fn text(&self, like: &Self) -> String;
+    fn go_back(&mut self, to: &Self);
+    fn stretches(&self) -> u64;
+}
+
+/// The patched function: `addi a3, a3, by`, `nop.n` and `jx a0`, of which the first word moves.
+fn patch(by: u32) -> u32 {
+    u32::from_le_bytes([0x32, 0xc3, by as u8, 0x3d])
+}
+
+pub(crate) fn patched_function() -> Vec<u8> {
+    let mut code = patch(1).to_le_bytes().to_vec();
+    code.extend([0xf0, 0xa0, 0x00, 0x00]);
+    code
+}
+
+/// What a core does at every interrupt: takes back the other core's, sets its timer again, adds
+/// one to a word both use, and runs again each of `parts` that is done.
+pub(crate) fn handler(board: &Board, core: usize, parts: &[Part]) -> Program {
+    let mut literals = vec![board.raise[core], board.data];
+    for part in parts {
+        let (at, mask, value) = part.done;
+        literals.extend([at, mask, value]);
+        literals.extend(part.again.iter().flat_map(|&(at, value)| [at, value]));
+    }
+    let at = board.vectors[core] + 0x300 - 4 * literals.len() as u32;
+    let mut program = Program::at(at, &literals);
+    program
+        .l32r(12, 0)
+        .movi(13, 0)
+        .s32i(13, 12, 0)
+        .rsr(13, CCOUNT)
+        .addi(13, 13, 113)
+        .wsr(13, CCOMPARE0)
+        .l32r(12, 1)
+        .l32i(13, 12, 8)
+        .addi(13, 13, 1)
+        .s32i(13, 12, 8);
+    let mut literal = 2;
+    for part in parts {
+        program
+            .l32r(12, literal)
+            .l32r(15, literal + 1)
+            .l32i(13, 12, 0)
+            .and(13, 13, 15)
+            .l32r(15, literal + 2)
+            .xor(13, 13, 15);
+        literal += 3;
+        let past = program.pc() + 3 + 9 * part.again.len() as u32;
+        program.bnez(13, past);
+        for _ in &part.again {
+            program
+                .l32r(12, literal)
+                .l32r(13, literal + 1)
+                .s32i(13, 12, 0);
+            literal += 2;
+        }
+    }
+    program.raw(&RFE);
+    program
+}
+
+/// One random thing a program does. Without `calls` it leaves out what stops a stretch.
+fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
+    let (t, s) = (random.reg(), random.reg());
+    let word = random.below(6) as u8 * 4;
+    let byte = random.below(23) as u8;
+    let lock = random.of(&LOCKS);
+    match random.below(if calls { 38 } else { 28 }) {
+        0..=2 => program.l32i(t, 2, word),
+        3 | 4 => program.s32i(t, 2, word),
+        5 => program.add(t, s, 3),
+        6 => program.addi(t, s, byte as i8),
+        7 => program.l8ui(t, 2, byte),
+        8 => program.raw(&[t << 4 | 2, 4 << 4 | 2, byte]),
+        // An unaligned word, which reaches two words.
+        9 => program.raw(&[t << 4 | 2, 2 << 4 | 9, word / 4]),
+        10 => program.raw(&[t << 4 | 2, 6 << 4 | 9, word / 4]),
+        // A read, then the compare and swap of what it read.
+        11 | 12 => program
+            .l32i(t, 2, word)
+            .wsr(t, SCOMPARE1)
+            .addi(t, t, 1)
+            .s32c1i(t, 2, word),
+        // A spinlock around a sum, with an interrupt now and then.
+        13 | 14 => {
+            program.movi(10, 0).wsr(10, SCOMPARE1);
+            let top = program.pc();
+            program.movi(10, 1).s32c1i(10, 2, lock).bnez(10, top);
+            program.l32i(t, 2, word).addi(t, t, 1).s32i(t, 2, word);
+            program.movi(10, 0).raw(&MEMW).s32i(10, 2, lock)
+        }
+        // A wait for a lock to be free.
+        15 | 16 => {
+            let top = program.pc();
+            program.raw(&MEMW).l32i(10, 2, lock).bnez(10, top)
+        }
+        // A wait for the word every interrupt adds one to.
+        17 => {
+            program.l8ui(t, 2, 8);
+            let top = program.pc();
+            program.l8ui(10, 2, 8).xor(10, 10, t).beqz(10, top)
+        }
+        18 => program.rsr(t, CCOUNT),
+        19 => {
+            let to = program.pc() + 6;
+            program.beqz(s, to).addi(t, t, 1)
+        }
+        20 => program.raw(&MEMW),
+        21 => program.delay(10, random.below(9) as u8 + 1),
+        // `loop a10` over two ops.
+        22 => program
+            .movi(10, random.below(5) as u8 + 1)
+            .raw(&[0x76, 0x80 | 10, 8 - 2])
+            .l32i(t, 2, word)
+            .s32i(t, 2, 20),
+        // A constant, and slow memory.
+        23 | 24 => program
+            .l32r(10, 9)
+            .l32i(t, 10, random.below(64) as u8 * 4),
+        25 => program
+            .l32r(10, 10 + random.below(3) as usize)
+            .l32i(t, 10, random.below(64) as u8 * 4),
+        // A call of the function both cores patch.
+        26 | 27 => program.l32r(10, 6).callx0(10),
+        28 => program
+            .l32r(10, 5)
+            .l32r(t, 7 + random.below(2) as usize)
+            .s32i(t, 10, 0),
+        29 => program
+            .l32r(10, 10 + random.below(3) as usize)
+            .s32i(t, 10, random.below(64) as u8 * 4),
+        30 | 31 => program.movi(10, 1).s32i(10, 11, 0),
+        32 => program.s32i(5, 14, 0x08),
+        33 => program.s32i(5, 14, 0x0c),
+        // `rsil` to 3, a write, and back to level 0.
+        34 => program
+            .raw(&[t << 4, 0x63, 0x00])
+            .s32i(s, 2, word)
+            .movi(10, 0)
+            .wsr(10, PS)
+            .rsync(),
+        35 => program.raw(&WAITI),
+        36 => program.l32i(t, 14, 0x04),
+        _ if sends => program.l32r(10, 13).s32i(t, 10, 0),
+        _ => program.nop(),
+    };
+}
+
+/// One core's program: `before` its own, then its setup and a loop of random ops.
+pub(crate) fn program(
+    board: &Board,
+    core: usize,
+    random: &mut Random,
+    calls: bool,
+    parts: &[Part],
+) -> Program {
+    let mut literals = vec![
+        board.data,
+        board.vectors[core],
+        board.raise[1 - core],
+        board.gpio,
+        1 << 4,
+        board.patched[0],
+        board.patched[1],
+        patch(1),
+        patch(7),
+        board.constant,
+    ];
+    literals.extend(board.slow);
+    literals.push(board.sent);
+    let first = literals.len();
+    for part in parts {
+        literals.extend(part.setup.iter().flat_map(|&(at, value)| [at, value]));
+    }
+    let mut program = Program::at(board.code[core], &literals);
+    for literal in (first..literals.len()).step_by(2) {
+        program
+            .l32r(2, literal)
+            .l32r(3, literal + 1)
+            .s32i(3, 2, 0);
+    }
+    program
+        .l32r(2, 1)
+        .wsr(2, VECBASE)
+        .movi(3, 100)
+        .wsr(3, CCOMPARE0)
+        .movi(3, 1 << 6 | 1 << PARTS | 1 << OTHER_CORES)
+        .wsr(3, INTENABLE)
+        .movi(3, 0)
+        .wsr(3, PS)
+        .rsync()
+        .l32r(2, 0)
+        .addi(9, 2, 1 + random.below(3) as i8)
+        .l32r(11, 2)
+        .l32r(14, 3)
+        .l32r(5, 4)
+        .s32i(5, 14, 0x24);
+    let top = program.pc();
+    let sends = random.below(8) == 0;
+    for _ in 0..20 + random.below(60) {
+        op(&mut program, random, calls, sends);
+    }
+    program.j(top);
+    assert!(program.image().len() < 0x1000);
+    program
+}
+
+/// Runs a chip in the strict order and ahead, stopped at the same random cycles, and returns the
+/// one that ran ahead with the fault that ended it, if one did.
+fn compared<R: Rig>(chip: R, random: &mut Random, through: u64, seed: u64) -> (R, Option<String>) {
+    let (mut strict, mut ahead) = (chip.clone(), chip);
+    strict.keep_strict();
+    let same = |strict: &R, ahead: &R, cycle: u64| {
+        let (want, got) = (strict.text(strict), ahead.text(strict));
+        if want != got {
+            let differs = |(a, b): (u8, u8)| a != b;
+            let at = want.bytes().zip(got.bytes()).position(differs).unwrap_or(0);
+            let near = at.saturating_sub(300)..at + 60;
+            panic!(
+                "seed {seed} at cycle {cycle}\nstrict {}\nahead  {}",
+                &want[near.clone()],
+                &got[near]
+            );
+        }
+    };
+    let longest = random.of(&[40, 700, 3000]);
+    let looks = random.below(through);
+    let (mut cycle, mut looked) = (0, false);
+    let mut kept: Option<(R, R, u64)> = None;
+    while cycle < through {
+        cycle = (cycle + random.below(longest) + 1).min(through);
+        loop {
+            let halts = [strict.run(cycle), ahead.run(cycle)];
+            assert_eq!(halts[0], halts[1], "seed {seed} by cycle {cycle}");
+            match &halts[0] {
+                None => break,
+                Some(halt) if halt.starts_with("Fault") => {
+                    same(&strict, &ahead, cycle);
+                    return (ahead, halts[0].clone());
+                }
+                Some(_) => {}
+            }
+        }
+        if !looked && cycle >= looks {
+            looked = true;
+            same(&strict, &ahead, cycle);
+            kept = Some((strict.clone(), ahead.clone(), cycle));
+        } else if random.below(8) == 0
+            && let Some((was_strict, was_ahead, at)) = kept.take()
+        {
+            strict.go_back(&was_strict);
+            ahead.go_back(&was_ahead);
+            strict.keep_strict();
+            cycle = at;
+        }
+    }
+    same(&strict, &ahead, cycle);
+    (ahead, None)
+}
+
+/// Compares the chips `make` builds for each seed. `make` takes whether the programs reach past
+/// the memory.
+pub(crate) fn compare_seeds<R: Rig>(seeds: u64, make: impl Fn(&mut Random, bool) -> R) {
+    let set = |name: &str| std::env::var(name).ok().map(|n| n.parse().unwrap());
+    let from = set("ORBE_FROM").unwrap_or(1);
+    let seeds = set("ORBE_SEEDS").unwrap_or(seeds);
+    let (mut stretches, mut faults) = (0, Vec::new());
+    for seed in from..from + seeds {
+        let mut random = Random::new(seed);
+        let chip = make(&mut random, seed % 2 == 0);
+        let (ran, fault) = compared(chip, &mut random, 12_000, seed);
+        stretches += ran.stretches();
+        faults.extend(fault.map(|fault| (seed, fault)));
+    }
+    println!("{seeds} seeds, {stretches} stretches, {} faults", faults.len());
+    assert!(stretches > 20 * seeds, "only {stretches} stretches ran");
+    assert!(faults.len() as u64 <= seeds / 8, "{faults:#?}");
+}

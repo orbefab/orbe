@@ -483,6 +483,8 @@ impl Ahead {
         let second = if two.cycle() < until {
             self.go(two, chip, Turn::Second, &stretch, until)
         } else {
+            // The spin it found before the last step of the first may hold no more.
+            two.forget_spin();
             Ran::default()
         };
         let back = (second.held.map(|at| Cycle(at.0 + ties[0])).into_iter())
@@ -594,3 +596,6 @@ fn check<M: Chip>(chip: &mut M, stretch: &Stretch, last: Cycle) {
         "RAM changed by {last:?}, before the cycle the chip gave"
     );
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

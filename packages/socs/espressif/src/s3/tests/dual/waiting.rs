@@ -50,7 +50,7 @@ fn app_waits() -> Program {
 
 /// Arms SYSTIMER alarm 0 on unit 0 to fire at `count`, or every `period` counts when `period`
 /// is not 0, with its interrupt enabled and routed to interrupt 1 of `core`.
-pub(super) fn arm_alarm(chip: &mut Esp32s3, core: CoreId, count: u32, period: u32) {
+fn arm_alarm(chip: &mut Esp32s3, core: CoreId, count: u32, period: u32) {
     let systimer = &mut chip.soc.systimer;
     if period == 0 {
         systimer.write(Tick(0), 0x20, count);

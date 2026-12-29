@@ -1,0 +1,319 @@
+//! The random programs of [`crate::ahead::tests`] on the classic chip, whose model has no cache
+//! that takes time.
+
+use super::super::matrix::{self, Levels};
+use super::super::{flash, i2c, ledc, pcnt, pins, rmt, rsa, spi, timers, uart};
+use super::*;
+use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, program};
+use crate::ahead::tests::{Random, patched_function};
+use crate::program::Program;
+
+const DPORT: u32 = 0x3ff0_0000;
+const RTC: u32 = 0x3ff4_8000;
+const RESET: u32 = 0x4000_0400;
+const DATA: u32 = 0x3ffb_0000;
+const IRAM: u32 = 0x4008_0000;
+const PATCHED: u32 = IRAM + 0x1_0000;
+/// The bytes an SPI transfer sends, and the lists of its two ways.
+const SENT: u32 = DATA + 0x140;
+const LISTS: u32 = DATA + 0x200;
+
+const BOARD: Board = Board {
+    data: DATA,
+    vectors: [IRAM + 0x4000, IRAM + 0x5000],
+    code: [IRAM + 0x1000, IRAM + 0x2000],
+    raise: [DPORT + 0xdc, DPORT + 0xe0],
+    gpio: pins::GPIO,
+    patched: [PATCHED; 2],
+    constant: RESET,
+    slow: [DATA + 0x400; 3],
+    sent: SENT,
+};
+
+/// How a program has each part with an interrupt line act on its own, with the source it raises.
+/// A new line does not compile until its part has a program here.
+fn parts(random: &mut Random) -> Vec<(Part, u32)> {
+    let Levels {
+        timers: _,
+        gpio: _,
+        uarts: _,
+        ledc: _,
+        rtc: _,
+        rmt: _,
+        pcnt: _,
+        // The controllers of I2C and SPI and the RSA block. The Wi-Fi sketches run the radio.
+        others: _,
+    } = Levels::default();
+    let few = random.below(150) as u32 + 40;
+    let timer = timers::BASES[0];
+    let config = 0x7 << 29 | 2 << 13 | 1 << 11 | 1 << 10;
+    let timers = Part {
+        setup: vec![(timer + 0x10, few), (timer + 0x98, 1), (timer, config)],
+        done: (timer + 0xa0, 1, 1),
+        again: vec![(timer + 0xa4, 1), (timer, config)],
+    };
+    // Tells of each rise the programs give GPIO4.
+    let gpio = Part {
+        setup: vec![
+            (pins::IO_MUX + 0x48, 2 << 12 | 1 << 9),
+            (pins::GPIO + 0x98, 1 << 7 | 0x5 << 13),
+        ],
+        done: (pins::GPIO + 0x44, 1 << 4, 1 << 4),
+        again: vec![(pins::GPIO + 0x4c, 1 << 4)],
+    };
+    let uart = uart::BASES[1];
+    let uarts = Part {
+        setup: vec![
+            (uart + 0x14, 20),
+            (uart + 0x0c, 1 << 14),
+            (uart, few),
+        ],
+        done: (uart + 0x08, 1 << 14, 1 << 14),
+        again: vec![(uart + 0x10, 1 << 14), (uart, few)],
+    };
+    let ledc = Part {
+        setup: vec![
+            (ledc::BASE + 0x188, 1),
+            (ledc::BASE + 0x140, 1 << 25 | (256 + few) << 5 | 5),
+        ],
+        done: (ledc::BASE + 0x184, 1, 1),
+        again: vec![(ledc::BASE + 0x18c, 1)],
+    };
+    // The RTC's watchdog, whose first stage interrupts.
+    let key = (RTC + 0xa4, 0x50d8_3aa1);
+    let rtc = Part {
+        setup: vec![
+            key,
+            (RTC + 0x90, 2),
+            (RTC + 0x94, 100_000),
+            (RTC + 0x3c, 1 << 3),
+            (RTC + 0x8c, 1 << 31 | 1 << 28 | 1 << 17),
+        ],
+        done: (RTC + 0x44, 1 << 3, 1 << 3),
+        again: vec![(RTC + 0x48, 1 << 3), key, (RTC + 0xa0, 1 << 31)],
+    };
+    let start = (rmt::BASE + 0x24, 1 | 1 << 3 | 1 << 17);
+    let rmt = Part {
+        setup: vec![
+            (rmt::BASE + 0xf0, 1),
+            (rmt::BASE + 0x20, 1 << 24 | 1),
+            (rmt::BASE + 0x800, few | 1 << 15 | few << 16),
+            (rmt::BASE + 0x804, 0),
+            (rmt::BASE + 0xa8, 1),
+            start,
+        ],
+        done: (rmt::BASE + 0xa4, 1, 1),
+        again: vec![(rmt::BASE + 0xac, 1), start],
+    };
+    // Counts the rises the programs give GPIO4, and tells of every third late.
+    let pcnt = Part {
+        setup: vec![
+            (pins::IO_MUX + 0x48, 2 << 12 | 1 << 9),
+            (pins::GPIO + 0x130 + 4 * 39, 1 << 7 | 4),
+            (pcnt::BASE, few & 0x1f | 1 << 10 | 1 << 12 | 1 << 18),
+            (pcnt::BASE + 0x08, 3 | 0xfffd << 16),
+            (pcnt::BASE + 0x88, 1),
+            (pcnt::BASE + 0xb0, 0x5554),
+        ],
+        done: (pcnt::BASE + 0x84, 1, 1),
+        again: vec![(pcnt::BASE + 0x8c, 1)],
+    };
+    // Sends a byte on lines that read high.
+    let bus = i2c::BASES[0];
+    let start = [(bus + 0x1c, few), (bus + 0x04, 0x3 | 1 << 4 | 1 << 5)];
+    let mut setup = vec![
+        (pins::GPIO + 0x130 + 4 * 29, 1 << 7 | 0x38),
+        (pins::GPIO + 0x130 + 4 * 30, 1 << 7 | 0x38),
+        (bus + 0x0c, 0xf_ffff),
+        (bus + 0x58, 0),
+        (bus + 0x5c, 1 << 11 | 1),
+        (bus + 0x60, 3 << 11),
+        (bus + 0x28, 1 << 7),
+    ];
+    setup.extend([0x00, 0x38, 0x40, 0x44, 0x48, 0x4c].map(|wait| (bus + wait, 12)));
+    setup.extend(start);
+    let mut again = vec![(bus + 0x24, 1 << 7)];
+    again.extend(start);
+    let i2c = Part {
+        setup,
+        done: (bus + 0x2c, 1 << 7, 1 << 7),
+        again,
+    };
+    // Sends 16 bytes, and writes the 16 it reads over the words the programs fight over.
+    let bus = spi::BASES[0];
+    let head = 1 << 31 | 1 << 30 | 16 << 12 | 16;
+    let [sends, takes] = [LISTS, LISTS + 16];
+    let start = [
+        (bus + 0x38, 1 << 9),
+        (sends, head),
+        (takes, head),
+        (bus + 0x104, sends & 0xf_ffff | 1 << 29),
+        (bus + 0x108, takes & 0xf_ffff | 1 << 29),
+        (bus, 1 << 18),
+    ];
+    let mut setup = vec![
+        (sends + 4, SENT),
+        (sends + 8, 0),
+        (takes + 4, DATA),
+        (takes + 8, 0),
+        (bus + 0x18, 1 << 31),
+        (bus + 0x1c, 1 << 28 | 1 << 27 | 1),
+        (bus + 0x28, 127),
+        (bus + 0x2c, 127),
+    ];
+    setup.extend(start);
+    let spi = Part {
+        setup,
+        done: (bus + 0x38, 1 << 4, 1 << 4),
+        again: start.to_vec(),
+    };
+    let start = (rsa::BASE + 0x810, 1);
+    let rsa = Part {
+        setup: vec![(rsa::BASE + 0x80c, 9)],
+        done: (rsa::BASE + 0x818, 1, 1),
+        again: vec![(rsa::BASE + 0x814, 1), start],
+    };
+    vec![
+        (timers, 14),
+        (gpio, 22),
+        (uarts, 35),
+        (ledc, 43),
+        (rtc, 46),
+        (rmt, 47),
+        (pcnt, 48),
+        (i2c, matrix::I2C),
+        (spi, matrix::SPI),
+        (rsa, rsa::SOURCE),
+    ]
+}
+
+impl Rig for Esp32 {
+    fn run(&mut self, cycle: u64) -> Option<String> {
+        let halt = self.run_until(Tick(12 * cycle))?;
+        Some(format!("{halt:?}"))
+    }
+
+    fn keep_strict(&mut self) {
+        self.cores.strict = true;
+    }
+
+    fn text(&self, like: &Self) -> String {
+        let mut same = self.clone();
+        same.take_bookkeeping(like);
+        // Where the last poll before a fault was, which nothing reads after one.
+        if self.fault.is_some() {
+            same.soc.parts = like.soc.parts;
+        }
+        format!("{same:?}").replace("strict: true", "strict: false")
+    }
+
+    fn go_back(&mut self, to: &Self) {
+        self.copy_from(to);
+    }
+
+    fn stretches(&self) -> u64 {
+        self.cores.ahead.stretches
+    }
+}
+
+/// What both CPUs run from reset: the PRO CPU starts the APP CPU, and each goes to its program.
+fn reset_code(pro: &Program, app: &Program) -> Vec<u8> {
+    let literals = [DPORT, pro.entry(), app.entry()];
+    let past = 4 * literals.len() as u32;
+    let mut words = vec![0x06 | past << 6];
+    words.extend(literals);
+    let mut code = Program::at(RESET, &words);
+    // Bit 1 of `PRID` is set on the APP CPU alone.
+    code.rsr(2, 235).movi(3, 2).and(2, 2, 3);
+    let to = code.pc() + 3 + 21;
+    code.bnez(2, to)
+        .l32r(4, 1)
+        .movi(5, 1)
+        .s32i(5, 4, 0x30)
+        .movi(5, 0)
+        .s32i(5, 4, 0x2c)
+        .l32r(6, 2)
+        .jx(6);
+    assert_eq!(code.pc(), to);
+    code.l32r(6, 3).jx(6);
+    code.image()
+}
+
+/// A chip that runs random programs from SRAM or from flash.
+fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
+    let mut board = BOARD;
+    let flashed = random.below(2) == 0;
+    if flashed {
+        board.code = [flash::CODE.start + 0x8000, flash::CODE.start + 0xa000];
+        board.constant = flash::DATA.start + 0x100;
+    }
+    let mut taken: [Vec<Part>; 2] = Default::default();
+    let mut routes = Vec::new();
+    for (part, source) in parts(random) {
+        if random.below(4) == 0 {
+            let core = random.below(2) as usize;
+            taken[core].push(part);
+            routes.push((DPORT + [0x104, 0x218][core] + 4 * source, PARTS));
+        }
+    }
+    let [pro, app] = [0, 1].map(|core| program(&board, core, random, calls, &taken[core]));
+    let mut bytes: Vec<u8> = (0..1u32 << 22).map(|n| (n * 7) as u8).collect();
+    let mut patched = Program::at(PATCHED, &[]);
+    patched.raw(&patched_function());
+    let handlers = [0, 1].map(|core| handler(&board, core, &taken[core]));
+    let mut images = vec![&patched, &handlers[0], &handlers[1]];
+    if flashed {
+        for program in [&pro, &app] {
+            let at = (program.base & 0xffff) as usize;
+            let image = program.image();
+            bytes[at..at + image.len()].copy_from_slice(&image);
+        }
+    } else {
+        images.extend([&pro, &app]);
+    }
+    let rom = Rom::with_reset_code(&reset_code(&pro, &app));
+    let flash = Flash::new(bytes.into()).unwrap();
+    let mut soc = Soc::new(rom, flash, Revision::V3, &[4]);
+    for program in images {
+        for (at, byte) in (program.base..).zip(program.image()) {
+            let place = memory::place(at).unwrap();
+            soc.memory.write(place, Width::Byte, byte.into());
+        }
+    }
+    let mut stores = vec![
+        (DPORT + 0xc0, u32::MAX),
+        (DPORT + 0xc4, 0),
+        (DPORT + 0x1c, 7),
+        (DPORT + 0x20, 0),
+        (DPORT + 0x5a8, 1 << 2),
+        (DPORT + 0x104 + 4 * 24, OTHER_CORES),
+        (DPORT + 0x218 + 4 * 25, OTHER_CORES),
+        // Each CPU's cache on, with its window to code and to data open.
+        (DPORT + 0x40, 1 << 3),
+        (DPORT + 0x44, 0),
+        (DPORT + 0x58, 1 << 3),
+        (DPORT + 0x5c, 0),
+    ];
+    for core in 0..2 {
+        // Page 0 of the flash at the start of each window.
+        stores.extend([0, 77].map(|entry| (flash::TABLES.start + 0x2000 * core + 4 * entry, 0)));
+    }
+    stores.extend(routes);
+    let step = Step {
+        core: CoreId::Pro,
+        start: Cycle(0),
+        other_sleeps: false,
+        watched: None,
+    };
+    for (at, value) in stores {
+        let stored = CoreBus::new(&mut soc, step).store(Cycle(0), at, Width::Word, value);
+        assert_eq!(stored, Ok(()), "{at:#x}: {:?}", soc.fault);
+    }
+    (soc.steer, soc.asks) = (false, false);
+    Esp32::from_soc(soc)
+}
+
+#[test]
+fn random_programs_on_the_classic_esp32_run_ahead_as_in_the_strict_order() {
+    compare_seeds(200, random_chip);
+}

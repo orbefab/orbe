@@ -4,6 +4,8 @@ use super::rom::Rom;
 use super::soc::{CoreBus, Step};
 use super::*;
 
+mod ahead;
+
 /// Both CPUs start here. The PRO CPU starts the APP CPU, waits for its word at `0x3ffb_0000`,
 /// writes its own `CCOUNT` at the word after, and stores to an LEDC register.
 ///

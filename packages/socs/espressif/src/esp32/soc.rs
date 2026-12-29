@@ -135,7 +135,7 @@ pub(crate) struct Soc {
     outputs: Outputs,
     pub(crate) buses: Buses,
     /// The tick through which every part but the buses has run.
-    parts: Tick,
+    pub(super) parts: Tick,
     /// The pads with a net, and what the run was last told each drives.
     pads: u64,
     shown: [(PadDrive, u8); 40],

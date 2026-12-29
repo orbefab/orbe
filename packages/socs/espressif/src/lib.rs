@@ -9,6 +9,8 @@ mod crypto;
 pub mod esp32;
 mod host;
 mod running;
+#[cfg(test)]
+mod program;
 pub mod s3;
 mod sleep;
 
