@@ -703,6 +703,7 @@ pub fn param_sentence(param: &Param) -> String {
     } else {
         let mut text = match param.unit.as_deref() {
             Some("1") | None => "a number".to_string(),
+            Some("date") => "a date and a time of day, such as `2026-03-14T09:26:00`".to_string(),
             Some(unit) => format!("a value in {unit}"),
         };
         match (&param.min, &param.max) {

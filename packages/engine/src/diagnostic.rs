@@ -316,6 +316,8 @@ pub enum ValueRule {
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A `ds3231` with no cell is given the time it kept before t = 0.
+    NoCell,
     /// A threshold's typical switch point is outside its guaranteed limits, or its typical
     /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
     Typical,
@@ -348,6 +350,7 @@ impl ValueRule {
             ValueRule::Step => "step",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::NoCell => "no_cell",
             ValueRule::Typical => "typical",
         }
     }
@@ -748,10 +751,15 @@ pub enum Feature {
     PowerGauge,
     /// Another register of an `axp2101`, such as its sleep or its watchdog.
     PowerAccess,
+    /// A `ds3231`'s 32.768 kHz output.
+    #[serde(rename = "output_32khz")]
+    Output32Khz,
+    /// The EEPROM beside a `ds3231` on its module.
+    ModuleEeprom,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 23] = [
+    pub(crate) const ALL: [Feature; 25] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -775,6 +783,8 @@ impl Feature {
         Feature::PowerCharger,
         Feature::PowerGauge,
         Feature::PowerAccess,
+        Feature::Output32Khz,
+        Feature::ModuleEeprom,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -852,6 +862,12 @@ impl Feature {
             }
             Feature::PowerAccess => {
                 "was asked for something past its rails, charger, ADC and power key, such as sleep, its watchdog, another power-off voltage or a register its datasheet does not have, so nothing changed"
+            }
+            Feature::Output32Khz => {
+                "had its 32.768 kHz output turned on, so that pin stays high and gives no pulses"
+            }
+            Feature::ModuleEeprom => {
+                "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
             }
         }
     }
@@ -959,7 +975,7 @@ pub enum Diagnostic {
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
     /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
-    /// `no_host`, `square`, or `step`. Resistance must be positive, and its reciprocal must be finite. A
+    /// `no_host`, `square`, `step`, or `no_cell`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
     /// rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position *
     /// resistance` or `(1 - position) * resistance`, that breaks the resistance rules is
@@ -1014,7 +1030,8 @@ pub enum Diagnostic {
     /// breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs
     /// from its width breaks `square` on `glass.height`, and `value` is that height. A round glass
     /// is a circle about its centre, so the two are equal. An `axp2101` rail's `voltage` that the
-    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `detent_knob` `detent_time` at or
+    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `ds3231` with a `time` and no
+    /// cell at the start breaks `no_cell` on `time`. A `detent_knob` `detent_time` at or
     /// under its `low_time` breaks `range`, since the contact must open between two detents, and so
     /// does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref
     /// `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven
@@ -1513,6 +1530,8 @@ pub enum Diagnostic {
     /// | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
     /// | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
     /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
+    /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
+    /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -4302,6 +4321,9 @@ impl Diagnostic {
                     }
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
+                    ValueRule::NoCell => format!(
+                        "{part} {field} is {value}, and its cell is out, so nothing kept that time before the run; put the cell in, or leave the time out"
                     ),
                     ValueRule::Typical => format!(
                         "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
