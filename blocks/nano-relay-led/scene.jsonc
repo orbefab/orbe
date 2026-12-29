@@ -1,7 +1,7 @@
 // A Nano toggles a 5 V relay module once a second. COM and NO switch an LED from the 5 V rail.
 // The Nano straddles the centre channel over columns 1 to 15. The module lies beside the
-// breadboard past the Y and Z rails, its header on the edge nearest the board, and jumpers run
-// from the holes to the header and the screw terminal: D2 to IN, the rails to VCC and GND,
+// breadboard past the Y and Z rails, its header to the left and its screw terminal to the right,
+// and jumpers run from the holes to both: D2 to IN, the rails to VCC and GND,
 // the + rail to COM, and NO to the resistor. The LED's cathode goes to the - rail.
 {
   "format": 4,
@@ -17,7 +17,7 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "relay": { "at": [-6, 46, 0] },
+    "relay": { "at": [10, 56, 0], "rotate": [0, 0, 270] },
     "r1": { "on": { "a": "bb.g17" } }, // b lands in g21
     "led1": { "on": { "anode": "bb.h21" } }, // cathode lands in h22
   },
@@ -29,7 +29,7 @@
     ["bb.j11", "relay.IN"], // D2
     ["bb.Y13", "relay.VCC", { "color": "#d12b2b" }],
     ["bb.Z14", "relay.GND", { "color": "#161616" }],
-    ["bb.Y16", "relay.COM", { "color": "#d12b2b" }],
+    ["bb.Y16", "relay.COM", { "color": "#e8771a" }],
     ["relay.NO", "bb.j17"],
     ["bb.j22", "bb.Z22", { "color": "#161616" }],
   ],
