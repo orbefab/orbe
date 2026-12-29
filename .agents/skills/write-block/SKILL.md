@@ -28,6 +28,15 @@ A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it al
 
 A Block is a proven starting point for the maker. Use the in-spec fix when it is free or small, and name the common shortcut in the README. Carry a margin warning only when the fix is large, and never accept a damage warning. Carry one only as the [Block rule](../../../docs/decisions.md#blocks-nov-8-2026) allows. [Outside the guarantee](../../../docs/decisions.md#outside-the-guarantee-dec-16-2026) defines free, small and large. When the fix part is not in the catalog yet, add it in the Block's launch PR, and do not ship the shortcut meanwhile.
 
+## How it looks
+
+People build from the picture, so each wire has to be easy to follow.
+
+- Give every wire a colour, and put its end in a row where no other wire hides it.
+- Set a module beside the board, with one wire a pin in the order of the module's pins, so no wire runs across a board.
+- Look at it with `orbe render`, once with `--view top` and once at an angle. From above a tall part hides names, and at an angle wires hide holes.
+- Tests in `orbe`, `orbe-session`, `orbe-scene` and `orbe-render` quote Blocks' holes and pictures. After you move a wire, search `apps` and `packages` for the Block's id and run the tests that name it.
+
 ## Firmware
 
 Build an image with the script or toolchain its board family's doc in `docs/engine/` names, and write it down in `firmware/NOTICE`. [docs/engine/toolchains.md](../../../docs/engine/toolchains.md) pins the versions, and `scripts/check-toolchains.sh` fails a NOTICE that names others.
@@ -74,7 +83,7 @@ A clean run does not prove
 
 - that the image matches the sketch. The tests read the committed image and never compile.
 - that the circuit works, when the test asserts only text the firmware prints about itself.
-- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open --headed`.
+- that the breadboard looks right. No lint rule judges how a wire runs, so look at it as [How it looks](#how-it-looks) says.
 
 ## Habits
 
