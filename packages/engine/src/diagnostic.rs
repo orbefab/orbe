@@ -1654,8 +1654,8 @@ pub enum Diagnostic {
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
     /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
-    /// capacitor, a transistor, a level shifter, another chip input that reads pin edges, such as a
-    /// 74HC595, a 74AHCT125 or a MAX7219, or another GPIO pin, stops the run at the first record.
+    /// capacitor, a transistor or another chip's pin, stops the run at the first record. An ESP32
+    /// or an ESP32-S3 sends edges there instead, unless a display or an SD card is on the clock.
     /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
     /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
     /// diagnostic.
@@ -4983,7 +4983,7 @@ impl Diagnostic {
                 let other = namer(other);
                 match kind {
                     LinkKind::Spi => format!(
-                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly; this is orbe's limit, not a fault it found in the build; shiftOut or bit-banged SPI runs there, but ask the maker before you change the sketch",
+                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output there as records rather than pin edges; this is orbe's limit, not a fault it found in the build; it runs without {other} on that net, but ask the maker before you change the build",
                         time(at.as_ps())
                     ),
                     LinkKind::Pulses => format!(

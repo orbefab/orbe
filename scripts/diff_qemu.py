@@ -612,6 +612,7 @@ EXCLUDED_S3: dict[str, str] = {
         "RTC_CNTL light sleep (esp_light_sleep_start() hangs) and Wi-Fi radio/AP are unmodeled in QEMU (-nic none)"
     ),
     "packages/scene/tests/fixtures/esp32s3-stock-deepsleep": "RTC_CNTL sleep is unmodeled in QEMU",
+    "packages/scene/tests/fixtures/esp32s3-stock-sendsleep": "RTC_CNTL sleep is unmodeled in QEMU",
     "packages/scene/tests/fixtures/esp32s3-idf-deepsleep": "RTC_CNTL sleep is unmodeled in QEMU",
     "packages/scene/tests/fixtures/esp32s3-stock-wifisleep": (
         "RTC_CNTL sleep and Wi-Fi radio/AP are unmodeled in QEMU (-nic none)"

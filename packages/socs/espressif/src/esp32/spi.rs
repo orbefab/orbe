@@ -2,13 +2,10 @@
 //! dummy and data phases on one line each way, the buffer of 64 bytes, and the DMA's lists.
 //!
 //! The clock is the APB clock over `SPI_CLKDIV_PRE` plus 1 and `SPI_CLKCNT_N` plus 1, or the APB
-//! clock itself with `SPI_CLK_EQU_SYSCLK` (20.4). SCK rises after the part of a clock
-//! `SPI_CLKCNT_L` counts and falls after the one `SPI_CLKCNT_H` does. With the values the manual
-//! gives, that is high for `SPI_CLKCNT_H` plus 1 parts, as IDF's `duty_cycle_pos` has it, and
-//! Arduino's own values give the two halves too. MOSI moves as each clock starts. With
-//! `SPI_CK_OUT_EDGE` clear a clock is low and then high, so MOSI moves as it falls, which with a
-//! low idle level is mode 0 and with a high one mode 3. With the bit set a clock is high and then
-//! low, which gives modes 1 and 2 (table 20.4-1).
+//! clock itself with `SPI_CLK_EQU_SYSCLK` (20.4). [`Shift`] says when SCK and MOSI move in one.
+//! With the values the manual gives, SCK is high for `SPI_CLKCNT_H` plus 1 parts, as IDF's
+//! `duty_cycle_pos` has it, and Arduino's own values give the two halves too. Table 20.4-1 has the
+//! four modes.
 //!
 //! MISO is read as each clock ends. `SPI_MISO_DELAY_MODE` and `SPI_MISO_DELAY_NUM` delay it before
 //! that, and the GPIO matrix does by 2 APB clocks (20.4.2). So with the settings of the table the
@@ -60,6 +57,7 @@ use super::blocks::Refused;
 use super::memory::{self, Memory, Place};
 use super::outputs::NEVER;
 use crate::s3::Tick;
+use crate::shift::{Clocks, Shift, clock_parts};
 
 pub(crate) const BASES: [u32; 2] = [0x3ff6_4000, 0x3ff6_5000];
 const PARTS: [&str; 2] = ["SPI2 (HSPI)", "SPI3 (VSPI)"];
@@ -243,9 +241,6 @@ enum Sink {
     List(List),
 }
 
-/// Clocks of a transfer, from one to before another.
-type Clocks = std::ops::Range<u64>;
-
 /// The pads a controller's lines are on. CS0 to CS2 are its own, which most sketches leave alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpiPads {
@@ -309,34 +304,18 @@ impl Whole {
 /// A transfer under way.
 #[derive(Clone, Debug)]
 struct Run {
-    /// When CS goes active, when the first clock starts and when the transfer is done.
-    begin: Tick,
-    first: Tick,
-    end: Tick,
-    /// The ticks of a clock, and of the part of it before its middle edge.
-    period: u64,
-    part: u64,
-    /// The level of SCK in the first part of a clock, and that of its rest.
-    starts: bool,
-    idle: bool,
-    clocks: u64,
+    shift: Shift,
     /// The command and the address, the first bit in bit 127, and how many bits they are.
     head: u128,
     heads: u64,
     writes: Clocks,
-    reads: Clocks,
-    lsb_first: [bool; 2],
+    lsb_first: bool,
     /// The 64 bytes that go out now, and the list the next come from.
     chunk: [u8; BUFFER],
     list: Option<List>,
     /// The first clock of the next 64 bytes of `list`.
     refill: u64,
     sink: Sink,
-    /// How long before the end of a clock its bit is read on the pad.
-    early: u64,
-    /// The bits read so far, eight to a byte.
-    got: Vec<u8>,
-    bits: u64,
     /// The level of MOSI before it.
     rests: bool,
     /// What its bytes are told from in place of its edges.
@@ -344,10 +323,6 @@ struct Run {
 }
 
 impl Run {
-    fn clock(&self, n: u64) -> Tick {
-        Tick(self.first.0 + n * self.period)
-    }
-
     /// Fills `chunk` from the list.
     fn fill(&mut self, memory: &Memory) {
         let list = self.list.as_mut().expect("a list to fill from");
@@ -360,7 +335,7 @@ impl Run {
     /// The tick the next 64 bytes of a list are due.
     fn refills(&self) -> Tick {
         if self.list.is_some() && self.refill < self.writes.end {
-            self.clock(self.refill)
+            self.shift.clock(self.refill)
         } else {
             NEVER
         }
@@ -379,46 +354,23 @@ impl Run {
         };
         let bit = n - self.writes.start;
         let byte = self.chunk[(bit / 8) as usize % BUFFER];
-        let shift = if self.lsb_first[0] {
-            bit % 8
-        } else {
-            7 - bit % 8
-        };
+        let shift = if self.lsb_first { bit % 8 } else { 7 - bit % 8 };
         byte >> shift & 1 != 0
-    }
-
-    /// The clock under way at `now`, and whether it is past its middle edge.
-    fn under_way(&self, now: Tick) -> Option<(u64, bool)> {
-        let since = now.0.checked_sub(self.first.0)?;
-        let n = since / self.period;
-        (n < self.clocks).then_some((n, since % self.period >= self.part))
     }
 
     /// The first change of a line after `now`.
     fn edge(&self, now: Tick) -> Tick {
-        if now < self.begin {
-            self.begin
-        } else if self.whole.is_some() {
-            let last = self.clock(self.clocks);
-            if now < last { last } else { self.end }
-        } else if now < self.first {
-            self.first
+        let last = self.shift.clock(self.shift.clocks);
+        if self.whole.is_some() && now >= self.shift.begin && now < last {
+            last
         } else {
-            match self.under_way(now) {
-                Some((n, false)) => Tick(self.clock(n).0 + self.part),
-                Some((n, true)) => self.clock(n + 1),
-                None => self.end,
-            }
+            self.shift.edge(now)
         }
     }
 
     /// The levels of SCK and MOSI at `now`.
     fn lines(&self, now: Tick) -> [bool; 2] {
-        match self.under_way(now) {
-            Some((n, late)) => [self.starts ^ late, self.mosi(n)],
-            None if now < self.first => [self.idle, self.rests],
-            None => [self.idle, self.mosi(self.clocks - 1)],
-        }
+        self.shift.lines(now, self.rests, |n| self.mosi(n))
     }
 
     /// Keeps MOSI's levels in the clocks before `end`, for a transfer told whole. The bytes they
@@ -432,7 +384,7 @@ impl Run {
             let bit = n.wrapping_sub(self.writes.start);
             if self.writes.contains(&n) && n + 8 <= end.min(self.writes.end) && (n | bit) % 8 == 0 {
                 let byte = self.chunk[(bit / 8) as usize % BUFFER];
-                let byte = if self.lsb_first[0] {
+                let byte = if self.lsb_first {
                     byte.reverse_bits()
                 } else {
                     byte
@@ -451,15 +403,15 @@ impl Run {
     fn tell(&mut self, spi: usize, now: Tick, anew: bool) -> Option<Transfer> {
         self.whole.as_ref()?;
         // A part takes each bit at the middle edge of its clock.
-        let taken = (now.0 + self.period).saturating_sub(self.first.0 + self.part) / self.period;
+        let (first, period, clocks) = (self.shift.first.0, self.shift.period, self.shift.clocks);
+        let taken = (now.0 + period).saturating_sub(first + self.shift.part) / period;
         let sent = if self.list.is_some() {
             self.refill
         } else {
-            self.clocks
+            clocks
         };
-        let taken = taken.min(sent).min(self.clocks);
+        let taken = taken.min(sent).min(clocks);
         self.keep(taken);
-        let (first, period) = (self.first.0, self.period);
         let whole = self.whole.as_mut()?;
         let bytes = whole.bytes(taken);
         let from = whole.from;
@@ -476,26 +428,6 @@ impl Run {
             period,
             bytes,
         })
-    }
-
-    /// Reads each bit due by `now` from a line that was at `miso` since the last.
-    fn sample(&mut self, now: Tick, miso: bool) {
-        let count = self.reads.end - self.reads.start;
-        // The clocks whose reading on the pad is due by now.
-        let ended = (now.0 + self.early).saturating_sub(self.first.0) / self.period;
-        let due = ended.saturating_sub(self.reads.start).min(count);
-        for bit in self.bits..due {
-            if bit % 8 == 0 {
-                self.got.push(0);
-            }
-            let shift = if self.lsb_first[1] {
-                bit % 8
-            } else {
-                7 - bit % 8
-            };
-            *self.got.last_mut().expect("a byte begun") |= u8::from(miso) << shift;
-        }
-        self.bits = self.bits.max(due);
     }
 }
 
@@ -628,7 +560,7 @@ impl Spi {
             return NEVER;
         };
         let edge = if self.seen { run.edge(self.at) } else { NEVER };
-        run.end.min(run.refills()).min(edge)
+        run.shift.end.min(run.refills()).min(edge)
     }
 
     /// Tells the bytes sent by `now`, before a pad moves then. With `anew` a part on the bus counts
@@ -673,7 +605,7 @@ impl Spi {
     pub(crate) fn note(&mut self, now: Tick, miso: bool) {
         if miso != self.miso {
             if let Some(run) = &mut self.run {
-                run.sample(now, self.miso);
+                run.shift.sample(now, self.miso);
             }
             self.miso = miso;
         }
@@ -685,9 +617,9 @@ impl Spi {
         let mut active = self.kept;
         self.out[0] = pin & CK_IDLE_EDGE != 0;
         if let Some(run) = &self.run {
-            active |= self.at >= run.begin;
-            [self.out[0], self.out[1]] = if run.whole.is_some() && self.at < run.end {
-                [run.idle, run.rests]
+            active |= self.at >= run.shift.begin;
+            [self.out[0], self.out[1]] = if run.whole.is_some() && self.at < run.shift.end {
+                [run.shift.idle, run.rests]
             } else {
                 run.lines(self.at)
             };
@@ -708,11 +640,11 @@ impl Spi {
             run.keep(run.refill);
             run.fill(memory);
         }
-        if now >= run.clock(run.clocks) {
+        if now >= run.shift.clock(run.shift.clocks) {
             self.told.extend(run.tell(self.index, now, false));
         }
-        if now >= run.end {
-            run.sample(now, self.miso);
+        if now >= run.shift.end {
+            run.shift.sample(now, self.miso);
             self.put();
             self.finish(memory);
         }
@@ -727,14 +659,14 @@ impl Spi {
         }
         match run.sink {
             Sink::Buffer(from) => {
-                for (n, byte) in (from..).zip(run.got) {
+                for (n, byte) in (from..).zip(run.shift.got) {
                     let (word, shift) = (n % BUFFER / 4, 8 * (n % 4));
                     let word = &mut self.regs[W0 as usize / 4 + word];
                     *word = *word & !(0xff << shift) | u32::from(byte) << shift;
                 }
             }
             Sink::List(mut list) => {
-                for byte in &run.got {
+                for byte in &run.shift.got {
                     let Some(place) = list.next() else {
                         break;
                     };
@@ -821,12 +753,11 @@ impl Spi {
         }
         let (ctrl, ctrl2, user) = (self.reg(CTRL), self.reg(CTRL2), self.reg(USER));
         let clock = self.reg(CLOCK);
-        let field = |shift: u32, mask: u32| u64::from(clock >> shift & mask) + 1;
         let (period, high) = if clock & CLK_EQU_SYSCLK != 0 {
             (self.clock, self.clock / 2)
         } else {
-            let (unit, parts) = (field(18, 0x1fff) * self.clock, field(12, 0x3f));
-            let high = (parts + field(6, 0x3f) - field(0, 0x3f)) % parts;
+            let unit = (u64::from(clock >> 18 & 0x1fff) + 1) * self.clock;
+            let (parts, high) = clock_parts(clock);
             (unit * parts, unit * high)
         };
         let starts = user & CK_OUT_EDGE != 0;
@@ -936,26 +867,29 @@ impl Spi {
             self.links[1] = None;
         }
         let mut run = Run {
-            begin,
-            first,
-            end: Tick(first.0 + clocks * period + hold + self.clock),
-            period,
-            part,
-            starts,
-            idle: self.reg(PIN) & CK_IDLE_EDGE != 0,
-            clocks,
+            shift: Shift {
+                begin,
+                first,
+                end: Tick(first.0 + clocks * period + hold + self.clock),
+                period,
+                part,
+                starts,
+                idle: self.reg(PIN) & CK_IDLE_EDGE != 0,
+                clocks,
+                reads,
+                lsb_first: lsb_first[1],
+                early: delay + fixed * self.clock,
+                got: Vec::new(),
+                bits: 0,
+            },
             head,
             heads,
             refill: writes.start,
             writes,
-            reads,
-            lsb_first,
+            lsb_first: lsb_first[0],
             chunk,
             list,
             sink,
-            early: delay + fixed * self.clock,
-            got: Vec::new(),
-            bits: 0,
             rests: self.out[1],
             whole: None,
         };

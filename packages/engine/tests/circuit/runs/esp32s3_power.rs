@@ -155,6 +155,92 @@ fn an_esp32s3_starts_again_each_time_its_supply_returns() {
     starts_again("esp32s3-stock-serial", &[(250, 50), (610, 1)], 0.0, 300);
 }
 
+/// The `sendsleep` sketch starts a long SPI and a long RMT transfer 20 ms after it prints. A cut in
+/// the middle of them, long or short, leaves the clock and the data low, and the sketch sends its byte
+/// anew.
+#[test]
+fn an_esp32s3_cut_in_the_middle_of_a_transfer_moves_no_pin_and_sends_again() {
+    let open = |cuts: Value| {
+        let (mut netlist, blobs) = circuit("esp32s3-stock-sendsleep", &[]);
+        netlist["parts"][0]["voltage"]["events"] = cuts;
+        let nets = [
+            "ser", "clock", "latch", "lit", "qa", "qb", "qc", "qd", "qe", "qf", "qg", "qh", "qs",
+        ];
+        netlist["nets"]
+            .as_array_mut()
+            .unwrap()
+            .extend(nets.map(|net| json!(net)));
+        for (pin, net) in [("GPIO11", "ser"), ("GPIO12", "clock"), ("GPIO10", "latch")] {
+            netlist["parts"][1]["pins"][pin] = json!(net);
+        }
+        let stage = json!({
+            "high_drop": volt(0.0), "high_resistance": ohm(25.0),
+            "low_drop": volt(0.0), "low_resistance": ohm(25.0),
+        });
+        let parts = netlist["parts"].as_array_mut().unwrap();
+        parts.push(json!({
+            "name": "v2", "kind": "voltage_source", "pins": { "p": "lit", "n": "gnd" },
+            "voltage": volt(3.3), "ratings": { "current": null },
+        }));
+        parts.push(json!({
+            "name": "sr1", "kind": "hc595",
+            "pins": {
+                "VCC": "lit", "GND": "gnd", "SER": "ser", "SRCLK": "clock", "RCLK": "latch",
+                "OE": "gnd", "SRCLR": "lit", "QA": "qa", "QB": "qb", "QC": "qc", "QD": "qd",
+                "QE": "qe", "QF": "qf", "QG": "qg", "QH": "qh", "QHp": "qs",
+            },
+            "output": stage, "serial_output": stage,
+            "input_threshold": {
+                "low": { "value": 0.3, "unit": "1" }, "high": { "value": 0.7, "unit": "1" },
+            },
+            "ratings": {
+                "pin_current": null, "supply_current": null, "input_margin": null,
+                "output_margin": null,
+            },
+        }));
+        for net in ["ser", "clock", "latch", "GPIO4"] {
+            parts.push(json!({
+                "name": format!("r_{net}"), "kind": "resistor",
+                "pins": { "a": net, "b": "gnd" }, "resistance": ohm(10_000.0),
+                "ratings": { "power": null },
+            }));
+        }
+        open_netlist(&netlist, &blobs)
+    };
+    // The first clock after 20 ms belongs to the long transfer.
+    let mut whole = open(json!([]));
+    run_to(&mut whole, 20);
+    let mut at = 20 * MS;
+    while volts(&whole, "clock") < 3.0 {
+        at += 400_000;
+        whole.advance_to(Time::from_ps(at));
+    }
+    for (into, off) in [(600_337_000, MS), (900_000_123, 50 * MS)] {
+        let cut = at + into;
+        let mut session = open(json!([
+            { "t_ps": cut, "level": volt(0.0) }, { "t_ps": cut + off, "level": volt(3.3) },
+        ]));
+        for (net, from) in [("clock", cut - 400_000_000), ("GPIO4", cut - 200_000_000)] {
+            let highs = (0..100).filter(|step| {
+                session.advance_to(Time::from_ps(from + step * 1_300_000));
+                volts(&session, net) > 3.0
+            });
+            assert!(highs.count() > 10, "{net} moves before the cut");
+        }
+        for step in 1..200 {
+            session.advance_to(Time::from_ps(cut + step * 1_300_000));
+            for net in ["ser", "clock", "GPIO4"] {
+                assert!(volts(&session, net) < 0.1, "{net} after the cut");
+            }
+        }
+        let before = printed(&session, 0).len();
+        session.advance_to(Time::from_ps(cut + off + 20 * MS));
+        assert_eq!(session.fault(), None);
+        assert_eq!(printed(&session, before), "sent 1\n");
+        assert!(volts(&session, "qa") > 3.0 && volts(&session, "qb") < 0.1);
+    }
+}
+
 /// At 3 ms the sketch has not started yet.
 #[test]
 fn an_esp32s3_whose_supply_goes_off_as_it_starts_starts_again() {
