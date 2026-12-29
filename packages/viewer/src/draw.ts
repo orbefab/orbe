@@ -92,6 +92,8 @@ export interface GlowBinding {
   /** The material's colour while the LED is dark. */
   readonly base: Color;
   readonly by: GlowDrive;
+  /** The opacity of a body that shows its insides while dark. Lit, it draws solid. */
+  readonly clear?: number;
 }
 
 export interface SlideBinding {
@@ -407,7 +409,8 @@ function applyBody(instance: BuiltInstance, body: Object3D, drawing: Drawing): v
       material.emissive.copy(glowColour(material.color));
       material.emissiveIntensity = 0;
       material.toneMapped = false;
-      glows.push({ material, base: material.color.clone(), by });
+      const clear = material.transparent ? { clear: material.opacity } : {};
+      glows.push({ material, base: material.color.clone(), by, ...clear });
     }
   }
   for (const { node, channel, touch } of instance.screens ?? []) {

@@ -104,18 +104,54 @@ LED_3MM = (
 )
 
 
+# How much of what is behind an unlit LED's body shows. The viewer and the renderer draw a lit
+# one solid, so its colour and glow don't change.
+LED_ALPHA = 0.8
+# The plates, darker than a lead, so they show through a pale body as through a red one.
+LED_FRAME = plastic("#5E6269")
+# Where a plate starts: just above the body's underside, so the two don't flicker.
+LED_PLATE_Z = 0.1
+
+
+def _plate(points, thick):
+    """A flat piece of a lead frame: `points` as (x, z), `thick` along Y."""
+    wire = bd.Wire.make_polygon([bd.Vector(x, -thick / 2.0, z) for x, z in points], close=True)
+    return bd.extrude(bd.Face(wire), amount=thick, dir=(0, 1, 0))
+
+
+def led_plates(d, height, pitch=BREADBOARD_PITCH):
+    """The two plates a body shows inside: (post, anvil). The small post is the anode's, on -X,
+    and the large anvil, which carries the die, the cathode's, on +X. Sizes are estimates.  # verify"""
+    r, h = d / 2.0, height
+    s = min(pitch / 2.0, 0.7 * r)
+    w = 0.1 * r
+    post = _plate(
+        [(-s - w, LED_PLATE_Z), (-s + w, LED_PLATE_Z), (-s + w, 0.56 * h), (-0.45 * r, 0.6 * h), (-0.45 * r, 0.66 * h),
+         (-0.75 * r, 0.66 * h), (-s - w, 0.6 * h)],
+        0.2 * r,
+    )
+    anvil = _plate(
+        [(s - w, LED_PLATE_Z), (s + w, LED_PLATE_Z), (s + w, 0.4 * h), (0.75 * r, 0.5 * h), (0.75 * r, 0.66 * h),
+         (-0.25 * r, 0.66 * h), (-0.25 * r, 0.56 * h), (s - w, 0.42 * h)],
+        0.55 * r,
+    )
+    return post, anvil
+
+
 def round_led(part, size, color, roughness=None):
     """A round through-hole LED. `size` is `LED_5MM` or `LED_3MM`.
 
-    The body is painted `color`, a hex string, as glossy as `roughness` says. The leads are tin. Returns
-    the compound and the lead table `(lead, x, below)` the anchors use.
-    Each colour's part calls this and sets its own tint.
+    The body is painted `color`, a hex string, as glossy as `roughness` says, and lets the two
+    plates of its lead frame show. The leads are tin. Returns the compound and the lead table
+    `(lead, x, below)` the anchors use. Each colour's part calls this and sets its own tint.
     """
     body, flat_x, lead_w, leads = size
     d, fd, fh, h = body
-    children = [paint(led_body(d, fd, fh, h, flat_x=flat_x), "body", plastic(color, roughness=roughness))]
+    dome = led_body(d, fd, fh, h, flat_x=flat_x)
+    children = [paint(dome, "body", plastic(color, alpha=LED_ALPHA, roughness=roughness))]
+    children.append(paint(bd.Compound(led_plates(d, h)), "frame", LED_FRAME))
     for lead, x, below in leads:
-        children.append(paint(square_lead(x, 0, -below, 0.0, lead_w), f"lead-{lead}", tin()))
+        children.append(paint(square_lead(x, 0, -below, LED_PLATE_Z, lead_w), f"lead-{lead}", tin()))
     return bd.Compound(children=children, label=part.replace("-", "_")), leads
 
 

@@ -874,6 +874,10 @@ fn apply(body: &mut Body, instance: &Value, live: &Frame) -> Result<(), String> 
             look.emissive = emissive.map(|v| v * intensity);
             look.base = base.map(|v| v * UNLIT * (1.0 - intensity).max(0.0));
             look.bloom = bloom;
+            // A body that shows its insides while dark draws solid lit, as the viewer's does.
+            if intensity > 0.0 {
+                look.opacity = 1.0;
+            }
         }
     }
     for screen in instance["screens"].as_array().into_iter().flatten() {
