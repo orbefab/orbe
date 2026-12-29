@@ -6,6 +6,9 @@
 //! stall holds, and a halted core. Each slice runs one core up to the other's key, so a run to
 //! any limit runs a prefix of that one order, and a run split at any cycles runs the same steps.
 //!
+//! While both cores are busy, [`crate::ahead`] runs them ahead of each other with the result of
+//! that order, and the slices run the steps it leaves.
+//!
 //! A store that changes what a core may do sets a [`Steer`]. The storing core returns before
 //! its next step, and the steer moves the other core before either runs on.
 //!

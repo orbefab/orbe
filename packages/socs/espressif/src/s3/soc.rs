@@ -3721,6 +3721,93 @@ impl Soc {
     }
 }
 
+/// Every field, by how two cores that run ahead of each other learn of what it does to RAM or to
+/// an interrupt line. A new field does not compile until it has a place here, which
+/// `docs/engine/README.md#two-busy-cores` helps to choose.
+const _: fn(Soc) = |soc| {
+    let Soc {
+        // Acts at a cycle `next_event` gives, which ends a stretch. `Peripheral` names each.
+        events: _,
+        systimer: _,
+        watchdogs: _,
+        usb: _,
+        spi: _,
+        aes: _,
+        sha: _,
+        rsa: _,
+        ledc: _,
+        pcnt: _,
+        rmt: _,
+        uart: _,
+        radio: _,
+        // Acts only between two runs of the cores, at a cycle `Esp32s3::run_until` ends a run at.
+        mcpwm: _,
+        i2c: _,
+        i2c_armed: _,
+        sleep: _,
+        sar: _,
+        // Reads RAM while it sends. `plain_store` guards the buffers.
+        in_flight: _,
+        // Changes only at an access to a register, which no stretch runs.
+        gpio: _,
+        gdma: _,
+        matrix: _,
+        clock: _,
+        plain: _,
+        stall: _,
+        rng: _,
+        rsa_pd_ctrl: _,
+        gates: _,
+        analog: _,
+        efuse: _,
+        tsens: _,
+        app: _,
+        calibration: _,
+        netted: _,
+        netted_mask: _,
+        spi_streamed: _,
+        in_flight_psram: _,
+        // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
+        // starts while SPI1 keeps the flash busy.
+        sram: _,
+        rtc_fast: _,
+        rtc_slow: _,
+        rom: _,
+        flash: _,
+        psram: _,
+        code: _,
+        spi1: _,
+        wait_cycles: _,
+        // What an access leaves for the end of its slice. A stretch starts with no steer.
+        edges: _,
+        duties: _,
+        unmodeled: _,
+        changes: _,
+        pending: _,
+        changed: _,
+        sampled: _,
+        reclocked: _,
+        rearmed: _,
+        first_touch: _,
+        change_stop: _,
+        unmapped_fetch: _,
+        started: _,
+        i2c_started: _,
+        spi_started: _,
+        rmt_started: _,
+        rmt_pending: _,
+        uart_started: _,
+        redrawn: _,
+        draws: _,
+        sleep_request: _,
+        ending: _,
+        boots_again: _,
+        steer: _,
+        // `ran` stamps it as the steps would have.
+        latest: _,
+    } = soc;
+};
+
 impl Chip for Soc {
     const RAM: usize = SRAM;
 
@@ -3776,9 +3863,10 @@ impl Chip for Soc {
         Soc::on_instruction_bus(addr)
     }
 
-    /// The stretch ends where a line can move, which is also where AES writes RAM. A store beside a transfer that reads RAM stamps its own cycle, which can be
-    /// the one after its step's start, so the stretch ends a cycle before the transfer does. The
-    /// next store then lets go of the transfer's buffers, in the strict order.
+    /// The stretch ends where a line can move, which is also where AES writes RAM. A store beside
+    /// a transfer that reads RAM stamps its own cycle, which can be the one after its step's
+    /// start, so the stretch ends a cycle before the transfer does. The next store then lets go
+    /// of the transfer's buffers, in the strict order.
     fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
         if self.fetch_held() || self.steer.is_some() {
             return None;

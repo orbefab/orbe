@@ -29,6 +29,28 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 
 A core crate in `packages/cores` models one instruction set: it fetches, decodes and executes, and reaches memory only through the bus its chip gives it. It never names a vendor's registers or memory map. A chip crate in `packages/socs` models one vendor's chip around a core: its memories, its peripherals and their registers, its clocks and its pins. It never decodes a CPU's instructions. A chip that needs a new instruction set adds a core crate, and a new chip on an existing core adds only a chip crate. A chip crate implements `orbe-mcu` and never depends on the engine. `scripts/check.sh fast` fails when a crate in `packages/cores` depends on a crate in `packages/socs`, when a crate in `packages/socs` depends on `packages/engine`, or when `orbe-mcu` depends on anything but `orbe-model`.
 
+## Two busy cores
+
+An ESP32-S3 and a classic ESP32 run the step that starts first, and the PRO CPU's at a tie. While both cores are busy, `packages/socs/espressif/src/ahead.rs` gives the result of that order without changing cores at every step. In a stretch in which nothing but the cores acts, one core runs alone and logs the RAM it touches, and then the other runs as far. It reads a word as it was at its own cycle. Where it changes a word the first core touched later, the first core goes back and runs again up to there. Any step that reaches past RAM and constant memory, such as an access to a peripheral, ends the stretch and runs in the strict order.
+
+So whatever writes RAM or raises an interrupt must not do so inside a stretch. A new part of a chip does one of these:
+
+- **It acts at a cycle of its own.** It gives that cycle through the chip's `next_event`, where a stretch ends. On the ESP32-S3 it is a new `Peripheral`.
+- **It acts when a register is written or read.** Nothing more is needed, since no stretch runs such a step.
+- **It acts between two runs of the cores,** as the host's input does. The chip's `run_until` ends the run there.
+- **It reads RAM over a while,** as a transfer by DMA does. `plain_store` says no to its buffers.
+- **It makes some memory slow or changeable.** `constant` and `code` give `None` there.
+
+What finds a part that does none of them:
+
+- A new field of either chip's `Soc` does not compile until the list above `impl Chip for Soc` has it. A new `Peripheral`, or a new line in the classic ESP32's `Levels`, does not compile until the random test has a program for it.
+- A debug build looks at the lines and the RAM after each stretch, and fails if anything but the cores moved them.
+- The random tests run small programs that fight over the same words on both chips, with those parts at work, and compare each chip with the strict order at random cycles. After a change to either chip, run more of them:
+
+```sh
+ORBE_SEEDS=5000 scripts/queue.sh cargo nextest run -p orbe-espressif random_programs
+```
+
 ## Build and run
 
 The engine's binary is `orbe-run`. It is internal: the tests, the checks and `scripts/run-hashes.sh` run it, and `orbe` does not ship it. It builds only with the `runner` feature of `orbe-engine`. A build of `orbe` or `orbe-wasm` leaves that feature off, so neither builds `orbe-run` or the report it prints.

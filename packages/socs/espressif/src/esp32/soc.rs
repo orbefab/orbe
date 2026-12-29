@@ -1493,6 +1493,59 @@ fn has_watchdog(register: u32) -> bool {
     matches!(block, rtc::BASE | dport::BASE) || timers::BASES.contains(&block)
 }
 
+/// Every field, by how two cores that run ahead of each other learn of what it does to RAM or to
+/// an interrupt line. A new field does not compile until it has a place here, which
+/// `docs/engine/README.md#two-busy-cores` helps to choose.
+const _: fn(Soc) = |soc| {
+    let Soc {
+        // Acts at a cycle `next_event` gives, which ends a stretch. DMA writes RAM there too.
+        timers: _,
+        rtc: _,
+        uarts: _,
+        uart_next: _,
+        outputs: _,
+        buses: _,
+        parts: _,
+        rsa: _,
+        radio: _,
+        // Changes only at an access to a register, which no stretch runs, or between two runs.
+        clock: _,
+        dport: _,
+        aes: _,
+        sha: _,
+        kept: _,
+        efuse: _,
+        rng: _,
+        adc: _,
+        analog: _,
+        sensors: _,
+        pins: _,
+        matrix: _,
+        pads: _,
+        clock_since: _,
+        // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
+        // starts while the flash is busy.
+        memory: _,
+        flash: _,
+        // What an access leaves for the end of its slice. A stretch starts with no steer and no ask.
+        shown: _,
+        changes: _,
+        hears: _,
+        ended: _,
+        promised: _,
+        draws: _,
+        redrawn: _,
+        starts: _,
+        latest: _,
+        steer: _,
+        core_resets: _,
+        chip_reset: _,
+        sleep_asked: _,
+        asks: _,
+        fault: _,
+    } = soc;
+};
+
 impl Chip for Soc {
     const RAM: usize = memory::SRAM_LEN;
 

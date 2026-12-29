@@ -5,6 +5,9 @@
 //! or halted has no key. Each slice runs one core up to the other's key, so a run to any limit
 //! runs a prefix of that one order, and a run split at any cycles runs the same steps.
 //!
+//! While both cores are busy, [`crate::ahead`] runs them ahead of each other with the result of
+//! that order, and the slices run the steps it leaves.
+//!
 //! A core in `WAITI`, or in a spin on one SRAM word, parks until the first cycle at which a poll
 //! can latch what no access changed. A store by the other core that may change what it would see
 //! puts it back where it would stand had it polled after each of the other's steps.
