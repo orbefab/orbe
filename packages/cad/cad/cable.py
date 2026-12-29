@@ -320,7 +320,7 @@ def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
 
     path = _cable_path(kind, end - plug.relief, zc, stub)
     plane = bd.Plane(origin=path @ 0, z_dir=path % 0)
-    children.append(paint(bd.sweep(plane * bd.Circle(CABLE_D / 2.0), path), "cable", _JACKET))
+    children.append(paint(bd.sweep(plane * bd.RegularPolygon(CABLE_D / 2.0, 12), path), "cable", _JACKET))
     return bd.Compound(children=children, label=f"usb_cable_{kind.replace('-', '_')}")
 
 
