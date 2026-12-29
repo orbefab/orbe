@@ -256,7 +256,6 @@
     { "what": "the USB-OTG and USB-JTAG pads", "pins": ["GPIO3"], "why": "Two more pairs of pads feed the USB socket's 5 V out and pull GPIO3 up. The simulated board has them open, as sold." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." }
   ]
 }

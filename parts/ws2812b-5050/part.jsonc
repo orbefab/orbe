@@ -180,9 +180,5 @@
       "what": "bit times",
       "why": "The real WS2812B-V5's sheet gives a 0 high of 220 to 380 ns. The simulated one takes 150 to 430 ns without a warning, as older pixels measured do.",
     },
-    {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns.",
-    },
   ],
 }

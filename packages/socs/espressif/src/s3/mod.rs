@@ -38,6 +38,8 @@ pub(crate) mod code;
 mod cores;
 mod curve;
 mod draw;
+#[cfg(test)]
+mod edges;
 mod efuse;
 mod events;
 mod extmem;
@@ -93,7 +95,7 @@ pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
 pub use efuse::EfuseSet;
-pub use gpio::PadDrive;
+pub use gpio::{PadDrive, Whole};
 pub use image::{App, ImageRule};
 pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
@@ -673,8 +675,10 @@ impl Esp32s3 {
         let usb_host = self.usb_host;
         let draws = self.follows_load();
         let i2c_armed = self.soc.i2c_armed.take();
+        let whole = self.soc.gpio.whole;
         *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, Some(after));
         self.soc.i2c_armed = i2c_armed;
+        self.soc.gpio.whole = whole;
         if let Some(kind) = psram {
             self.use_psram(kind);
         }
@@ -998,6 +1002,7 @@ impl Esp32s3 {
                 self.soc.settle_aes(self.now());
                 self.settle_spi_dma();
                 self.settle_pwm();
+                self.settle_edges();
                 self.settle_i2c(limit);
                 self.settle_rmt();
                 self.settle_uart();
@@ -1036,6 +1041,7 @@ impl Esp32s3 {
                 .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
                 .min();
             let rmt = self.soc.rmt.upcoming().map(|at| Tick(at.0 + 1));
+            let edge = self.soc.next_edge().map(|at| Tick(at.0 + 1));
             let uart = self.soc.uart.upcoming().map(|at| Tick(at.0 + 1));
             let train = self
                 .trains
@@ -1064,6 +1070,7 @@ impl Esp32s3 {
                 pwm.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
+                edge,
                 uart,
                 train,
                 self.soc.aes.next_event(),
@@ -1283,9 +1290,7 @@ impl Esp32s3 {
     }
 
     /// Lets every LEDC update take effect and every LEDC and MCPWM edge pass that is due at a
-    /// tick whose instructions have all run, before any fault. An edge that moves a pad's drive
-    /// waits for its `Moved` halt to change the signal, and so does every later edge of that
-    /// signal, so they land in order. The others change it at once.
+    /// tick whose instructions have all run, before any fault.
     fn settle_pwm(&mut self) {
         let Some(through) = self.now().0.checked_sub(1) else {
             return;
@@ -1303,17 +1308,37 @@ impl Esp32s3 {
             if !before_fault(edge.at) {
                 continue;
             }
-            let signal = edge.signal;
-            let queued = self.moves.iter().rev().find(|m| m.1 == signal);
-            let moves = match queued {
-                Some(&(_, _, level)) => level != edge.level,
-                None => self.soc.gpio.moves(signal, edge.level),
-            };
-            if moves {
-                self.queue_move(edge.at, signal, edge.level);
-            } else if queued.is_none() {
-                self.soc.gpio.set_signal(signal, edge.level);
-                self.soc.note_pcnt_pins(edge.at);
+            self.pass(edge.at, edge.signal, edge.level);
+        }
+    }
+
+    /// Has `signal` change to `level` at `at`. A change that moves a pad's drive waits for its
+    /// `Moved` halt, and so does every later one of that signal, so they land in order.
+    fn pass(&mut self, at: Tick, signal: u16, level: bool) {
+        let queued = self.moves.iter().rev().find(|m| m.1 == signal);
+        let moves = match queued {
+            Some(&(_, _, last)) => last != level,
+            None => self.soc.gpio.moves(signal, level),
+        };
+        if moves {
+            self.queue_move(at, signal, level);
+        } else if queued.is_none() {
+            self.soc.gpio.set_signal(signal, level);
+            self.soc.note_pins(at);
+        }
+    }
+
+    /// Passes the edges of the SPI transfers and the RMT transmission that go out by them, due at
+    /// a tick whose instructions have all run, before any fault. A move of a pad lands before the
+    /// next tick's edges pass, so what a part answers on MISO is there when it is read.
+    fn settle_edges(&mut self) {
+        while let Some(at) = self.soc.next_edge()
+            && at < self.now()
+            && self.fault.is_none_or(|(fault, _)| at < fault)
+            && self.moves.first().is_none_or(|first| at <= first.0)
+        {
+            for (signal, level) in self.soc.take_edges(at) {
+                self.pass(at, signal, level);
             }
         }
     }
@@ -1430,7 +1455,7 @@ impl Esp32s3 {
                 }
                 if queued.is_none() {
                     self.soc.gpio.set_signal(signal, edge.level);
-                    self.soc.note_pcnt_pins(edge.at);
+                    self.soc.note_pins(edge.at);
                 }
                 self.soc
                     .uart
@@ -1639,7 +1664,7 @@ impl Esp32s3 {
                         self.soc.gpio.set_signal(signal, level);
                     }
                 }
-                self.soc.note_pcnt_pins(at);
+                self.soc.note_pins(at);
                 self.shown = self.soc.image();
             }
             Halt::Down(_) => self.ended = true,
@@ -1836,7 +1861,7 @@ impl Esp32s3 {
         }
         let apb = self.soc.clock.source.apb();
         self.soc.uart.note_pins(at, &self.soc.gpio, apb);
-        self.soc.note_pcnt_pins(at);
+        self.soc.note_pins(at);
     }
 
     /// The supply stands at or under [`BROWN_OUT_V`] from now on, or over it.

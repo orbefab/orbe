@@ -689,6 +689,7 @@ impl Soc {
                     pad: pad as u8,
                     netted: self.netted(pad as u8),
                     inverted,
+                    whole: self.gpio.whole.pulses >> pad & 1 != 0,
                 })
             })
             .collect()
@@ -1180,8 +1181,37 @@ impl Soc {
     }
 
     /// Updates PCNT's input synchronizers and glitch filters from the current GPIO matrix levels.
-    pub(crate) fn note_pcnt_pins(&mut self, at: Tick) {
+    pub(crate) fn note_pins(&mut self, at: Tick) {
         self.pcnt.note_pins(at, &self.gpio, self.clock.source.apb());
+        for spi in &mut self.spi {
+            spi.note_miso(at, &self.gpio);
+        }
+    }
+
+    /// The next tick an SPI transfer or an RMT transmission that goes out by its edges may move
+    /// its pads.
+    pub(crate) fn next_edge(&self) -> Option<Tick> {
+        let spi = self.spi.iter().filter_map(Spi::next_edge);
+        spi.chain(self.rmt.next_edge()).min()
+    }
+
+    /// Takes the moves of those pads at `at`, which [`Self::next_edge`] gave: each signal that
+    /// changes, with its level.
+    pub(crate) fn take_edges(&mut self, at: Tick) -> Vec<(u16, bool)> {
+        let mut moved = Vec::new();
+        for spi in (self.spi.iter_mut()).filter(|spi| spi.next_edge() == Some(at)) {
+            let before = spi.levels();
+            spi.take_edge(at);
+            let after = spi.levels().into_iter().zip(before);
+            moved.extend(after.filter(|(now, was)| now != was).map(|(now, _)| now));
+        }
+        if self.rmt.next_edge() == Some(at) {
+            let before = self.rmt.level();
+            self.rmt.take_edges(at);
+            let level = self.rmt.level();
+            moved.extend((level != before).then_some((rmt::SIGNAL, level)));
+        }
+        moved
     }
 
     /// Adds the ROM and the flash, as a chip booted from flash has them.
@@ -1468,12 +1498,11 @@ impl Soc {
         hit
     }
 
-    /// Starts the GDMA stream that feeds the transfer SPI2 or SPI3 (`port`) started at `now`
-    /// from the PSRAM `read` lists.
-    fn stream_psram(&mut self, port: usize, now: Tick, read: &mut Read) {
-        let transfer = self.spi[port].running(now).last().expect("just started");
-        let (start, end, total) = (transfer.start, transfer.end, transfer.data.len() as u32);
+    /// Starts the GDMA stream that feeds the transfer SPI2 or SPI3 (`port`) just started from the
+    /// PSRAM `read` lists.
+    fn stream_psram(&mut self, port: usize, read: &mut Read) {
         let wire = self.spi[port].wire().expect("just started");
+        let (start, end, total) = (wire.start, wire.end, wire.bytes);
         let channel = read.channel.expect("a started OUT channel");
         let (linked, block) = self.gdma.link(channel);
         let clock = self.clock;
@@ -2504,7 +2533,7 @@ impl Soc {
                             segment.at = self.spi[port].sent_at(segment.at);
                         }
                         if started && !read.segments.is_empty() {
-                            self.stream_psram(port, now, &mut read);
+                            self.stream_psram(port, &mut read);
                         }
                         if started {
                             self.sent_from[port] = read.channel;
@@ -2836,9 +2865,9 @@ impl Soc {
         self.idle_spi(port);
     }
 
-    /// Puts the host's idle levels on the pads that carry its signals.
+    /// Puts the host's levels between two moves of its lines on the pads that carry its signals.
     fn idle_spi(&mut self, port: usize) {
-        for (signal, level) in self.spi[port].idle() {
+        for (signal, level) in self.spi[port].levels() {
             self.gpio.set_signal(signal, level);
         }
         if spi2::BASES[port] == spi2::SPI2 {
@@ -3694,7 +3723,7 @@ impl Soc {
         if self.ending.is_some() {
             return Err(Exit::Stop);
         }
-        self.note_pcnt_pins(now);
+        self.note_pins(now);
         if let Some(touch) = change {
             Arc::make_mut(&mut self.changes).push((word, touch));
         }

@@ -705,7 +705,7 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
         "esp32s3-stock-rtcio",
         &[
             "step 300ms",
-            r#"expect serial contains "adc 1779 1178 2430 spi ff""#,
+            r#"expect serial contains "adc 1779 1178 2430 spi 00""#,
             r#"expect serial contains "ready""#,
             "expect @board.GPIO7 high",
             "expect @board.GPIO8 high",
@@ -771,32 +771,6 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Steps up to 300 ms and asserts the run faults with `chip.link_unsupported`, returning both
-/// the failed `step` text and the following `snapshot` text that a user sees.
-fn expect_link_unsupported(fixture: &str, scene: &str) -> (String, String) {
-    let (project, mut live) = open_scene(fixture, scene);
-    let path = project.path();
-    let step = Command::parse("step 300ms", path).unwrap().unwrap();
-    let reply = live.run(&step);
-    assert!(
-        !reply.ok(),
-        "expected step to fault with chip.link_unsupported, but it succeeded:\n{}",
-        reply.text()
-    );
-    let step_text = reply.text();
-    assert!(
-        step_text.contains("chip.link_unsupported"),
-        "step text:\n{step_text}"
-    );
-    let snapshot = Command::parse("snapshot", path).unwrap().unwrap();
-    let snap_text = live.run(&snapshot).text();
-    assert!(
-        snap_text.contains("error[chip.link_unsupported]"),
-        "snapshot text:\n{snap_text}"
-    );
-    (step_text, snap_text)
-}
-
 /// Runs each of `steps`, each of which succeeds, and asserts the snapshot then holds one
 /// `chip.link_levels` warning and no error, returning the project, the session and that line.
 fn expect_link_levels(
@@ -825,50 +799,41 @@ fn expect_link_levels(
     (project, live, warning)
 }
 
+/// Runs the stock NeoPixel sketch on `scene` to its first colours, which the stick shows.
+fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
+    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
+    let path = project.path();
+    run(&mut live, path, r#"step --until serial contains "first""#);
+    run(&mut live, path, "step 1ms");
+    for (k, color) in FIRST.iter().enumerate() {
+        run(
+            &mut live,
+            path,
+            &format!("expect @stick.px{} {color}", k + 1),
+        );
+    }
+    (project, live)
+}
+
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
-    // is not that.
-    assert!(
-        !snap_text
-            .lines()
-            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
-        "{snap_text}"
-    );
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO4"), "{text}");
-        assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("c1."), "{text}");
-        assert!(
-            text.contains(
-                "the data line may carry only resistors between the pin and the pixel's data input"
-            ),
-            "{text}"
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
         );
     }
 }
 
 #[test]
-fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported() {
+fn a_stock_neopixel_through_a_bss138_level_shifter_shows_its_colours() {
     let scene = r#"{
       "format": 4,
       "parts": {
@@ -889,25 +854,48 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
       ],
       "ground": "board.GND"
     }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
-    // is not that.
-    assert!(
-        !snap_text
-            .lines()
-            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
-        "{snap_text}"
-    );
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO4"), "{text}");
-        assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("shifter."), "{text}");
-        assert!(
-            text.contains(
-                "the data line may carry only resistors between the pin and the pixel's data input"
-            ),
-            "{text}"
-        );
+    shows_its_first_colours(scene);
+}
+
+/// Each start sends `0xA0` and its count to the 74HC595 and a green to the pixels behind the level
+/// shifter. A deep sleep cuts a longer SPI transfer, so no pin moves until the wake. The second
+/// start ends in a restart, after its transfer, which loads the count anew.
+#[test]
+fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer_and_after_a_restart() {
+    let (project, mut live) = open("esp32s3-stock-sendsleep");
+    let path = project.path();
+    for (boot, until) in [
+        (1u8, r#"--until serial contains "sent 1""#),
+        (2, r#"--until serial contains "sent 2""#),
+        (1, "75ms"),
+    ] {
+        run(&mut live, path, &format!("step {until}"));
+        run(&mut live, path, "step 1ms");
+        let shown = |live: &mut Live| {
+            for (bit, output) in ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"]
+                .iter()
+                .enumerate()
+            {
+                let level = match (0xa0 | boot) >> bit & 1 {
+                    1 => "> 3V",
+                    _ => "< 0.3V",
+                };
+                run(live, path, &format!("expect @shift.{output} {level}"));
+            }
+        };
+        shown(&mut live);
+        for pixel in 1..9 {
+            let want = format!("expect @stick.px{pixel} rgb(0,{},0)", 16 * boot);
+            run(&mut live, path, &want);
+        }
+        if boot == 2 {
+            continue;
+        }
+        run(&mut live, path, "step 40ms");
+        let asleep = Command::parse("step 30ms", path).unwrap().unwrap();
+        let text = live.run(&asleep).text();
+        assert!(!text.contains("edges"), "asleep: {text}");
+        shown(&mut live);
     }
 }
 
@@ -931,18 +919,8 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
       ],
       "ground": "board.GND"
     }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    let path = project.path();
-    run(&mut live, path, r#"step --until serial contains "first""#);
-    run(&mut live, path, "step 1ms");
-    for (k, color) in FIRST.iter().enumerate() {
-        run(
-            &mut live,
-            path,
-            &format!("expect @stick.px{} {color}", k + 1),
-        );
-    }
-    only_supply_low(&mut live, path);
+    let (project, mut live) = shows_its_first_colours(scene);
+    only_supply_low(&mut live, project.path());
 }
 
 /// Five `tone(4, f, 200)` notes back to back with no `noTone()` between play each note's
