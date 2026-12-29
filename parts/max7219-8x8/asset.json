@@ -2,13 +2,13 @@
   "part": "max7219-8x8",
   "source": {
     "script": "model.py",
-    "sha256": "05f977052187d33ef8c88cc6de941cbf6d674646e519aae814aad7cdd53025b5",
-    "bytes": 2509
+    "sha256": "07bfbd43fbccada440c7f85f295d87e23a8bff50b5004d47d6038665bbf12414",
+    "bytes": 2713
   },
   "files": {
     "max7219-8x8.glb": {
-      "sha256": "2c9f25e3f218ed86a31b8bba3c8c8e161dabe7168a3b274cf3e65fea974bf4aa",
-      "bytes": 51636
+      "sha256": "7faf17f3d01f9afaaef906bbdc3ed2d1d24f344858e6392d95c8177a2ab04ca5",
+      "bytes": 150104
     },
     "max7219-8x8.anchors.json": {
       "sha256": "2aa17d53d7d150dac8cc27fa76ff252bc8ead12bd8516a62ba6aebc702aad294",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-16.000001, -16.000001, 0],
-    "max": [16.000001, 16.000001, 8.06]
+    "max": [16.000001, 16.000001, 8.02]
   },
   "kept_nodes": ["glass"],
   "draw_calls": 5,

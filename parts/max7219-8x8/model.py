@@ -7,9 +7,9 @@ of 3.0 mm diameter round LED dots on a 4.00 mm pitch.
 
 `glass` is the 64 dots, flat on the black face, centred at x = -14 + 4 * col,
 y = 14 - 4 * row (row 0 = DIG0 at +Y, col 0 = DP at -X). The viewer maps the
-8 x 8 image across the node's bounds, so each dot takes its own pixel. Over each
-lies a thin milky disc, the lens: pale while off, and the dot's light comes
-through it.
+8 x 8 image across the node's bounds, so each dot takes its own pixel. Round each
+is a pale edge, which shows the 8 x 8 while off and leaves a lit dot its full
+red.
 """
 
 import sys
@@ -27,6 +27,7 @@ PITCH = 4.0
 DOT_D = 3.0
 FACE_T = 0.15
 SIDES = 16  # of a dot
+RING_D = 3.7  # the pale edge round each dot  # verify
 PAD = (0.8, 1.2)
 PAD_T = 0.03
 LEADS = tuple(range(1, 8))
@@ -34,7 +35,7 @@ LEADS = tuple(range(1, 8))
 _HOUSING = plastic("#D8D8D2", roughness=0.55)
 _FACE = plastic("#16171A", roughness=0.45)
 _GLASS = plastic("#242222", roughness=0.35)
-_LENS = plastic("#FFD2CC", 0.22, roughness=0.3)
+_RING = plastic("#C4ACA8", roughness=0.4)
 _COPPER = copper()
 
 
@@ -42,9 +43,15 @@ def _pad_xy(lead: int) -> tuple[float, float]:
     return ((lead - 4) * 2.54, 0.0)
 
 
+SPOTS = tuple((-14.0 + col * PITCH, 14.0 - row * PITCH) for row in range(8) for col in range(8))
+
+
 def _dots(z: float) -> bd.Compound:
-    spots = [(-14.0 + col * PITCH, 14.0 - row * PITCH) for row in range(8) for col in range(8)]
-    return bd.Compound([board.disc(x, y, z, DOT_D / 2.0, SIDES) for x, y in spots])
+    return bd.Compound([board.disc(x, y, z, DOT_D / 2.0, SIDES) for x, y in SPOTS])
+
+
+def _rings(z: float) -> bd.Compound:
+    return bd.Compound([face for x, y in SPOTS for face in board.ring(x, y, z, DOT_D / 2.0, RING_D / 2.0, SIDES)])
 
 
 def max7219_8x8_shape() -> bd.Compound:
@@ -53,7 +60,7 @@ def max7219_8x8_shape() -> bd.Compound:
         paint(box(0, 0, PAD_T + body_h / 2.0, SIZE, SIZE, body_h), "housing", _HOUSING),
         paint(box(0, 0, HEIGHT - FACE_T / 2.0, SIZE, SIZE, FACE_T), "faceplate", _FACE),
         paint(_dots(HEIGHT + 0.02), "glass", _GLASS),
-        paint(_dots(HEIGHT + 0.06), "lens", _LENS),
+        paint(_rings(HEIGHT + 0.02), "rings", _RING),
     ]
     for lead in LEADS:
         x, y = _pad_xy(lead)
