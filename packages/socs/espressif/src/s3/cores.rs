@@ -6,6 +6,9 @@
 //! stall holds, and a halted core. Each slice runs one core up to the other's key, so a run to
 //! any limit runs a prefix of that one order, and a run split at any cycles runs the same steps.
 //!
+//! While both cores are busy, [`crate::ahead`] runs them ahead of each other with the result of
+//! that order, and the slices run the steps it leaves.
+//!
 //! A store that changes what a core may do sets a [`Steer`]. The storing core returns before
 //! its next step, and the steer moves the other core before either runs on.
 //!
@@ -21,10 +24,11 @@
 //!
 //! A core in `WAITI` parks until its wake, the first cycle at which a poll can latch what no
 //! access changed. Each slice of the other core then runs up to that wake, not one step. A store
-//! to a peripheral register other than a quiet SYSTIMER snapshot, a steer of the APP CPU, and
-//! each return from a run put a parked core where it would stand had it polled after each step
-//! of the other, so it runs every poll that can see a change at the cycle it would have run it. So no core is parked between runs,
-//! and an input from the seam never meets one. A core in `WAITI` polls on the first cycle after
+//! to a peripheral register other than a quiet SYSTIMER snapshot, an access that reaches the wake
+//! in a step that starts before it, a steer of the APP CPU, and each return from a run put a
+//! parked core where it would stand had it polled after each step of the other, so it runs every
+//! poll that can see a change at the cycle it would have run it. So no core is parked between
+//! runs, and an input from the seam never meets one. A core in `WAITI` polls on the first cycle after
 //! the input's tick, where a core that polled at each run's limit would read it. A change that
 //! keeps a core parked across runs must rouse it at an input, with a test that pins its cycle.
 //!
@@ -66,6 +70,7 @@ use super::app::{Move, Steer};
 use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
 use super::{Crash, CrashKind, Refused};
+use crate::ahead::{Ahead, spinning};
 use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 
@@ -178,6 +183,7 @@ pub(crate) struct Cores {
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
+    pub(crate) ahead: Ahead,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
     /// stops moving fails rather than hangs.
     #[cfg(test)]
@@ -201,6 +207,7 @@ impl Cores {
             rerun: None,
             running: Running::new(running),
             waits: false,
+            ahead: Ahead::default(),
             #[cfg(test)]
             slices_left: 1_000_000,
         }
@@ -439,6 +446,7 @@ impl Cores {
                 self.reach(soc, until);
                 return (CoreId::App, Stop::Bus);
             }
+            self.run_ahead(soc, until);
             let keys = [self.key(CoreId::Pro, soc), self.key(CoreId::App, soc)];
             let rerun = self
                 .rerun
@@ -458,6 +466,8 @@ impl Cores {
                 }
             };
             let other = keys[1 - pick as usize];
+            let waiting = self.lane(other_core(pick)).map(|lane| lane.run);
+            let parked = matches!(waiting, Some(Run::Parked { .. } | Run::Spinning(_)));
             let mut limit = if let Some((stopped, key)) = rerun {
                 if key >= until {
                     self.rerun = Some(stopped);
@@ -473,7 +483,9 @@ impl Cores {
                     return (pick, Stop::Limit);
                 }
                 other.map_or(until, |key| {
-                    until.min(Cycle(key.0 + u64::from(pick == CoreId::Pro)))
+                    // A step that reaches a parked core's wake may wake it, so it ends the slice.
+                    let ties = pick == CoreId::Pro && (!parked || keys[0] == other);
+                    until.min(Cycle(key.0 + u64::from(ties)))
                 })
             };
             if pick == CoreId::Pro
@@ -484,7 +496,7 @@ impl Cores {
             if let Some(at) = self.boot_bound() {
                 limit = limit.min(at);
             }
-            let watched = match self.lane(other_core(pick)).map(|lane| lane.run) {
+            let watched = match waiting {
                 Some(Run::Spinning(spin)) => {
                     Some(Soc::sram_word(spin.word()).expect("a spin watches SRAM"))
                 }
@@ -495,9 +507,8 @@ impl Cores {
                 start: Cycle(0),
                 paired: matches!(self.app, App::Started(_)),
                 app_released: self.app_released(),
-                other_sleeps: self
-                    .lane(other_core(pick))
-                    .is_some_and(|lane| lane.run != Run::Ready),
+                other_sleeps: waiting.is_some_and(|run| run != Run::Ready),
+                other_wakes: other.filter(|_| parked).unwrap_or(Cycle(u64::MAX)),
                 watched,
             };
             #[cfg(test)]
@@ -555,6 +566,28 @@ impl Cores {
                     }
                     self.reach(soc, until);
                     return (pick, stop);
+                }
+            }
+        }
+    }
+
+    /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
+    /// run in the strict order. Every other case is left to the slices.
+    fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
+        let runs = [CoreId::Pro, CoreId::App].map(|id| self.key(id, soc).is_some());
+        let App::Started(app) = &mut self.app else {
+            return;
+        };
+        let mut lanes = [&mut self.pro, &mut **app];
+        let busy = |lane: &&mut Lane| lane.run == Run::Ready && !lane.core.waiting();
+        if runs != [true; 2] || self.rerun.is_some() || !lanes.iter().all(busy) {
+            return;
+        }
+        let cores = lanes.each_mut().map(|lane| &mut lane.core);
+        if self.ahead.run(cores, soc, until) {
+            for lane in lanes {
+                if let Some(spin) = spinning(&lane.core, soc) {
+                    lane.run = Run::Spinning(spin);
                 }
             }
         }

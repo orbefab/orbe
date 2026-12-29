@@ -7,20 +7,20 @@
   },
   "files": {
     "pin-header-1x5.glb": {
-      "sha256": "14c682f14d28460a42d368a1f47295c20cc8714de8e19c10fbc5ce29a2a34fce",
-      "bytes": 3344
+      "sha256": "d465475724be2cd1147dd715e819a3503338844220932c82ca4a7e1c5e355698",
+      "bytes": 9800
     },
     "pin-header-1x5.anchors.json": {
-      "sha256": "736f81c9783ea5ea25354fe85bac3db6a8b7982229372268c12e2eedcf58cc27",
-      "bytes": 683
+      "sha256": "3df1655dd878086b21424a35574ea6a27dca7bc5e9482e623ffc60b25a81f787",
+      "bytes": 668
     }
   },
   "box": {
     "min": [-6.35, -1.27, -8],
     "max": [6.35, 1.27, 5.54]
   },
-  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5"],
-  "draw_calls": 10,
+  "kept_nodes": ["housing", "pins"],
+  "draw_calls": 2,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 10,
-      "primitives_out": 10
+      "primitives_in": 2,
+      "primitives_out": 2
     }
   }
 }

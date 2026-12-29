@@ -6,6 +6,7 @@ mod chip;
 mod contact;
 mod dc_motor;
 mod divider;
+mod h_bridge;
 mod inductor;
 mod inrush;
 mod junction;

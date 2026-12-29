@@ -12,5 +12,6 @@ Firmware the `orbe test` tests load in place of the first target's `button.ino.h
 - `stack` prints `start` at 115200 baud, then recurses 200 deep with 32 bytes at each level, so its stack runs out of RAM into the I/O registers.
 - `ram_full` prints `start` at 115200 baud, then every 10 ms the sum of an array of 950 ints on its stack, which covers the sketch's own variables.
 - `greet_left` and `greet_right` print `hello from left` and `hello from right` at 9600 baud, for two boards that print at once.
+- `drive` runs a motor through half an L298, IN1 on D8, IN2 on D7 and ENA on D9: 300 ms forward, 300 ms at half duty, 200 ms forward, a 200 ms brake, 300 ms forward, a 200 ms coast, 300 ms reverse, then off.
 - `waste` holds D7 high while it takes 400 square roots, then turns D13 over and waits 5 ms, forever. `waste.elf` is the build's `waste.ino.elf`, compiled with `-fdebug-prefix-map` so that it names no folder of the computer that built it.
 - `names` runs functions of the same name in two classes and with two kinds of argument, a lambda that turns D13 over, and one that calls a library 40 deep. `names.elf` is built as `waste.elf` is.

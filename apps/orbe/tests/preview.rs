@@ -201,3 +201,148 @@ fn an_sh1106_panel_fills_through_a_session() {
         test.stdout
     );
 }
+
+/// A Nano drives an RF-300FA motor on a 6 V pack through half an L298, with a 1N4007 from each
+/// output to each rail.
+const DRIVEN: &str = r#"{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/drive.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "bat": { "type": "battery-aa-4x" },
+    "drv": { "type": "./driver" },
+    "motor": { "type": "dc-motor-rf300fa" },
+    "d1": { "type": "diode-1n4007" },
+    "d2": { "type": "diode-1n4007" },
+    "d3": { "type": "diode-1n4007" },
+    "d4": { "type": "diode-1n4007" },
+  },
+  "wires": [
+    ["bat.pos", "drv.VS"], ["bat.neg", "drv.GND"], ["drv.SENSE", "drv.GND"],
+    ["nano.5V", "drv.VSS"], ["nano.GND", "drv.GND"],
+    ["nano.D9", "drv.EN"], ["nano.D8", "drv.IN1"], ["nano.D7", "drv.IN2"],
+    ["drv.OUT1", "motor.+"], ["drv.OUT2", "motor.-"],
+    ["drv.OUT1", "d1.anode"], ["d1.cathode", "drv.VS"],
+    ["drv.OUT2", "d2.anode"], ["d2.cathode", "drv.VS"],
+    ["d3.anode", "drv.GND"], ["d3.cathode", "drv.OUT1"],
+    ["d4.anode", "drv.GND"], ["d4.cathode", "drv.OUT2"],
+  ],
+  "layout": {
+    "nano": { "at": [0, 80, 0] },
+    "usb": { "mate": "nano.usb" },
+  },
+}"#;
+
+/// Half an L298 with the values of the engine's `h-bridge-l298` circuits, and its ratings from
+/// ST's DS0218 Rev 5.
+const DRIVER: &str = r#"{
+  "format": 13, "part": "driver", "version": "0.1.0", "title": "Half an L298", "license": "MIT",
+  "pins": { "VS": [1], "VSS": [2], "GND": [3], "EN": [4], "IN1": [5], "IN2": [6],
+            "OUT1": [7], "OUT2": [8], "SENSE": [9] },
+  "model": {
+    "kind": "h_bridge",
+    "control": "half_bridges",
+    "pins": { "vs": "VS", "vcc": "VSS", "gnd": "GND", "enable": "EN", "in1": "IN1", "in2": "IN2",
+              "standby": "EN", "out1": "OUT1", "out2": "OUT2", "sense": "SENSE" },
+    "source": { "drop": { "value": 0.70, "unit": "V", "source": "user" }, "resistance": { "value": 0.65, "unit": "ohm", "source": "user" } },
+    "sink": { "drop": { "value": 0.70, "unit": "V", "source": "user" }, "resistance": { "value": 0.50, "unit": "ohm", "source": "user" } },
+    "input_threshold": {
+      "low": { "value": 1.5, "unit": "V", "source": "user" },
+      "high": { "value": 2.3, "unit": "V", "source": "user" },
+    },
+    "input_resistance": { "value": 166667.0, "unit": "ohm", "source": "user" },
+    "input_delays": { "source_on": { "value": 2000000, "unit": "ps", "source": "user" }, "source_off": { "value": 1500000, "unit": "ps", "source": "user" }, "sink_on": { "value": 1600000, "unit": "ps", "source": "user" }, "sink_off": { "value": 700000, "unit": "ps", "source": "user" } },
+    "enable_delays": { "source_on": { "value": 300000, "unit": "ps", "source": "user" }, "source_off": { "value": 3000000, "unit": "ps", "source": "user" }, "sink_on": { "value": 250000, "unit": "ps", "source": "user" }, "sink_off": { "value": 2200000, "unit": "ps", "source": "user" } },
+    "vs": { "min": { "value": 4.8, "unit": "V", "source": "user" }, "release": { "value": 2.5, "unit": "V", "source": "user" },
+      "off_current": { "value": 0.001, "unit": "A", "source": "user" }, "low_current": { "value": 0.00325, "unit": "A", "source": "user" },
+      "high_current": { "value": 0.0125, "unit": "A", "source": "user" } },
+    "vcc": { "min": { "value": 4.5, "unit": "V", "source": "user" }, "release": { "value": 2.5, "unit": "V", "source": "user" },
+      "off_current": { "value": 0.0015, "unit": "A", "source": "user" }, "low_current": { "value": 0.006, "unit": "A", "source": "user" },
+      "high_current": { "value": 0.00175, "unit": "A", "source": "user" } },
+    "ratings": {
+      "output_current": { "value": 2.0, "unit": "A", "source": "user" }, "power": { "value": 25.0, "unit": "W", "source": "user" },
+      "vs_voltage": { "value": 50.0, "unit": "V", "source": "user" }, "vcc_voltage": { "value": 7.0, "unit": "V", "source": "user" },
+      "input_voltage": { "value": 7.0, "unit": "V", "source": "user" }, "input_below_gnd": { "value": 0.3, "unit": "V", "source": "user" },
+      "sense_voltage": { "value": 2.3, "unit": "V", "source": "user" }, "sense_below_gnd": { "value": 1.0, "unit": "V", "source": "user" },
+    },
+  },
+}"#;
+
+/// What the shaft does through the sketch's drives. 200 ms of brake leave it a tenth of
+/// its speed, and 200 ms of coast two thirds.
+const DRIVES: &str = r"open
+step --until @nano.D8 high
+# Forward at full duty, unloaded.
+step 298ms
+expect @motor.rpm > 5300rpm
+expect @motor.rpm < 5500rpm
+# Half duty. With no load the winding's current stops in each off time, so it falls little.
+step 300ms
+expect @motor.rpm > 5000rpm
+expect @motor.rpm < 5200rpm
+step 200ms
+expect @motor.rpm > 5300rpm
+# 200 ms of brake, both outputs low, takes nine tenths of the speed.
+step 200ms
+expect @motor.rpm < 600rpm
+step 300ms
+expect @motor.rpm > 5300rpm
+# 200 ms of coast, both outputs off, leaves the friction alone to slow it.
+step 200ms
+expect @motor.rpm > 3500rpm
+# Reverse.
+step 300ms
+expect @motor.rpm < -5200rpm
+expect @drv.p < 1W
+# As a drive lets go, the winding's current runs back into the pack through two diodes, which
+# puts the pack and two diode drops across a 6 V motor.
+expect warning rating.voltage @motor
+close
+";
+
+fn driven() -> TempDir {
+    drives(DRIVEN, DRIVES)
+}
+
+fn drives(scene: &str, test: &str) -> TempDir {
+    let hex = common::repo().join("apps/orbe/tests/firmware/drive/drive.hex");
+    project(&[
+        ("scene.jsonc", scene.as_bytes()),
+        ("driver/part.jsonc", DRIVER.as_bytes()),
+        ("build/drive.hex", &fs::read(hex).unwrap()),
+        ("tests/a.test", test.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn an_l298_drives_brakes_and_reverses_a_motor() {
+    let test = orbe(driven().path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+/// The wire from D8 to IN1 is missing, so the motor stands still.
+#[cfg(feature = "preview")]
+#[test]
+fn a_driver_s_input_with_no_wire_fails_the_test_and_names_its_net() {
+    let wire = r#"["nano.D8", "drv.IN1"], "#;
+    assert!(DRIVEN.contains(wire));
+    let test = "open\nstep 100ms\nexpect @motor.rpm < 1rpm\nclose\n";
+    let dir = drives(&DRIVEN.replace(wire, ""), test);
+    let test = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(test.code, 1, "{}", test.stdout);
+    assert!(
+        test.stdout.contains("net.floating") && test.stdout.contains("drv.IN1"),
+        "{}",
+        test.stdout
+    );
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_an_h_bridge() {
+    let check = orbe(driven().path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `h_bridge` is not in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}

@@ -686,6 +686,10 @@ define_kinds! {
         DcMotor(crate::chip::DcMotor), "dc_motor",
             crate::chip::dc_motor::WireDcMotor, crate::chip::dc_motor::resolve_dc_motor,
             &crate::chip::DcMotor::PINS;
+        #[doc = "One bridge of a motor driver, two half bridges. See [`HBridge`](crate::chip::HBridge)."]
+        HBridge(crate::chip::HBridge), "h_bridge",
+            crate::chip::h_bridge::WireHBridge, crate::chip::h_bridge::resolve_h_bridge,
+            &crate::chip::HBridge::PINS;
     }
     chip {
         Ne555, "ne555",

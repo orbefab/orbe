@@ -36,6 +36,7 @@ def _parts():
         below=DIP_BELOW,
         lead=(0.46, 0.25),
         shoulder=1.5,
+        words=("LM358P",),
     )
 
 

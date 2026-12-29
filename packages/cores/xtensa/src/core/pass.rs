@@ -193,12 +193,14 @@ impl<C: Config> Core<C> {
             }
             let last = self.cycle;
             bus.begin_step(last);
+            let before = (last, self.refetch);
             if self.refetch && (self.pc & 3) + u32::from(kept.insn.len) > 4 {
                 self.cycle.0 += 1;
             }
             self.refetch = false;
             if let Err(trap) = self.run(bus, kept) {
                 self.looks.missed();
+                self.hold::<B>(&trap, before);
                 return Err(trap);
             }
             if self.pc != head || !self.refetch {

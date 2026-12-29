@@ -23,7 +23,7 @@ import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import type { Box } from "./camera-frame";
 import { type DiffuseBinding, diffuse, disposeDiffuse } from "./diffuse";
 import { glowColour } from "./glow";
-import type { BuiltInstance, GlowDrive, LiveParam, Ref, SceneMessage, Vec3, WireEnd } from "./protocol";
+import type { BuiltInstance, BuiltLead, GlowDrive, LiveParam, Ref, SceneMessage, Vec3, WireEnd } from "./protocol";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
 import { stepOf } from "./world";
 
@@ -87,11 +87,36 @@ function tag(object: Object3D, value: Tag): void {
   object.userData.orbe = value;
 }
 
+/** How far from a pin across the pins' plane still names it, in mm: half a 2.54 mm pitch. */
+const PIN_REACH = 1.27;
+
+/** The pin under `point`, a world position on `hit`, in a body whose pins are drawn as one
+ * mesh. */
+export function pinAt(hit: Object3D, point: Vector3): BuiltLead | undefined {
+  for (let at: Object3D | null = hit; at !== null && tagOf(at) === undefined; at = at.parent) {
+    const pins = at.userData.orbePins as readonly BuiltLead[] | undefined;
+    if (pins === undefined) continue;
+    // The body scales a GLB's metres to mm, so its own units are metres of the part's frame.
+    const local = at.worldToLocal(point.clone()).multiplyScalar(1000);
+    let best: BuiltLead | undefined;
+    let least = PIN_REACH;
+    for (const pin of pins) {
+      const [x, y] = pin.at as Vec3;
+      const away = Math.max(Math.abs(local.x - x), Math.abs(local.y - y));
+      if (away <= least) [best, least] = [pin, away];
+    }
+    return best;
+  }
+  return undefined;
+}
+
 export interface GlowBinding {
   readonly material: MeshStandardMaterial;
   /** The material's colour while the LED is dark. */
   readonly base: Color;
   readonly by: GlowDrive;
+  /** The opacity of a body that shows its insides while dark. Lit, it draws solid. */
+  readonly clear?: number;
 }
 
 export interface SlideBinding {
@@ -396,6 +421,8 @@ function applyBody(instance: BuiltInstance, body: Object3D, drawing: Drawing): v
       if (node !== undefined) tag(node, lead.why === undefined ? { ref: lead.ref } : { ref: lead.ref, why: lead.why });
     }
   }
+  const pins = (instance.leads ?? []).filter((lead) => lead.at !== undefined);
+  if (pins.length > 0) body.userData.orbePins = pins;
   const cloned: MeshStandardMaterial[] = [];
   const glows: GlowBinding[] = [];
   const screens: ScreenBinding[] = [];
@@ -407,7 +434,8 @@ function applyBody(instance: BuiltInstance, body: Object3D, drawing: Drawing): v
       material.emissive.copy(glowColour(material.color));
       material.emissiveIntensity = 0;
       material.toneMapped = false;
-      glows.push({ material, base: material.color.clone(), by });
+      const clear = material.transparent ? { clear: material.opacity } : {};
+      glows.push({ material, base: material.color.clone(), by, ...clear });
     }
   }
   for (const { node, channel, touch } of instance.screens ?? []) {

@@ -29,7 +29,7 @@ DIP_BELOW = 3.3  # drawing minimum 3.18
 
 
 def _parts():
-    return ic.dip(14, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW)
+    return ic.dip(14, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW, words=("SN74AHCT125N",))
 
 
 def ahct125_dip14_shape():

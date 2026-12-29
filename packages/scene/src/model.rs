@@ -3945,6 +3945,9 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
 /// one, and no part is one, so a part file cannot name them.
 const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
 
+/// The keys of an engine kind that have not launched, which only a preview build takes.
+const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("dc_motor", "gear_ratio")];
+
 /// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
 fn kinds_near(word: &str) -> Vec<&'static str> {
     let mut kinds: Vec<(f64, &str)> = (engine_kinds().iter())
@@ -3956,10 +3959,14 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
     kinds.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks, which only a preview build
-/// takes.
+/// The engine kinds other than screens that have not launched.
+const UNLAUNCHED_KINDS: &[&str] = &["h_bridge"];
+
+/// Whether `kind` has not launched, one of [`UNLAUNCHED_KINDS`] or a screen `SCREEN_KINDS`
+/// lacks, which only a preview build takes.
 fn waits_for_launch(kind: &str) -> bool {
-    !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind)
+    let screen = orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind);
+    !preview::OPEN && (screen || UNLAUNCHED_KINDS.contains(&kind))
 }
 
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {
@@ -4110,6 +4117,16 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
             "a part in this orbe cannot name it".into(),
         );
         return None;
+    }
+    for (_, key) in UNLAUNCHED_KEYS.iter().filter(|(of, _)| *of == kind) {
+        if let Some(value) = node.get(key).filter(|_| !preview::OPEN) {
+            out.push(
+                Code::EngineModel,
+                value.span,
+                format!("the engine model `{kind}` has no key `{key}` in this orbe yet"),
+                format!("remove `{key}`"),
+            );
+        }
     }
     // A `ws2812` passes its bits on through `DOUT` only with a `dout` saying how. A part with no
     // `dout` keeps a pin of that name off the chain.

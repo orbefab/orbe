@@ -70,9 +70,9 @@ fn start(kind: &str) -> Option<Start> {
         "ne555" => Start::Always,
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"
-        | "diode" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp"
-        | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch" | "voltage_source"
-        | "zener" => {
+        | "diode" | "h_bridge" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn"
+        | "op_amp" | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch"
+        | "voltage_source" | "zener" => {
             return None;
         }
         _ => panic!("say how a {kind} starts"),

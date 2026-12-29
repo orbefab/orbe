@@ -118,7 +118,7 @@ pub(super) fn setup_chip(chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u
 }
 
 /// [`setup_chip`] with `flash` as the flash's bytes.
-fn setup_chip_with_flash(
+pub(super) fn setup_chip_with_flash(
     mut chip: Esp32s3,
     flash: Vec<u8>,
     with_psram: bool,
@@ -210,7 +210,7 @@ fn push_spi1_octal_cmd(
 }
 
 /// Programs SPI0 to ESP-IDF's 80 MHz octal DDR PSRAM configuration and switches CPU to 240 MHz.
-fn push_idf_80m_psram_regs(pairs: &mut Vec<(u32, u32)>) {
+pub(super) fn push_idf_80m_psram_regs(pairs: &mut Vec<(u32, u32)>) {
     // SYSTEM_SYSCLK_CONF_REG = PLL (1 << 10), SYSTEM_CPU_PER_CONF_REG = 240 MHz (2 | 1<<2).
     pairs.push((SYSTEM + 0x60, 1 << 10));
     pairs.push((SYSTEM + 0x10, 0x6));

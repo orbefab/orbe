@@ -304,6 +304,7 @@ def test_decks_grid_and_bounce():
         capacitor_esr_deck(refs),
         corner_check(refs),
         relay_deck(refs),
+        bridge_flips(refs),
         contact_edges(refs),
         bare_flyback(refs),
         bounce_vectors(),
@@ -1389,6 +1390,51 @@ def relay_deck(refs):
     else:
         ok = False
     return {"name": "relay deck", "ok": ok}
+
+
+def bridge_flips(refs):
+    """Half a bridge's stages turn a delay after their input, a pulse shorter than the delay turns
+    none, a stage waits for the other one to be off, and `enable` has delays of its own."""
+
+    def source(net, voltage):
+        return {"name": f"v{net}", "kind": "voltage_source", "pins": {"p": net, "n": "gnd"}, "voltage": voltage}
+
+    def steps(initial, *events):
+        events = [{"t_ps": at, "level": {"value": volts}} for at, volts in events]
+        return {"kind": "steps", "initial": {"value": initial}, "events": events}
+
+    def delays(*ps):
+        return dict(zip(("source_on", "source_off", "sink_on", "sink_off"), ({"value": n} for n in ps), strict=True))
+
+    part = {
+        "name": "u1",
+        "kind": "h_bridge",
+        "control": "half_bridges",
+        "pins": {"vcc": "vcc", "enable": "en", "in1": "a", "in2": "b", "standby": "en"},
+        "input_threshold": {"low": {"value": 1.5, "unit": "V"}, "high": {"value": 2.3, "unit": "V"}},
+        "input_delays": delays(20, 50, 30, 10),
+        "enable_delays": delays(4, 3, 2, 1),
+    }
+    netlist = {
+        "parts": [
+            source("en", steps(5.0, (1000, 0.0))),
+            source("a", steps(0.0, (100, 5.0), (300, 0.0), (500, 5.0), (505, 0.0))),
+            source("b", {"value": 0.0}),
+            source("vcc", {"value": 5.0}),
+            part,
+        ],
+        "analysis": {"transient": {"stop_ps": 2000}},
+    }
+    want = [
+        [(0, False), (120, True), (350, False)],
+        # The sink's own delay ends at 330 and it waits for the source, off at 350.
+        [(0, True), (110, False), (350, True), (1001, False)],
+        [(0, False)],
+        [(0, True), (1001, False)],
+    ]
+    ok = refs.bridge_flips(netlist, part) == want
+    ok = ok and refs.stage_flips(netlist) == [110, 120, 350, 1001]
+    return {"name": "bridge flips", "ok": ok}
 
 
 def contact_edges(refs):

@@ -459,7 +459,9 @@ impl Esp32 {
     pub(crate) fn copy_from(&mut self, source: &Esp32) {
         let same = self.soc.memory.code.same(&source.soc.memory.code);
         let decodes = same.then(|| self.cores.take_decodes());
+        let ahead = std::mem::take(&mut self.cores.ahead);
         self.clone_from(source);
+        self.cores.ahead = ahead;
         if let Some(decodes) = decodes {
             self.cores.put_decodes(decodes);
         }

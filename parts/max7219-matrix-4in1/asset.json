@@ -2,13 +2,13 @@
   "part": "max7219-matrix-4in1",
   "source": {
     "script": "model.py",
-    "sha256": "99331566a519d1c99808b377397a41ed1e3ebba34aec5353436e4fc0fce000dd",
-    "bytes": 4747
+    "sha256": "079123014c75a61149fcd3028bdd2ceceea49e4b20e5ed8f577649fb92660bbf",
+    "bytes": 4665
   },
   "files": {
     "max7219-matrix-4in1.glb": {
-      "sha256": "635b524656e61697bda30231c3c0a956edfc253795d6f288515610cdc871d48b",
-      "bytes": 105032
+      "sha256": "cc062ad36b260a633254a086cd0e2a8e10ce13b38e01bc6f928e89f2cc9fb89b",
+      "bytes": 99292
     }
   },
   "box": {
@@ -40,7 +40,7 @@
       "children": 18,
       "lowest_node": "back-print",
       "z_mm": 2.52,
-      "draw_calls": 68
+      "draw_calls": 52
     }
   }
 }

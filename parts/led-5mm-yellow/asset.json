@@ -7,8 +7,8 @@
   },
   "files": {
     "led-5mm-yellow.glb": {
-      "sha256": "fc8688f0c6eb1dea84146240111421f09785ec043e66009cf15818c36b9a6330",
-      "bytes": 20956
+      "sha256": "d6a4b98fd9fc320bb149eef7ec8a2127ed0dedf6c7b8480c1f7e2b2ec2cf106a",
+      "bytes": 24244
     },
     "led-5mm-yellow.anchors.json": {
       "sha256": "3767e9ae5b61bc42a920ab647d5fed793f371022ffa6fa362c6102ca50e5833e",
@@ -20,7 +20,7 @@
     "max": [2.5, 2.899968, 8.6]
   },
   "kept_nodes": ["body", "lead-1", "lead-2"],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["body"]
     },
     "merge": {
-      "primitives_in": 3,
-      "primitives_out": 3
+      "primitives_in": 4,
+      "primitives_out": 4
     }
   }
 }

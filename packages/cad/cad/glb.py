@@ -16,6 +16,7 @@ Each anchor is one lead: its number, the node that draws it (and any others
 that belong to it), the lead's tip, the direction a lead is inserted, and
 its kind (`leg` goes into a hole, `socket` takes a pin, `pad` is soldered).
 A socket cut into the body, such as a breadboard's hole, has no node.
+Leads may name one node, which draws them as one mesh, and hover then finds each by its tip.
 
 It refuses a shape in which two names printed with `mark.lines` touch.
 """

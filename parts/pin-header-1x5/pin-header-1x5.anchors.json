@@ -2,10 +2,10 @@
   "part": "pin-header-1x5",
   "units": "mm",
   "anchors": [
-    {"lead": 1, "node": "pin-1", "also": ["housing-1"], "at": [-5.08, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
-    {"lead": 2, "node": "pin-2", "also": ["housing-2"], "at": [-2.54, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
-    {"lead": 3, "node": "pin-3", "also": ["housing-3"], "at": [0.0, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
-    {"lead": 4, "node": "pin-4", "also": ["housing-4"], "at": [2.54, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
-    {"lead": 5, "node": "pin-5", "also": ["housing-5"], "at": [5.08, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+    {"lead": 1, "node": "pins", "also": ["housing"], "at": [-5.08, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "pins", "also": ["housing"], "at": [-2.54, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 3, "node": "pins", "also": ["housing"], "at": [0.0, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 4, "node": "pins", "also": ["housing"], "at": [2.54, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 5, "node": "pins", "also": ["housing"], "at": [5.08, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
   ]
 }

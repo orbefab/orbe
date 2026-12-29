@@ -3,10 +3,13 @@
 
 #![forbid(unsafe_code)]
 
+mod ahead;
 mod built_for;
 mod crypto;
 pub mod esp32;
 mod host;
+#[cfg(test)]
+mod program;
 mod running;
 pub mod s3;
 mod sleep;
