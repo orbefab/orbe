@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
+use orbe_xtensa::{Bus, Cause, Cycle, Exit, PagedRam, Unimplemented, Width};
 
 use super::adc::{self, Adc};
 use super::aes::{self, Aes};
@@ -36,6 +36,7 @@ use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
 use super::wifi;
+use crate::ahead::{Chip, Stretch, part};
 use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
 use crate::s3::i2c::Armed;
@@ -1475,16 +1476,6 @@ fn told(kept: Option<Result<(), Refused>>) -> Option<Result<(), Why>> {
     kept.map(|kept| kept.map_err(Why::Refused))
 }
 
-/// The bytes of `word` that a load of `width` at `addr` reads.
-fn part(word: u32, addr: u32, width: Width) -> u32 {
-    let value = word >> (8 * (addr & 3));
-    match width {
-        Width::Byte => value & 0xff,
-        Width::Half => value & 0xffff,
-        Width::Word => value,
-    }
-}
-
 /// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
 /// the other core reads, so it wakes no parked core.
 fn quiet(register: u32) -> bool {
@@ -1500,6 +1491,94 @@ fn quiet(register: u32) -> bool {
 fn has_watchdog(register: u32) -> bool {
     let block = register & !0xfff;
     matches!(block, rtc::BASE | dport::BASE) || timers::BASES.contains(&block)
+}
+
+impl Chip for Soc {
+    const RAM: usize = memory::SRAM_LEN;
+
+    #[inline]
+    fn ram_offset(addr: u32, _: Width) -> Result<Option<u32>, Exit> {
+        Ok(match memory::place(addr) {
+            Some(Place::Sram(at)) => Some(at),
+            _ => None,
+        })
+    }
+
+    fn ram(&self) -> &PagedRam {
+        self.memory.sram()
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        self.memory.sram_mut()
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, _: Width) -> bool {
+        !self.memory.fetches(at)
+    }
+
+    /// The mask ROM and the flash. No stretch starts while the flash is busy, and only a store to
+    /// a register makes it so or changes what a core reads there.
+    fn constant(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
+        if let Some(value) = self.memory.rom(core, addr, width) {
+            return Some(value);
+        }
+        let flash = flash::DATA.contains(&addr) || flash::CODE.contains(&addr);
+        if !flash || !self.dport.reads_flash(core, addr) {
+            return None;
+        }
+        Some(part(self.flash.word(core, addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(place @ Place::Sram(at)) = memory::place(addr) {
+            return (self.memory.fetches(at)).then(|| self.memory.read(place, Width::Word));
+        }
+        if memory::ROM.contains(&addr) {
+            return self.memory.rom_code(addr);
+        }
+        if flash::CODE.contains(&addr) {
+            return self.constant(core, addr, Width::Word);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.memory.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        memory::on_instruction_bus(addr)
+    }
+
+    /// The stretch ends where a line can move, which is also where a peripheral next steps.
+    fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        let now = self.tick(start);
+        if self.steer || self.asks || self.flash.is_busy(now) || self.flash.is_deaf(now) {
+            return None;
+        }
+        let lines = self.lines(start);
+        let next = self.next_event(start);
+        let limit = until.min(next.unwrap_or(until));
+        (!self.steer && !self.asks).then_some(Stretch { limit, lines, next })
+    }
+
+    fn lines(&mut self, at: Cycle) -> [u32; 2] {
+        self.settle(at);
+        let levels = self.levels(self.tick(at));
+        [0, 1].map(|core| self.matrix.lines(core, &levels))
+    }
+
+    /// Only an access to a register stamps a tick here.
+    fn ran(&mut self, _: Cycle, _: Option<Cycle>) {}
+
+    fn strict_load(&mut self, core: CoreId, now: Cycle, addr: u32, width: Width) -> Option<u32> {
+        self.load(core, now, addr, width).ok()
+    }
+
+    fn strict_fetch(&mut self, core: CoreId, now: Cycle, addr: u32) -> Option<u32> {
+        self.fetch(core, now, addr).ok()
+    }
 }
 
 /// What one core sees of the chip.

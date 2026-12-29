@@ -96,6 +96,11 @@ impl RamSpin {
         self.word
     }
 
+    /// What the word held when the core found the spin.
+    pub fn value(&self) -> u32 {
+        self.value
+    }
+
     /// The first cycle at which a poll can latch something: the bus's next event or a timer
     /// match, as they stood when the core found the spin.
     pub fn wake(&self) -> Cycle {

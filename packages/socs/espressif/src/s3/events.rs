@@ -146,6 +146,11 @@ impl Events {
         self.settled |= peripheral.bit();
     }
 
+    /// The first tick at which a settle changes anything, while every slot holds its lines.
+    pub(crate) fn all_due(&self) -> Option<Tick> {
+        self.all_due
+    }
+
     /// Every peripheral's lines, once every slot keeps its own.
     pub(crate) fn keep_all_lines(&mut self) -> u128 {
         self.all_lines = self.lines.iter().fold(0, |all, lines| all | lines);

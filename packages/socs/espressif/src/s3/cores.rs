@@ -66,6 +66,7 @@ use super::app::{Move, Steer};
 use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
 use super::{Crash, CrashKind, Refused};
+use crate::ahead::{Ahead, spinning};
 use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 
@@ -178,6 +179,10 @@ pub(crate) struct Cores {
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
+    pub(crate) ahead: Ahead,
+    /// Whether a test keeps every step in the strict order.
+    #[cfg(test)]
+    pub(crate) strict: bool,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
     /// stops moving fails rather than hangs.
     #[cfg(test)]
@@ -201,6 +206,9 @@ impl Cores {
             rerun: None,
             running: Running::new(running),
             waits: false,
+            ahead: Ahead::default(),
+            #[cfg(test)]
+            strict: false,
             #[cfg(test)]
             slices_left: 1_000_000,
         }
@@ -426,6 +434,7 @@ impl Cores {
                 self.reach(soc, until);
                 return (CoreId::App, Stop::Bus);
             }
+            self.run_ahead(soc, until);
             let keys = [self.key(CoreId::Pro, soc), self.key(CoreId::App, soc)];
             let rerun = self
                 .rerun
@@ -542,6 +551,32 @@ impl Cores {
                     }
                     self.reach(soc, until);
                     return (pick, stop);
+                }
+            }
+        }
+    }
+
+    /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
+    /// run in the strict order. Every other case is left to the slices.
+    fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
+        #[cfg(test)]
+        if self.strict {
+            return;
+        }
+        let runs = [CoreId::Pro, CoreId::App].map(|id| self.key(id, soc).is_some());
+        let App::Started(app) = &mut self.app else {
+            return;
+        };
+        let mut lanes = [&mut self.pro, &mut **app];
+        let busy = |lane: &&mut Lane| lane.run == Run::Ready && !lane.core.waiting();
+        if runs != [true; 2] || self.rerun.is_some() || !lanes.iter().all(busy) {
+            return;
+        }
+        let cores = lanes.each_mut().map(|lane| &mut lane.core);
+        if self.ahead.run(cores, soc, until) {
+            for lane in lanes {
+                if let Some(spin) = spinning(&lane.core, soc) {
+                    lane.run = Run::Spinning(spin);
                 }
             }
         }

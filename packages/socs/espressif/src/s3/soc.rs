@@ -55,6 +55,7 @@ use super::uart::{self, Uarts};
 use super::usb::{self, UsbSerialJtag};
 use super::wifi::{self, Radio, Store};
 use super::{Duty, Pc, RAM, Refused, ResetCause, Touch};
+use crate::ahead::{Chip, Stretch, part};
 use crate::host::recorded_cause;
 
 pub(crate) const SRAM: usize = 512 * 1024;
@@ -3717,6 +3718,114 @@ impl Soc {
             Peripheral::Rsa => self.rsa.next_event(),
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),
         }
+    }
+}
+
+impl Chip for Soc {
+    const RAM: usize = SRAM;
+
+    #[inline]
+    fn ram_offset(addr: u32, width: Width) -> Result<Option<u32>, Exit> {
+        Soc::data_offset(addr, width)
+    }
+
+    fn ram(&self) -> &PagedRam {
+        &self.sram
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        &mut self.sram
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, width: Width) -> bool {
+        let end = at + width.bytes();
+        let sent = |range: &Range<u32>| at < range.end && range.start < end;
+        !self.code.fetches_sram(at) && !self.in_flight.iter().flatten().any(sent)
+    }
+
+    /// The mask ROM, and flash through either cache window, whose accesses take no time in the
+    /// model unless PSRAM lies behind the page or the instruction cache runs. No stretch starts
+    /// while the flash is busy, and only a store to a register makes it so.
+    fn constant(&self, _: CoreId, addr: u32, width: Width) -> Option<u32> {
+        let timed = self.psram.is_some()
+            && (self.fetch_timed(addr)
+                || (self.flash.as_ref()).is_some_and(|flash| flash.psram_addr(addr).is_some()));
+        let rtc = RTC_FAST.contains(&addr) || RTC_SLOW.contains(&addr);
+        if timed || rtc {
+            return None;
+        }
+        Some(part(self.memory_word(addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(at) = Self::sram_offset(addr, true) {
+            return (self.code.fetches_sram(at)).then(|| self.sram.read(at, Width::Word));
+        }
+        if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
+            return self.constant(core, addr, Width::Word);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        Soc::on_instruction_bus(addr)
+    }
+
+    /// The stretch ends where a line can move and where a settle changes a peripheral, which AES
+    /// does to RAM. A store beside a transfer that reads RAM stamps its own cycle, which can be
+    /// the one after its step's start, so the stretch ends a cycle before the transfer does. The
+    /// next store then lets go of the transfer's buffers, in the strict order.
+    fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        if self.fetch_held() || self.steer.is_some() {
+            return None;
+        }
+        let now = self.stamp(start);
+        if self.spi1.is_busy(now) {
+            return None;
+        }
+        let lines = self.lines(start);
+        let next = self.next_event(start);
+        let mut limit = until.min(next.unwrap_or(until));
+        if let Some(due) = self.events.all_due() {
+            limit = limit.min(self.clock.cycle_after(due));
+        }
+        for (spi, reads) in self.spi.iter().zip(&self.in_flight) {
+            if !reads.is_empty() {
+                let end = spi.busy_through().filter(|&end| now < end)?;
+                limit = Cycle(limit.min(self.clock.cycle_after(end)).0 - 1);
+            }
+        }
+        Some(Stretch { limit, lines, next })
+    }
+
+    fn lines(&mut self, at: Cycle) -> [u32; 2] {
+        let now = self.stamp(at);
+        let sources = self.sources(now);
+        [CoreId::Pro, CoreId::App].map(|core| self.matrix.lines(core, sources))
+    }
+
+    fn ran(&mut self, last: Cycle, stored: Option<Cycle>) {
+        self.stamp(last);
+        if let Some(stored) = stored
+            && self.in_flight.iter().any(|reads| !reads.is_empty())
+        {
+            self.stamp(stored);
+        }
+    }
+
+    fn strict_load(&mut self, _: CoreId, now: Cycle, addr: u32, width: Width) -> Option<u32> {
+        let value = self.load(now, addr, width).ok();
+        value.filter(|_| self.wait_cycles == 0)
+    }
+
+    fn strict_fetch(&mut self, _: CoreId, now: Cycle, addr: u32) -> Option<u32> {
+        let word = self.fetch(now, addr).ok();
+        word.filter(|_| self.wait_cycles == 0)
     }
 }
 

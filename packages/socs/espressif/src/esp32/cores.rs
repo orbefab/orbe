@@ -22,6 +22,7 @@
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
+use crate::ahead::{Ahead, spinning};
 use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 use crate::s3::{CoreId, Crash, CrashKind, Tick};
@@ -111,6 +112,10 @@ pub(crate) struct Cores {
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
+    pub(crate) ahead: Ahead,
+    /// Whether a test keeps every step in the strict order.
+    #[cfg(test)]
+    pub(crate) strict: bool,
 }
 
 /// Why [`Cores::run_until`] returned before its limit.
@@ -134,6 +139,9 @@ impl Cores {
             crashed: None,
             running: Running::new(1),
             waits: false,
+            ahead: Ahead::default(),
+            #[cfg(test)]
+            strict: false,
         }
     }
 
@@ -276,6 +284,7 @@ impl Cores {
     /// before anything a core does later.
     pub(crate) fn run_until(&mut self, soc: &mut Soc, mut until: Cycle) -> Option<Early> {
         loop {
+            self.run_ahead(soc, until);
             let keys = self.lanes.each_ref().map(Lane::key);
             let pick = match keys {
                 [Some(pro), Some(app)] if app < pro => CoreId::App,
@@ -346,6 +355,27 @@ impl Cores {
                     }
                 }
                 Stop::Yield | Stop::Wait => {}
+            }
+        }
+    }
+
+    /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
+    /// run in the strict order. Every other case is left to the slices.
+    fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
+        #[cfg(test)]
+        if self.strict {
+            return;
+        }
+        let busy = |lane: &Lane| lane.run == Run::Ready && !lane.held && !lane.core.waiting();
+        if !self.lanes.iter().all(busy) {
+            return;
+        }
+        let cores = self.lanes.each_mut().map(|lane| &mut lane.core);
+        if self.ahead.run(cores, soc, until) {
+            for lane in &mut self.lanes {
+                if let Some(spin) = spinning(&lane.core, soc) {
+                    lane.run = Run::Spinning(spin);
+                }
             }
         }
     }

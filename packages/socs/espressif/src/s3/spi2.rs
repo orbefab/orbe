@@ -366,7 +366,12 @@ impl Spi {
 
     /// Whether a transfer runs at `now`.
     pub(crate) fn busy(&self, now: Tick) -> bool {
-        self.transfers.back().is_some_and(|last| now < last.end)
+        self.busy_through().is_some_and(|end| now < end)
+    }
+
+    /// The end of the last transfer.
+    pub(crate) fn busy_through(&self) -> Option<Tick> {
+        self.transfers.back().map(|last| last.end)
     }
 
     /// The register at `offset` at `now`, or `None` for one the model does not keep.
