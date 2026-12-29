@@ -94,11 +94,50 @@ pub(crate) struct Supply {
     /// The LED loads on the lines its core holds while they run as records, each drawn by its
     /// line's share in [`Core::held_level`]. Empty on a chip that holds none.
     pub(crate) held: Arc<[route::HeldLoad]>,
-    /// For `SCL` and `SDA` of its I2C bus of records, the output, its pull-ups' rail and the
-    /// siemens from there to ground through them and a low pad. The lines stay high as records,
-    /// so what each low changes at that rail is stamped here, by the line's share in
+    /// For `SCL` and `SDA` of its I2C bus of records, what a low changes at its pull-ups' rails.
+    /// The lines stay high as records, so it is stamped here, by the line's share in
     /// [`Core::lows`].
-    pub(crate) lows: [Option<(usize, NetId, f64)>; 2],
+    pub(crate) lows: [Option<Low>; 2],
+}
+
+/// What a low on one line of an I2C bus of records changes at the rails of its pull-ups: each
+/// conductance, in siemens, and the nets it runs between. A high line joins its rails through the
+/// pull-ups, and a low one takes each of them to ground.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Low {
+    /// The chip's output on the line.
+    pub(crate) output: usize,
+    /// While that output's own pull-up is off, and while it is on.
+    pub(crate) own: [Arc<[(NetId, NetId, f64)]>; 2],
+}
+
+impl Low {
+    /// A low through `ohms`, on a line that `pulls` hold up, each a rail and siemens. The chip's own
+    /// pull-up `own` is one more, while it is on.
+    pub(crate) fn new(
+        output: usize,
+        pulls: &[(NetId, f64)],
+        own: Option<(NetId, f64)>,
+        ohms: f64,
+    ) -> Low {
+        let changes = |pulls: Vec<(NetId, f64)>| {
+            let all: f64 = pulls.iter().map(|(_, siemens)| siemens).sum();
+            let down = all + 1.0 / ohms;
+            let mut changes = Vec::new();
+            for (k, &(rail, siemens)) in pulls.iter().enumerate() {
+                changes.push((rail, NetId::GROUND, siemens / ohms / down));
+                for &(other, more) in &pulls[..k] {
+                    changes.push((rail, other, siemens * more * (1.0 / down - 1.0 / all)));
+                }
+            }
+            changes.into()
+        };
+        let with = pulls.iter().copied().chain(own).collect();
+        Low {
+            output,
+            own: [changes(pulls.to_vec()), changes(with)],
+        }
+    }
 }
 
 impl Supply {
@@ -110,7 +149,7 @@ impl Supply {
             conductances: [0.0, 0.0].into(),
             ramp: 0,
             held: Arc::from([]),
-            lows: [None; 2],
+            lows: [None, None],
         }
     }
 
@@ -1264,19 +1303,14 @@ pub(crate) fn held_low(
     chip: &Chip,
     core: &Core,
     lane: usize,
-) -> impl Iterator<Item = (NetId, NetId, f64)> + use<> {
-    let low = chip.supply.as_ref().and_then(|supply| supply.lows[lane]);
+) -> impl Iterator<Item = (NetId, NetId, f64)> {
+    let low = (chip.supply.as_ref()).and_then(|supply| supply.lows[lane].as_ref());
     // A pad that pulls its line low itself draws as the circuit has it.
-    let low = low.filter(|&(k, _, _)| core.drive()[k] != Drive::Low);
-    let push = low.and_then(|(k, rail, siemens)| {
-        // Through a low line the chip's own pull-up pushes nothing into the rail.
-        let own = chip.outputs[k]
-            .pull_up
-            .filter(|_| core.drive()[k] == Drive::PullUp)?;
-        Some((rail, chip.outputs[k].vcc, -(1.0 / (own + 1.0 / siemens))))
-    });
-    let pull = low.map(|(_, rail, siemens)| (rail, NetId::GROUND, siemens));
-    pull.into_iter().chain(push)
+    let low = low.filter(|low| core.drive()[low.output] != Drive::Low);
+    let changes = low.map(|low| &low.own[usize::from(core.drive()[low.output] == Drive::PullUp)]);
+    changes
+        .into_iter()
+        .flat_map(|changes| changes.iter().copied())
 }
 
 /// `ohms`, the resistance of a stage, with its strength halved `times` times.
@@ -2557,7 +2591,7 @@ impl Actives {
             );
         }
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
-            let draws = |supply: &Supply| supply.lows != [None; 2];
+            let draws = |supply: &Supply| supply.lows != [None, None];
             if circuit.actives[k].supply.as_ref().is_some_and(draws)
                 && matches!(ahead.reach, Reach::Twin(twin) if twin == at)
             {

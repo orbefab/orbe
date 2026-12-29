@@ -86,7 +86,7 @@ use super::Mcu;
 use super::extremes::{Held, charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
-use crate::active::{Chip, Core, I2cTake, Output, Supply};
+use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
@@ -169,7 +169,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut watches = Vec::new();
         let mut armed = Vec::new();
         let mut gates = Vec::new();
-        let mut lows = [None; 2];
+        let mut lows = [None, None];
         let mut inputs = Vec::new();
         let mut holds = false;
         for (scl, sda) in buses {
@@ -179,7 +179,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             };
             inputs.extend(taken);
             armed.push((scl, sda));
-            lows = [lanes[0].low, lanes[1].low];
+            lows = [lanes[0].low.clone(), lanes[1].low.clone()];
             let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
             let lifts = feeds().filter_map(|feed| feed.lifts(chip));
             // Only an ATmega328P waits until a rail is held for a while.
@@ -241,7 +241,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 if holds {
                     host.mcu.settle_i2c_supply(Time::from_ps(HELD_PS));
                 }
-                if lows != [None; 2] {
+                if lows != [None, None] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
                     let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
@@ -353,9 +353,8 @@ fn nets_of(chip: &Chip, outputs: Vec<(usize, usize)>) -> Vec<[NetId; 2]> {
 #[derive(Default)]
 struct Lane {
     feed: Option<Feed>,
-    /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
-    /// as [`Supply::lows`] takes it.
-    low: Option<(usize, NetId, f64)>,
+    /// What its lows change, on a chip that draws it, as [`Supply::lows`] takes it.
+    low: Option<Low>,
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -495,6 +494,7 @@ fn bus_qualifies(
         let mut siemens = 0.0;
         let mut amps = 0.0;
         let mut rails: Vec<NetId> = Vec::new();
+        let mut to: Vec<(NetId, f64)> = Vec::new();
         let mut chips: Vec<PartId> = vec![master];
         for (id, part) in netlist.parts() {
             for (pin, &on) in part.model.pins().iter().enumerate() {
@@ -521,6 +521,7 @@ fn bus_qualifies(
                 }
                 amps += rail_volts(netlist, lines, other)? / ohms;
                 siemens += 1.0 / ohms;
+                to.push((other, 1.0 / ohms));
             }
         }
         // The line's released level, its Thevenin source, from the resistors to the rails and
@@ -554,6 +555,13 @@ fn bus_qualifies(
         }
         let vcc = chip.outputs[outputs[lane]].vcc;
         pulls.extend(&rails);
+        // Several rails push into each other through a high line, and each low ends that.
+        if set_volts(netlist, vcc).is_none() || rails.len() > 1 && tells_lows {
+            let output = &chip.outputs[outputs[lane]];
+            let own = output.pull_up.map(|ohms| (vcc, 1.0 / ohms));
+            let low = Low::new(outputs[lane], &to, own, output.low.resistance);
+            lanes[lane].low = Some(low);
+        }
         match rails[..] {
             [] => return None,
             [rail] => {
@@ -565,10 +573,6 @@ fn bus_qualifies(
                     share: to_rail / siemens,
                     vcc,
                 });
-                if set_volts(netlist, vcc).is_none() {
-                    let low = chip.outputs[outputs[lane]].low.resistance;
-                    lanes[lane].low = Some((outputs[lane], rail, 1.0 / (1.0 / to_rail + low)));
-                }
             }
             // What feeds them all stays on through the run, as `lows_decide_nothing` asks.
             _ => several = true,
