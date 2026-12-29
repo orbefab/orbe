@@ -127,6 +127,8 @@ pub(crate) fn index(base: u32) -> Option<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Signals {
     cs0: u16,
+    /// CS1 on, CS5 the last of SPI2 and CS2 of SPI3.
+    cs1_on: &'static [u16],
     clk: u16,
     lanes: [u16; 4],
 }
@@ -135,12 +137,14 @@ const SIGNALS: [Signals; 2] = [
     // SPI2 (FSPI): FSPICS0, FSPICLK, FSPID, FSPIQ, FSPIWP, FSPIHD.
     Signals {
         cs0: 110,
+        cs1_on: &[111, 112, 113, 114, 115],
         clk: 101,
         lanes: [103, 102, 105, 104],
     },
     // SPI3 (HSPI): SPI3_CS0, SPI3_CLK, SPI3_D, SPI3_Q, SPI3_WP, SPI3_HD.
     Signals {
         cs0: 71,
+        cs1_on: &[72, 127],
         clk: 66,
         lanes: [68, 67, 70, 69],
     },
@@ -424,7 +428,16 @@ impl Spi {
         Ok(start)
     }
 
-    fn refused(&self) -> Option<Setting> {
+    /// Whether a chip select past CS0, whose lines the model does not run, is on and has a pad.
+    /// ESP-IDF leaves CS5 on with no pad for a device whose CS the firmware drives itself.
+    fn selects_on_a_pad(&self, gpio: &Gpio) -> bool {
+        let misc = self.reg(MISC);
+        (SIGNALS[self.port].cs1_on.iter())
+            .enumerate()
+            .any(|(k, &signal)| misc & CS0_DIS << (k + 1) == 0 && gpio.selected(signal))
+    }
+
+    fn refused(&self, gpio: &Gpio) -> Option<Setting> {
         let (ctrl, user, misc) = (self.reg(CTRL), self.reg(USER), self.reg(MISC));
         let data_bits = (self.reg(MS_DLEN) & 0x3ffff) + 1;
         let clocked = CLK_EN | MST_CLK_ACTIVE;
@@ -462,7 +475,10 @@ impl Spi {
                 Setting::FullDuplex,
             ),
             (user & CK_OUT_EDGE != 0, Setting::ClockMode),
-            (misc & CS0_DIS != 0, Setting::CsDisabled),
+            (
+                misc & CS0_DIS != 0 && self.selects_on_a_pad(gpio),
+                Setting::CsDisabled,
+            ),
             (
                 user & USR_MOSI != 0
                     && (!data_bits.is_multiple_of(8) || data_bits > self.data_limit())
@@ -493,7 +509,7 @@ impl Spi {
         gpio: &Gpio,
         dma: impl FnOnce(usize) -> Result<Vec<u8>, Setting>,
     ) -> Result<(Transfer, Wire), Setting> {
-        if let Some(setting) = self.refused() {
+        if let Some(setting) = self.refused(gpio) {
             return Err(setting);
         }
         let (ctrl, user, user1, user2) = (
@@ -598,7 +614,11 @@ impl Spi {
             clock_hz: u32::try_from(source / divider).expect("an SPI clock below 4 GHz"),
             held: self.reg(MISC) & CS_KEEP_ACTIVE != 0,
             pads: Pads {
-                cs: gpio.routed(signals.cs0),
+                cs: if self.reg(MISC) & CS0_DIS == 0 {
+                    gpio.routed(signals.cs0)
+                } else {
+                    None
+                },
                 sclk: gpio.routed(signals.clk),
                 data: signals.lanes.map(|signal| match gpio.routed(signal) {
                     None if signal == q && miso != Miso::None => gpio.reads(q),
@@ -931,7 +951,6 @@ mod tests {
                 Setting::FullDuplex,
             ),
             (vec![(USER, user | CK_OUT_EDGE)], Setting::ClockMode),
-            (vec![(MISC, CS_KEEP_ACTIVE | CS0_DIS)], Setting::CsDisabled),
             (vec![(MS_DLEN, 8 * 65 - 1)], Setting::DataLength),
             (vec![(MS_DLEN, 11)], Setting::DataLength),
             (
@@ -973,6 +992,36 @@ mod tests {
             Ok(true),
             "the buffer needs no update"
         );
+    }
+
+    /// ESP-IDF turns CS0 off and leaves CS5 on, with no pad, for a device whose CS the firmware
+    /// drives. The transfer has no CS of the peripheral's. A chip select past CS0 on a pad is one
+    /// the model does not run.
+    #[test]
+    fn a_transfer_with_cs0_off_goes_out_with_no_cs_unless_another_select_has_a_pad() {
+        const CS5_ON: u32 = 0x1f;
+        for (pad_signal, misc, starts) in [
+            (110, CS5_ON, true),
+            (115, CS5_ON, false),
+            (115, 0x3f, true),
+            (111, CS5_ON & !(1 << 1), false),
+        ] {
+            let (mut spi, mut gpio) = spi();
+            // GPIO10 on `pad_signal`.
+            gpio.write_io_mux(0x04 + 4 * 10, 1 << 12).unwrap();
+            gpio.write(0x554 + 4 * 10, pad_signal).unwrap();
+            command_and_data(&mut spi, &gpio, &[1], false);
+            set(&mut spi, &gpio, &[(MISC, misc)]);
+            let started = spi.write(c(0), XTAL, CMD, USR, &gpio, no_dma);
+            let case = format!("signal {pad_signal}, SPI_MISC {misc:#x}");
+            if starts {
+                assert_eq!(started, Ok(true), "{case}");
+                let sent = spi.transfers.back().unwrap();
+                assert_eq!(sent.pads.cs, None, "{case}");
+            } else {
+                assert_eq!(started, Err(Setting::CsDisabled), "{case}");
+            }
+        }
     }
 
     #[test]

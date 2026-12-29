@@ -89,8 +89,15 @@ def test_replay_compare() -> None:
     assert frame[:2] == bytes([0xAB, 0xCD])
     _, _, on = render([replay(0x02, 0x29, [], 4, "released")])
     assert on["flags"]["display_on"], "a DISPON with no bytes runs"
-    _, _, off = render([replay(0x32, 0x29, [], 1, "released")])
+    _, _, four = render([replay(0x32, 0x29, [], 1, "released")])
+    assert four["flags"]["display_on"], "a four-lane opcode takes any command"
+    _, _, off = render([replay(0x03, 0x29, [], 1, "released")])
     assert not off["flags"]["display_on"], "a data-less command still checks its opcode"
+    window = [replay(0x02, command, [0, 5, 0, 6], 1, "released") for command in (0x2A, 0x2B)]
+    corner = replay(0x02, 0x2C, [], 1, "released")
+    after = replay(0x32, 0x3C, [0xAB, 0xCD], 4, "released")
+    _, split, _ = render([colmod, *window, corner, after])
+    assert split[(5 * 360 + 5) * 2 :][:2] == bytes([0xAB, 0xCD]), "RAMWR alone on one lane moves to the corner"
     held = replay(0x32, 0x2C, [0x11, 0x22], 4, "held")
     bad = replay(None, 0, [0x33, 0x44], 1, "held")
     good = replay(None, 0, [0x55, 0x66], 4, "released")

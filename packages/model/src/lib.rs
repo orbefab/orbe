@@ -11,6 +11,7 @@ mod pages;
 mod pins;
 mod record;
 mod sha256;
+mod tearing;
 mod time;
 mod world;
 
@@ -23,5 +24,6 @@ pub use pages::HeapPages;
 pub use pins::{Drive, Drives, Levels, Stop};
 pub use record::{Cs, Duty, Lanes, Miso, Pulses, Spi, SpiPhase};
 pub use sha256::Sha256;
+pub use tearing::TearingLine;
 pub use time::Time;
 pub use world::{Quantity, Readings, Row};

@@ -243,18 +243,18 @@ impl Program {
         self
     }
 
-    fn movi(&mut self, t: u8, value: u8) -> &mut Program {
+    pub(super) fn movi(&mut self, t: u8, value: u8) -> &mut Program {
         self.code.extend([t << 4 | 2, 0xa0, value]);
         self
     }
 
     /// `and ar, as, at`.
-    fn and(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
+    pub(super) fn and(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
         self.code.extend([t << 4, r << 4 | s, 0x10]);
         self
     }
 
-    fn bnez(&mut self, s: u8, to: u32) -> &mut Program {
+    pub(super) fn bnez(&mut self, s: u8, to: u32) -> &mut Program {
         let imm = to.wrapping_sub(self.pc() + 4);
         self.code
             .extend([0x56, s | (imm as u8 & 0xf) << 4, (imm >> 4) as u8]);

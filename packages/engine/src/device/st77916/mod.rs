@@ -1,6 +1,7 @@
 //! The `st77916` panel controller part. [`model`] is the device: the command decoder, the
 //! registers and the frame memory. This file is its netlist struct, its JSON wire type, its row
-//! in the device table, and the electrical side: it reads `RST` through a watch and drives `TE`.
+//! in the device table, and the electrical side: it reads `RST` and `CS` through watches and drives
+//! `TE`.
 //! The host's SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the
 //! `Duty` records on `BLK`.
 
@@ -65,27 +66,28 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
         pull_down: None,
         leakage: None,
     };
-    // V(RST) - f * V(VCC) - (1 - f) * V(GND): RST against a fraction of the chip's supply.
-    let against = |fraction: f64| Signal {
+    // V(pin) - f * V(VCC) - (1 - f) * V(GND): the pin against a fraction of the chip's supply.
+    let against = |pin: usize, fraction: f64| Signal {
         terms: vec![
-            (Node::from(pins[RST]), 1.0),
+            (Node::from(pins[pin]), 1.0),
             (Node::from(pins[VCC]), -fraction),
             (Node::from(pins[GND]), fraction - 1.0),
         ],
         offset: 0.0,
     };
     let threshold = &panel.input_threshold;
+    let watch = |pin: usize| Watch {
+        rise: against(pin, threshold.rise()),
+        fall: against(pin, threshold.fall()),
+        gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
+    };
     Chip {
         part: Some(part),
         outputs: vec![output],
-        watches: vec![Watch {
-            rise: against(threshold.rise()),
-            fall: against(threshold.fall()),
-            gate: None,
-            guaranteed: Guaranteed::of(threshold, pins[RST], |low, high| {
-                (against(high), against(low))
-            }),
-        }],
+        watches: vec![watch(RST), watch(CS)],
         signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
         samples: Vec::new(),
         usarts: &[],
@@ -137,7 +139,7 @@ fn port(pins: &[NetId; 11]) -> Port {
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
 pub(crate) fn input_bands(dev: &St77916) -> Vec<crate::inputs::Band> {
     crate::inputs::Band::of(
-        [RST].map(|pin| (St77916::PINS[pin], dev.pins[pin])),
+        [CS, RST].map(|pin| (St77916::PINS[pin], dev.pins[pin])),
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
@@ -168,8 +170,8 @@ pub(crate) fn pin_ratings(panel: &St77916) -> Option<PinRatings> {
 
 /// A 360 by 360 QSPI panel controller, an active chip with no clock of its own. It takes the
 /// `Spi` records on its `CS` and `SCLK` nets and the `Duty` records on `BLK`. It reads `RST`
-/// through `input_threshold`, fractions of its supply, and drives `TE` low through `output`
-/// from `VCC` and into `GND` for the whole run.
+/// and `CS` through `input_threshold`, fractions of its supply, and drives `TE` through `output`
+/// from `VCC` and into `GND`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct St77916 {
     pub pins: [NetId; 11],

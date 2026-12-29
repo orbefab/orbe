@@ -1,17 +1,25 @@
 //! The ST77916 360 by 360 QSPI panel controller as a device. The host's SPI engine gives it each
-//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST` and holds `TE` low.
+//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST` and `CS`, and
+//! pulses `TE` once a refresh while the firmware has it on.
+//!
+//! The page numbers are those of the ST77916 sheet, Sitronix V1.0.
 //!
 //! A command is one 32-bit word, `opcode << 24 | command << 8`, the first 32 bits CS carries,
-//! from a transaction's phases and then its bytes. `RAMWR` and `RAMWRC` take opcode 0x32 and
-//! four data lanes, and every other command takes opcode 0x02 and one. The opcode is checked on
-//! every command, and the lanes only on bytes past the word. A transaction that ends with CS held
-//! leaves its command open, and the next transaction's bytes continue it. The command closes when
-//! CS is released or when RST goes low. A register command runs when it closes. A pixel write
-//! puts each pixel in the frame memory as it arrives and reports what it drew when it closes.
+//! from a transaction's phases and then its bytes. The opcode says how many lanes carry the data
+//! after the word, for any command: 0x02 one, 0xA2 two, 0x32 four, and 0x38 four with the
+//! command's 24 bits on four too (pp. 69 and 71). The lanes are checked only on bytes past the
+//! word. A transaction that ends with CS held leaves its command open, and the next
+//! transaction's bytes continue it. The command closes when CS is released or when RST goes
+//! low. A register command runs when it closes. A pixel write puts each pixel in the frame
+//! memory as it arrives and reports what it drew when it closes.
+//!
+//! CS is the sender's own, in its transactions, or a plain output of the firmware's on the `CS`
+//! pin. While the pin reads low, CS is held whatever a transaction says, and its rise releases
+//! it.
 
 use orbe_model::{
-    Cs, Cx, Device, Drawn, Drive, Drives, Duty, DutyTarget, Error, HeapPages, Lanes, Levels, Panel,
-    Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, Time, View,
+    Cs, Cx, Device, Drawn, Drives, Duty, DutyTarget, Error, HeapPages, Lanes, Levels, Panel,
+    Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, TearingLine, Time, View,
 };
 
 /// The panel's pixels across and down.
@@ -23,17 +31,22 @@ const BAND_ROWS: usize = 8;
 const BAND_BYTES: usize = BAND_ROWS * ROW_BYTES;
 const BANDS: usize = (HEIGHT as usize).div_ceil(BAND_ROWS);
 
-/// It drives `TE`, and reads `RST`.
+/// It drives `TE`, and reads `RST` and `CS`.
 pub(crate) const OUTPUTS: usize = 1;
 pub(crate) const WATCH_RST: usize = 0;
+pub(crate) const WATCH_CS: usize = 1;
 
-const OPCODE_REGISTER: u32 = 0x02;
-const OPCODE_PIXELS: u32 = 0x32;
+/// The write opcode that sends the command's 24 bits on four lanes.
+const OPCODE_QUAD_WORD: u32 = 0x38;
+/// The opcode that reads a command's parameters back (p. 70).
+const OPCODE_READ: u32 = 0x0b;
+/// The bits of the word's opcode.
+const OPCODE_BITS: u32 = 8;
 
 /// MIPI DCS commands the model runs.
 const SWRESET: u8 = 0x01;
-const SLPIN: u8 = 0x10;
-const SLPOUT: u8 = 0x11;
+pub(crate) const SLPIN: u8 = 0x10;
+pub(crate) const SLPOUT: u8 = 0x11;
 const INVOFF: u8 = 0x20;
 const INVON: u8 = 0x21;
 const DISPOFF: u8 = 0x28;
@@ -41,9 +54,12 @@ pub(crate) const DISPON: u8 = 0x29;
 pub(crate) const CASET: u8 = 0x2a;
 pub(crate) const RASET: u8 = 0x2b;
 pub(crate) const RAMWR: u8 = 0x2c;
+pub(crate) const TEOFF: u8 = 0x34;
+pub(crate) const TEON: u8 = 0x35;
 pub(crate) const MADCTL: u8 = 0x36;
 pub(crate) const COLMOD: u8 = 0x3a;
 pub(crate) const RAMWRC: u8 = 0x3c;
+pub(crate) const TESLWR: u8 = 0x44;
 
 /// MADCTL's row order, column order and row and column exchange bits.
 pub(crate) const MY: u8 = 0x80;
@@ -56,11 +72,15 @@ pub(crate) const SETTINGS: [&str; 2] = ["madctl", "colmod"];
 /// COLMOD after a reset: 18 bits a pixel.
 const COLMOD_RESET: u8 = 0x66;
 
-/// A command that is not one the model runs: a word cut short, phases past it, the wrong opcode
-/// or lanes, too few parameter bytes, or a window past the panel.
+/// A command that is not one the model runs: a word cut short, phases past it, an opcode the
+/// sheet does not have, the wrong lanes, too few parameter bytes, or a window past the panel.
 const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
+/// A read, which it answers none.
+const READ: &str = "read";
+/// TE pulses at each line, or from a line of the firmware's.
+const TEARING_LINES: &str = "tearing_lines";
 
 /// The controller and its frame memory, `HEIGHT` rows of `WIDTH` pixels of two bytes, one page
 /// per 8 rows. A copy copies the controller whole and the frame memory by the page, so a commit
@@ -76,8 +96,13 @@ pub struct St77916 {
 struct Controller {
     /// RST reads low.
     reset: bool,
+    /// The `CS` pin reads low.
+    selected: bool,
     registers: Registers,
     open: Open,
+    /// The lanes the open command's data takes, as its opcode says.
+    lanes: Lanes,
+    tearing: TearingLine,
     backlight: Option<Duty>,
 }
 
@@ -148,6 +173,8 @@ struct Registers {
     /// The next pixel's column and row, which RAMWR sets to the window's corner and RAMWRC
     /// continues from.
     cursor: (u16, u16),
+    /// The firmware has TE on.
+    tearing: bool,
     /// Bit `c` is set when register command `c`, one the model does not run, took a write.
     stored: [u64; 4],
 }
@@ -161,6 +188,7 @@ impl Registers {
         colmod: COLMOD_RESET,
         window: FULL,
         cursor: (0, 0),
+        tearing: false,
         stored: [0; 4],
     };
 }
@@ -177,32 +205,47 @@ impl Device for St77916 {
         Ok(St77916 {
             controller: Controller {
                 reset: false,
+                selected: false,
                 registers: Registers::RESET,
                 open: IDLE,
+                lanes: Lanes::One,
+                tearing: TearingLine::default(),
                 backlight: None,
             },
             frame: HeapPages::new(BANDS, BAND_BYTES),
         })
     }
 
-    fn run_until(&mut self, _cx: &mut Cx, _limit: Time) -> Option<Stop> {
-        None
+    fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
+        let at = self.controller.tearing.run_until(limit)?;
+        Some(Stop {
+            at,
+            sample: false,
+            record: false,
+        })
     }
 
     fn drive(&self) -> Drives {
-        Drives::new([Drive::Low])
+        Drives::new([self.controller.tearing.drive()])
     }
 
-    /// RST's level from `at` on. Going low resets the registers and drops an open command with
-    /// no row. The frame memory keeps its pixels.
-    fn input(&mut self, _cx: &mut Cx, _at: Time, levels: Levels) {
+    /// The levels of RST and CS from `at` on. RST going low resets the registers and drops an
+    /// open command with no row. The frame memory keeps its pixels. CS going high closes an open
+    /// command.
+    fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
         let low = !levels.high(WATCH_RST);
         let controller = &mut self.controller;
         if low && !controller.reset {
             controller.registers = Registers::RESET;
             controller.open = IDLE;
+            controller.follow_tearing(at);
         }
         controller.reset = low;
+        let selected = !levels.high(WATCH_CS);
+        if controller.selected && !selected {
+            self.close(cx, at);
+        }
+        self.controller.selected = selected;
     }
 
     fn view(&self) -> View<'_> {
@@ -249,16 +292,20 @@ impl DutyTarget for St77916 {
 
 impl SpiTarget for St77916 {
     fn transaction(&mut self, cx: &mut Cx, at: Time, spi: &Spi) {
+        let released = spi.cs == Cs::Released && !self.controller.selected;
         let mut data = &spi.data[..];
         let Some(opened) = self.take_word(cx, at, spi, &mut data) else {
-            if spi.cs == Cs::Released {
+            if released {
                 self.close(cx, at);
             }
             return;
         };
         if !data.is_empty()
-            && let Some(expect) = open_lanes(&self.controller.open)
-            && spi.lanes != expect
+            && matches!(
+                self.controller.open,
+                Open::Register { .. } | Open::Pixels(_)
+            )
+            && spi.lanes != self.controller.lanes
         {
             cx.broke(COMMAND, at);
             if opened {
@@ -267,7 +314,7 @@ impl SpiTarget for St77916 {
             data = &[];
         }
         self.feed(data);
-        if spi.cs == Cs::Released {
+        if released {
             self.close(cx, at);
         }
     }
@@ -276,8 +323,8 @@ impl SpiTarget for St77916 {
 impl St77916 {
     /// Takes the bits of the command word from the transaction's phases and then from the front
     /// of `data`, and begins the command once all 32 have come. Whether this transaction began
-    /// it, or `None` when its phases run past the word or a bit of the word comes on more than
-    /// one lane, which drops the transaction.
+    /// it, or `None` when its phases run past the word or a bit of the word comes on other lanes
+    /// than its opcode says, which drops the transaction.
     fn take_word(&mut self, cx: &mut Cx, at: Time, spi: &Spi, data: &mut &[u8]) -> Option<bool> {
         let Open::Word { mut bits, mut word } = self.controller.open else {
             if spi.phases.is_empty() {
@@ -287,61 +334,71 @@ impl St77916 {
             return None;
         };
         for phase in &spi.phases {
+            let expect = word_lanes(bits, word);
             bits += u32::from(phase.bits);
-            if bits > 32 || phase.lanes != Lanes::One {
+            if bits > 32 || phase.lanes != expect {
                 cx.broke(COMMAND, at);
                 self.controller.open = Open::Dropped;
                 return None;
             }
             word = word.unbounded_shl(u32::from(phase.bits)) | phase.value;
         }
-        if bits < 32 && !data.is_empty() && spi.lanes != Lanes::One {
-            cx.broke(COMMAND, at);
-            self.controller.open = Open::Dropped;
-            return None;
-        }
         while bits < 32
             && let Some((&byte, rest)) = data.split_first()
         {
+            if spi.lanes != word_lanes(bits, word) {
+                cx.broke(COMMAND, at);
+                self.controller.open = Open::Dropped;
+                return None;
+            }
             (bits, word, *data) = (bits + 8, word << 8 | u32::from(byte), rest);
         }
         if bits < 32 {
             self.controller.open = Open::Word { bits, word };
             return Some(false);
         }
-        let (opcode, command) = (word >> 24, (word >> 8) as u8);
-        let lanes = if matches!(command, RAMWR | RAMWRC) {
-            (OPCODE_PIXELS, Lanes::Four)
-        } else {
-            (OPCODE_REGISTER, Lanes::One)
+        let opcode = word >> 24;
+        let lanes = match opcode {
+            0x02 => Some(Lanes::One),
+            0xa2 => Some(Lanes::Two),
+            0x32 | OPCODE_QUAD_WORD => Some(Lanes::Four),
+            _ => None,
         };
-        self.controller.open = if opcode != lanes.0 || (!data.is_empty() && spi.lanes != lanes.1) {
-            cx.broke(COMMAND, at);
-            Open::Dropped
-        } else {
-            self.begin(cx, at, command)
+        self.controller.open = match lanes {
+            Some(lanes) if data.is_empty() || spi.lanes == lanes => {
+                self.controller.lanes = lanes;
+                self.begin(cx, at, (word >> 8) as u8)
+            }
+            None if opcode == OPCODE_READ => {
+                cx.unmodeled(READ, at);
+                Open::Dropped
+            }
+            _ => {
+                cx.broke(COMMAND, at);
+                Open::Dropped
+            }
         };
         Some(true)
     }
 
+    /// RAMWR moves the next pixel to the window's corner as it is accepted, before any data and
+    /// whether data follows or not (p. 175).
     fn begin(&mut self, cx: &mut Cx, at: Time, command: u8) -> Open {
         let registers = &mut self.controller.registers;
+        if command == RAMWR {
+            registers.cursor = (registers.window.x0, registers.window.y0);
+        }
         if matches!(command, RAMWR | RAMWRC) && registers.colmod & 0x07 != 0x05 {
             cx.unmodeled(PIXEL_FORMAT, at);
             return Open::Dropped;
         }
         match command {
-            RAMWR | RAMWRC => {
-                if command == RAMWR {
-                    registers.cursor = (registers.window.x0, registers.window.y0);
-                }
-                Open::Pixels(Pixels {
-                    window: registers.window,
-                    bytes: 0,
-                    hash: Sha256::new(),
-                    half: None,
-                })
-            }
+            RAMWR | RAMWRC => Open::Pixels(Pixels {
+                window: registers.window,
+                bytes: 0,
+                hash: Sha256::new(),
+                half: None,
+            }),
             _ => Open::Register {
                 command,
                 params: [0; 4],
@@ -405,7 +462,10 @@ impl St77916 {
                 command,
                 params,
                 taken,
-            } => self.run(cx, at, command, &params[..usize::from(taken)]),
+            } => {
+                self.run(cx, at, command, &params[..usize::from(taken)]);
+                self.controller.follow_tearing(at);
+            }
         }
     }
 
@@ -442,16 +502,37 @@ impl St77916 {
                     registers.colmod = value;
                 }
             }
+            TEOFF => registers.tearing = false,
+            // A parameter that never came is 0, its default (pp. 181 and 197).
+            TEON | TESLWR => {
+                registers.tearing = true;
+                let once_a_refresh = match command {
+                    TEON => params.first().is_none_or(|mode| mode & 1 == 0),
+                    _ => params.iter().all(|&line| line == 0),
+                };
+                if !once_a_refresh {
+                    cx.unmodeled(TEARING_LINES, at);
+                }
+            }
             _ => registers.stored[usize::from(command / 64)] |= 1 << (command % 64),
         }
     }
 }
 
-fn open_lanes(open: &Open) -> Option<Lanes> {
-    match open {
-        Open::Register { .. } => Some(Lanes::One),
-        Open::Pixels(_) => Some(Lanes::Four),
-        Open::Dropped | Open::Word { .. } => None,
+impl Controller {
+    /// TE pulses while the firmware has it on and the panel is awake (pp. 124 and 181).
+    fn follow_tearing(&mut self, at: Time) {
+        let runs = self.registers.tearing && !self.registers.sleep;
+        self.tearing.set(at, runs);
+    }
+}
+
+/// The lanes the next bit of a command word takes, after its first `bits` bits, `word`.
+fn word_lanes(bits: u32, word: u32) -> Lanes {
+    if bits >= OPCODE_BITS && word >> (bits - OPCODE_BITS) == OPCODE_QUAD_WORD {
+        Lanes::Four
+    } else {
+        Lanes::One
     }
 }
 

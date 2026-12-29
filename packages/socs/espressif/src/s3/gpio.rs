@@ -532,6 +532,12 @@ impl Gpio {
             .map(|pad| pad as u8)
     }
 
+    /// Whether the matrix puts output `signal` on a pad, also one the SoC does not drive.
+    pub(crate) fn selected(&self, signal: u16) -> bool {
+        (0..PADS)
+            .any(|pad| self.out_sel[pad] & OUT_SEL == u32::from(signal) && self.matrix_drives(pad))
+    }
+
     /// The peripheral signal the pad drives, enabled, and whether `OUT_INV_SEL` inverts it. A
     /// UART function that bypasses the matrix is not inverted here.
     pub(crate) fn carries(&self, pad: usize) -> Option<(u16, bool)> {

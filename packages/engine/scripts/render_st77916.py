@@ -45,19 +45,21 @@ are none, and when the expected image is a blank one. For a pattern, each row of
 The panel model, written from the MIPI DCS command set and the ST77916 QSPI framing:
 
 - A command is a 32-bit word in the phases before the data, `opcode << 24 | command << 8`.
-- `RAMWR` and `RAMWRC` take opcode 0x32, and their data uses four lanes. Every other
-  command takes opcode 0x02, and its data uses one lane. The opcode is checked on every
-  transaction. The data lanes are checked only when the transaction carries bytes.
+- The opcode says how many lanes the data takes, for any command: 0x02 one, 0xA2 two, 0x32
+  and 0x38 four. Any other opcode drops the command. The data lanes are checked only when the
+  transaction carries bytes.
 - A transaction with no phase continues the command a transaction ending with CS held left
   open. A command closes when CS is released or when the next command comes. A continuation
   whose data lanes do not match drops that transaction's bytes, and a release still closes
   the open command.
 - A register command runs when it closes: SWRESET, SLPIN and SLPOUT, INVOFF and INVON,
   DISPOFF and DISPON, CASET and RASET (start and end, both ends included, big-endian),
-  MADCTL and COLMOD. Every other command keeps its last bytes, and the model does not run it.
-- RAMWR starts at the window's corner and RAMWRC goes on from the last pixel. Each two bytes
-  are one pixel when COLMOD's low three bits are 5. A pixel goes along its row, then to the
-  next row at the window's right edge, and back to the top row after the bottom one.
+  MADCTL and COLMOD. TEOFF, TEON and TESLWR move only the TE pin, which no file here holds.
+  Every other command keeps its last bytes, and the model does not run it.
+- RAMWR moves to the window's corner, with or without bytes after it, and RAMWRC goes on from
+  the last pixel. Each two bytes are one pixel when COLMOD's low three bits are 5. A pixel
+  goes along its row, then to the next row at the window's right edge, and back to the top
+  row after the bottom one.
   MADCTL's MX mirrors the column, MY mirrors the row, and then MV exchanges them.
 - A pixel write that took bytes is one row when it closes, with its window and the first 16
   hex digits of the SHA-256 of its bytes.
@@ -80,6 +82,7 @@ LINK_HEADER = ["t_ps", "start_ps", "part", "pin", "kind", "cs", "phases", "bytes
 BUFFER = 64
 CS_PIN = "GPIO12"
 PATTERN = Path(__file__).resolve().parents[3] / "packages/engine/tests/firmware/esp32s3/pattern.json"
+DATA_LANES = {0x02: 1, 0xA2: 2, 0x32: 4, 0x38: 4}
 
 
 class Panel:
@@ -89,6 +92,7 @@ class Panel:
         self.stored = {}
         self.reset()
         self.open = None
+        self.lanes = None
 
     def reset(self):
         self.madctl = 0
@@ -112,9 +116,10 @@ class Panel:
             for phase in phases:
                 word = (word << phase["bits"]) | phase["value"]
             opcode, command = word >> 24, (word >> 8) & 0xFF
-            if bits == 32 and self.accepted(opcode, command, lanes, bool(data)):
+            self.lanes = DATA_LANES.get(opcode)
+            if bits == 32 and self.lanes and (not data or lanes == self.lanes):
                 self.begin(command)
-        elif self.open is not None and data and not self.lanes_match(lanes):
+        elif self.open is not None and data and self.open["kind"] != "dropped" and lanes != self.lanes:
             if event["cs"] == "released":
                 self.close()
             return
@@ -123,29 +128,13 @@ class Panel:
         if event["cs"] == "released":
             self.close()
 
-    @staticmethod
-    def accepted(opcode, command, lanes, has_data):
-        if command in (0x2C, 0x3C):
-            want_opcode, want_lanes = 0x32, 4
-        else:
-            want_opcode, want_lanes = 0x02, 1
-        return opcode == want_opcode and (not has_data or lanes == want_lanes)
-
-    def lanes_match(self, lanes):
-        kind = self.open["kind"]
-        if kind == "pixels":
-            return lanes == 4
-        if kind == "register":
-            return lanes == 1
-        return True
-
     def begin(self, command):
         if command in (0x2C, 0x3C):
+            if command == 0x2C:
+                self.cursor = (self.window[0], self.window[1])
             if self.colmod & 0x07 != 0x05:
                 self.open = {"kind": "dropped"}
                 return
-            if command == 0x2C:
-                self.cursor = (self.window[0], self.window[1])
             self.open = {"kind": "pixels", "window": list(self.window), "data": bytearray(), "half": None}
         else:
             self.open = {"kind": "register", "command": command, "data": bytearray()}
@@ -218,7 +207,7 @@ class Panel:
         elif command == 0x3A:
             if data:
                 self.colmod = data[0]
-        else:
+        elif command not in (0x34, 0x35, 0x44):
             self.stored[command] = bytes(data)
 
     def state(self):

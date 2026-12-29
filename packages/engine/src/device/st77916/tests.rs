@@ -1,19 +1,26 @@
 use crate::world::World;
-use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, Time, View};
+use orbe_model::{
+    Cs, Device, Drawn, Drive, Fields, Lanes, Miso, Panel, Spi, SpiPhase, TearingLine, Time, View,
+};
 
 use super::Port;
 use super::model::{
-    CASET, COLMOD, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, St77916, WATCH_RST,
-    WIDTH, place,
+    CASET, COLMOD, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN, SLPOUT,
+    St77916, TEOFF, TEON, TESLWR, WATCH_RST, WIDTH, place,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
-use crate::diagnostic::ProtocolRule;
+use crate::diagnostic::{Feature, ProtocolRule};
 use crate::link::{Answers, LinkRow, Record, RecordKind, SpiNets};
 use crate::netlist::NetId;
 
 const OPCODE_PIXELS: u32 = 0x32;
 const ROW_BYTES: usize = WIDTH as usize * 2;
+
+/// The levels of RST and CS: out of reset with CS high, out of reset with CS low, and in reset.
+const RUNNING: &[bool] = &[true, true];
+const SELECTED: &[bool] = &[true, false];
+const IN_RESET: &[bool] = &[false, true];
 
 /// The panel behind its SPI engine and its PWM pin, with every data lane on one net, and the
 /// bytes of each pixel write it closed so far.
@@ -61,6 +68,20 @@ impl Core {
         let closed = &mut self.closed;
         self.native
             .drain_rows(&mut |_, drawn: Drawn| closed.push(drawn.bytes));
+    }
+
+    /// TE's edges up to `limit`: each time and the level from it on.
+    fn tearing(&mut self, limit: u64) -> Vec<(u64, Drive)> {
+        std::iter::from_fn(|| {
+            let stop = (self.native)
+                .run_until(Env::world_only(&World::default()), Time::from_ps(limit))?;
+            Some((stop.at.as_ps(), self.native.drive()[0]))
+        })
+        .collect()
+    }
+
+    fn unmodeled(&self) -> Vec<(Feature, Time)> {
+        self.native.unmodeled()
     }
 
     fn panel(&self) -> Panel {
@@ -140,7 +161,7 @@ fn pixel(image: &[u8], x: usize, y: usize) -> &[u8] {
 
 fn ready() -> Core {
     let mut core = Core::new();
-    core.input(Time::ZERO, &[true]);
+    core.input(Time::ZERO, RUNNING);
     core.take(Time::ZERO, &[write(0x02, COLMOD, &[0x55])]);
     core
 }
@@ -227,8 +248,8 @@ fn the_generation_moves_with_a_pixel_write_alone() {
     core.take(Time::from_ps(2), &[write(0x32, RAMWR, &[0x12, 0x34])]);
     let drawn = generation(&core.native).unwrap();
     assert!(drawn > start, "{drawn} after {start}");
-    core.input(Time::from_ps(3), &[false]);
-    core.input(Time::from_ps(4), &[true]);
+    core.input(Time::from_ps(3), IN_RESET);
+    core.input(Time::from_ps(4), RUNNING);
     assert_eq!(generation(&core.native), Some(drawn));
     let mut copy = committed.clone();
     copy.copy_from(&core.native);
@@ -366,24 +387,217 @@ fn madctl_mirrors_then_exchanges() {
     assert_eq!(place(MX | MV, (3, 7)), (7, 356));
 }
 
+/// `opcode` and `command` with `data` on `data_lanes`, the command's 24 bits on four lanes for
+/// 0x38 alone.
+fn with_lanes(opcode: u32, command: u8, data: &[u8], data_lanes: Lanes) -> LinkRow {
+    let mut row = spi(
+        &[(8, opcode), (24, u32::from(command) << 8)],
+        data,
+        data_lanes,
+        Cs::Released,
+    );
+    if opcode == 0x38
+        && let RecordKind::Spi { spi, .. } = &mut row.record.kind
+    {
+        spi.phases[1].lanes = Lanes::Four;
+    }
+    row
+}
+
+/// The opcode picks the lanes for a pixel write and for a register write alike (pp. 69 and 71).
 #[test]
-fn a_register_opcode_on_a_pixel_command_runs_nothing() {
-    for command in [RAMWR, RAMWRC] {
+fn each_write_opcode_carries_pixels_and_registers_on_its_own_lanes() {
+    for (opcode, lanes) in [
+        (0x02, Lanes::One),
+        (0xa2, Lanes::Two),
+        (0x32, Lanes::Four),
+        (0x38, Lanes::Four),
+    ] {
         let mut core = ready();
         core.take(
             Time::from_ps(4),
-            &[spi(
-                &[(8, 0x02), (24, u32::from(command) << 8)],
-                &[9, 8],
-                Lanes::One,
-                Cs::Released,
-            )],
+            &[
+                with_lanes(opcode, CASET, &[0, 5, 0, 6], lanes),
+                with_lanes(opcode, RAMWR, &[9, 8], lanes),
+                with_lanes(opcode, RAMWRC, &[7, 6], lanes),
+            ],
         );
-        assert!(core.closed.is_empty(), "command {command:#x}");
-        assert_eq!(pixel(&core.image(), 0, 0), &[0, 0]);
+        assert_eq!(core.closed, [2, 2], "opcode {opcode:#x}");
+        assert_eq!(pixel(&core.image(), 5, 0), &[9, 8], "opcode {opcode:#x}");
+        assert_eq!(pixel(&core.image(), 6, 0), &[7, 6], "opcode {opcode:#x}");
+        assert_eq!(core.broke_rules().count(), 0, "opcode {opcode:#x}");
+    }
+}
+
+#[test]
+fn an_opcode_the_sheet_does_not_have_breaks_command_and_a_read_is_not_modeled() {
+    let mut core = ready();
+    core.take(Time::from_ps(4), &[write(0x03, DISPON, &[])]);
+    assert!(!core.panel().on);
+    assert_eq!(
+        core.broke_rules().collect::<Vec<_>>(),
+        [(ProtocolRule::Command, Time::from_ps(4))]
+    );
+    let mut read = ready();
+    read.take(Time::from_ps(4), &[write(0x0b, 0x04, &[])]);
+    assert_eq!(read.broke_rules().count(), 0);
+    assert_eq!(read.unmodeled(), [(Feature::Read, Time::from_ps(4))]);
+}
+
+/// Arduino_GFX drives CS as a plain pin. It sends RAMWR on its own as a register write, then
+/// the pixels under 0x32 and RAMWRC, the rest of them in transfers with no command word.
+#[test]
+fn shapes_sent_the_arduino_gfx_way_each_land_in_their_own_window() {
+    let mut core = ready();
+    let mut at = 1;
+    for (corner, colour) in [(10u8, 0x11u8), (200, 0x22)] {
+        let window = [0, corner, 0, corner + 1];
+        let selections: [&[LinkRow]; 4] = [
+            &[write(0x02, CASET, &window)],
+            &[write(0x02, RASET, &window)],
+            &[write(0x02, RAMWR, &[])],
+            &[
+                write(0x32, RAMWRC, &[colour; 4]),
+                spi(&[], &[colour; 2], Lanes::Four, Cs::Released),
+                spi(&[], &[colour; 2], Lanes::Four, Cs::Released),
+            ],
+        ];
+        for records in selections {
+            core.input(Time::from_ps(at), SELECTED);
+            core.take(Time::from_ps(at + 1), records);
+            core.input(Time::from_ps(at + 2), RUNNING);
+            at += 3;
+        }
+    }
+    core.take(Time::from_ps(at), &[]);
+    let image = core.image();
+    for (corner, colour) in [(10, 0x11), (200, 0x22)] {
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(
+                pixel(&image, corner + x, corner + y),
+                &[colour; 2],
+                "the shape at {corner}, pixel {x}, {y}"
+            );
+        }
+    }
+    assert_eq!(image.iter().filter(|&&byte| byte != 0).count(), 16);
+    assert_eq!(core.closed, [8, 8], "one row a shape");
+    assert_eq!(core.broke_rules().count(), 0);
+}
+
+/// p. 175: RAMWR takes the next pixel back to the window's corner when it is accepted.
+#[test]
+fn a_ramwr_with_no_bytes_moves_the_next_pixel_to_the_corner() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x32, RAMWR, &[1, 1, 2, 2]),
+            write(0x02, RAMWR, &[]),
+            write(0x32, RAMWRC, &[3, 3]),
+        ],
+    );
+    assert_eq!(pixel(&core.image(), 0, 0), &[3, 3]);
+    assert_eq!(pixel(&core.image(), 1, 0), &[2, 2]);
+    assert_eq!(core.closed, [4, 2]);
+}
+
+const RISE_PS: u64 = TearingLine::PERIOD_PS - TearingLine::HIGH_PS;
+
+/// Section 9.5.2: high for at least 1 ms and low for at least 13 ms, at 60 refreshes a second.
+#[test]
+fn te_pulses_sixty_times_a_second_from_teon_to_teoff() {
+    let mut core = ready();
+    core.take(Time::from_ps(1), &[write(0x02, SLPOUT, &[])]);
+    assert_eq!(core.tearing(1_000_000_000_000), [], "off after a reset");
+    let on = 1_000_000_000_000;
+    core.take(Time::from_ps(on), &[write(0x02, TEON, &[0])]);
+    let edges = core.tearing(on + 1_000_000_000_000);
+    let rises: Vec<u64> = edges
+        .iter()
+        .filter(|&&(_, level)| level == Drive::High)
+        .map(|&(at, _)| at)
+        .collect();
+    assert!((59..=60).contains(&rises.len()), "{} pulses", rises.len());
+    for pulse in edges.windows(3).filter(|edges| edges[0].1 == Drive::High) {
+        assert!(pulse[1].0 - pulse[0].0 >= 1_000_000_000, "{pulse:?}");
+        assert!(pulse[2].0 - pulse[1].0 >= 13_000_000_000, "{pulse:?}");
+    }
+    let off = on + 1_000_000_000_001;
+    core.take(Time::from_ps(off), &[write(0x02, TEOFF, &[])]);
+    let after = core.tearing(off + 1_000_000_000_000);
+    assert!(after.len() <= 1, "{after:?}");
+    assert_eq!(core.broke_rules().count(), 0);
+    assert_eq!(core.unmodeled(), []);
+    assert_eq!(core.panel().registers, 0, "it runs both commands");
+}
+
+#[test]
+fn te_is_low_in_sleep_and_a_reset_turns_it_off() {
+    let mut core = ready();
+    let mut at = 1;
+    core.take(Time::from_ps(at), &[write(0x02, TEON, &[])]);
+    assert_eq!(core.tearing(at + 3 * RISE_PS), [], "asleep after a reset");
+    let resets: [fn(&mut Core, u64); 3] = [
+        |core, at| core.take(Time::from_ps(at), &[write(0x02, SLPIN, &[])]),
+        |core, at| core.take(Time::from_ps(at), &[write(0x02, 0x01, &[])]),
+        |core, at| {
+            core.input(Time::from_ps(at), IN_RESET);
+            core.input(Time::from_ps(at), RUNNING);
+        },
+    ];
+    for (k, reset) in resets.into_iter().enumerate() {
+        at += 4 * RISE_PS;
+        core.take(Time::from_ps(at), &[write(0x02, SLPOUT, &[])]);
         assert_eq!(
-            core.broke_rules().collect::<Vec<_>>(),
-            [(ProtocolRule::Command, Time::from_ps(4))]
+            core.tearing(at + RISE_PS),
+            [(at + RISE_PS, Drive::High)],
+            "case {k}: TEON holds through sleep"
+        );
+        at += RISE_PS + 1;
+        reset(&mut core, at);
+        assert_eq!(
+            core.tearing(at + 3 * RISE_PS),
+            [(at + 1, Drive::Low)],
+            "case {k}"
+        );
+        if k > 0 {
+            core.take(Time::from_ps(at + 3 * RISE_PS), &[write(0x02, SLPOUT, &[])]);
+            assert_eq!(core.tearing(at + 6 * RISE_PS), [], "case {k}: off");
+            at += 6 * RISE_PS;
+            core.take(
+                Time::from_ps(at),
+                &[write(0x02, SLPIN, &[]), write(0x02, TEON, &[])],
+            );
+        }
+    }
+}
+
+/// TESLWR at line 0 is TEON's own once a refresh (p. 197).
+#[test]
+fn a_te_mode_at_a_line_warns_and_pulses_once_a_refresh() {
+    for (command, params, warns) in [
+        (TEON, &[1][..], true),
+        (TEON, &[0], false),
+        (TEON, &[], false),
+        (TESLWR, &[0, 100], true),
+        (TESLWR, &[1, 0], true),
+        (TESLWR, &[0, 0], false),
+    ] {
+        let case = format!("{command:#x} {params:?}");
+        let mut core = ready();
+        core.take(
+            Time::from_ps(1),
+            &[write(0x02, SLPOUT, &[]), write(0x02, command, params)],
+        );
+        let told = core.unmodeled();
+        let want = [(Feature::TearingLines, Time::from_ps(1))];
+        assert_eq!(told, if warns { &want[..] } else { &[] }, "{case}");
+        assert_eq!(core.broke_rules().count(), 0, "{case}");
+        assert_eq!(
+            core.tearing(1 + RISE_PS),
+            [(1 + RISE_PS, Drive::High)],
+            "{case}"
         );
     }
 }
@@ -516,8 +730,8 @@ fn a_dispon_with_no_bytes_labelled_four_lanes_runs() {
     );
     assert!(core.panel().on);
     assert_eq!(core.broke_rules().count(), 0);
-    let mut crossed = ready();
-    crossed.take(
+    let mut four = ready();
+    four.take(
         Time::from_ps(2),
         &[spi(
             &[(8, 0x32), (24, u32::from(DISPON) << 8)],
@@ -526,11 +740,8 @@ fn a_dispon_with_no_bytes_labelled_four_lanes_runs() {
             Cs::Released,
         )],
     );
-    assert!(!crossed.panel().on);
-    assert_eq!(
-        crossed.broke_rules().collect::<Vec<_>>(),
-        [(ProtocolRule::Command, Time::from_ps(2))]
-    );
+    assert!(four.panel().on, "a four-lane opcode takes any command");
+    assert_eq!(four.broke_rules().count(), 0);
 }
 
 #[test]
