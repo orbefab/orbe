@@ -48,7 +48,7 @@ BEZEL_X = -BOARD[0] / 2.0 + BEZEL_LEFT + BEZEL[0] / 2.0
 BEZEL_Y = BOARD[1] / 2.0 - BEZEL_TOP - BEZEL[1] / 2.0
 
 _BEZEL = plastic("#1B1D21", roughness=0.35)
-_GLASS = plastic("#0A1220", roughness=0.08)
+_GLASS = plastic("#1B2C9C", roughness=0.12)
 _GOLD = gold()
 
 

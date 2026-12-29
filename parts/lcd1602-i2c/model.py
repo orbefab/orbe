@@ -9,6 +9,10 @@ toward +Y. The backpack PCB sits at z = 5.0 mm (top at z = 6.6 mm) under the
 16-pin row along the top edge, and its 4-pin right-angle header sticks out
 parallel to the PCB along -X for female jumper wires. The 1602A panel mounts
 above the backpack at z = 10.5 mm.
+
+The backpack's print is on its components' side, underneath, as photos of the FC-113 show it:
+GND, VCC, SDA and SCL beside the header's pins, A0 to A2 under their pads, LED at the jumper,
+POWER, FC-113 and 16 at the end of the pin row.
 """
 
 import sys
@@ -16,7 +20,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import board, glb, mark, paint
 from cad.color import copper, plastic, tin
 from cad.geom import box
 
@@ -28,6 +32,12 @@ BACKPACK_Y = 7.5
 BACKPACK_Z = 5.0
 PANEL_Z = 10.5
 
+PIN_NAMES = ("GND", "VCC", "SDA", "SCL")  # leads 1 to 4, from +Y
+PIN_Y = tuple(6.5 + (2.5 - lead) * 2.54 for lead in range(1, 5))  # as part.jsonc places them
+NAME_X = -27.5  # between the header and the contrast trimmer
+
+_WHITE = plastic("#E6E8EA")
+_CERAMIC = plastic("#B58A5A")
 _BLACK_PCB = plastic("#16181C")
 _IC = plastic("#1F2126")
 _PLASTIC = plastic("#1A1A1A")
@@ -56,6 +66,17 @@ def _backpack():
         for sy in (-1, 1):
             lead = box(lx, 6.5 + sy * 4.5, z0 - 0.25, 0.45, 1.5, 0.5)
             children.append(paint(lead, f"ic-pin-{k}-{sy}", _TIN))
+    words = []
+    for y, name in zip(PIN_Y, PIN_NAMES, strict=True):
+        words += mark.lines(-NAME_X, y, 0.0, name, 1.1, fit=2.2)
+    words += mark.lines(22.5, -0.9, 0.0, "A0 A1 A2", 1.0, fit=6.0)
+    words += mark.lines(5.0, 12.0, 0.0, "LED", 1.2)
+    words += mark.lines(9.5, 0.2, 0.0, "POWER", 1.2)
+    words += mark.lines(16.0, -0.9, 0.0, "FC-113", 1.0)
+    words += mark.lines(-4.5, 13.0, 0.0, "16", 1.4)
+    children.append(paint(board.under(words, z0), "back-print", _WHITE))
+    small = [box(x, y, z0 - 0.3, 1.6, 0.8, 0.6) for x in (-4.0, -1.0) for y in (3.2, 5.4, 7.6, 9.8)]
+    children.append(paint(bd.Compound(small), "ceramics", _CERAMIC))
     return bd.Compound(children=children, label="lcd1602_i2c")
 
 
