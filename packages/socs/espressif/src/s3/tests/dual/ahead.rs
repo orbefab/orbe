@@ -1,13 +1,15 @@
 //! The random programs of [`crate::ahead::tests`] on the S3.
 
 use super::*;
-use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, program};
-use crate::ahead::tests::{Random, patched_function};
+use crate::ahead::Chip;
+use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Random, Rig};
+use crate::ahead::tests::{compare_seeds, compare_stops, handler, lock_let_go};
+use crate::ahead::tests::{patched_function, random_program, store_in_parts};
 use crate::s3::events::Peripheral;
 use crate::s3::soc::{
     AES, GDMA, IO_MUX, LEDC, PCNT, RMT, RSA, SHA, SPI2, SYSTIMER, TIMG1, USB_SERIAL_JTAG,
 };
-use crate::s3::{aes, icache, ledc, matrix, pcnt, rsa, sha, uart, usb};
+use crate::s3::{aes, ledc, matrix, pcnt, rsa, sha, uart, usb};
 
 const VECTORS: [u32; 2] = [BASE + 0x4000, BASE + 0x5000];
 /// The function both cores patch, at the instruction bus and at the data bus.
@@ -201,14 +203,17 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
         ),
         // Writes the words the programs fight over.
         Peripheral::Aes => {
-            let mut start = list(1, DATA, 16).to_vec();
-            start.extend(list(2, DATA, 16));
+            // Whose last 16 bytes are those words.
+            let blocks = random.below(16) as u32 + 1;
+            let at = DATA + 16 - 16 * blocks;
+            let mut start = list(1, at, 16 * blocks).to_vec();
+            start.extend(list(2, at, 16 * blocks));
             start.extend([link(1, true, 1), link(1, false, 2), (AES + 0x48, 1)]);
             let mut setup = vec![
                 (GDMA + 0xc0 + 0x48, aes::PERIPHERAL),
                 (GDMA + 0xc0 + 0xa8, aes::PERIPHERAL),
                 (AES + 0x90, 1),
-                (AES + 0x98, 1),
+                (AES + 0x98, blocks),
                 // Without its interrupt nothing but the words it writes tells of its end.
                 (AES + aes::INT_ENA, random.below(2) as u32),
             ];
@@ -291,22 +296,114 @@ impl Rig for Esp32s3 {
     }
 
     fn word(&self, at: u32) -> u32 {
-        self.clone().load_word(at).unwrap()
+        let at = <crate::s3::soc::Soc as Chip>::ram_offset(at, Width::Word);
+        self.soc.ram().read(at.unwrap().unwrap(), Width::Word)
+    }
+
+    fn cores(&self) -> String {
+        format!(
+            "{:?}",
+            [CoreId::Pro, CoreId::App].map(|id| self.cores.core(id))
+        )
     }
 }
 
-/// A chip that runs random programs from SRAM, or from flash with or without PSRAM beside it.
-fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
+/// Where the programs run from, and what lies behind [`Board::slow`].
+#[derive(Clone, Copy, PartialEq)]
+enum From {
+    Sram,
+    Flash,
+    /// Flash, with slow words in PSRAM.
+    FlashBesidePsram,
+    /// PSRAM, through the instruction cache.
+    Psram,
+}
+
+/// The board of programs that run `from`.
+fn board(from: From) -> Board {
     let mut board = BOARD;
-    let place = random.below(4);
-    if place >= 2 {
-        board.code = [IROM + 0x8000, IROM + 0xa000];
-        board.constant = DROM + 0x100;
+    match from {
+        From::Sram => return board,
+        From::Flash | From::FlashBesidePsram => board.code = [IROM + 0x8000, IROM + 0xa000],
+        From::Psram => board.code = [IROM + 0x2_0000, IROM + 0x2_2000],
     }
-    if place == 3 {
+    board.constant = DROM + 0x100;
+    if from != From::Flash {
         // Three lines that share a set of the data cache.
         board.slow = [0, 1, 2].map(|n| DROM + 0x1_0000 + 0x2000 * n);
     }
+    board
+}
+
+/// A chip that runs `programs` from where `from` says, the PRO CPU's first.
+fn chip_of(rom: &Program, from: From, programs: &[Program; 2], handlers: &[Program; 2]) -> Esp32s3 {
+    let [pro, app] = programs;
+    let mut patched = Program::at(PATCHED, &[]);
+    patched.raw(&patched_function());
+    // The PRO CPU releases the APP CPU, and goes to its own program.
+    let mut boot = Program::new(&[SYSTEM, app.entry(), pro.entry()]);
+    boot.l32r(2, 0).l32r(4, 1).release().l32r(5, 2).jx(5);
+    let mut more = vec![&handlers[0], &handlers[1], &patched];
+    if from == From::Sram {
+        more.extend([pro, app]);
+    }
+    let mut chip = chip(&boot, rom, &more);
+    let slow = matches!(from, From::FlashBesidePsram | From::Psram);
+    if from != From::Sram {
+        let mut flash: Vec<u8> = (0..0x1_0000u32).map(|n| (n * 7) as u8).collect();
+        for program in programs.iter().filter(|_| from != From::Psram) {
+            let at = (program.base - IROM) as usize;
+            let image = program.image();
+            flash[at..at + image.len()].copy_from_slice(&image);
+        }
+        let map = [(0, 0), (1, 0x8000), (2, 0x8001)];
+        chip = psram::setup_chip_with_flash(chip, flash, slow, &map);
+    }
+    if slow {
+        let mut stores = Vec::new();
+        psram::push_idf_80m_psram_regs(&mut stores);
+        // The caches, and not the clock.
+        let mut stores = stores.split_off(2);
+        for program in programs.iter().filter(|_| from == From::Psram) {
+            let words = program.image();
+            let words = words.chunks(4).map(|bytes| {
+                let mut word = [0; 4];
+                word[..bytes.len()].copy_from_slice(bytes);
+                u32::from_le_bytes(word)
+            });
+            stores.extend((program.base - IROM + DROM..).step_by(4).zip(words));
+        }
+        // Every line of the data cache written back.
+        stores.push((EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_CTRL, 1 << 1));
+        for (at, value) in stores {
+            let stored = chip.soc.bus().store(Cycle(0), at, Width::Word, value);
+            assert_eq!(stored, Ok(()), "{at:#x}");
+        }
+    }
+    let registers = [
+        (SYSTEM + 0x18, u32::MAX),
+        (SYSTEM + 0x1c, 0x64e),
+        (SYSTEM + 0x20, 0),
+        (SYSTEM + 0x24, 0),
+        (SYSTEM + 0x40, 0),
+        (INTERRUPT_CORE0 + 4 * 79, OTHER_CORES),
+        (INTERRUPT_CORE1 + 4 * 80, OTHER_CORES),
+    ];
+    for (at, value) in registers {
+        chip.soc.restore(at, value);
+    }
+    chip
+}
+
+fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
+    let from = random.of(&[
+        From::Sram,
+        From::Sram,
+        From::Flash,
+        From::FlashBesidePsram,
+        From::Psram,
+    ]);
+    let board = board(from);
     let mut parts: [Vec<Part>; 2] = Default::default();
     let mut routes = Vec::new();
     for peripheral in Peripheral::ALL {
@@ -315,57 +412,14 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
         {
             let core = random.below(2) as usize;
             parts[core].push(part);
-            routes.push(([INTERRUPT_CORE0, INTERRUPT_CORE1][core] + 4 * source, PARTS));
+            routes.push([INTERRUPT_CORE0, INTERRUPT_CORE1][core] + 4 * source);
         }
     }
-    routes.extend([
-        (INTERRUPT_CORE0 + 4 * 79, OTHER_CORES),
-        (INTERRUPT_CORE1 + 4 * 80, OTHER_CORES),
-    ]);
-    let [pro, app] = [0, 1].map(|core| program(&board, core, random, calls, &parts[core]));
-    let handlers = [0, 1].map(|core| handler(&board, core, &parts[core]));
-    let mut patched = Program::at(PATCHED, &[]);
-    patched.raw(&patched_function());
-    // The PRO CPU releases the APP CPU, and goes to its own program.
-    let mut boot = Program::new(&[SYSTEM, app.entry(), pro.entry()]);
-    boot.l32r(2, 0).l32r(4, 1).release().l32r(5, 2).jx(5);
-    let mut more = vec![&handlers[0], &handlers[1], &patched];
-    if place < 2 {
-        more.extend([&pro, &app]);
-    }
-    let mut chip = chip(&boot, rom, &more);
-    if place >= 2 {
-        let mut flash: Vec<u8> = (0..0x1_0000u32).map(|n| (n * 7) as u8).collect();
-        for program in [&pro, &app] {
-            let at = (program.base - IROM) as usize;
-            let image = program.image();
-            flash[at..at + image.len()].copy_from_slice(&image);
-        }
-        chip = psram::setup_chip_with_flash(chip, flash, place == 3, &[(0, 0), (1, 0x8000)]);
-    }
-    if place == 3 {
-        let mut stores = Vec::new();
-        psram::push_idf_80m_psram_regs(&mut stores);
-        stores.push((EXTMEM + icache::EXTMEM_ICACHE_CTRL, 1));
-        // The caches, and not the clock.
-        for (at, value) in stores.split_off(2) {
-            let stored = chip.soc.bus().store(Cycle(0), at, Width::Word, value);
-            stored.expect("a register of the cache");
-        }
-        assert_eq!(chip.load_word(EXTMEM), Ok(9));
-    }
-    for (at, value) in routes {
-        chip.soc.restore(at, value);
-    }
-    let gates = [
-        (SYSTEM + 0x18, u32::MAX),
-        (SYSTEM + 0x1c, 0x64e),
-        (SYSTEM + 0x20, 0),
-        (SYSTEM + 0x24, 0),
-        (SYSTEM + 0x40, 0),
-    ];
-    for (at, value) in gates {
-        chip.soc.restore(at, value);
+    let programs = [0, 1].map(|id| random_program(&board, id, &parts[id], random, calls));
+    let handlers = [0, 1].map(|id| handler(&board, id, &parts[id]));
+    let mut chip = chip_of(rom, from, &programs, &handlers);
+    for route in routes {
+        chip.soc.restore(route, PARTS);
     }
     chip
 }
@@ -380,4 +434,26 @@ fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
     compare_seeds(200, &counts, |random, calls| {
         random_chip(&rom, random, calls)
     });
+}
+
+/// Stops the chips `programs` give for each core and wait at every cycle of a while.
+fn stopped_anywhere(programs: impl Fn(&Board, usize, u8) -> [Program; 2]) {
+    let rom = boot_rom();
+    let handlers = [0, 1].map(|core| handler(&BOARD, core, &[]));
+    let words = [DATA + 8, DATA + 32, PATCHED_DATA - 4, PATCHED_DATA];
+    for core in 0..2 {
+        compare_stops(&words, |wait| {
+            chip_of(&rom, From::Sram, &programs(&BOARD, core, wait), &handlers)
+        });
+    }
+}
+
+#[test]
+fn a_core_that_waits_sees_a_lock_let_go_of_and_taken_again() {
+    stopped_anywhere(lock_let_go);
+}
+
+#[test]
+fn a_store_that_stops_between_its_parts_leaves_none() {
+    stopped_anywhere(store_in_parts);
 }

@@ -4,7 +4,9 @@
 use super::super::matrix::{self, Levels};
 use super::super::{flash, i2c, ledc, pcnt, pins, rmt, rsa, spi, timers, uart};
 use super::*;
-use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, program};
+use crate::ahead::tests::{
+    Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, random_program,
+};
 use crate::ahead::tests::{Random, patched_function};
 use crate::program::Program;
 
@@ -233,6 +235,13 @@ impl Rig for Esp32 {
     fn word(&self, at: u32) -> u32 {
         word(self, at)
     }
+
+    fn cores(&self) -> String {
+        format!(
+            "{:?}",
+            [CoreId::Pro, CoreId::App].map(|id| self.cores.core(id))
+        )
+    }
 }
 
 /// What both CPUs run from reset: the PRO CPU starts the APP CPU, and each goes to its program.
@@ -275,7 +284,7 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
             routes.push((DPORT + [0x104, 0x218][core] + 4 * source, PARTS));
         }
     }
-    let [pro, app] = [0, 1].map(|core| program(&board, core, random, calls, &taken[core]));
+    let [pro, app] = [0, 1].map(|core| random_program(&board, core, &taken[core], random, calls));
     let mut bytes: Vec<u8> = (0..1u32 << 22).map(|n| (n * 7) as u8).collect();
     let mut patched = Program::at(PATCHED, &[]);
     patched.raw(&patched_function());

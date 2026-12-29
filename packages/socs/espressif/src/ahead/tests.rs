@@ -99,7 +99,10 @@ pub(crate) trait Rig: Clone {
     fn text(&self, like: &Self) -> String;
     fn go_back(&mut self, to: &Self);
     fn stretches(&self) -> u64;
+    /// The word at `at` in RAM.
     fn word(&self, at: u32) -> u32;
+    /// Both cores, as text.
+    fn cores(&self) -> String;
 }
 
 /// The patched function: `addi a3, a3, by`, `nop.n` and `jx a0`, of which the first word moves.
@@ -272,14 +275,9 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
     };
 }
 
-/// One core's program: `before` its own, then its setup and a loop of random ops.
-pub(crate) fn program(
-    board: &Board,
-    core: usize,
-    random: &mut Random,
-    calls: bool,
-    parts: &[Part],
-) -> Program {
+/// One core's program: the setup of its parts, its interrupts, and `body` with the words of
+/// [`Board`] at hand.
+fn program(board: &Board, core: usize, parts: &[Part], body: impl FnOnce(&mut Program)) -> Program {
     let mut literals = vec![
         board.data,
         board.vectors[core],
@@ -313,19 +311,99 @@ pub(crate) fn program(
         .wsr(3, PS)
         .rsync()
         .l32r(2, 0)
-        .addi(9, 2, 1 + random.below(3) as i8)
         .l32r(11, 2)
         .l32r(14, 3)
         .l32r(5, 4)
         .s32i(5, 14, 0x24);
-    let top = program.pc();
-    let sends = random.below(8) == 0;
-    for _ in 0..20 + random.below(60) {
-        op(&mut program, random, calls, sends);
-    }
-    program.j(top);
+    body(&mut program);
     assert!(program.image().len() < 0x1000);
     program
+}
+
+/// A loop of random ops.
+pub(crate) fn random_program(
+    board: &Board,
+    core: usize,
+    parts: &[Part],
+    random: &mut Random,
+    calls: bool,
+) -> Program {
+    program(board, core, parts, |program| {
+        program.addi(9, 2, 1 + random.below(3) as i8);
+        let top = program.pc();
+        let sends = random.below(8) == 0;
+        for _ in 0..20 + random.below(60) {
+            op(program, random, calls, sends);
+        }
+        program.j(top);
+    })
+}
+
+/// Two programs in which `core` waits for a lock that the other lets go of for a moment, every
+/// so many cycles as `wait` says.
+pub(crate) fn lock_let_go(board: &Board, core: usize, wait: u8) -> [Program; 2] {
+    let lock = LOCKS[0];
+    [0, 1].map(|id| {
+        program(board, id, &[], |program| {
+            let top = program.pc();
+            if id == core {
+                program.raw(&MEMW).l32i(10, 2, lock).bnez(10, top);
+                program.addi(3, 3, 1).j(top);
+                return;
+            }
+            program.movi(10, 1).movi(8, 0).s32i(10, 2, lock);
+            program.delay(7, wait);
+            program.s32i(8, 2, lock).nop().s32i(10, 2, lock);
+            program.delay(7, 9).j(top);
+        })
+    })
+}
+
+/// Two programs in which `core` stores unaligned words whose second part a stretch does not
+/// store, and the other interrupts it, every so many cycles as `wait` says.
+pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8) -> [Program; 2] {
+    [0, 1].map(|id| {
+        program(board, id, &[], |program| {
+            let top = program.pc();
+            if id == core {
+                program.l32r(10, 6).callx0(10);
+                for literal in [14, 15] {
+                    program.l32r(10, 5).addi(10, 10, -2).l32r(8, literal);
+                    program.delay(7, 9).s32i(8, 10, 0);
+                }
+            } else {
+                program.delay(7, wait).movi(10, 1).s32i(10, 11, 0);
+            }
+            program.j(top);
+        })
+    })
+}
+
+/// Compares the chips `make` builds for each wait, stopped once at each cycle of a stretch of
+/// them. `words` are those the programs change.
+pub(crate) fn compare_stops<R: Rig>(words: &[u32], make: impl Fn(u8) -> R) {
+    let look = |chip: &R| {
+        (
+            chip.cores(),
+            words.iter().map(|&at| chip.word(at)).collect::<Vec<_>>(),
+        )
+    };
+    for wait in 1..40 {
+        let mut start = make(wait);
+        while start.run(800).is_some() {}
+        let mut strict = make(wait);
+        strict.keep_strict();
+        for cycle in 801..1000 {
+            let mut ahead = start.clone();
+            while strict.run(cycle).is_some() {}
+            while ahead.run(cycle).is_some() {}
+            assert_eq!(
+                look(&ahead),
+                look(&strict),
+                "wait {wait}, stopped at {cycle}"
+            );
+        }
+    }
 }
 
 /// Runs a chip in the strict order and ahead, stopped at the same random cycles, and returns the
