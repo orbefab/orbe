@@ -18,9 +18,11 @@ use common::s3_board::{Board, MS, ohms, part, volts};
 
 const SENSOR_LIB: &str = "qmi8658sensor";
 const WAVESHARE: &str = "qmi8658idf";
+/// The motion example of the ESP32-S3-Touch-AMOLED-1.75C, on the SensorLib that comes with it.
+const BUNDLED: &str = "qmi8658accel";
 /// What both sketches print when the driver's start fails.
 const NOT_FOUND: &str = "no motion chip";
-/// The gyroscope needs 150 ms and 3 samples.
+/// The gyroscope needs 150 ms.
 const TURN_ON_MS: u64 = 170;
 
 const AXES: [&str; 6] = [
@@ -137,6 +139,23 @@ fn sensorlib_reads_tilt_and_turn_by_interrupt() {
 #[test]
 fn sensorlib_reads_tilt_and_turn_by_asking() {
     sensorlib_reads(false);
+}
+
+/// SensorLib 0.3.3 asks for the result right after a reset, and gives up after a second if the chip
+/// is still silent. The chip answers after the 200 us of its sheet, and has started 14 ms later.
+#[test]
+fn the_sensorlib_that_waveshare_bundles_starts_and_reads_tilt() {
+    let mut board = board(BUNDLED, [false; 2], |_| {});
+    let said = board.said();
+    let took = said[0].strip_prefix("ready after ").unwrap();
+    let took: u32 = took.strip_suffix(" ms").unwrap().parse().unwrap();
+    assert!((14..40).contains(&took), "{took} ms");
+    board.run(20);
+    assert_eq!(last(&mut board), "0.00 0.00 1.00 g", "level");
+    hold(&mut board, [-0.5, 0.25, -3.5, 0.0, 0.0, 0.0]);
+    board.run(20);
+    assert_eq!(last(&mut board), "-0.50 0.25 -3.50 g");
+    board.assert_no_warning();
 }
 
 /// The component reads the time stamp, the six values and the temperature in three transfers.
@@ -318,12 +337,13 @@ fn a_lost_supply_ends_the_readings_until_the_sketch_sets_it_up_again() {
     board.run(50);
     board.said();
     board.level("u2", "accel_z", -1.0);
-    // `Wire` takes about a second to give up on the read that the supply cut off.
+    // `Wire` can take a second to give up on a read that the supply cut off, and then reads zeros.
     board.run(1000);
-    assert_eq!(
-        board.said(),
-        ["0.00 0.00 0.00 g 0.0 0.0 0.0 dps"],
-        "reset values, then both sensors are off"
+    let zeros = "0.00 0.00 0.00 g 0.0 0.0 0.0 dps";
+    let said = board.said();
+    assert!(
+        said.len() <= 1 && said.iter().all(|line| line == zeros),
+        "both sensors are off: {said:?}"
     );
     range(&mut board, 1);
     board.run(TURN_ON_MS + 30);

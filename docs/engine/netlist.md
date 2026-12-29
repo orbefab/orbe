@@ -1710,30 +1710,31 @@ Each sensor samples at its output rate, and its registers hold that sample until
 
 - `CTRL2` and `CTRL3` pick the full scale, ±2 to ±16 g and ±16 to ±2048 dps, at 16384 to 2048 counts per g and 2048 to 16 counts per deg/s. A value rounds to the nearest count and holds at -32768 and 32767. Each value is two bytes, low byte first, with `BE` in `CTRL1` set or clear.
 - The accelerometer alone samples at 1000, 500, 250, 125, 62.5 or 31.25 Hz, or at 128, 21, 11 or 3 Hz in low power. With the gyroscope on, both rates are 7174.4 Hz or a half, a quarter and so on down to 28.025 Hz.
-- The first sample comes 3 ms after `aEN` or 150 ms after `gEN` in `CTRL7`, and 3 more periods for the filter (§7.3).
+- The first sample comes 3 ms after `aEN` and 150 ms after `gEN` in `CTRL7` (§7.3). With both on, the samples of both start again at the gyroscope's first.
 - `STATUS0` has a bit for each sensor with a new sample, and a read clears it. The time stamp counts the samples of the faster sensor, and starts at 0 with the accelerometer. The temperature is in 1/256 °C, 8 times a second.
 - `INT2` rises at each sample unless `DRDY_DIS` is set, and is back low before the next. Outside the sync mode, `STATUSINT` bits 1 and 0 read the levels of `INT1` and `INT2`.
 - In the sync mode, `CTRL7` bit 7, a read of `STATUSINT` locks the sample that is there, and a read of the last byte of the enabled sensors ends the lock. Samples in between are dropped (§13). Outside it, a read that runs across a sample can take some bytes from each.
 - A command in `CTRL9` sets `CmdDone` in `STATUSINT`, and raises `INT1` unless `CTRL8` bit 7 is set. `00h` clears both. `10h` copies the firmware version and the chip's number, which a reset does too. `11h` and `12h`, the pull-ups and the clock gating, are taken and change nothing.
-- `B0h` in `RESET` (0x60) and a supply that comes back clear every register. The part acknowledges its address again after 1 ms. After 14 ms it has started, and 0x4D reads 0x80. A register write before that is dropped, and is [`chip.protocol`](diagnostics.md#chipprotocol) rule `init_write`. A part that is powered as the run starts has started, since a run starts at the sketch, after the time a real board spends in its boot ROM and its bootloader.
+- `B0h` in `RESET` (0x60) and a supply that comes back clear every register. The part acknowledges its address again after 200 µs, the start-up delay of §3.3.1. Any other value in `RESET` does nothing. After 14 ms it has started, and 0x4D reads 0x80. A register write before that is dropped, and is [`chip.protocol`](diagnostics.md#chipprotocol) rule `init_write`. A part that is powered as the run starts has started, since a run starts at the sketch, after the time a real board spends in its boot ROM and its bootloader.
 
-`VDD` draws the typicals of Tables 15 to 17 into `GND`: 132 to 182 µA with the accelerometer on, 30 to 55 µA in its low power, 651 to 908 µA with the gyroscope, 750 to 1004 µA with both, 15 µA with both off and 6 µA with `SensorDisable` set. The part starts once `VDD` and `VDDIO` are both 1.71 V, and stops once either falls below 1.54 V.
+`VDD` draws the typicals of Tables 15 to 17 into `GND`: 132 to 182 µA with the accelerometer on, 30 to 55 µA in its low power, 651 to 908 µA with the gyroscope, 750 to 1004 µA with both, 15 µA with both off, 8 µA with both off at a low-power rate and 6 µA with `SensorDisable` set. The part starts once `VDD` and `VDDIO` are both 1.71 V, and stops once either falls below 1.54 V.
 
 `ratings.supply_voltage` is the ceiling on `VDD` and `VDDIO` over `GND`, 3.6 V in Table 5. `ratings.pin_margin` is how far any pin but `GND` may sit below `GND`, and how far each other pin may sit above `VDDIO`, 0.3 V.
 
-The QMI8658C is the same chip on paper, and parts sold under that name answer with 0x7C and take `CTRL9`'s acknowledge, as the QMI8658A sheet says. The QMI8658C Datasheet Rev 0.9 differs in this: it gives the revision 0x79, up to 150 ms to start, a gyroscope that is on after 60 ms, rates of 7520 Hz and its halves with the gyroscope on, idle currents of 20 to 50 µA, a `CmdDone` that a read of `STATUSINT` clears, and no enable bits for `INT1` and `INT2`.
+The QMI8658C is the same chip on paper, and parts sold under that name answer with 0x7C and take `CTRL9`'s acknowledge, as the QMI8658A sheet says. The QMI8658C Datasheet Rev 0.9 differs in this: it gives the revision 0x79, up to 150 ms to start, a gyroscope that is on after 60 ms, rates of 7520 Hz and its halves with the gyroscope on, idle currents of 20 to 50 µA, a `CmdDone` that a read of `STATUSINT` clears, and no enable bits for `INT1` and `INT2`. In the sync mode it holds `INT2` high until a read of `STATUS0`. It also has the AttitudeEngine, which `CTRL7` bit 3 turns on and which gives turns and velocities in 0x49 to 0x56. The QMI8658A sheet has that bit reserved.
 
 These are estimates, to check on a real chip:
 
-- The 1 ms with no acknowledge after a reset, which is what SensorLib's users see, and the 14 ms. The datasheet gives 15 ms at most, and drivers wait just that.
+- The 14 ms to start after a reset. The datasheet gives 15 ms at most, and drivers wait just that.
 - The pulse on `INT2`, half a period. The datasheet says its width depends on the rate.
-- That a sample is there only once the filter has settled, and that both sensors sample on one clock.
+- That the first samples are right. The datasheet says the filter needs 3 periods to give the right values, and not what it gives until then.
+- That both sensors sample on one clock, and where that clock starts.
 - That a command is done at once, and that a sample is locked at once. The datasheet gives a lock 2 to 270 µs.
 - The firmware version and the chip's number, which a driver only prints.
 - That `CmdDone` shows in `STATUSINT` also when `CTRL8` puts the handshake on `INT1`.
 - The 1.54 V it stops at.
 
-SPI, the FIFO, the tap, step and motion engines, wake on motion, self-test, calibration and offsets are not modelled, and neither is the delay of the low-pass filters. Asking for one, or for a range or a rate the datasheet does not have, is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `motion_access`. A sensor with no such rate gives no samples, and the warning comes once it has been on for 20 ms, since a driver turns the accelerometer on some milliseconds before the gyroscope. The 200 kohm the datasheet has on `SCL` and `SDA` is left out, so a bus needs its own pull-ups.
+SPI, the FIFO, the AttitudeEngine, a magnetometer, the tap, step and motion engines, wake on motion, self-test, calibration and offsets are not modelled, and neither is the delay of the low-pass filters. Asking for one, or for a range or a rate the datasheet does not have, is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `motion_access`, or `attitude_engine` for the AttitudeEngine. A sensor with no such rate gives no samples, and the warning comes once it has been on for 20 ms, since a driver turns the accelerometer on some milliseconds before the gyroscope. The 200 kohm the datasheet has on `SCL` and `SDA` is left out, so a bus needs its own pull-ups.
 
 A part file cannot name this kind yet.
 

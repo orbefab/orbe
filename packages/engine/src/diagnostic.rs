@@ -735,10 +735,12 @@ pub enum Feature {
     /// SPI, or a register write or a command of a `qmi8658`, for something other than reading its
     /// motion.
     MotionAccess,
+    /// A `qmi8658`'s AttitudeEngine.
+    AttitudeEngine,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 18] = [
+    pub(crate) const ALL: [Feature; 19] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -757,6 +759,7 @@ impl Feature {
         Feature::TearingLines,
         Feature::TouchAccess,
         Feature::MotionAccess,
+        Feature::AttitudeEngine,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -819,6 +822,9 @@ impl Feature {
             }
             Feature::MotionAccess => {
                 "was asked for something past its motion and temperature readings, such as SPI, its FIFO, a step or tap engine, self-test, calibration or a rate it does not have, so that part does nothing"
+            }
+            Feature::AttitudeEngine => {
+                "had its AttitudeEngine turned on, so the registers of its quaternion and its velocity hold no motion. The acceleration, the rotation and the temperature are modelled"
             }
         }
     }
@@ -1473,7 +1479,8 @@ pub enum Diagnostic {
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
     /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
     /// | `touch_access` | A `cst9217` took a command other than `D101h`, `D105h`, `D109h` and `D11Eh`, a read of a register the model does not have, or of the information block outside the information mode, or a write other than `ABh` to `D000h`. The command does nothing, the read gives 0 and the write is dropped. |
-    /// | `motion_access` | A `qmi8658` was clocked or addressed with `CS` low, which is SPI, took a write that sets a self-test bit, a full scale or an output rate its sheet does not have, a FIFO mode, a motion engine in `CTRL8`, or a value other than `B0h` in `RESET`, took a `CTRL9` command other than `00h`, `10h`, `11h` and `12h`, took more than one byte in a write of `CTRL1` to `CTRL9`, or had `FIFO_DATA` read. What was asked for does nothing. A `CTRL9` command still says that it is done. |
+    /// | `motion_access` | A `qmi8658` was clocked or addressed with `CS` low, which is SPI, took a write that sets a self-test bit, a full scale or an output rate its sheet does not have, a FIFO mode, a motion engine in `CTRL8`, or the magnetometer in `CTRL7` bit 2, took a `CTRL9` command other than `00h`, `10h`, `11h` and `12h`, took more than one byte in a write of `CTRL1` to `CTRL9`, or had `FIFO_DATA` read. What was asked for does nothing. A `CTRL9` command still says that it is done. |
+    /// | `attitude_engine` | A `qmi8658` took a write that sets `CTRL7` bit 3, which turns on the AttitudeEngine of the QMI8658C's sheet. The quaternion and velocity registers, 0x49 to 0x56, hold no motion. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,

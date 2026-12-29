@@ -52,16 +52,17 @@ pub const VDD_RELEASE_V: f64 = 0.9 * VDD_MIN_V;
 
 const MS: u64 = 1_000_000_000;
 
-/// From power-on or a reset until it acknowledges its address. The Sheet has a start-up delay of
-/// about 200 us (3.3.1). SensorLib's issue 46 has a chip that did not answer right after a reset
-/// and did about 1 ms later. An estimate.
-const SILENT_PS: u64 = MS;
+/// From power-on or a reset until it acknowledges its address, the Sheet's "about 200us Startup
+/// Delay" (3.3.1). SensorLib 0.3.3 asks right after its reset and gives up on a chip that is silent
+/// for longer.
+const SILENT_PS: u64 = MS / 5;
 /// From the same moment until it has started. The Sheet says at most 15 ms (Tables 7 and 8), and
 /// NuttX and ESPHome wait just that. An estimate a little under it.
 const START_PS: u64 = 14 * MS;
 
-/// From a sensor's enable bit to its first sample, the accelerometer's and then the gyroscope's,
-/// before 3 periods of its output rate for its filter (7.3).
+/// From a sensor's enable bit to its first sample, the accelerometer's and then the gyroscope's
+/// (7.3). The filter needs 3 more periods until the values are right, and the Sheet does not say
+/// what they are until then. The model gives them right from the first.
 const WAKE_PS: [u64; 2] = [3 * MS, 150 * MS];
 
 /// Hertz, at `aODR` 12 to 15 (Table 22).
@@ -85,8 +86,9 @@ const GYRO_A: [f64; 9] = [
 const BOTH_A: [f64; 9] = [
     1004e-6, 956e-6, 843e-6, 786e-6, 757e-6, 754e-6, 752e-6, 751e-6, 750e-6,
 ];
-/// Started with both sensors off, and powered down.
+/// Started with both sensors off, at a low-power rate too, and powered down (Table 31).
 pub const IDLE_A: f64 = 15e-6;
+pub const LOW_POWER_A: f64 = 8e-6;
 pub const POWER_DOWN_A: f64 = 6e-6;
 
 const REG_WHO_AM_I: u8 = 0x00;
@@ -127,6 +129,10 @@ const ACCEL_NO_RANGE: u8 = 0x40;
 const SYNC_SAMPLE: u8 = 0x80;
 const DRDY_DIS: u8 = 0x20;
 const GYRO_SNOOZE: u8 = 0x10;
+/// Reserved in the Sheet. In the QMI8658C's they turn on the AttitudeEngine and the magnetometer it
+/// takes in (Tables 24 and 26 there).
+const ATTITUDE_ENGINE: u8 = 0x08;
+const MAGNETOMETER: u8 = 0x04;
 const GYRO_EN: u8 = 0x02;
 const ACCEL_EN: u8 = 0x01;
 /// `CTRL8`: the handshake on `STATUSINT` alone, and the motion engines.
@@ -144,7 +150,7 @@ const FIFO_MODE: u8 = 0x03;
 const CMD_DONE: u8 = 0x80;
 const LOCKED: u8 = 0x02;
 const AVAILABLE: u8 = 0x01;
-/// The one value `RESET` takes (5.9).
+/// The one value of `RESET` that does something (5.9). FastIMU writes another at its start.
 const SOFT_RESET: u8 = 0xB0;
 /// `REG_RESET_DONE` after a reset (7.4). It stays until the next, an estimate: the Sheet says a
 /// later command may overwrite it.
@@ -176,14 +182,18 @@ enum Phase {
 /// The sensors' common clock, at the faster of their rates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Clock {
+    /// Tick 0.
     since: Time,
     /// Its period is `period.0 / period.1` ps.
     period: (u64, u64),
     /// How many periods each sensor's own is, for one that samples: the accelerometer's, then the
     /// gyroscope's.
     every: [Option<u64>; 2],
-    /// The next tick, from 1.
+    /// The next tick.
     tick: u64,
+    /// The gyroscope's first sample, on a clock that started with the accelerometer's. The clock
+    /// starts again there, as both rates come from the gyroscope's then.
+    restart: Option<Time>,
 }
 
 impl Clock {
@@ -194,6 +204,22 @@ impl Clock {
 
     fn next(&self) -> Time {
         after(self.since, self.span(self.tick))
+    }
+
+    /// Moves to the tick at [`next`](Self::next), and gives its number. A tick less than a period
+    /// before the restart gives way to it, so the pulses on `INT2` stay apart.
+    fn step(&mut self) -> u64 {
+        let tick = self.tick;
+        self.tick += 1;
+        self.make_way();
+        tick
+    }
+
+    fn make_way(&mut self) {
+        let next = after(self.next(), self.span(1));
+        if let Some(at) = self.restart.take_if(|at| *at < next) {
+            (self.since, self.tick) = (at, 0);
+        }
     }
 }
 
@@ -345,15 +371,36 @@ impl Qmi8658 {
             .then(|| self.no_rate.unwrap_or(after(at, NO_RATE_PS)));
         let senses = [true, !self.has(REG_CTRL7, GYRO_SNOOZE)];
         let period = (rates.iter().flatten().copied()).min_by_key(|&(num, _): &(u64, u64)| num);
-        let clock = period.map(|period| Clock {
-            since: at,
-            period,
-            every: [0, 1].map(|k| {
-                rates[k]
-                    .filter(|_| senses[k])
-                    .map(|(num, _)| num / period.0)
-            }),
-            tick: 1,
+        // The end of a sensor's wake-up, if it is still to come.
+        let waking = [0, 1].map(|k| {
+            let end = self.on[k].map(|on| after(on, WAKE_PS[k]));
+            end.filter(|&end| rates[k].is_some() && end > at)
+        });
+        let clock = period.map(|period| {
+            let mut clock = Clock {
+                since: at,
+                period,
+                every: [0, 1].map(|k| {
+                    rates[k]
+                        .filter(|_| senses[k])
+                        .map(|(num, _)| num / period.0)
+                }),
+                tick: 1,
+                restart: None,
+            };
+            let first = match (rates, waking) {
+                ([Some(_), _], [first, restart]) => {
+                    clock.restart = restart;
+                    // With the gyroscope awake, the clock is its own and the accelerometer joins.
+                    first.filter(|_| rates[1].is_none() || restart.is_some())
+                }
+                (_, [_, first]) => first,
+            };
+            if let Some(first) = first {
+                (clock.since, clock.tick) = (first, 0);
+            }
+            clock.make_way();
+            clock
         });
         let same = |a: &Clock, b: &Clock| (a.period, a.every) == (b.period, b.every);
         if !matches!((&self.clock, &clock), (Some(a), Some(b)) if same(a, b)) {
@@ -366,13 +413,11 @@ impl Qmi8658 {
     /// One tick of the clock at `at`. A sensor that is due copies its inputs into its registers,
     /// unless the host has the last sample locked, which drops this one (13.2.3).
     fn sample(&mut self, cx: &Cx, at: Time, mut clock: Clock) {
-        let tick = clock.tick;
-        clock.tick += 1;
+        let tick = clock.step();
         self.clock = Some(clock);
         let due = [0, 1].map(|k| {
             clock.every[k].zip(self.on[k]).is_some_and(|(every, on)| {
-                tick.is_multiple_of(every)
-                    && at >= after(after(on, WAKE_PS[k]), clock.span(3 * every))
+                tick.is_multiple_of(every) && at >= after(on, WAKE_PS[k])
             })
         });
         if due == [false; 2] || self.locked {
@@ -416,17 +461,20 @@ impl Qmi8658 {
             REG_CTRL1..=REG_CTRL9 if self.burst => true,
             REG_CTRL2 => byte & (SELF_TEST | ACCEL_NO_RANGE) != 0,
             REG_CTRL3 => byte & SELF_TEST != 0,
+            REG_CTRL7 => byte & MAGNETOMETER != 0,
             REG_CTRL8 => byte & MOTION_ENGINES != 0,
             REG_CTRL9 => !matches!(
                 byte,
                 CMD_ACK | CMD_COPY_USID | CMD_SET_RPU | CMD_CLOCK_GATING
             ),
             REG_FIFO_CTRL => byte & FIFO_MODE != 0,
-            REG_RESET => byte != SOFT_RESET,
             _ => false,
         };
         if off {
             cx.unmodeled("motion_access", at);
+        }
+        if reg == REG_CTRL7 && !self.burst && byte & ATTITUDE_ENGINE != 0 {
+            cx.unmodeled("attitude_engine", at);
         }
         match reg {
             REG_CTRL1..=REG_CTRL9 if self.burst => return,
@@ -524,6 +572,7 @@ impl Device for Qmi8658 {
             [Some(_), None] if accel >= 12 => at(&ACCEL_LOW_POWER_A, accel - 12),
             [Some(_), None] => at(&ACCEL_A, accel.wrapping_sub(3)),
             [None, None] if self.has(REG_CTRL1, SENSOR_DISABLE) => POWER_DOWN_A,
+            [None, None] if accel >= 12 => LOW_POWER_A,
             [None, None] => IDLE_A,
         };
         Draw {

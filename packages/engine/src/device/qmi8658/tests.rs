@@ -5,7 +5,7 @@ use orbe_model::{
     Cx, Device, Dir, Drive, Fields, I2cTarget, Inputs, Levels, Quantity, Readings, Time,
 };
 
-use crate::device::mpu6050::model::qmi8658::{IDLE_A, POWER_DOWN_A, Qmi8658};
+use crate::device::mpu6050::model::qmi8658::{IDLE_A, LOW_POWER_A, POWER_DOWN_A, Qmi8658};
 
 const US: u64 = 1_000_000;
 const MS: u64 = 1_000 * US;
@@ -144,9 +144,9 @@ impl Bench {
 }
 
 #[test]
-fn it_answers_after_1_ms_and_has_started_after_14() {
+fn it_answers_after_200_us_and_has_started_after_14_ms() {
     let mut bench = Bench::new();
-    bench.run(MS - 1);
+    bench.run(200 * US - 1);
     assert!(!bench.dev.awake());
     bench.run(1);
     assert!(bench.dev.awake());
@@ -224,13 +224,13 @@ fn a_reading_past_the_range_holds_at_the_ends() {
 #[test]
 fn a_sample_stays_until_the_next_one() {
     let mut bench = Bench::started();
-    // 31.25 Hz, the accelerometer alone. The first sample comes 3 ms and 3 periods later.
+    // 31.25 Hz, the accelerometer alone. The first sample comes 3 ms later.
     bench.write(0x03, 0x08);
     bench.write(0x08, 0x01);
-    bench.run(95 * MS);
-    assert_eq!(bench.byte(0x2E), 0, "nothing before the filter settles");
+    bench.run(3 * MS - 10 * US);
+    assert_eq!(bench.byte(0x2E), 0, "it is waking up");
     assert_eq!(bench.words(0x39), [0]);
-    bench.run(34 * MS);
+    bench.run(10 * US);
     assert_eq!(bench.byte(0x2E), 0x01);
     assert_eq!(bench.byte(0x2E), 0x00);
     assert_eq!(bench.stamp(), 1);
@@ -272,6 +272,78 @@ fn every_rate_makes_its_samples() {
         near(second(8, code, 0x03), rate, "the faster of both");
         near(second(code, 8, 0x03), rate, "the faster of both");
     }
+}
+
+/// The Sheet's times from an enable bit to `INT2` (7.3), at the slowest rates: 3 ms, then 150 ms for
+/// the gyroscope, whose first sample starts the clock of both again.
+#[test]
+fn the_first_samples_come_once_each_sensor_is_awake() {
+    let near = |got: u64, ms: f64| {
+        let got = got as f64 / MS as f64;
+        assert!((got - ms).abs() < 0.02, "{got} ms, not {ms} ms");
+    };
+    // The accelerometer alone, the gyroscope alone, both, and the gyroscope 1 ms after.
+    let first = |writes: &[u8], rate: u8| {
+        let mut bench = Bench::started();
+        bench.write(0x02, 0x50);
+        bench.write(0x03, rate);
+        bench.write(0x04, 0x08);
+        let on = bench.now;
+        for &ctrl7 in writes {
+            bench.write(0x08, ctrl7);
+            bench.run(MS);
+        }
+        let mut flags = [None; 2];
+        while flags[usize::from(writes.last() != Some(&0x01))].is_none() {
+            bench.run(10 * US);
+            let status = bench.byte(0x2E);
+            for (k, flag) in flags.iter_mut().enumerate() {
+                if status >> k & 1 == 1 {
+                    flag.get_or_insert(bench.now - on);
+                }
+            }
+        }
+        bench.run(100 * MS);
+        bench.quiet();
+        let rises: Vec<u64> = bench.rises.iter().map(|at| at - on).collect();
+        (flags, rises)
+    };
+    let period = 1000.0 / 28.025;
+    let (flags, rises) = first(&[0x01], 0x08);
+    near(flags[0].unwrap(), 3.0);
+    near(rises[0], 3.0);
+    near(rises[1], 35.0);
+    let (flags, rises) = first(&[0x02], 0x08);
+    near(flags[1].unwrap(), 150.0);
+    near(rises[0], 150.0);
+    near(rises[1], 150.0 + period);
+    let (flags, rises) = first(&[0x03], 0x08);
+    near(flags[0].unwrap(), 3.0);
+    near(flags[1].unwrap(), 150.0);
+    near(rises[0], 3.0);
+    near(rises[3], 3.0 + 3.0 * period);
+    near(rises[4], 150.0);
+    near(rises[5], 150.0 + period);
+    let (flags, _) = first(&[0x01, 0x03], 0x00);
+    near(flags[0].unwrap(), 3.0);
+    near(flags[1].unwrap(), 151.0);
+}
+
+/// Turned on while the gyroscope runs, the accelerometer joins its clock.
+#[test]
+fn the_accelerometer_joins_a_running_gyroscope() {
+    let mut bench = Bench::started();
+    bench.write(0x03, 0x03);
+    bench.write(0x04, 0x03);
+    bench.write(0x08, 0x02);
+    bench.run(200 * MS);
+    bench.write(0x08, 0x03);
+    bench.byte(0x2E);
+    bench.run(2900 * US);
+    assert_eq!(bench.byte(0x2E), 0x02);
+    bench.run(2 * MS);
+    assert_eq!(bench.byte(0x2E), 0x03);
+    bench.quiet();
 }
 
 /// At two rates each sensor has its own flag, and the pin pulses for the faster one.
@@ -449,10 +521,10 @@ fn a_new_rate_starts_the_clock_and_a_new_range_does_not() {
     bench.byte(0x2E);
     bench.run(MS);
     assert_eq!(bench.byte(0x2E), 0);
-    // Off and on again, the count starts from 0. At 500 Hz the samples are 10 ms and 12 ms later.
+    // Off and on again, the count starts from 0. At 500 Hz the samples are 3 ms and 5 ms later.
     bench.write(0x08, 0x00);
     bench.write(0x08, 0x01);
-    bench.run(13 * MS);
+    bench.run(6 * MS);
     assert_eq!(bench.stamp(), 2);
 }
 
@@ -468,6 +540,13 @@ fn it_draws_its_typical_current() {
     bench.write(0x03, 0x0F);
     bench.write(0x08, 0x01);
     assert!((bench.dev.draw().amps - 30e-6).abs() < 1e-9);
+    bench.write(0x08, 0x00);
+    assert_eq!(
+        bench.dev.draw().amps,
+        LOW_POWER_A,
+        "both off at a low-power rate"
+    );
+    bench.write(0x08, 0x01);
     bench.write(0x02, 0x41);
     assert_eq!(bench.dev.draw().amps, POWER_DOWN_A);
     bench.byte(0x2E);
@@ -481,11 +560,11 @@ fn what_the_model_does_not_run_says_so() {
         (0x03, 0x83),
         (0x03, 0x43),
         (0x04, 0x83),
+        (0x08, 0x04),
         (0x09, 0x01),
         (0x0A, 0x05),
         (0x0A, 0x0D),
         (0x14, 0x02),
-        (0x60, 0xFF),
     ] {
         let mut bench = Bench::started();
         bench.write(reg, byte);
@@ -517,4 +596,28 @@ fn what_the_model_does_not_run_says_so() {
     let mut bench = Bench::started();
     bench.byte(0x17);
     assert_eq!(bench.unmodeled, ["motion_access"]);
+}
+
+/// Waveshare's component offers the bit as `QMI8658_ENABLE_AE`. The readings go on beside it.
+#[test]
+fn the_attitude_engine_says_so_by_name() {
+    let mut bench = Bench::started();
+    bench.write(0x03, 0x03);
+    bench.write(0x04, 0x03);
+    bench.write(0x08, 0x0B);
+    assert_eq!(bench.unmodeled, ["attitude_engine"]);
+    bench.run(200 * MS);
+    assert_eq!(bench.words(0x39), [16_384]);
+}
+
+/// FastIMU writes FFh at its start, waits, and goes on.
+#[test]
+fn a_reset_value_that_does_nothing_says_nothing() {
+    let mut bench = Bench::started();
+    bench.write(0x03, 0x23);
+    bench.write(0x60, 0xFF);
+    assert!(bench.dev.awake());
+    bench.run(100 * MS);
+    assert_eq!(bench.byte(0x03), 0x23);
+    bench.quiet();
 }
