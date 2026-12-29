@@ -1,7 +1,9 @@
 // An HC-SR501 PIR sensor's OUT on D2 lights an LED on D13 of a Nano, on a half-size breadboard.
 // The Nano straddles the center channel over columns 1 to 15, so D2 is column 11 on the f to j
-// side. The sensor's header stands in row j, GND, OUT and VCC in columns 20 to 22, with its lens
-// over the edge of the board beyond the rails. Its OUT is 3.3 V high, which D2 reads as high.
+// side. The sensor stands beside the breadboard past the Y and Z rails, its lens looking away
+// from the board, so its pin names and its two knobs face the builder. One jumper a pin runs to
+// it: OUT from D2, VCC from the + rail and GND from the - rail. Its OUT is 3.3 V high, which D2
+// reads as high.
 {
   "format": 4,
   "parts": {
@@ -18,7 +20,7 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "pir": { "on": { "VCC": "bb.j22" }, "rotate": [0, 0, 180] }, // OUT in j21, GND in j20
+    "pir": { "at": [-11.4, 54, 14], "rotate": [90, 0, 180] }, // standing, the header on top
     "r1": { "on": { "a": "bb.d25" } }, // b in column 29
     "led1": { "on": { "anode": "bb.c29" } }, // cathode in column 30
   },
@@ -26,10 +28,12 @@
   "wires": [
     ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
     ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
-    ["bb.f22", "bb.W22", { "color": "#d12b2b" }], // pir.VCC to 5V
-    ["bb.f20", "bb.X20", { "color": "#161616" }], // pir.GND
-    ["bb.f21", "bb.j11", { "color": "#e0c224" }], // pir.OUT to D2, in front of the sensor's board
-    ["bb.c1", "bb.c25"], // D13 to r1.a
+    ["bb.W20", "bb.Y20", { "color": "#d12b2b" }], // bridge + rail to the sensor's side
+    ["bb.j12", "bb.Z13", { "color": "#161616" }], // GND to the sensor's - rail
+    ["bb.Y16", "pir.VCC", { "color": "#d12b2b" }],
+    ["bb.Z7", "pir.GND", { "color": "#161616" }],
+    ["bb.j11", "pir.OUT", { "color": "#e0c224" }], // D2
+    ["bb.c1", "bb.c25", { "color": "#2563eb" }], // D13 to r1.a
     ["bb.a30", "bb.X29", { "color": "#161616" }], // led1.cathode to GND
   ],
 }
