@@ -85,7 +85,7 @@ use orbe_mcu::{I2cHold, I2cTargetWatches, I2cWatches};
 use orbe_model::Time;
 
 use super::Mcu;
-use super::extremes::{charges, lows_decide_nothing};
+use super::extremes::{Held, charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
@@ -173,8 +173,9 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut gates = Vec::new();
         let mut lows = [None, None];
         let mut inputs = Vec::new();
+        let mut holds = false;
         for (scl, sda) in buses {
-            let Some((lanes, taken)) = bus_qualifies(netlist, &lines, actives, k, [scl, sda])
+            let Some((lanes, taken, held)) = bus_qualifies(netlist, &lines, actives, k, [scl, sda])
             else {
                 continue;
             };
@@ -183,6 +184,12 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             lows = [lanes[0].low.clone(), lanes[1].low.clone()];
             let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
             let lifts = feeds().filter_map(|feed| feed.lifts(chip));
+            // Only an ATmega328P waits until a rail is held for a while.
+            if !avr && !held.is_empty() {
+                armed.pop();
+                continue;
+            }
+            holds |= !held.is_empty();
             if !s3 && !avr {
                 gates.extend(lifts);
                 continue;
@@ -192,7 +199,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let forward = feeds()
                 .filter(|feed| set_volts(netlist, feed.input).is_none())
                 .map(Feed::forward);
-            let mut fed = lifts.map(|(_, form)| form).chain(forward);
+            let mut fed = (lifts.map(|(_, form)| form).chain(forward)).chain(held);
             // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);
@@ -233,6 +240,9 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 let watches = watches.pop().expect("its one bus");
                 host.mcu
                     .watch_i2c_supply(watches, &windows(netlist), &inputs);
+                if holds {
+                    host.mcu.settle_i2c_supply(Time::from_ps(HELD_PS));
+                }
                 if lows != [None, None] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
@@ -254,6 +264,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
 /// Picoseconds before and after a switch moves that a bus runs on its edges. No transfer of
 /// `Wire` at 100 kHz lasts longer, and a module's rail settles in less.
 const AROUND_PS: u64 = 5_000_000_000;
+
+/// Picoseconds a rail has to be held before a bus runs as records again, 38 times what 1.3 uF takes
+/// behind 1 ohm. By then it has forgotten each low from before.
+const HELD_PS: u64 = 50_000_000;
 
 /// The time around each move `netlist` has of a switch that may be in a supply.
 fn windows(netlist: &Netlist) -> Vec<Range<Time>> {
@@ -439,7 +453,7 @@ fn bus_qualifies(
     actives: &[Chip],
     k: usize,
     outputs: [usize; 2],
-) -> Option<([Lane; 2], Vec<usize>)> {
+) -> Option<([Lane; 2], Vec<usize>, Vec<Signal>)> {
     let chip = &actives[k];
     let master = chip.part?;
     let nets = outputs.map(|o| chip.outputs[o].pin);
@@ -475,6 +489,7 @@ fn bus_qualifies(
     let mut several = false;
     // Whether the master's own supply comes through a board's fuse and switch.
     let mut fused = false;
+    let mut pulls: Vec<NetId> = Vec::new();
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -543,6 +558,7 @@ fn bus_qualifies(
             return None;
         }
         let vcc = chip.outputs[outputs[lane]].vcc;
+        pulls.extend(&rails);
         if tells_lows {
             let output = &chip.outputs[outputs[lane]];
             let own = output.pull_up.map(|ohms| (vcc, 1.0 / ohms));
@@ -598,19 +614,24 @@ fn bus_qualifies(
             }
         }
     }
-    let (inputs, moves) = if close || several {
-        lows_decide_nothing(netlist, master, nets, several, tells_lows)?
+    let (inputs, moves, held) = if close || several {
+        let regulators = netlist.parts().filter_map(|(_, part)| match &part.model {
+            Model::LinearRegulator(reg) if pulls.contains(&reg.pins[1]) => Held::new(reg),
+            _ => None,
+        });
+        let regulators: Vec<Held> = regulators.collect();
+        lows_decide_nothing(netlist, master, nets, several, tells_lows, &regulators)?
     } else {
-        (Vec::new(), false)
+        Default::default()
     };
     if moves && !tells_lows {
         return None;
     }
     // Drawing them takes the solver many more steps, so a run does only where they show.
-    if !moves && (several || !fused) {
+    if !moves && held.is_empty() && (several || !fused) {
         lanes.iter_mut().for_each(|lane| lane.low = None);
     }
-    Some((lanes, inputs))
+    Some((lanes, inputs, held))
 }
 
 /// Whether `model` is a source that feeds something and changes in the run.
