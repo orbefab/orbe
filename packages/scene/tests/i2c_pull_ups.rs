@@ -607,75 +607,131 @@ fn steps_to(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs, ms: u64)
     steps
 }
 
-/// A GY-521 on 5 V with module `n` of type `other`, whose supply is on `rail`, and `more` parts and
-/// `wires` on `board`.
+/// Module `a` of type `other` on a GY-521's bus, whose supplies are on 5 V and on `rail`, and `more`
+/// parts and `wires` on `board`.
 fn beside_a_gy_521(
     [board, other, rail]: [&str; 3],
     [more, wires]: [&str; 2],
     sketch: &str,
+    hub: &str,
 ) -> (serde_json::Value, orbe_engine::blob::Blobs) {
-    let parts = format!(r#""m": {{ "type": "gy-521" }}, "n": {{ "type": "{other}" }}{more}"#);
+    let parts = format!(r#""m": {{ "type": "gy-521" }}, "a": {{ "type": "{other}" }}{more}"#);
     let wires = format!(
-        r#"["b.5V", "m.VCC"], ["{rail}", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"],
-        ["b.A4", "n.SDA"]{wires}"#
+        r#"["b.5V", "m.VCC"], ["{rail}", "a.VCC"], ["b.GND", "a.GND"], ["b.A5", "a.SCL"],
+        ["b.A4", "a.SDA"]{wires}"#
     );
-    module_json(board, &parts, &wires, sketch)
+    module_json_with(board, &parts, &wires, sketch, hub)
 }
 
+/// Checks that reading `of` of that circuit at `ms` is within 0.1% of the one on its edges, and
+/// gives the netlist.
+fn assert_reads_as_on_the_edges(
+    on: [&str; 3],
+    more: [&str; 2],
+    (sketch, ms): (&str, u64),
+    hub: &str,
+    of: &str,
+) -> serde_json::Value {
+    let (json, blobs) = beside_a_gy_521(on, more, sketch, hub);
+    let mut whole = json.clone();
+    whole["analysis"]["transient"]["stop_ps"] = (ms * 1_000_000_000).into();
+    let mut edges = whole.clone();
+    let chip = (json["parts"].as_array().unwrap().iter())
+        .find(|part| part["kind"] == "atmega328p")
+        .unwrap();
+    let lines = ["PC4", "PC5"].map(|pin| chip["pins"][pin].as_str().unwrap());
+    keep_on_edges(&mut edges, lines);
+    let of: Ref = of.parse().unwrap();
+    let [found, edges] = [(whole, true), (edges, false)].map(|(json, records)| {
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        assert_eq!(armed(&netlist), records, "{on:?}");
+        let mut session = Session::open(netlist).unwrap();
+        session.advance_to(Time::from_ps(ms * 1_000_000_000));
+        session.probe().unwrap().get(&of).unwrap().get()
+    });
+    assert!(
+        (found - edges).abs() < 1e-3 * edges,
+        "{on:?} {sketch}: {of} is {found} against {edges}"
+    );
+    json
+}
+
+/// A sketch that keeps the bus busy and one that asks for a missing module every 3 ms, each with
+/// the millisecond a test reads at.
+const BUSY: (&str, u64) = ("i2c_display_and_sensor", 69);
+const ASKS: (&str, u64) = ("i2c_missing", 80);
+
 /// A sensor's 3.3 V rail beside a GY-521 on 5 V. The lines lift that rail and their lows pull it
-/// back, so it reads as on its edges only when both count: 3.300 V while a sketch keeps the bus
-/// busy, and more between the calls of one that asks for a missing module every 3 ms. It is an
-/// Uno's `3V3`, or a regulator of its own on a Nano's 5 V.
+/// back, so it reads as on its edges only when both count: 3.300 V on a busy bus, and more between
+/// the calls of a quiet one. It is an Uno's `3V3`, or a regulator of its own on a Nano's 5 V.
 #[test]
 fn a_rail_two_modules_lift_reads_as_on_the_edges() {
     let own = [
         r#", "reg": { "type": "xc6206-sot23" }"#,
         r#", ["b.5V", "reg.VIN"], ["b.GND", "reg.VSS"]"#,
     ];
-    let cases = [
-        (
-            ["uno", "gy-bmp280", "b.3V3"],
-            ["", ""],
-            "i2c_display_and_sensor",
-            69,
-        ),
-        (["uno", "gy-bmp280", "b.3V3"], ["", ""], "i2c_missing", 80),
-        (["uno", "gy-bme280", "b.3V3"], ["", ""], "i2c_missing", 80),
-        (["nano", "gy-bmp280", "reg.VOUT"], own, "i2c_missing", 80),
-    ];
-    for (on, more, sketch, ms) in cases {
-        let (mut json, blobs) = beside_a_gy_521(on, more, sketch);
-        json["analysis"]["transient"]["stop_ps"] = (ms * 1_000_000_000u64).into();
-        let rail = (json["parts"].as_array().unwrap().iter())
-            .find(|part| part["name"] == "n__u__sensor")
-            .map(|part| format!("#net.{}", part["pins"]["VDD"].as_str().unwrap()))
-            .unwrap();
-        let rail: Ref = rail.parse().unwrap();
-        let reads = |json: &serde_json::Value, records: bool| {
-            let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
-            assert_eq!(armed(&netlist), records, "{on:?}");
-            let mut session = Session::open(netlist).unwrap();
-            session.advance_to(Time::from_ps(ms * 1_000_000_000));
-            session.probe().unwrap().get(&rail).unwrap().get()
-        };
-        let found = reads(&json, true);
-        keep_on_edges(&mut json, ["b__A4", "b__A5"]);
-        let edges = reads(&json, false);
-        assert!(
-            (found - edges).abs() < 1e-3,
-            "{on:?} {sketch}: {found} V against {edges} V"
-        );
+    for (on, more, sketch, rail) in [
+        (["uno", "gy-bmp280", "b.3V3"], ["", ""], BUSY, "#net.a__VCC"),
+        (["uno", "gy-bmp280", "b.3V3"], ["", ""], ASKS, "#net.a__VCC"),
+        (["uno", "gy-bme280", "b.3V3"], ["", ""], ASKS, "#net.a__VCC"),
+        (["nano", "gy-bmp280", "reg.VOUT"], own, ASKS, "#net.a__VCC"),
+    ] {
+        assert_reads_as_on_the_edges(on, more, sketch, "{}", rail);
     }
 }
 
-/// Counting the lows takes many steps on a rail with a capacitor. Where they move no pin's voltage
-/// by its bar, a run leaves them out. These took 40,000 steps with them, and take about 1,000.
+/// The same with the sensor inside a part of the user's own, whose name gives the net on that
+/// part's pin the name of one inside it: an Uno's `3V3`, and a pin nothing is wired to, on the
+/// regulator the part has for its sensor.
+#[test]
+fn a_pin_of_the_users_own_part_reads_as_on_the_edges_whatever_its_nets_name() {
+    let hub = |parts: &str, wires: &str, pins: &str| {
+        format!(
+            r#"{{ "format": 7, "part": "hub", "version": "0.1.0", "title": "Hub",
+            "summary": "A sensor in a part of its own.", "tags": [],
+            "parts": {{ "BMP": {{ "type": "gy-bmp280" }}{parts} }}, "wires": [{wires}],
+            "pins": {{ "GND": "BMP.GND", "SCL": "BMP.SCL", "SDA": "BMP.SDA", {pins} }} }}"#
+        )
+    };
+    let wraps = hub("", "", r#""VCC": "BMP.VCC""#);
+    let feeds = hub(
+        r#", "reg": { "type": "xc6206-sot23" }"#,
+        r#"["reg.VOUT", "BMP.VCC"], ["reg.VSS", "BMP.GND"]"#,
+        r#""VCC": "reg.VIN", "V33": "BMP.VCC""#,
+    );
+    for (rail, hub) in [("b.3V3", wraps), ("b.5V", feeds)] {
+        let on = ["uno", "./hub/part.jsonc", rail];
+        let net = "a__BMP__VCC";
+        let json = assert_reads_as_on_the_edges(on, ["", ""], ASKS, &hub, &format!("#net.{net}"));
+        let pins = json["scene_pins"].as_array().unwrap();
+        assert!(pins.contains(&net.into()), "{pins:?}");
+    }
+}
+
+/// A blue LED behind 51 kohm on the same rail holds it so close to 3.3 V that the rail is within
+/// its bar without the lows, and the LED's current isn't.
+#[test]
+fn a_current_two_modules_lift_reads_as_on_the_edges() {
+    let led = [
+        r#", "d": { "type": "led-3mm-blue" }, "r": { "type": "resistor-axial", "resistance": "51k" }"#,
+        r#", ["b.3V3", "r.a"], ["r.b", "d.anode"], ["d.cathode", "b.GND"]"#,
+    ];
+    assert_reads_as_on_the_edges(["uno", "gy-bmp280", "b.3V3"], led, BUSY, "{}", "#d.i");
+}
+
+/// Counting the lows takes many steps on a rail with a capacitor. Where they move no reading by its
+/// bar, a run leaves them out. The first two took 40,000 steps with them and the third 2,900, and
+/// each takes about 1,000.
 #[test]
 fn two_modules_whose_rails_stay_put_take_few_steps() {
-    for on in [["uno", "gy-bme280", "b.5V"], ["nano", "gy-bmp280", "b.3V3"]] {
-        let (json, blobs) = beside_a_gy_521(on, ["", ""], "i2c_display_and_sensor");
+    for on in [
+        ["uno", "gy-bme280", "b.5V"],
+        ["nano", "gy-bmp280", "b.3V3"],
+        ["uno", "oled-ssd1306-128x64", "b.5V"],
+    ] {
+        let (json, blobs) = beside_a_gy_521(on, ["", ""], "i2c_display_and_sensor", "{}");
         let steps = steps_to(&json, &blobs, 72);
-        assert!(steps < 4_000, "{on:?}: {steps} steps");
+        assert!(steps < 2_000, "{on:?}: {steps} steps");
     }
 }
 
@@ -1111,6 +1167,17 @@ pub(crate) fn module_json(
     wires: &str,
     sketch: &str,
 ) -> (serde_json::Value, orbe_engine::blob::Blobs) {
+    module_json_with(board, parts, wires, sketch, "{}")
+}
+
+/// [`module_json`], where a part of type `./hub/part.jsonc` is the user's own, `hub`.
+fn module_json_with(
+    board: &str,
+    parts: &str,
+    wires: &str,
+    sketch: &str,
+    hub: &str,
+) -> (serde_json::Value, orbe_engine::blob::Blobs) {
     let cable = if board == "uno" { "b" } else { "mini-b" };
     let sketch = format!("packages/engine/tests/firmware/sketch/{sketch}.hex");
     let block = common::repo().join("blocks/nano-oled");
@@ -1126,6 +1193,10 @@ pub(crate) fn module_json(
     let path = block.join("scene.jsonc");
     let files = Files::over_disk([
         (&path, scene.into_bytes().into()),
+        (
+            &block.join("hub/part.jsonc"),
+            hub.as_bytes().to_vec().into(),
+        ),
         (
             &block.join("build/bmp280.hex"),
             std::fs::read(common::repo().join(sketch)).unwrap().into(),

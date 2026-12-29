@@ -236,6 +236,20 @@ fn open_nets_do_not_float() {
     assert_eq!(refused[0].code(), "netlist.unknown_net");
 }
 
+/// A name `scene_pins` gives that is not a net is `netlist.unknown_net`.
+#[test]
+fn scene_pins_name_nets() {
+    let text = |pins: &str| {
+        format!(
+            r#"{{ "version": 1, "seed": 0, "analysis": {{ "op": {{}} }}, "ground": "gnd",
+          "nets": ["gnd", "hub__BMP__VCC"], "scene_pins": {pins}, "parts": [] }}"#
+        )
+    };
+    netlist::parse(text(r#"["hub__BMP__VCC"]"#).as_bytes()).unwrap();
+    let refused = netlist::parse(text(r#"["nowhere"]"#).as_bytes()).unwrap_err();
+    assert_eq!(refused[0].code(), "netlist.unknown_net");
+}
+
 /// The nets a module's `supplies` and `ground` name must be nets of the file, and each that is
 /// not is named where it stands.
 #[test]

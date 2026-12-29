@@ -2036,6 +2036,22 @@ impl<'p> Circuit<'p> {
         own
     }
 
+    /// Each net a pin of one of the scene's own parts is on, though its name is of a pin inside a
+    /// part, with more than one `__`. A net takes the smallest name on it, so a part of the user's
+    /// own that wraps a module as `BMP` names the 3.3 V it is wired to `hub__BMP__VCC`.
+    fn scene_pins(&mut self, nets: &BTreeMap<usize, String>) -> BTreeSet<String> {
+        let mut on = BTreeSet::new();
+        for key in 0..self.pins.len() {
+            if self.insts[self.pins[key].inst].path.len() != 1 || !self.kept(key) {
+                continue;
+            }
+            let root = self.find(key);
+            let name = nets.get(&root);
+            on.extend(name.filter(|name| name.matches("__").nth(1).is_some()));
+        }
+        on.into_iter().cloned().collect()
+    }
+
     /// The supply and ground pins of each scene part made of engine parts that have none, such as
     /// a relay module, by the names its part file gives them. The engine judges such a part by
     /// them. A pin no engine part of its sits on is left out.
@@ -2205,6 +2221,10 @@ impl<'p> Circuit<'p> {
         if !open.is_empty() {
             head["open"] = json!(open);
         }
+        let scene_pins = self.scene_pins(nets);
+        if !scene_pins.is_empty() {
+            head["scene_pins"] = json!(scene_pins);
+        }
         let modules = self.modules(nets, &parts);
         if !modules.is_empty() {
             head["modules"] = Value::Object(modules);
@@ -2341,6 +2361,7 @@ impl<'p> Circuit<'p> {
                 let body = body.expect("a written body");
                 part.fields["pins"] = Value::Object(self.body_pins(part.inst, body, nets));
             }
+            head["scene_pins"] = json!(self.scene_pins(nets));
             head["modules"] = Value::Object(self.modules(nets, &parts));
             let kept = (0..parts.len()).filter(|i| !left_out.contains_key(i));
             let fields: Vec<&Value> = kept.map(|i| &parts[i].fields).collect();

@@ -22,6 +22,7 @@ use crate::chip::LinearRegulator;
 use crate::device::bmp280::model::{Bme280Sensor, Bmp280Sensor, Load, Sensor};
 use crate::device::mpu6050::model::MEASURING_A;
 use crate::element;
+use crate::finite::Finite;
 use crate::mna::{Node, Solution, Solver, Stamp, System};
 use crate::name::{Name, Quantity, Ref};
 use crate::netlist::{Chip as ChipModel, Contact, Model, NetId, Netlist, PartId};
@@ -31,6 +32,7 @@ use crate::op::{self, OP_BUDGET, Settled};
 use crate::passive::{Capacitor, Potentiometer, Resistor, Switch, VoltageSource};
 use crate::ratings::{PinCurrent, PinRatings, Ratings, Timing};
 use crate::semiconductor::Junction;
+use crate::topology::scene_part;
 use crate::watch::{Signal, Undriven};
 
 /// Farad on the rails that leave an analog reading after a transfer within 3.5 uV of its edges on a
@@ -51,15 +53,17 @@ const MARGIN: f64 = 0.1;
 /// Codes whose warnings start when a current or a power has been over for long enough.
 const HEATS: [&str; 3] = ["rating.current", "rating.power", "regulator.current_limit"];
 
-/// The share of a held reading, and the volt under it, that a change may move it by, as
-/// `docs/engine/bars.md` sets them.
-const READING_BAR: [f64; 2] = [0.01, 1e-4];
+/// The share a change may move a held reading by, as `docs/engine/bars.md` sets it. A voltage or a
+/// current under the first of its pair may move by the second.
+const READING_BAR: f64 = 0.01;
+const SMALL_V: [f64; 2] = [10e-3, 0.1e-3];
+const SMALL_A: [f64; 2] = [10e-6, 1e-6];
 
 /// Whether whole bytes on `lines`, the bus of `master`, tell what its edges would in `netlist`.
 /// `several` says that its pull-ups go to several rails, and `measures` that `master` reads analog
 /// voltages against the supply the lows load. `None` when they may not. Otherwise the outputs of
 /// `master` that the solves take for inputs, as [`groups`] says, so the bus goes to its edges once
-/// the sketch drives one, and whether the lows move a held voltage past its bar, so that a run
+/// the sketch drives one, and whether the lows move a held reading past its bar, so that a run
 /// without them reads it wrong.
 pub(super) fn lows_decide_nothing(
     netlist: &Netlist,
@@ -329,9 +333,11 @@ struct Extremes {
     rated: Option<PinRatings>,
     drawn: Vec<Drawn>,
     rails: Vec<NetId>,
-    /// The nets off the lines whose voltage is a held reading: the scene's own, and a board's or a
-    /// module's pins. The name of one inside a module has more than one `__`.
-    held: Vec<NetId>,
+    /// The column of each reading a run holds, and its [`SMALL_V`] or [`SMALL_A`]: the voltage of a
+    /// net off the lines that isn't inside a module, and the current of one of the scene's own
+    /// parts. The lines' own parts follow each bit, and so does what a source or a regulator gives,
+    /// so those are never steady and a run doesn't hold them.
+    held: Vec<(usize, [f64; 2])>,
     groups: Vec<Group>,
 }
 
@@ -393,12 +399,25 @@ impl Extremes {
         let Model::Chip(chip) = &netlist.part(master).model else {
             return None;
         };
-        let held = (netlist.nets())
-            .filter(|(net, name)| {
-                !lines.contains(net) && name.as_str().matches("__").nth(1).is_none()
-            })
-            .map(|(net, _)| net)
-            .collect();
+        let nets = netlist.nets().map(|(net, _)| net);
+        let nets = nets.filter(|net| !lines.contains(net) && !netlist.is_inside(*net));
+        let mut held: Vec<_> = nets.map(|net| (columns.net(net), SMALL_V)).collect();
+        for (_, part) in netlist.parts() {
+            let gives = matches!(
+                part.model,
+                Model::VoltageSource(_) | Model::LinearRegulator(_)
+            );
+            let on_a_line = part.model.pins().iter().any(|net| lines.contains(net));
+            if gives || on_a_line || scene_part(&part.name) != part.name.as_str() {
+                continue;
+            }
+            let of = |&quantity: &Quantity| {
+                let of = Ref::Quantity(part.name.clone(), quantity);
+                quantity.is_current().then(|| columns.index(&of))?
+            };
+            let currents = part.model.quantities().iter().filter_map(of);
+            held.extend(currents.map(|column| (column, SMALL_A)));
+        }
         let (groups, inputs) = groups(&circuit, slot, lines, &rails, measures)?;
         let mut extremes = Extremes {
             columns,
@@ -471,7 +490,7 @@ impl Extremes {
             .then_some(())
     }
 
-    /// Whether the lows move a held voltage in any round. `None` when a load or a low tells
+    /// Whether the lows move a held reading in any round. `None` when a load or a low tells
     /// something else in one.
     fn tell_the_same(&self) -> Option<bool> {
         let mut moves = false;
@@ -503,15 +522,15 @@ impl Extremes {
         drawn
     }
 
-    /// Whether the lows move a held voltage in round `round`, with the chips' pull-ups on the bus as
+    /// Whether the lows move a held reading in round `round`, with the chips' pull-ups on the bus as
     /// `pull_ups` says. `None` when a load or a low tells something else, or when a solve fails.
     fn same_in(&self, round: usize, pull_ups: bool) -> Option<bool> {
         let circuit = &self.circuit;
         let drawn = self.drawn_in(round);
         let mut walk = walk(circuit);
         let mut first: Option<Told> = None;
-        // Each load's solve with both lines high.
-        let mut high: Vec<Solution> = Vec::new();
+        // What each load's solve reads with both lines high.
+        let mut high: Vec<Vec<Finite>> = Vec::new();
         let mut moves = false;
         // The most each regulator has at its input, drops and gives.
         let mut regulated = vec![[0.0f64; 3]; circuit.netlist.parts().count()];
@@ -529,15 +548,21 @@ impl Extremes {
                 }
                 solves.push(settled);
             }
-            let now = || solves.iter().map(|settled| &settled.iterate.solution);
+            let at = Conditions::NOMINAL.at;
+            let read =
+                |x: &Solution| observe::observe(circuit, &self.columns, x, at, Side::Before).ok();
+            let rows = solves.iter().map(|now| read(&now.iterate.solution));
+            let rows: Vec<Vec<Finite>> = rows.collect::<Option<_>>()?;
             if high.is_empty() {
-                high = now().cloned().collect();
+                high = rows.clone();
             }
-            moves |= high.iter().zip(now()).any(|(high, x)| self.moves(high, x));
+            moves |= high
+                .iter()
+                .zip(&rows)
+                .any(|(high, row)| self.moves(high, row));
             for (x, chips) in past_the_ends(&solves) {
                 let x = &x;
-                let at = Conditions::NOMINAL.at;
-                let row = observe::observe(circuit, &self.columns, x, at, Side::Before).ok()?;
+                let row = read(x)?;
                 let mut ratings = self.ratings.clone();
                 ratings.sample(at, &row, &walk.3, chips);
                 let warned: BTreeSet<_> = (ratings.findings().iter())
@@ -584,12 +609,16 @@ impl Extremes {
         Some(moves)
     }
 
-    /// Whether a held voltage is further from `high` in `x` than its bar.
-    fn moves(&self, high: &Solution, x: &Solution) -> bool {
-        let [share, volt] = READING_BAR;
-        self.held.iter().any(|&net| {
-            let [high, x] = [high, x].map(|of| of.voltage(net));
-            (high - x).abs() > (share * x.abs()).max(volt)
+    /// Whether a held reading is further from `high` in `row` than its bar.
+    fn moves(&self, high: &[Finite], row: &[Finite]) -> bool {
+        self.held.iter().any(|&(column, [small, by])| {
+            let [high, now] = [high, row].map(|of| of[column].get());
+            let bar = if now.abs() < small {
+                by
+            } else {
+                READING_BAR * now.abs()
+            };
+            (high - now).abs() > bar
         })
     }
 

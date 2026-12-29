@@ -72,6 +72,8 @@ pub struct Netlist {
     nets: Vec<Name>,
     /// Nets a part's design leaves open, which `net.floating` leaves out.
     open: std::collections::BTreeSet<NetId>,
+    /// Nets a pin of one of the scene's own parts is on, whose names are of a pin inside a part.
+    scene_pins: std::collections::BTreeSet<NetId>,
     /// Farad the scene's wiring adds to each net, by net index, for the edge check only. `None`
     /// at a net the netlist's `wiring` leaves out, and no list when it has none.
     wiring: Option<Vec<Option<f64>>>,
@@ -101,6 +103,13 @@ impl Netlist {
     /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.
     pub fn is_open(&self, net: NetId) -> bool {
         self.open.contains(&net)
+    }
+
+    /// Whether `net` is inside a board or a module, so no pin or wire of the scene is on it. Its
+    /// name is then of a pin inside a part, with more than one `__`, and `scene_pins` leaves it out.
+    pub(crate) fn is_inside(&self, net: NetId) -> bool {
+        let deep = |name: &Name| name.as_str().matches("__").nth(1).is_some();
+        self.nets.get(net.index()).is_some_and(deep) && !self.scene_pins.contains(&net)
     }
 
     /// Farad the scene's wiring adds to `net`: its wires and breadboard strips. The edge
