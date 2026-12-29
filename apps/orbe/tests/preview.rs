@@ -445,3 +445,104 @@ fn the_default_build_refuses_a_part_that_names_a_cst9217() {
     let refusal = "the engine model `cst9217` is not in this orbe yet";
     assert!(check.stdout.contains(refusal), "{}", check.stdout);
 }
+
+/// An ESP32-S3 board and a QMI8658, wired as the engine's `qmi8658` tests wire theirs. `GPIO4` asks
+/// the sketch to read by interrupt.
+const MOVED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "board": { "type": "esp32s3-devkitc-1", "app": "build/app.bin", "partitions": "build/partitions.bin" },
+    "usb": { "type": "usb-cable-micro-b" },
+    "imu": { "type": "./motion" },
+    "rsda": { "type": "resistor-axial", "resistance": "2.2k" },
+    "rscl": { "type": "resistor-axial", "resistance": "2.2k" },
+  },
+  "wires": [
+    ["board.3V3", "imu.VDD"], ["board.3V3", "imu.VDDIO"], ["board.GND", "imu.GND"],
+    ["board.GPIO9", "imu.SDA"], ["board.GPIO10", "imu.SCL"], ["board.GPIO7", "imu.INT2"],
+    ["imu.SA0", "imu.GND"], ["imu.CS", "imu.VDDIO"],
+    ["rsda.a", "imu.VDD"], ["rsda.b", "imu.SDA"],
+    ["rscl.a", "imu.VDD"], ["rscl.b", "imu.SCL"],
+    ["board.GPIO4", "imu.VDD"], ["board.GPIO5", "imu.GND"],
+    ["board.GPIO1", "imu.GND"], ["board.GPIO2", "imu.GND"], ["board.GPIO3", "imu.GND"],
+  ],
+  "layout": {
+    "board": { "at": [0, 0, 0] },
+    "usb": { "mate": "board.j2" },
+  },
+}"#;
+
+/// A QMI8658 with the values of the engine's `qmi8658` tests.
+const MOTION: &str = r#"{
+  "format": 13, "part": "motion", "version": "0.1.0", "title": "QMI8658", "license": "MIT",
+  "pins": {
+    "VDD": [1], "VDDIO": [2], "GND": [3], "SCL": [4], "SDA": [5], "SA0": [6], "CS": [7],
+    "INT1": [8], "INT2": [9],
+  },
+  "params": {
+    "accel_x": { "unit": "g", "default": 0, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_x", "live": true },
+    "accel_y": { "unit": "g", "default": 0, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_y", "live": true },
+    "accel_z": { "unit": "g", "default": 1, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_z", "live": true },
+    "gyro_x": { "unit": "deg/s", "default": 0, "min": -2048, "max": 2048, "step": 1, "sets": "/gyro_x", "live": true },
+    "gyro_y": { "unit": "deg/s", "default": 0, "min": -2048, "max": 2048, "step": 1, "sets": "/gyro_y", "live": true },
+    "gyro_z": { "unit": "deg/s", "default": 0, "min": -2048, "max": 2048, "step": 1, "sets": "/gyro_z", "live": true },
+  },
+  "model": {
+    "kind": "qmi8658",
+    "pins": {
+      "VDD": "VDD", "VDDIO": "VDDIO", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "SA0": "SA0",
+      "CS": "CS", "INT1": "INT1", "INT2": "INT2",
+    },
+    "low_resistance": { "value": 110.0, "unit": "ohm", "source": "user" },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": "user" },
+      "high": { "value": 0.7, "unit": "1", "source": "user" },
+    },
+    "ratings": {
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": "user" },
+      "pin_margin": { "value": 0.3, "unit": "V", "source": "user" },
+    },
+  },
+}"#;
+
+/// A person tilts the board and turns it.
+const MOVES: &str = r#"open
+step --until serial contains "0.00 0.00 1.00 g 0.0 0.0 0.0 dps" --timeout 3s
+step 200ms
+set @imu.accel_x 0.5
+set @imu.accel_z -0.87
+set @imu.gyro_z -90
+step 20ms
+expect serial contains "0.50 0.00 -0.87 g 0.0 0.0 -90.0 dps"
+expect no diagnostics
+close
+"#;
+
+fn moved() -> TempDir {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures");
+    let app = orbe_scratch::program(&fixtures.join("esp32s3-stock-qmi8658sensor/app.bin"));
+    let table = fs::read(fixtures.join("esp32s3-stock-blink/partitions.bin")).unwrap();
+    project(&[
+        ("scene.jsonc", MOVED.as_bytes()),
+        ("motion/part.jsonc", MOTION.as_bytes()),
+        ("build/app.bin", &app),
+        ("build/partitions.bin", &table),
+        ("tests/a.test", MOVES.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_tilt_and_a_turn_of_a_qmi8658_reach_the_sketch() {
+    let test = orbe(moved().path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_a_qmi8658() {
+    let check = orbe(moved().path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `qmi8658` is not in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}

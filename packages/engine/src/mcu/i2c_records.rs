@@ -212,7 +212,8 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                         let mut add = |&watch: &usize| add(target.watches[watch].clone());
                         I2cTargetWatches {
                             address: bus.address,
-                            address_high: bus.address_high.as_ref().map(&mut add),
+                            address_high: (bus.address_high)
+                                .map(|(watch, address)| (add(&watch), address)),
                             power: bus.power.iter().map(add).collect(),
                         }
                     })

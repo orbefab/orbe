@@ -13,8 +13,8 @@
 
 use crate::device::{
     Ahct125, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c,
-    Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916,
-    Ws2812,
+    Max7219, Mpu6050, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789,
+    St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -144,6 +144,7 @@ pub(crate) enum Active<'n> {
     /// A BME280, which has a BMP280's pins and fields.
     Bme280(&'n Bmp280),
     Mpu6050(&'n Mpu6050),
+    Qmi8658(&'n Qmi8658),
     Hc595(&'n Hc595),
     Ahct125(&'n Ahct125),
     HcSr04(&'n HcSr04),
@@ -181,6 +182,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Bmp280(dev) => Kind::Active(Active::Bmp280(dev)),
         Chip::Bme280(dev) => Kind::Active(Active::Bme280(dev)),
         Chip::Mpu6050(dev) => Kind::Active(Active::Mpu6050(dev)),
+        Chip::Qmi8658(dev) => Kind::Active(Active::Qmi8658(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
         Chip::Ahct125(dev) => Kind::Active(Active::Ahct125(dev)),
         Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
@@ -238,6 +240,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Bmp280(_)
         | Chip::Bme280(_)
         | Chip::Mpu6050(_)
+        | Chip::Qmi8658(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
@@ -278,6 +281,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Bmp280(_)
         | Chip::Bme280(_)
         | Chip::Mpu6050(_)
+        | Chip::Qmi8658(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
@@ -389,6 +393,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::HcSr501(_) => &crate::device::hc_sr501::DC_PATHS,
         Chip::Bmp280(_) | Chip::Bme280(_) => &crate::device::bmp280::DC_PATHS,
         Chip::Mpu6050(_) => &crate::device::mpu6050::DC_PATHS,
+        Chip::Qmi8658(_) => &crate::device::qmi8658::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
         Chip::Ahct125(_) => &crate::device::ahct125::DC_PATHS,
         Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
@@ -417,6 +422,7 @@ pub(crate) fn temperature_rating(
             Some((dev.ratings.temperature.as_ref()?, dev.supplies()))
         }
         Chip::Mpu6050(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
+        Chip::Qmi8658(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
         Chip::Atmega328p(_)
         | Chip::Esp32(_)
         | Chip::Esp32s3(_)
@@ -456,6 +462,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
     match chip {
         Chip::Bmp280(dev) | Chip::Bme280(dev) => device::bmp280::input_bands(dev),
         Chip::Mpu6050(dev) => device::mpu6050::input_bands(dev),
+        Chip::Qmi8658(dev) => device::qmi8658::input_bands(dev),
         Chip::Hc595(dev) => device::hc595::input_bands(dev),
         Chip::Ahct125(dev) => device::ahct125::input_bands(dev),
         Chip::HcSr04(dev) => device::hc_sr04::input_bands(dev),
@@ -501,6 +508,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Esp32s3(mcu) => mcu.pin_ratings(),
         Chip::Bmp280(dev) | Chip::Bme280(dev) => crate::device::bmp280::pin_ratings(dev),
         Chip::Mpu6050(dev) => crate::device::mpu6050::pin_ratings(dev),
+        Chip::Qmi8658(dev) => crate::device::qmi8658::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
         Chip::Ahct125(dev) => crate::device::ahct125::pin_ratings(dev),
         Chip::HcSr04(dev) => crate::device::hc_sr04::pin_ratings(dev),
