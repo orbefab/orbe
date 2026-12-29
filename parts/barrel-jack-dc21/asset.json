@@ -2,13 +2,13 @@
   "part": "barrel-jack-dc21",
   "source": {
     "script": "model.py",
-    "sha256": "53f4eabc2c5c6a13c2d269fd05b75296746f628da784bd3675cc195632605414",
-    "bytes": 2263
+    "sha256": "abe04f8421747fff813652336f361d20888da9e0d3ed3fc3db7fdc5f29735614",
+    "bytes": 2587
   },
   "files": {
     "barrel-jack-dc21.glb": {
-      "sha256": "84bedf5614e4435c6adb420cdf9a9c2e95c8b373a19e64c1e2178d71658d1fb6",
-      "bytes": 14228
+      "sha256": "bc5c0d7797f259caf1a3e2ce7f4c6bc3818e26725c9b20c472634197cf2a4875",
+      "bytes": 17072
     },
     "barrel-jack-dc21.anchors.json": {
       "sha256": "3ee58b677beb37df4a3030a6997b7db191859b813501162c91beef78e20910c0",

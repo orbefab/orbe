@@ -15,6 +15,7 @@ crystal at top centre, four corner mounting holes (40.0 x 16.0 mm pitch), and th
 SOIC packages on the back (+Y face).
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -42,6 +43,7 @@ CAN_DEPTH = 12.0  # 12.0 + 1.6 PCB + 1.4 rear ICs = 15.0 mm total depth  # verif
 CAN_RECESS = 1.0  # verify
 CAN_X = 13.0  # 26 mm centre-to-centre spacing  # verify
 CAN_Z = BOARD_Z + PCB_H / 2.0
+GRILLE = (2.0, 0.35, 0.6)  # pitch, wire, behind the can's mouth  # verify
 
 XTAL_L = 10.5  # HC-49/US 4.000 MHz crystal  # verify
 XTAL_H = 3.6  # verify
@@ -56,6 +58,7 @@ _BLACK = plastic("#1A1A1A")
 _MESH = plastic("#23262B", roughness=0.75)
 _SILK = plastic("#F0F0EC")
 _ALU = metal("#CFD3D8")
+_WIRE = plastic("#6E747C", roughness=0.4)
 _TIN = tin()
 _GOLD = gold()
 
@@ -85,20 +88,39 @@ def _pcb():
     return [paint(pcb.clean(), "pcb", _PCB), paint(fuse(rings), "mounting-rings", _GOLD)]
 
 
+def _grille(cx, y):
+    """The wires across one can's mouth, crossing at 45 degrees, as flat strips facing -Y."""
+    pitch, wire, _ = GRILLE
+    reach = int(CAN_INNER_R / pitch)
+    strips = []
+    for turn, deep in ((45.0, 0.0), (-45.0, 0.05)):
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        for k in range(-reach, reach + 1):
+            off = k * pitch
+            half = math.sqrt(CAN_INNER_R**2 - off**2)
+            ends = ((-half, -wire / 2.0), (half, -wire / 2.0), (half, wire / 2.0), (-half, wire / 2.0))
+            points = [bd.Vector(cx + u * c - (off + v) * s, y + deep, CAN_Z + u * s + (off + v) * c) for u, v in ends]
+            strips.append(bd.Face(bd.Wire.make_polygon(points, close=True)))
+    return strips
+
+
 def _transducers():
     y_pcb = -PCB_T / 2.0
     y_tip = y_pcb - CAN_DEPTH
     shells = []
     meshes = []
+    wires = []
     for sx in (-1.0, 1.0):
         cx = sx * CAN_X
         outer = _cyl_y(cx, y_tip, y_pcb, CAN_Z, CAN_R)
         recess = _cyl_y(cx, y_tip - 0.1, y_tip + CAN_RECESS, CAN_Z, CAN_INNER_R)
         shells.append((outer - recess).clean())
         meshes.append(_cyl_y(cx, y_tip + CAN_RECESS - 0.15, y_tip + CAN_RECESS + 0.05, CAN_Z, CAN_INNER_R))
+        wires += _grille(cx, y_tip + GRILLE[2])
     return [
         paint(fuse(shells), "transducers", _ALU),
         paint(fuse(meshes), "meshes", _MESH),
+        paint(bd.Compound(wires), "grilles", _WIRE),
     ]
 
 

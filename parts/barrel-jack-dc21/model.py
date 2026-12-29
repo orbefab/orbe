@@ -8,7 +8,8 @@ centre pin, 2 in front of it the sleeve, and 3 at the -Y side the sleeve's
 switch. Each leg is anchored at its tip, 3.0 below the seat.
 
 The body, 14.4 × 9.0 × 11.0, the 6.5 opening, 9.5 deep, and its 2.0 pin are
-that drawing's too.
+that drawing's too. The front 3.5 is square, and behind it the body is round over the plug's
+axis, the drawing's back view.
 """
 
 import sys
@@ -24,6 +25,7 @@ BODY = (14.4, 9.0, 11.0)  # long, wide, tall
 OPENING = (6.5, 9.5, 6.5)  # diameter, deep, axis height  # verify, axis height
 PIN = 2.0
 FRONT = -6.955  # 13.70 in front of lead 1
+COLLAR = 3.5  # the square front
 LEGS = {1: (6.745, 0.509), 2: (0.751, 0.509), 3: (3.748, -4.495)}  # lead: x, y
 LEG = (0.6, 2.4)  # thick, wide (blades across X)  # verify
 BELOW = 3.0
@@ -40,9 +42,12 @@ def barrel_jack_dc21_shape():
     length, width, height = BODY
     diameter, deep, axis_z = OPENING
     x0 = FRONT
-    body = box(x0 + length / 2.0, 0, height / 2.0, length, width, height) - _along_x(
-        x0 + deep / 2.0 - 0.05, 0, axis_z, diameter / 2.0, deep + 0.1
-    )
+    behind = x0 + (COLLAR + length) / 2.0
+    body = (
+        box(x0 + COLLAR / 2.0, 0, height / 2.0, COLLAR, width, height)
+        + box(behind, 0, axis_z / 2.0, length - COLLAR, width, axis_z)
+        + _along_x(behind, 0, axis_z, height - axis_z, length - COLLAR)
+    ) - _along_x(x0 + deep / 2.0 - 0.05, 0, axis_z, diameter / 2.0, deep + 0.1)
     pin = _along_x(x0 + deep / 2.0 + 1.0, 0, axis_z, PIN / 2.0, deep - 2.0)
     children = [paint(body, "body", _BLACK), paint(pin, "pin", _TIN)]
     thick, wide = LEG

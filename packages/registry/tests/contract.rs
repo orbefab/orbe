@@ -763,7 +763,7 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(regis
         .collect();
     for direct in [
         "nano-board@0.3.7",
-        "usb-cable-mini-b@0.1.3",
+        "usb-cable-mini-b@0.1.4",
         "tactile-switch-6mm@0.2.4",
         "resistor-axial@0.2.4",
         "led-5mm@0.3.5",

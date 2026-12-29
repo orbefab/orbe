@@ -18,12 +18,13 @@ From the WH148 outline: can 16 × 7, bushing 7 × 7, knurled shaft 6 rising
 (15 × 13, `# verify`) is a common kit cap.
 """
 
+import math
 import sys
 from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint, tht
+from cad import glb, mark, paint, tht
 from cad.color import gold, metal, plastic, steel, tin
 from cad.geom import box, cyl_z
 
@@ -36,6 +37,7 @@ POT_PIN = (1.2, 0.5, 6.0)  # wide, thick, below z = 0  # verify
 POT_TERMINALS = (13.0, 1.6)  # the board the pins leave, wide, thick  # verify
 POT_LUG = (7.0, 1.2, 2.0, 1.0)  # radius, wide, along, tall  # verify
 POT_KNOB = (15.0, 13.0, 2.0)  # diameter, tall, gap above the bushing  # verify
+POT_PRINT = ("B10K", 3.0, 4.5)  # on the can's side over the pins, its capitals' height, their middle  # verify
 
 _CAN = metal("#B9BCC2")
 _BASE = plastic("#2B5FA8")
@@ -44,11 +46,32 @@ _STEEL = steel("#D0D3D8")
 _KNOB = plastic("#1B1B1D")
 _POINTER = plastic("#F2F2F2")
 _TIN = tin()
+_INK = plastic("#232326")
 
 
 def potentiometer_wh148_anchors():
     below = POT_PIN[2]
     return [glb.Anchor(lead, f"pin-{lead}", (x, POT_PIN_Y, -below)) for lead, x in POT_PINS]
+
+
+def _stamp():
+    """The value round the can's side that faces the pins, read with the shaft up."""
+    word, size, z = POT_PRINT
+    radius = POT_CAN[0] / 2.0 + 0.06
+
+    def wrap(point):
+        turn = -math.pi / 2.0 + point.X / radius
+        return bd.Vector(radius * math.cos(turn), radius * math.sin(turn), z + point.Y)
+
+    faces = []
+    for bar in mark.strokes(0.0, 0.0, 0.0, word, size):
+        middle = bar.center()
+        flat = [vertex.center() for vertex in bar.vertices()]
+        flat.sort(key=lambda p: math.atan2(p.Y - middle.Y, p.X - middle.X))  # counter-clockwise, so it faces out
+        a, b, c, d = (wrap(p) for p in flat)
+        for corners in ((a, b, c), (a, c, d)):
+            faces.append(bd.Face(bd.Wire.make_polygon(corners, close=True)))
+    return paint(bd.Compound(faces), "value", _INK)
 
 
 def potentiometer_wh148_shape():
@@ -84,6 +107,7 @@ def potentiometer_wh148_shape():
     pointer = box(0, knob_d / 4.0, knob_z + knob_h + 0.01, 0.8, knob_d / 2.0 - 1.0, 0.02)
     turning += [paint(knob, "knob", _KNOB), paint(pointer, "knob-pointer", _POINTER)]
     children.append(bd.Compound(children=turning, label="shaft"))
+    children.append(_stamp())
     for lead, x in POT_PINS:
         children.append(paint(tht.square_lead(x, POT_PIN_Y, -below, 0.0, pin_w, pin_t), f"pin-{lead}", _TIN))
     return bd.Compound(children=children, label="pot_wh148")

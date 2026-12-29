@@ -2,13 +2,13 @@
   "part": "battery-aa-4x",
   "source": {
     "script": "model.py",
-    "sha256": "e601332bd3a187b16e6c65e0b50488334b2bf75280c4bc89e0f20618b5112481",
-    "bytes": 5618
+    "sha256": "cf7d8b5bbd387494455474397441d77d2ea183813671d155017ee49efc634998",
+    "bytes": 5629
   },
   "files": {
     "battery-aa-4x.glb": {
-      "sha256": "ea6c0a39f78de623991244609d7a5fcdae1666a890b9d33bc22be141b7feb0db",
-      "bytes": 199772
+      "sha256": "f74946650d6d3a543e7bfcafa4c244cbe8d7f3bbefc35eebfa4c17ad630991e7",
+      "bytes": 141148
     },
     "battery-aa-4x.anchors.json": {
       "sha256": "d8d9895fd11828f4807bdb0a287abdf941a14542997af978878a529a3dfbd9bf",

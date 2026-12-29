@@ -12,6 +12,8 @@ tail are this model's own (# verify). The real panel's FPC has 12 contacts
 with the backlight on LEDA and LEDK. This part's tail carries the eight
 pins its model reads, one pad each, lead 1 at the -X end.
 
+The front has the glass's clear rim and the driver chip on the ledge at the tail's edge.
+
 `glass` is the active area, its own node, so a viewer can draw the screen on
 it. Its top is the panel's top, in a pocket cut from the body.
 """
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, paint, panel
 from cad.color import copper, plastic
 from cad.geom import box
 
@@ -34,6 +36,8 @@ TAIL = 3.0  # verify
 TAIL_T = 0.1  # verify
 PAD = (0.6, 1.2)  # verify
 PAD_T = 0.03  # verify, under the tail, so each pad's underside is its anchor
+LEDGE = 3.0  # verify
+DRIVER = (14.0, 1.0)  # verify
 LEADS = tuple(range(1, 9))
 
 _BODY = plastic("#2A2D33", roughness=0.15)
@@ -64,6 +68,7 @@ def st7789_tft_shape():
     for lead in LEADS:
         x, y = _pad_xy(lead)
         children.append(paint(box(x, y, PAD_T / 2.0, PAD[0], PAD[1], PAD_T), f"lead-{lead}", _COPPER))
+    children += panel.front(PANEL, ACTIVE, gy, LEDGE, DRIVER, tail_w)
     return bd.Compound(children=children, label="st7789_tft")
 
 

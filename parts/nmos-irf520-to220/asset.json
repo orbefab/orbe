@@ -2,13 +2,13 @@
   "part": "nmos-irf520-to220",
   "source": {
     "script": "model.py",
-    "sha256": "921d10a3efbe604a669debd88ebfeb47c4c283278b586dc46b4653d0177f72a6",
-    "bytes": 2193
+    "sha256": "7b144d34e85af7365484c40f3c425edc6ead8ae8c80b1721620c572fab152242",
+    "bytes": 1974
   },
   "files": {
     "nmos-irf520-to220.glb": {
-      "sha256": "e85de122cad4df3571dce8e175cd15f21b7e142ff888a86b737174ea40885f8c",
-      "bytes": 63380
+      "sha256": "4bf01be5792d1dc37df2a93ee027e5c94967fcf329b90bca5d5ce032d784f99d",
+      "bytes": 15764
     },
     "nmos-irf520-to220.anchors.json": {
       "sha256": "937af28ef66a7696540040c574a4aa0e13bef7f5d4d396ca3740ecca140a4b5f",
@@ -20,7 +20,7 @@
     "max": [5, 2.25, 15.65]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3"],
-  "draw_calls": 6,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_in": 7,
+      "primitives_out": 7
     }
   }
 }
