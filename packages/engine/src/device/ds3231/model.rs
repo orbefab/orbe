@@ -124,7 +124,7 @@ fn after(at: Time, ps: u64) -> Time {
 }
 
 fn bcd(value: u8) -> u8 {
-    value / 10 << 4 | value % 10
+    ((value / 10) << 4) | (value % 10)
 }
 
 fn binary(bcd: u8) -> u8 {
@@ -356,7 +356,7 @@ impl Ds3231 {
                 byte & EN32KHZ | byte & old & (OSF | ALARMS)
             }
             // The year, the alarms and the aging offset.
-            ..=AGING => byte,
+            6..CONTROL | AGING => byte,
             _ => old,
         };
     }
