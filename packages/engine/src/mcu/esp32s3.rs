@@ -25,9 +25,9 @@ use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware, WireRatings, WireTx,
-    chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
-    resolve_ratings, resolve_tx_draw,
+    BROWN_OUT_BAND_V, CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware,
+    WireRatings, WireTx, chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings,
+    resolve_cpu_draw, resolve_ratings, resolve_tx_draw,
 };
 
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
@@ -53,8 +53,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
-        // The supply watch below turns low at the brown-out threshold, where the chip powers
-        // down, so its pads read low there.
+        // The supply watch below turns low there, where the chip is off, so its pads read low.
         off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
@@ -77,8 +76,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     // - `rise` turns high once V(VCC) - V(GND) enters the recommended operating range
     //   (3.0 V min, ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2), from the least
     //   supply `rating.supply_low` takes as at it.
-    // - `fall` turns low at or below the brown-out threshold (2.44 V, ESP-IDF v5.5.5
-    //   `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`; ESP32-S3 Series Datasheet v2.2 Section 2.5.3).
+    // - `fall` turns low where the chip is off.
     let supply = |offset| Signal {
         terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],
         offset,
@@ -86,6 +84,12 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(least_quiet_supply(s3::OPERATING_SUPPLY_MIN_V) - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
+        guaranteed: None,
+    });
+    watches.push(Watch {
+        rise: supply(s3::BROWN_OUT_V + BROWN_OUT_BAND_V),
+        fall: supply(s3::BROWN_OUT_V),
         gate: None,
         guaranteed: None,
     });
@@ -98,7 +102,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     // release) is at least 0.75 * VDD and `VIL_nRST` (chip reset) at most 0.25 * VDD, the same
     // fractions as the GPIOs' `input_threshold`. The sheet gives no hysteresis figure, so the
     // band between the two is the hysteresis. Like a pad, it reads low, reset held, while the
-    // supply is at or below the brown-out threshold, where the chip is powered down.
+    // supply is at or below `MIN_SUPPLY_V`, where the chip is off.
     if let Some(chip_pu) = mcu.chip_pu() {
         signals.push(("CHIP_PU", watches.len()));
         watches.push(pads.input(chip_pu, &mcu.input_threshold));
@@ -226,7 +230,7 @@ pub struct Esp32s3 {
 /// from what it does, as [`s3::Load`] names it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Esp32s3Draw {
-    /// Unpowered, held by a brown-out, or stopped after its supply came back.
+    /// Unpowered, or held in reset.
     pub off: Value,
     pub light_sleep: Value,
     /// The light sleep's where the part leaves it out.

@@ -141,6 +141,8 @@ pub(crate) enum Start {
     PowerOn,
     /// A deep sleep, with the RTC domain as [`Soc::take_rtc`] left it.
     DeepSleep,
+    /// A reset of the digital core, with the same.
+    CoreReset,
     /// A reset of both CPUs, which booted them again at this tick.
     Cpus(Tick),
 }
@@ -159,6 +161,7 @@ pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc, st
     });
     let windowbase = windowbase.expect("WINDOWBASE in the state");
     core.set_special(Sr::WindowBase, windowbase);
+    let rtc_stays = matches!(start, Start::DeepSleep | Start::CoreReset);
     let mut interrupt = 0;
     for value in state {
         match *value {
@@ -177,11 +180,11 @@ pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc, st
                 }
             }
             Value::Register(addr, _) if start != Start::PowerOn && kept(addr) => {}
-            Value::Register(addr, _) if start == Start::DeepSleep && soc.sleeps_with(addr) => {}
+            Value::Register(addr, _) if rtc_stays && soc.sleeps_with(addr) => {}
             Value::Register(addr, word) => {
                 let (at, word) = match start {
                     Start::PowerOn => (Tick(0), word),
-                    Start::DeepSleep => (Tick(0), soc.holding(addr, word)),
+                    Start::DeepSleep | Start::CoreReset => (Tick(0), soc.holding(addr, word)),
                     Start::Cpus(at) if CLOCK_GATES.contains(&addr) => {
                         (at, word | soc.clock_gates(addr))
                     }
@@ -189,7 +192,7 @@ pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc, st
                 };
                 soc.restore_at(at, addr, word);
             }
-            Value::Word(addr, _) if start == Start::DeepSleep && RTC_FAST.contains(&addr) => {}
+            Value::Word(addr, _) if rtc_stays && RTC_FAST.contains(&addr) => {}
             Value::Word(addr, word) => soc.poke(addr, &word.to_le_bytes()),
         }
     }

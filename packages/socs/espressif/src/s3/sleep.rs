@@ -64,6 +64,7 @@ pub(crate) const PWC: u32 = 0x88;
 pub(crate) const DIG_PWC: u32 = 0x90;
 pub(crate) const EXT_WAKEUP1: u32 = 0xe0;
 pub(crate) const EXT_WAKEUP1_STATUS: u32 = 0xe4;
+pub(crate) const BROWN_OUT: u32 = 0xe8;
 pub(crate) const SLP_REJECT_CAUSE: u32 = 0x128;
 pub(crate) const SLP_WAKEUP_CAUSE: u32 = 0x130;
 pub(crate) const INT_ENA_W1TS: u32 = 0x138;
@@ -121,9 +122,15 @@ const INT_SLP_WAKEUP: u32 = 1 << 0;
 const INT_SLP_REJECT: u32 = 1 << 1;
 const INT_BROWN_OUT: u32 = 1 << 9;
 const INT_MAIN_TIMER: u32 = 1 << 10;
-/// `INT_ENA` bits the model keeps without ending the run. Brown-out is kept and never raised
-/// (IDF enables it at start-up).
+/// `INT_ENA` bits the model runs. IDF enables this one at start-up.
 const INT_ENA_ALLOWED: u32 = INT_BROWN_OUT;
+
+/// `RTC_CNTL_BROWN_OUT_REG`'s `DET`, whether the supply is too low, `ENA` and `RST_ENA`, and its
+/// reset value.
+const BROWN_OUT_DET: u32 = 1 << 31;
+const BROWN_OUT_ENA: u32 = 1 << 30;
+const BROWN_OUT_RST_ENA: u32 = 1 << 26;
+const BROWN_OUT_RESET: u32 = 0x43ff_0010;
 
 /// `RTC_CNTL_OPTIONS0_REG`: `RTC_CNTL_XTL_FORCE_PU` (bit 13).
 const XTL_FORCE_PU: u32 = 1 << 13;
@@ -220,6 +227,9 @@ pub(crate) struct RtcSleep {
     int_raw: u32,
     reject_cause: u32,
     wakeup_cause: u32,
+    brown_out: u32,
+    /// The supply is at or under [`super::BROWN_OUT_V`].
+    under: bool,
 }
 
 impl RtcSleep {
@@ -243,6 +253,8 @@ impl RtcSleep {
             int_raw: 0,
             reject_cause: 0,
             wakeup_cause: 0,
+            brown_out: BROWN_OUT_RESET,
+            under: false,
         }
     }
 
@@ -305,6 +317,7 @@ impl RtcSleep {
             SLP_REJECT_CONF => self.slp_reject_conf = value,
             SLP_REJECT_CAUSE => self.reject_cause = value & 0x3_ffff,
             SLP_WAKEUP_CAUSE => self.wakeup_cause = value & 0x1_ffff,
+            BROWN_OUT => self.brown_out = value & !BROWN_OUT_DET,
             _ => return false,
         }
         true
@@ -332,6 +345,7 @@ impl RtcSleep {
             SLP_REJECT_CONF => self.slp_reject_conf,
             SLP_REJECT_CAUSE => self.reject_cause,
             SLP_WAKEUP_CAUSE => self.wakeup_cause,
+            BROWN_OUT => self.brown_out | (u32::from(self.browned_out()) * BROWN_OUT_DET),
             _ => return None,
         })
     }
@@ -402,11 +416,50 @@ impl RtcSleep {
             }
             INT_CLR => {
                 self.int_raw &= !value;
+                self.detect();
+            }
+            BROWN_OUT => {
+                self.brown_out = value & !BROWN_OUT_DET;
+                self.detect();
             }
             SLP_REJECT_CONF => self.slp_reject_conf = value,
             _ => return Ok(Write::Unkept),
         }
         Ok(Write::Kept)
+    }
+
+    /// The supply stands at or under the brown-out level, or over it.
+    pub(crate) fn supply(&mut self, under: bool) {
+        self.under = under;
+        self.detect();
+    }
+
+    /// Whether the brown-out detector is on and finds the supply too low.
+    fn browned_out(&self) -> bool {
+        self.under && self.brown_out & BROWN_OUT_ENA != 0
+    }
+
+    /// A clear of the detector's interrupt does not outlast a supply that stays low.
+    fn detect(&mut self) {
+        if self.browned_out() {
+            self.int_raw |= INT_BROWN_OUT;
+        }
+    }
+
+    /// Whether the detector resets the chip by itself, with no interrupt.
+    pub(crate) fn brown_out_resets(&self) -> bool {
+        self.brown_out & BROWN_OUT_ENA != 0 && self.brown_out & BROWN_OUT_RST_ENA != 0
+    }
+
+    /// `RTC_CNTL`'s interrupt line.
+    pub(crate) fn line(&self) -> bool {
+        self.int_raw & self.int_ena & INT_ENA_ALLOWED != 0
+    }
+
+    /// The bootloader turns the interrupts off and clears them.
+    pub(crate) fn clear_interrupts(&mut self) {
+        (self.int_ena, self.int_raw) = (0, 0);
+        self.detect();
     }
 
     /// The wakeup sources the program enabled.
@@ -556,7 +609,7 @@ impl RtcSleep {
         self.int_raw |= INT_SLP_WAKEUP;
         self.pass_alarm(sources);
         if deep {
-            (self.int_ena, self.int_raw) = (0, 0);
+            self.clear_interrupts();
         }
     }
 
@@ -595,6 +648,32 @@ mod tests {
             asleep.look(at, rtc.wakes(at, &gpio), rtc.runs(&asleep, at));
         }
         asleep.next()
+    }
+
+    /// A clear does not outlast a supply that stays low, and a detector turned off finds nothing.
+    #[test]
+    fn the_brown_out_detector_interrupts_while_the_supply_is_low() {
+        let mut rtc = RtcSleep::new();
+        let write = |rtc: &mut RtcSleep, offset, value| {
+            assert_eq!(rtc.write(Tick(0), offset, value), Ok(Write::Kept));
+        };
+        write(&mut rtc, INT_ENA, INT_BROWN_OUT);
+        assert!(!rtc.line());
+        rtc.supply(true);
+        assert!(rtc.line());
+        assert_eq!(rtc.read(BROWN_OUT), Some(BROWN_OUT_RESET | BROWN_OUT_DET));
+        write(&mut rtc, INT_CLR, INT_BROWN_OUT);
+        assert!(rtc.line(), "still low");
+        rtc.supply(false);
+        assert!(rtc.line(), "not cleared yet");
+        write(&mut rtc, INT_CLR, INT_BROWN_OUT);
+        assert!(!rtc.line());
+        write(&mut rtc, BROWN_OUT, 0);
+        rtc.supply(true);
+        assert!(!rtc.line(), "off");
+        assert!(!rtc.brown_out_resets());
+        write(&mut rtc, BROWN_OUT, BROWN_OUT_ENA | BROWN_OUT_RST_ENA);
+        assert!(rtc.brown_out_resets());
     }
 
     #[test]

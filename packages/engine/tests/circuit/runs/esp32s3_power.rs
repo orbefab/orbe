@@ -161,10 +161,31 @@ fn an_esp32s3_whose_supply_goes_off_as_it_starts_starts_again() {
     starts_again("esp32s3-stock-serial", &[(3, 1)], 0.0, 300);
 }
 
-/// 2.44 V stops the chip, and only 3.0 V starts it.
+/// 2.3 V turns the chip off, and only 3.0 V starts it.
 #[test]
-fn an_esp32s3_starts_again_after_a_dip_to_its_brown_out_level() {
-    starts_again("esp32s3-stock-serial", &[(250, 20)], 2.44, 300);
+fn an_esp32s3_starts_again_after_a_dip_that_turns_it_off() {
+    starts_again("esp32s3-stock-serial", &[(250, 20)], 2.3, 300);
+}
+
+/// The sketch stays up from its seventh start on, which its count in RTC memory says. IDF's detector
+/// is set to 2.44 V. Its handler prints and restarts the chip, which it finds too low again until
+/// the supply is back.
+#[test]
+fn a_short_dip_browns_an_esp32s3_out_and_it_keeps_its_rtc_memory() {
+    let supply = [(3000, 2.35), (3020, 3.3), (3200, 2.42), (3220, 3.3)];
+    let mut session = open("esp32s3-stock-crash", &supply);
+    session.advance_to(Time::from_ps(3000 * MS));
+    let mut read = printed(&session, 0);
+    assert!(read.ends_with("start 7, reason 4\nup\r\n"), "{read}");
+    for (until, back) in [(3200, "8, reason 9"), (3400, "9, reason 9")] {
+        session.advance_to(Time::from_ps(until * MS));
+        assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+        let text = printed(&session, read.len());
+        let (low, up) = text.split_once("start ").expect("starts again");
+        assert!(low.contains("Brownout detector was triggered"), "{text}");
+        assert_eq!(up, format!("{back}\nup\r\n"), "{text}");
+        read = printed(&session, 0);
+    }
 }
 
 /// The sketch sleeps from soon after its start to 50 ms later, and twice more.
@@ -251,7 +272,7 @@ fn an_esp32s3_lets_go_of_its_pins_while_its_supply_is_off() {
     assert!(volts(&session, "GPIO4") > 3.2 && volts(&session, "TX") > 3.2);
 }
 
-/// One call and calls at random times give one run.
+/// One call and calls at random times give one run, over a brown-out too.
 #[test]
 fn an_esp32s3_run_in_any_steps_is_the_same_run_over_its_power_cycles() {
     let supply = [

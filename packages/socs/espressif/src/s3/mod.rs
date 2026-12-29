@@ -111,14 +111,18 @@ pub use spi1::FlashRefusal;
 pub use spi2::{Pads, Phase, Setting, Transfer};
 pub use timers::{Reset, Watchdog};
 
-/// Supply voltage at or below which the ESP32-S3 drops into brown-out reset (volts).
+/// Supply voltage the chip's brown-out detector finds too low, at or below it (volts).
 ///
 /// ESP32-S3 Series Datasheet v2.2 Section 2.5.3 lists the brown-out detector as a chip reset
 /// source without a numeric trip table or hysteresis figure, and ESP32-S3 Technical Reference
 /// Manual v1.8 likewise publishes no numeric brown-out hysteresis. ESP-IDF v5.5.5
 /// (`CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level) places the
-/// ESP32-S3 brown-out threshold at 2.44 V.
-pub const MIN_SUPPLY_V: f64 = 2.44;
+/// ESP32-S3 brown-out threshold at 2.44 V. The model takes any level a program picks as this one.
+pub const BROWN_OUT_V: f64 = 2.44;
+
+/// Supply voltage at or below which the chip is off and forgets its memory (volts). Neither the
+/// datasheet nor TRM v1.8 gives one, so it is the classic ESP32's.
+pub const MIN_SUPPLY_V: f64 = 2.3;
 
 /// Minimum recommended operating supply voltage `VDD` (volts).
 ///
@@ -269,8 +273,9 @@ pub enum Halt {
     /// The LEDC updates or MCPWM events that took effect at `at` moved a pad's drive, after the
     /// `Change` at `at` that holds any records. [`Esp32s3::drive`] gives the new drives.
     Moved(Tick),
-    /// The chip goes into a deep sleep at this tick, and runs on once `fall_asleep` has it asleep.
-    Asleep(Tick),
+    /// The digital core goes down at this tick, for a deep sleep or a reset of its own, and the
+    /// chip runs on once `go_down` has it there.
+    Down(Tick),
     /// The run ended at this tick. The chip runs no further.
     Fault(Tick, Fault),
 }
@@ -278,7 +283,7 @@ pub enum Halt {
 impl Halt {
     pub fn at(self) -> Tick {
         match self {
-            Halt::Change { at, .. } | Halt::Moved(at) | Halt::Asleep(at) | Halt::Fault(at, _) => at,
+            Halt::Change { at, .. } | Halt::Moved(at) | Halt::Down(at) | Halt::Fault(at, _) => at,
         }
     }
 }
@@ -333,8 +338,10 @@ const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
 /// `components/soc/esp32s3/include/soc/reset_reasons.h` and
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`).
 const RESET_STATE_POWERON: u32 = 0x0000_f041;
-/// The same after a deep sleep, with cause `0x05` (`RESET_REASON_CORE_DEEP_SLEEP`) on both CPUs.
+/// The same after a deep sleep, with cause `0x05` (`RESET_REASON_CORE_DEEP_SLEEP`) on both CPUs,
+/// and after a store of `RTC_CNTL_SW_SYS_RST`, with `0x03` (`RESET_REASON_CORE_SW`).
 const RESET_STATE_DEEP_SLEEP: u32 = 0x0000_f145;
+const RESET_STATE_CORE_SW: u32 = 0x0000_f0c3;
 
 /// A record that reads, waiting for its answer. It is an SPI transfer of SPI2 or SPI3, or an I2C
 /// record of I2C0 or I2C1, by port.
@@ -367,6 +374,25 @@ enum After {
     PowerOn,
     /// It fell into a deep sleep at this tick, with the RTC domain of this chip.
     DeepSleep(Box<Soc>, Tick),
+    /// Its program reset the digital core at this tick, with the same.
+    CoreReset(Box<Soc>, Tick),
+}
+
+/// What the digital core goes down for.
+#[derive(Clone, Copy, Debug)]
+enum Down {
+    Asleep(Sleeping),
+    /// A reset at this tick.
+    Reset(Tick),
+}
+
+impl Down {
+    fn at(self) -> Tick {
+        match self {
+            Down::Asleep(asleep) => asleep.entered,
+            Down::Reset(at) => at,
+        }
+    }
 }
 
 /// One ESP32-S3 running its firmware, on the timeline a run sees.
@@ -389,9 +415,9 @@ pub struct Esp32s3 {
     usb_host: bool,
     /// The sleep it is in, while its cores stand.
     sleeping: Option<Sleeping>,
-    /// The deep sleep its program asked for and the PC after that store, until the halt that says
-    /// so and [`Esp32s3::fall_asleep`].
-    falls: Option<(Sleeping, Pc)>,
+    /// What its program asked for that takes the digital core down, and the PC after that store,
+    /// until the halt that says so and [`Esp32s3::go_down`].
+    down: Option<(Down, Pc)>,
     /// When the RTC watchdog resets the chip in the deep sleep it is in.
     dog: Option<Expiry>,
     /// The drive of each netted pad, as the last reported image left it.
@@ -552,8 +578,12 @@ impl Esp32s3 {
                     None => (Start::PowerOn, None),
                     Some(After::PowerOn) => (Start::PowerOn, Some(RESET_STATE_POWERON)),
                     Some(After::DeepSleep(old, at)) => {
-                        soc.take_rtc(*old, at);
+                        soc.take_rtc(*old, at, true);
                         (Start::DeepSleep, Some(RESET_STATE_DEEP_SLEEP))
+                    }
+                    Some(After::CoreReset(old, at)) => {
+                        soc.take_rtc(*old, at, false);
+                        (Start::CoreReset, Some(RESET_STATE_CORE_SW))
                     }
                 };
                 boot::apply(&state, &mut core, &mut soc, start);
@@ -605,11 +635,18 @@ impl Esp32s3 {
         self.start_over(After::PowerOn);
     }
 
-    /// Falls into the deep sleep that [`Halt::Asleep`] told of. The digital core loses its power,
-    /// so the chip starts over with what the RTC domain keeps, and sleeps with tick 0 at the tick it
-    /// fell asleep.
-    pub(crate) fn fall_asleep(&mut self) {
-        let (was, pc) = self.falls.take().expect("a halt told of the sleep");
+    /// Takes the digital core down as [`Halt::Down`] told. The chip starts over with what the RTC
+    /// domain keeps, with tick 0 at the tick of the halt, and in a deep sleep it sleeps there first.
+    pub(crate) fn go_down(&mut self) {
+        let (down, pc) = self.down.take().expect("a halt told of it");
+        let was = match down {
+            Down::Asleep(was) => was,
+            Down::Reset(at) => {
+                let old = Box::new(self.soc.clone());
+                self.start_over(After::CoreReset(old, at));
+                return;
+            }
+        };
         let dog = self.soc.watchdogs.resets_asleep(was.entered);
         let old = Box::new(self.soc.clone());
         self.start_over(After::DeepSleep(old, was.entered));
@@ -884,7 +921,7 @@ impl Esp32s3 {
             psram: None,
             usb_host: true,
             sleeping: None,
-            falls: None,
+            down: None,
             dog: None,
             never_wakes: None,
             changed: None,
@@ -1120,7 +1157,7 @@ impl Esp32s3 {
                     pc: self.cores.core(id).pc(),
                 };
                 if asleep.deep {
-                    self.falls = Some((asleep, pc));
+                    self.down = Some((Down::Asleep(asleep), pc));
                 } else {
                     self.soc.enter_sleep(entered);
                     self.sleeping = Some(asleep);
@@ -1157,6 +1194,10 @@ impl Esp32s3 {
                                 continue;
                             }
                             Ending::Restart(Some(cause)) => Fault::FaultRestart(cause, pc),
+                            Ending::CoreReset => {
+                                self.down = Some((Down::Reset(now), pc));
+                                continue;
+                            }
                             Ending::Reboot => {
                                 self.reboot();
                                 continue;
@@ -1236,7 +1277,7 @@ impl Esp32s3 {
     }
 
     /// Ends the sleep `asleep` at `at`, for `sources`. After a deep one the chip boots there, as
-    /// [`Esp32s3::fall_asleep`] left it.
+    /// [`Esp32s3::go_down`] left it.
     fn wake(&mut self, asleep: Sleeping, at: Tick, sources: u32) {
         self.sleeping = None;
         self.soc.wake_from_sleep(&asleep, at, sources);
@@ -1547,10 +1588,10 @@ impl Esp32s3 {
         let fault = self
             .fault
             .map(|(at, fault)| (at, 2, Halt::Fault(at, fault)));
-        let falls = self
-            .falls
-            .map(|(asleep, _)| (asleep.entered, 3, Halt::Asleep(asleep.entered)));
-        [change, moved, fault, falls]
+        let down = self
+            .down
+            .map(|(down, _)| (down.at(), 3, Halt::Down(down.at())));
+        [change, moved, fault, down]
             .into_iter()
             .flatten()
             .min_by_key(|&(at, rank, _)| (at, rank))
@@ -1620,7 +1661,7 @@ impl Esp32s3 {
                 self.soc.note_pcnt_pins(at);
                 self.shown = self.soc.image();
             }
-            Halt::Asleep(_) => self.ended = true,
+            Halt::Down(_) => self.ended = true,
             Halt::Fault(..) => {
                 self.fault = None;
                 self.ended = true;
@@ -1815,6 +1856,16 @@ impl Esp32s3 {
         let apb = self.soc.clock.source.apb();
         self.soc.uart.note_pins(at, &self.soc.gpio, apb);
         self.soc.note_pcnt_pins(at);
+    }
+
+    /// The supply stands at or under [`BROWN_OUT_V`] from now on, or over it.
+    pub(crate) fn supply(&mut self, under: bool) {
+        self.soc.sleep.supply(under);
+    }
+
+    /// Whether the program has the brown-out detector reset the chip by itself.
+    pub(crate) fn brown_out_resets(&self) -> bool {
+        self.soc.sleep.brown_out_resets()
     }
 
     /// The next console byte whose packet went at or before `through`, with that tick.

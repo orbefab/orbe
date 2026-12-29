@@ -430,9 +430,10 @@ pub(crate) enum Ending {
     FlashCommand(FlashRefusal),
     /// It took this pad of the flash for another use.
     FlashPin(u8),
-    /// It reset the whole chip, or the PRO CPU of a chip not booted from flash, from
-    /// `esp_restart` when the cause is `None`.
+    /// It reset a chip not booted from flash, from `esp_restart` when the cause is `None`.
     Restart(Option<ResetCause>),
+    /// It reset the digital core, so the chip boots again with what the RTC keeps.
+    CoreReset,
     /// Both CPUs were reset, so the chip boots again.
     Reboot,
     /// It set something the model does not run.
@@ -2556,9 +2557,11 @@ impl Soc {
         let settled = self.settle(now);
         settled
             | self.gdma.interrupt_sources()
-            | self
-                .matrix
-                .sources(self.watchdogs.lines(), self.gpio.pending() != 0)
+            | self.matrix.sources(
+                self.watchdogs.lines(),
+                self.gpio.pending() != 0,
+                self.sleep.line(),
+            )
     }
 
     /// Settles each peripheral of [`Peripheral`] at `now` and returns the sources they hold high.
@@ -3114,9 +3117,13 @@ impl Soc {
     /// keeps through it: RTC memory, the RTC's timer and sleep registers, its side of the pads with
     /// their holds, and the words the program left there. Tick 0 of this chip is `entered`, and the
     /// random numbers go on from there.
-    pub(crate) fn take_rtc(&mut self, mut old: Soc, entered: Tick) {
-        let powered = old.sleep_config().rtc_pads_powered();
-        old.gpio.sleep(entered, powered);
+    pub(crate) fn take_rtc(&mut self, mut old: Soc, entered: Tick, asleep: bool) {
+        if asleep {
+            let powered = old.sleep_config().rtc_pads_powered();
+            old.gpio.sleep(entered, powered);
+        } else {
+            old.sleep.clear_interrupts();
+        }
         old.gpio.reset_core(Tick(0));
         self.gpio = old.gpio;
         self.rtc_fast = old.rtc_fast;
@@ -3492,12 +3499,16 @@ impl Soc {
             cycle
         };
         let now = self.stamp(at);
-        let ends = if self.boots_again {
-            SYS_RST
+        let resets = if word == RTC_CNTL + OPTIONS0 {
+            (value & mask) << shift
         } else {
-            SYS_RST | app::PROCPU_RST
+            0
         };
-        if word == RTC_CNTL + OPTIONS0 && ((value & mask) << shift) & ends != 0 {
+        if self.boots_again && resets & SYS_RST != 0 {
+            self.ending = Some(Ending::CoreReset);
+            return Err(Exit::Stop);
+        }
+        if !self.boots_again && resets & (SYS_RST | app::PROCPU_RST) != 0 {
             self.ending = Some(Ending::Restart(self.reset_cause()));
             return Err(Exit::Stop);
         }

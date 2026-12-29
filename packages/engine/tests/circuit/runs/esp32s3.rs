@@ -1494,20 +1494,20 @@ fn gpio20_shows_usb_dp_pullup_until_firmware_takes_the_pin() {
     assert_eq!(edges[0].1, '0', "clearing DP_PULLUP releases pull-up");
 }
 
-/// Sitting at the 2.44 V brown-out level or rising partway (below the 3.0 V Table 5-2 operating
+/// Sitting at 2.3 V, where the chip is off, or rising partway (below the 3.0 V Table 5-2 operating
 /// minimum) keeps the ESP32-S3 stopped; reaching 3.0 V starts it again.
 #[test]
-fn supply_hysteresis_holds_reset_at_brownout_until_operating_range() {
+fn supply_hysteresis_holds_the_chip_off_until_operating_range() {
     let dir = Scratch::new();
 
-    // Drop to exact 2.44 V at 150 ms, step to 2.9 V at 250 ms (still below 3.0 V): stays stopped
+    // Drop to exact 2.3 V at 150 ms, step to 2.9 V at 250 ms (still below 3.0 V): stays stopped
     // and silent through 350 ms.
     let mut held = example();
     held["parts"][0]["voltage"] = serde_json::json!({
         "kind": "steps",
         "initial": { "value": 3.3, "unit": "V" },
         "events": [
-            { "t_ps": 150_000_000_000u64, "level": { "value": 2.44, "unit": "V" } },
+            { "t_ps": 150_000_000_000u64, "level": { "value": 2.3, "unit": "V" } },
             { "t_ps": 250_000_000_000u64, "level": { "value": 2.9, "unit": "V" } }
         ]
     });
@@ -1519,7 +1519,7 @@ fn supply_hysteresis_holds_reset_at_brownout_until_operating_range() {
     assert_eq!(
         edges.len(),
         2,
-        "expected rise at 100 ms and fall at 150 ms brown-out only: {edges:?}"
+        "expected rise at 100 ms and fall at 150 ms only: {edges:?}"
     );
     assert_eq!(edges[0].1, '1');
     assert_eq!(edges[1].1, '0');

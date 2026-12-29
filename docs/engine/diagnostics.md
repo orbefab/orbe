@@ -762,7 +762,7 @@ A chip's firmware reset the chip from the store at `pc`, in a way the model does
 
 Refs are the chip. `t_ps` is the time of the store.
 
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is neither.
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` in `RTC_CNTL_OPTIONS0_REG` on a chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. A chip booted from flash boots again after either, which is neither.
 
 ## chip.sleeps_forever
 
@@ -821,7 +821,7 @@ A chip's firmware reset the chip from the store at `pc` after recording `reason`
 
 Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
-`pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
+`pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
 
 - `panic`: the hint `ESP_RST_PANIC`, which IDF's panic handler records after an abort, an assert or an unhandled exception.
 - `interrupt_watchdog`: `ESP_RST_INT_WDT`.
