@@ -731,6 +731,10 @@ pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Fl
                 last.push(arg.clone());
                 last.extend(value.map(String::from));
             }
+            // First, where no condition can read it as text.
+            Word::Flag if name == "step" && arg == orbe_session::CHIP_TIME => {
+                words.insert(0, arg.clone());
+            }
             Word::Flag => words.push(arg.clone()),
         }
     }

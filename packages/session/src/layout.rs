@@ -27,7 +27,7 @@ pub fn layout_at(
     let mut live = Live::new("layout", files.clone());
     for command in [
         Command::Open(scene.to_path_buf()),
-        Command::Step(Step::For(at)),
+        Command::Step(Step::For(at), false),
     ] {
         let reply = live.run(&command);
         if !reply.ok() {

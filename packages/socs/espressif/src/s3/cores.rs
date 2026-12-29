@@ -60,13 +60,14 @@
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
+use orbe_mcu::Place;
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::app::{Move, Steer};
 use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
 use super::{Crash, CrashKind, Refused};
-use crate::host::{crash_sign, panicked};
+use crate::host::{crash_sign, panicked, place};
 use crate::running::Running;
 
 /// Which of the S3's two CPUs.
@@ -231,6 +232,15 @@ impl Cores {
     /// The core `id`, which has started.
     pub(crate) fn core(&self, id: CoreId) -> &Xtensa {
         &self.lane(id).expect("a started core").core
+    }
+
+    /// Where each started core stands, its stack read with `word`.
+    pub(crate) fn places(&self, word: impl Fn(u32) -> Option<u32>, mut saw: impl FnMut(Place)) {
+        for id in [CoreId::Pro, CoreId::App] {
+            if let Some(lane) = self.lane(id) {
+                saw(place(id, &lane.core, &word));
+            }
+        }
     }
 
     fn lane(&self, id: CoreId) -> Option<&Lane> {

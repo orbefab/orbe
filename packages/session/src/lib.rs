@@ -29,7 +29,8 @@ pub const EXIT_LOST: u8 = 4;
 
 pub use built::{ModelGeometry, ModelTree, Primitive, TreeNode, model_geometry, model_size};
 pub use command::{
-    COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec, takes_text,
+    CHIP_TIME, COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec,
+    takes_text,
 };
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::{Duration, ms_text, ms_value, shown as time_text};

@@ -46,6 +46,7 @@ use crate::target::{
 mod bound;
 mod budget;
 pub(crate) mod card;
+mod chip_time;
 mod exercise;
 mod frame;
 mod light;
@@ -181,6 +182,8 @@ struct Open {
     judged: Vec<Diagnostic>,
     /// The supplies and grounds the reader is in doubt about, each as its pin and the message.
     doubts: Vec<(Vec<String>, String)>,
+    /// Where each chip's CPUs stood in the step that runs, when it says where their time went.
+    places: Option<chip_time::Places>,
 }
 
 /// A pin of a board that reaches its chip and nothing else.
@@ -332,7 +335,9 @@ impl Live {
                 },
                 Some(open),
             ) => open.publish(topic, payload, *retain),
-            (Command::Step(step), Some(open)) => open.step_and_list(step, during),
+            (Command::Step(step, chip_time), Some(open)) => {
+                open.step_and_list(step, *chip_time, during)
+            }
             (Command::Play, Some(open)) => open.play(),
             (Command::Pause, Some(open)) => open.pause(),
             (Command::Snapshot, Some(open)) => open.snapshot().map_err(fail),
@@ -1028,6 +1033,7 @@ impl Open {
             message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
+            places: None,
         };
         open.not_checked = open.simplified();
         open.inputs = open.find_inputs();

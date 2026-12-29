@@ -168,7 +168,7 @@ impl Files {
 
     /// The bytes at `path`. On disk that is [`read_file`], so it is a file and its last name
     /// is not a link.
-    pub(crate) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+    pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match &self.store {
             Store::Disk => read_file(path),
             Store::Memory(files) => memory_read(files, path),

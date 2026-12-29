@@ -45,7 +45,8 @@ mod wire;
 
 use std::sync::Arc;
 
-use orbe_xtensa::Stop;
+use orbe_mcu::Place;
+use orbe_xtensa::{Stop, Width};
 
 use cores::{Cores, Early};
 use flash::Flash;
@@ -185,6 +186,16 @@ impl Esp32 {
 
     /// What it draws from its supply, as a row of the datasheet's current tables, from its last
     /// halt on.
+    pub(crate) fn places(&self, saw: impl FnMut(Place)) {
+        let word = |addr| match memory::place(addr) {
+            Some(place @ memory::Place::Sram(_)) if addr % 4 == 0 => {
+                Some(self.soc.memory.read(place, Width::Word))
+            }
+            _ => None,
+        };
+        self.cores.places(word, saw);
+    }
+
     pub fn load(&self) -> Load {
         self.drawn
     }

@@ -1231,7 +1231,7 @@ impl Client {
         #[cfg(not(debug_assertions))]
         let stop: Option<String> = None;
         #[cfg(debug_assertions)]
-        let step_budget = matches!(ask, Ask::Run(Ok(Command::Step(_))))
+        let step_budget = matches!(ask, Ask::Run(Ok(Command::Step(..))))
             .then(|| std::env::var("ORBE_TEST_STEP_BUDGET").ok())
             .flatten();
         #[cfg(not(debug_assertions))]
@@ -1757,7 +1757,7 @@ fn listen_wait() -> Duration {
 fn reply_deadline(ask: &Ask) -> Duration {
     let slack = Duration::from_secs(30);
     match ask {
-        Ask::Run(Ok(Command::Step(_))) => orbe_session::STEP_BUDGET + slack,
+        Ask::Run(Ok(Command::Step(..))) => orbe_session::STEP_BUDGET + slack,
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
         Ask::Render(_) => Duration::from_secs(120),

@@ -413,6 +413,34 @@ impl<C: Config> Core<C> {
         self.cycle
     }
 
+    /// The return address of each call it is inside of, innermost first, at most 24. A frame
+    /// whose registers were spilled is read off the stack with `word`, where the window overflow
+    /// handlers put it: `a0` and `a1` of a frame 16 and 12 bytes under its callee's `a1`.
+    pub fn callers(&self, word: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
+        let mut found = Vec::new();
+        let base = self.sr[Sr::WindowBase as usize];
+        let live = self.sr[Sr::WindowStart as usize];
+        let (mut back, mut ret, mut sp) = (0, self.a(0), self.a(1));
+        while ret >> 30 != 0 && found.len() < 24 {
+            found.push((ret & 0x3fff_ffff) | (self.pc & 0xc000_0000));
+            back += ret >> 30;
+            let quarter = base.wrapping_sub(back) & 15;
+            let in_registers = back < 16 && live >> quarter & 1 == 1;
+            (ret, sp) = if in_registers {
+                let at = (quarter * 4) as usize;
+                (self.ar[at], self.ar[at + 1])
+            } else {
+                // Every older frame was spilled too.
+                back = 16;
+                match (word(sp.wrapping_sub(16)), word(sp.wrapping_sub(12))) {
+                    (Some(ret), Some(sp)) => (ret, sp),
+                    _ => break,
+                }
+            };
+        }
+        found
+    }
+
     /// Address register `n` of the current window, `n < 16`.
     pub fn a(&self, n: u32) -> u32 {
         self.ar[self.ar_index(n)]

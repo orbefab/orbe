@@ -19,10 +19,11 @@
 //! On a chip that follows its draw, each core stops where it enters `WAITI` and where it takes the
 //! interrupt that ends one, so the run sees each change of how many cores run at its cycle.
 
+use orbe_mcu::Place;
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
-use crate::host::{crash_sign, panicked};
+use crate::host::{crash_sign, panicked, place};
 use crate::running::Running;
 use crate::s3::{CoreId, Crash, CrashKind, Tick};
 
@@ -188,6 +189,16 @@ impl Cores {
 
     pub(crate) fn reached(&self) -> Cycle {
         self.reached
+    }
+
+    /// Where each core that runs stands, its stack read with `word`.
+    pub(crate) fn places(&self, word: impl Fn(u32) -> Option<u32>, mut saw: impl FnMut(Place)) {
+        for id in BOTH {
+            let lane = &self.lanes[id as usize];
+            if !lane.held {
+                saw(place(id, &lane.core, &word));
+            }
+        }
     }
 
     pub(crate) fn pc(&self, id: CoreId) -> u32 {

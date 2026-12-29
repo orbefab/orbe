@@ -276,7 +276,7 @@ impl Held {
         let watchers = &mut self.watchers;
         let mut closed = false;
         let budget = test_step_budget(step_budget, STEP_BUDGET);
-        let stepping = matches!(command, Command::Step(_));
+        let stepping = matches!(command, Command::Step(..));
         let from_ps = self.live.report(Data::None).t_ps;
         let started = wall();
         if stepping {
@@ -1335,9 +1335,10 @@ mod tests {
 
     #[test]
     fn client_deadline_exceeds_step_budget() {
-        let step = Ask::Run(Ok(Command::Step(Step::For(
-            orbe_session::Duration::from_ms(1),
-        ))));
+        let step = Ask::Run(Ok(Command::Step(
+            Step::For(orbe_session::Duration::from_ms(1)),
+            false,
+        )));
         assert!(super::super::reply_deadline(&step) > STEP_BUDGET);
     }
 
@@ -1369,7 +1370,7 @@ mod tests {
         };
         for command in [
             Command::Open(block.join("scene.jsonc")),
-            Command::Step(Step::For(orbe_session::Duration::from_ms(5))),
+            Command::Step(Step::For(orbe_session::Duration::from_ms(5)), false),
         ] {
             let job = Job {
                 request: Ok(Request {

@@ -21,6 +21,9 @@ orbe-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libm.workspace = true
+object.workspace = true
+addr2line.workspace = true
+orbe-mcu.workspace = true
 
 [dev-dependencies]
 orbe-engine = { workspace = true, features = ["test-live"] }

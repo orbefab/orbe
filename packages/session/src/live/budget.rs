@@ -43,7 +43,7 @@ impl Live {
         hint: StepTimeoutHint,
         during: &mut dyn FnMut(&Progress, Duration) -> ControlFlow<()>,
     ) -> Reply {
-        let started = matches!(command, Command::Step(_)).then(wall);
+        let started = matches!(command, Command::Step(..)).then(wall);
         let mut timed_out: Option<(u64, u64, Duration)> = None;
         let mut reply = self.run_with(command, &mut |progress| {
             let elapsed = started.map_or(Duration::ZERO, |at| wall().duration_since(at));
@@ -57,7 +57,7 @@ impl Live {
                 ControlFlow::Continue(())
             }
         });
-        if let (Command::Step(step), Some((from_ps, end_ps, elapsed))) = (command, timed_out) {
+        if let (Command::Step(step, _), Some((from_ps, end_ps, elapsed))) = (command, timed_out) {
             say_step_timeout(&mut reply, step, from_ps, end_ps, budget, elapsed, hint);
         }
         if hint == StepTimeoutHint::Test {

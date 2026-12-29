@@ -13,11 +13,12 @@ pub(crate) mod esp32s3;
 pub(crate) mod espressif;
 mod extremes;
 pub(crate) mod i2c_records;
+mod places;
 mod report;
 
 use std::sync::Arc;
 
-use orbe_mcu::{Frame, Mcu as _, Note, Phase, Sent, SentKind};
+use orbe_mcu::{Frame, Mcu as _, Note, Phase, Place, Sent, SentKind};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Drive, Readings, Stop, Time};
 
@@ -77,6 +78,9 @@ pub(crate) struct Host<M> {
     /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
     /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
     peek: Option<Box<M>>,
+    /// Where its CPUs stood, while someone asks where its time goes. A copy has none, and one
+    /// copied over keeps its own.
+    looks: Option<Box<places::Looks>>,
 }
 
 /// What a chip's supply draws for the lines it holds as records, from the commit at the stop
@@ -139,6 +143,7 @@ impl<M: Clone> Clone for Host<M> {
             held: self.held,
             lows: self.lows,
             peek: None,
+            looks: None,
         }
     }
 
@@ -180,6 +185,7 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 held,
                 lows,
                 peek: _,
+                looks: _,
             } = host;
             orbe_mcu::digest(&(
                 nets, pins, records, made, aired, ramp, load, changes, held, lows,
@@ -192,7 +198,10 @@ impl<M: orbe_mcu::Mcu> Host<M> {
     /// the frame it put on the air that ended there.
     #[inline]
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
-        let stop = self.mcu.run_until(limit)?;
+        let stop = match &mut self.looks {
+            None => self.mcu.run_until(limit)?,
+            Some(looks) => looks.run_until(&mut self.mcu, limit)?,
+        };
         if M::SENDS && stop.record {
             let Host {
                 mcu,
@@ -488,6 +497,7 @@ where
         held: None,
         lows: [0.0; 2],
         peek: None,
+        looks: None,
     };
     Chip {
         part: Some(part),
@@ -581,6 +591,24 @@ impl Mcu {
     #[inline]
     pub(crate) fn run_until(&mut self, limit: Time) -> Option<Stop> {
         each!(self, host => host.run_until(limit))
+    }
+
+    /// Looks at where its CPUs stand once in every `every` ps from `at` on, or no more.
+    pub(crate) fn look(&mut self, at: Time, every: Option<u64>) {
+        let looks = || every.map(|every| Box::new(places::Looks::from(at, every)));
+        each!(self, host => host.looks = looks())
+    }
+
+    /// It runs again from `at`.
+    pub(crate) fn again_from(&mut self, at: Time) {
+        each!(self, host => if let Some(looks) = &mut host.looks {
+            looks.again_from(at);
+        })
+    }
+
+    pub(crate) fn take_places(&mut self, through: Time) -> Vec<Place> {
+        each!(self, host => (host.looks.as_mut())
+            .map_or_else(Vec::new, |looks| looks.take(through)))
     }
 
     #[inline]

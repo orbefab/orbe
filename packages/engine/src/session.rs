@@ -1039,6 +1039,19 @@ impl Session {
         }
     }
 
+    /// Looks at where each chip's CPUs stand once in every `every` ps from now on, or no more. The
+    /// run and its readings stay the same.
+    pub fn look_at_chips(&mut self, every: Option<u64>) {
+        let now = self.now();
+        self.actives.look(&self.circuit, now, every);
+    }
+
+    /// Where each chip's CPUs stood at each look since the last call, by its part.
+    pub fn take_places(&mut self) -> Vec<(Name, Vec<orbe_mcu::Place>)> {
+        let now = self.now();
+        self.actives.take_places(&self.circuit, now)
+    }
+
     /// The error that ended a faulted session. `None` while it runs and once it stops.
     pub fn fault(&self) -> Option<&Diagnostic> {
         match &self.state {

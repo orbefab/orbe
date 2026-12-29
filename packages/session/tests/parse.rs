@@ -254,21 +254,27 @@ fn a_bad_condition_says_what_to_write() {
 fn step_takes_a_duration_or_a_condition_with_a_timeout() {
     assert_eq!(
         line("step 100ms").unwrap(),
-        Some(Command::Step(Step::For(Duration::from_ms(100))))
+        Some(Command::Step(Step::For(Duration::from_ms(100)), false))
     );
     assert_eq!(
         line("step --until @led1 lit --timeout 50ms").unwrap(),
-        Some(Command::Step(Step::Until {
-            condition: Condition::State(Ref::parse("@led1").unwrap(), Want::Lit),
-            timeout: Duration::from_ms(50),
-        }))
+        Some(Command::Step(
+            Step::Until {
+                condition: Condition::State(Ref::parse("@led1").unwrap(), Want::Lit),
+                timeout: Duration::from_ms(50),
+            },
+            false
+        ))
     );
     assert_eq!(
         line("step --until @led1.i > 5mA").unwrap(),
-        Some(Command::Step(Step::Until {
-            condition: Condition::parse(&words("@led1.i > 5mA")).unwrap(),
-            timeout: UNTIL_TIMEOUT,
-        }))
+        Some(Command::Step(
+            Step::Until {
+                condition: Condition::parse(&words("@led1.i > 5mA")).unwrap(),
+                timeout: UNTIL_TIMEOUT,
+            },
+            false
+        ))
     );
     assert_eq!(UNTIL_TIMEOUT, Duration::parse("10s").unwrap());
 }
@@ -278,10 +284,13 @@ fn step_takes_a_duration_or_a_condition_with_a_timeout() {
 #[test]
 fn a_timeout_where_the_condition_reads_text_is_that_text() {
     let until = |text: &str, timeout: Duration| {
-        Some(Command::Step(Step::Until {
-            condition: Condition::SerialContains(None, Needle::parse(text).unwrap()),
-            timeout,
-        }))
+        Some(Command::Step(
+            Step::Until {
+                condition: Condition::SerialContains(None, Needle::parse(text).unwrap()),
+                timeout,
+            },
+            false,
+        ))
     };
     assert_eq!(
         line("step --until serial contains --timeout=5s").unwrap(),
@@ -312,10 +321,13 @@ fn a_timeout_where_the_condition_reads_text_is_that_text() {
 #[test]
 fn a_timeout_where_an_lcd_line_reads_text_is_that_text() {
     let until = |text: &str, timeout: Duration| {
-        Some(Command::Step(Step::Until {
-            condition: Condition::TextLine(Ref::parse("@lcd.text").unwrap(), 0, text.into()),
-            timeout,
-        }))
+        Some(Command::Step(
+            Step::Until {
+                condition: Condition::TextLine(Ref::parse("@lcd.text").unwrap(), 0, text.into()),
+                timeout,
+            },
+            false,
+        ))
     };
     assert_eq!(
         line("step --until @lcd.text line 0 --timeout=5s").unwrap(),

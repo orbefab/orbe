@@ -1590,7 +1590,7 @@ fn episodes(name: &str, voltage: Value, lines: &[&str]) -> (Vec<Value>, Vec<List
         let command = Command::parse(line, dir.path()).unwrap().unwrap();
         let reply = live.run(&command).json();
         // A pause lists what play held as a step lists its own changes.
-        if !matches!(command, Command::Pause | Command::Step(_)) {
+        if !matches!(command, Command::Pause | Command::Step(..)) {
             continue;
         }
         listed.push(Listed {

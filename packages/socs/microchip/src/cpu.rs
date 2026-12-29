@@ -585,6 +585,12 @@ impl Cpu {
         self.bus.ask_reads(pins);
     }
 
+    /// The calls the core may be inside of, as [`Core::callers`] reads them.
+    pub(crate) fn callers(&self) -> Vec<(u32, Option<u32>)> {
+        self.core
+            .callers(crate::chip::RAMEND, |addr| self.peek(addr))
+    }
+
     pub fn flash_word(&self, addr: u16) -> u16 {
         self.core.flash_word(addr)
     }

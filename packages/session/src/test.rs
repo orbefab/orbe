@@ -353,7 +353,7 @@ pub fn run_with(
                     seen.extend(with_test_near(live.seen(&expected), &mut test_near));
                     expected.clear();
                 }
-                let stepping = matches!(command, Command::Step(_));
+                let stepping = matches!(command, Command::Step(..));
                 let before_ps = lines.last().map_or(0, |line: &Line| line.reply.t_ps);
                 if stepping {
                     on_step(StepUpdate {
@@ -449,7 +449,9 @@ pub fn run_with(
         }
         let fixes_time = matches!(
             parsed[index],
-            Ok(Some(Command::Open(_) | Command::Step(Step::Until { .. })))
+            Ok(Some(
+                Command::Open(_) | Command::Step(Step::Until { .. }, _)
+            ))
         );
         if ok && fixes_time {
             live.declare(&ahead(&parsed[index + 1..], reply.t_ps));
@@ -506,7 +508,7 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
     for line in lines {
         match line {
             Ok(None) => {}
-            Ok(Some(Command::Step(Step::For(length)))) => {
+            Ok(Some(Command::Step(Step::For(length), _))) => {
                 let Some(end) = at.checked_add(length.as_ps()) else {
                     break;
                 };
@@ -536,7 +538,7 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
                 | Command::Close
                 | Command::Play
                 | Command::Pause
-                | Command::Step(Step::Until { .. }),
+                | Command::Step(Step::Until { .. }, _),
             ))
             | Err(_) => break,
         }

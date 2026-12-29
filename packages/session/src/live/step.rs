@@ -413,9 +413,18 @@ impl Open {
     pub(super) fn step_and_list(
         &mut self,
         step: &Step,
+        chip_time: bool,
         during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Outcome {
-        match self.step(step, during) {
+        self.places = chip_time.then(super::chip_time::Places::new);
+        if chip_time {
+            self.engine.look_at_chips(Some(super::chip_time::every()));
+        }
+        let stepped = self.step(step, during);
+        if chip_time {
+            self.engine.look_at_chips(None);
+        }
+        match stepped {
             Ok(data) => self.after_held(data),
             Err(mut failed) => {
                 failed.data = match self.after_held(failed.data) {
@@ -652,6 +661,9 @@ impl Open {
                 }
             }
             now = self.engine.now().as_ps();
+            if let Some(places) = &mut self.places {
+                places.add(self.engine.take_places());
+            }
             let slice = self.drain(status != Status::Running);
             if let Some((_, _, bound)) = &until
                 && fault.is_none()
@@ -724,6 +736,7 @@ impl Open {
             check,
             leds,
             near: self.unlisted_near(),
+            chip_time: self.chip_time(),
         });
         if let Some(error) = fault {
             return Err(failed(error, data));

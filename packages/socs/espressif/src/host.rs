@@ -273,3 +273,23 @@ pub(crate) fn fold_crashes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
     }
     out
 }
+
+/// Where `core`, the CPU `id` of its chip, stands, its stack read with `word`.
+pub(crate) fn place<C: orbe_xtensa::Config>(
+    id: CoreId,
+    core: &orbe_xtensa::Core<C>,
+    word: impl Fn(u32) -> Option<u32>,
+) -> orbe_mcu::Place {
+    let callers = core.callers(word).into_iter();
+    orbe_mcu::Place {
+        cpu: id as u8,
+        waiting: core.waiting(),
+        pc: core.pc(),
+        callers: callers
+            .map(|returns| orbe_mcu::Caller {
+                returns,
+                called: None,
+            })
+            .collect(),
+    }
+}

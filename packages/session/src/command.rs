@@ -60,7 +60,8 @@ pub enum Command {
         #[serde(default)]
         retain: bool,
     },
-    Step(Step),
+    /// The step, and whether it says where each chip's time went.
+    Step(Step, bool),
     Play,
     Pause,
     Snapshot,
@@ -99,6 +100,9 @@ pub enum Step {
         timeout: Duration,
     },
 }
+
+/// `step`'s flag that adds [`crate::reply::ChipTime`] to its reply.
+pub const CHIP_TIME: &str = "--chip-time";
 
 /// `step --until` gives up after 10 s of simulated time unless `--timeout` says otherwise.
 pub const UNTIL_TIMEOUT: Duration = Duration::from_ms(10_000);
@@ -159,9 +163,14 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "step",
-        usage: "step <duration> | step --until <condition> [--timeout <duration>]",
-        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did.",
-        parse: |args, _| parse_step(args).map(Command::Step),
+        usage: "step <duration> | step --until <condition> [--timeout <duration>] | step --chip-time <duration>",
+        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. `--chip-time` adds which functions of each sketch took the chip's time. What `play` held is listed first, then what this step did.",
+        parse: |args, _| match args {
+            [flag, rest @ ..] if flag == CHIP_TIME => {
+                parse_step(rest).map(|step| Command::Step(step, true))
+            }
+            _ => parse_step(args).map(|step| Command::Step(step, false)),
+        },
     },
     Spec {
         name: "play",

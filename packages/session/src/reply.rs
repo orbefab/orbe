@@ -1640,6 +1640,78 @@ pub struct Stepped {
     pub leds: Vec<LedRead>,
     /// Each held reading that came close to a limit and no earlier reply listed.
     pub near: Vec<NearRead>,
+    /// `--chip-time`: where the time of each CPU went.
+    #[serde(default)]
+    pub chip_time: Option<Vec<ChipTime>>,
+}
+
+/// Where the time of one CPU went in a step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChipTime {
+    /// The board, such as `nano`, with the core of a chip that has two.
+    pub cpu: String,
+    /// Why it names no function, such as no ELF beside the firmware.
+    pub unnamed: Option<String>,
+    /// Each function of the sketch with the libraries it calls, then waiting and the rest, the
+    /// largest first. Each moment counts once, so the shares add up to 1.
+    pub shares: Vec<ChipShare>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChipShare {
+    pub name: String,
+    pub share: f64,
+    /// What it spent its share in: the calls it makes, and `itself`. The largest first.
+    pub within: Vec<(String, f64)>,
+}
+
+/// The lines a CPU's list prints, and the least share a line or a part of one has.
+const CHIP_LINES: usize = 8;
+const CHIP_LEAST: f64 = 0.01;
+
+impl ChipTime {
+    fn write_text(&self, out: &mut Text) {
+        if let Some(why) = &self.unnamed {
+            let _ = write!(out, "\n  chip time of {}: {why}", self.cpu);
+            return;
+        }
+        let _ = write!(
+            out,
+            "\n  chip time of {}, each function with the library code it calls:",
+            self.cpu
+        );
+        let shown = |share: &&ChipShare| share.share >= CHIP_LEAST;
+        for line in self.shares.iter().filter(shown).take(CHIP_LINES) {
+            let _ = write!(out, "\n    {:>3.0}%  {}", line.share * 100.0, line.name);
+            let within: Vec<String> = (line.within.iter())
+                .filter(|(_, share)| *share >= CHIP_LEAST)
+                .take(3)
+                .map(|(name, share)| format!("{name} {:.0}%", share * 100.0))
+                .collect();
+            if within.len() > 1
+                || line
+                    .within
+                    .first()
+                    .is_some_and(|(name, _)| name != "itself")
+            {
+                let _ = write!(out, " ({})", within.join(", "));
+            }
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "cpu": self.cpu,
+            "unnamed": self.unnamed,
+            "shares": self.shares.iter().map(|line| json!({
+                "name": line.name,
+                "share": line.share,
+                "within": line.within.iter()
+                    .map(|(name, share)| json!({ "name": name, "share": share }))
+                    .collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        })
+    }
 }
 
 impl Stepped {
@@ -1705,6 +1777,9 @@ impl Stepped {
                 .map(|n| n.json.clone())
                 .collect::<Vec<_>>()
                 .into();
+        }
+        if let Some(chips) = &self.chip_time {
+            value["chip_time"] = chips.iter().map(ChipTime::json).collect::<Vec<_>>().into();
         }
         if show.edges.is_some() {
             value["edges"] = self
@@ -1826,6 +1901,9 @@ impl Stepped {
                 current(led.brightness),
                 t(led.over_ps)
             );
+        }
+        for chip in self.chip_time.iter().flatten() {
+            chip.write_text(out);
         }
     }
 }
