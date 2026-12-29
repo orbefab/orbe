@@ -407,6 +407,7 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Cst9217(_)
             | Chip::Dht22(_)
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
@@ -437,6 +438,7 @@ impl Model {
         let no_inputs = &crate::device::NO_INPUTS;
         match chip {
             Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events, no_inputs)),
+            Chip::Cst9217(dev) => Some((&crate::device::cst9217::ROW, &dev.events, no_inputs)),
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
             Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, no_events, &dev.inputs)),
@@ -484,7 +486,7 @@ impl Model {
             return None;
         };
         match chip {
-            Chip::Cst816(dev) => Some(&mut dev.events),
+            Chip::Cst816(dev) | Chip::Cst9217(dev) => Some(&mut dev.events),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
@@ -548,6 +550,7 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Cst9217(_)
             | Chip::Dht22(_)
             | Chip::Bmp280(_)
             | Chip::Bme280(_)
@@ -759,6 +762,8 @@ pub enum Chip {
     Hd44780I2c(Box<Hd44780I2c>),
     Hd44780(Box<Hd44780>),
     Cst816(Box<Cst816>),
+    /// A CST9217, which has a CST816's pins and fields.
+    Cst9217(Box<Cst816>),
     Dht22(Box<Dht22>),
     Ds18b20(Box<Ds18b20>),
     HcSr501(Box<crate::device::HcSr501>),

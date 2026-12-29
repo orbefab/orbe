@@ -135,6 +135,8 @@ pub(crate) enum Active<'n> {
     Hd44780I2c(&'n Hd44780I2c),
     Hd44780(&'n Hd44780),
     Cst816(&'n Cst816),
+    /// A `cst9217`, whose part has a `cst816`'s fields.
+    Cst9217(&'n Cst816),
     Dht22(&'n Dht22),
     Ds18b20(&'n Ds18b20),
     HcSr501(&'n crate::device::HcSr501),
@@ -172,6 +174,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Hd44780I2c(panel) => Kind::Active(Active::Hd44780I2c(panel)),
         Chip::Hd44780(panel) => Kind::Active(Active::Hd44780(panel)),
         Chip::Cst816(dev) => Kind::Active(Active::Cst816(dev)),
+        Chip::Cst9217(dev) => Kind::Active(Active::Cst9217(dev)),
         Chip::Dht22(dev) => Kind::Active(Active::Dht22(dev)),
         Chip::Ds18b20(dev) => Kind::Active(Active::Ds18b20(dev)),
         Chip::HcSr501(dev) => Kind::Active(Active::HcSr501(dev)),
@@ -228,6 +231,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
@@ -267,6 +271,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
@@ -377,7 +382,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
         Chip::Hd44780(_) => &crate::device::hd44780::DC_PATHS,
-        Chip::Cst816(_) => &crate::device::cst816::DC_PATHS,
+        Chip::Cst816(_) | Chip::Cst9217(_) => &crate::device::cst816::DC_PATHS,
         Chip::Dht22(_) => &crate::device::dht22::DC_PATHS,
         Chip::Ds18b20(_) => &crate::device::ds18b20::DC_PATHS,
         Chip::HcSr501(_) => &crate::device::hc_sr501::DC_PATHS,
@@ -428,6 +433,7 @@ pub(crate) fn temperature_rating(
         | Chip::QuadratureEncoder(_)
         | Chip::DetentKnob(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::St7789(_)
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
@@ -460,7 +466,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         Chip::Dht22(dev) => device::dht22::input_bands(dev),
         Chip::Ds18b20(dev) => device::ds18b20::input_bands(dev),
         Chip::Sg90(dev) => device::sg90::input_bands(dev),
-        Chip::Cst816(dev) => device::cst816::input_bands(dev),
+        Chip::Cst816(dev) | Chip::Cst9217(dev) => device::cst816::input_bands(dev),
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             device::tft::input_bands(panel)
         }
@@ -508,7 +514,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Sg90(dev) => crate::device::sg90::pin_ratings(dev),
         Chip::QuadratureEncoder(dev) => crate::device::quadrature_encoder::pin_ratings(dev),
         Chip::DetentKnob(dev) => crate::device::detent_knob::pin_ratings(dev),
-        Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
+        Chip::Cst816(dev) | Chip::Cst9217(dev) => crate::device::cst816::pin_ratings(dev),
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             crate::device::tft::pin_ratings(panel)
         }

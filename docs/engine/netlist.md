@@ -1291,6 +1291,36 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `cst816` has no `ratings` object and no `i`, `v`, or `p`. Its logic signals are `SCL`, `SDA`, `INT` and `RST`. It joins `SDA` to `GND` and `INT` to `GND` through the stage its drive stamps. `SCL`, `RST` and `VCC` draw no current, so each needs another DC path.
 
+### CST9217
+
+`kind` is `cst9217`, a Hynitron touch controller for one finger on a round glass of 466 by 466 points. It is an I2C target at address 0x5A. Its pins, its fields, its open-drain `SDA` and `INT` and its logic signals are those of a [`cst816`](#cst816), and so is its `touches` list, except that `x` and `y` run from 0 to 465, else rule `span`.
+
+No CST9217 datasheet is public. The model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst9217/model.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
+
+A transfer starts with a register address of two bytes, high first. Each byte read moves the address on by one.
+
+- `D101h`, `D109h` and `D11Eh` are commands, written as an address alone, and set the information mode, the normal mode and the mode SensorLib passes through on its way to sleep. Bytes after a command are ignored. `0003h` reads the low byte of the last one, and 0 after a reset.
+- `D1F8h` holds the glass size, X then Y. `D1FCh` holds the check code `CACA4E20h`, `D204h` a project number and the chip type `9217h`, and `D208h` the firmware's version and checksum. Every number is low byte first. They read in the information mode alone.
+- `D000h` holds the report in seven bytes: the event, 6 for a finger that is down and 0 for one that left, X and Y bits 11 to 4, bits 3 to 0 of both, 0, the count 1, and `ABh`. Before the first touch it is zeros and `ABh`. The bytes from there to `D01Dh` read 0.
+- A write of `ABh` to `D000h` says the host has read the report. The first byte reads `ABh` from then until the next report. Drivers that send it take that as no finger, so a sketch that asks more often than the chip scans sees the finger come and go.
+- `D105h` puts it to sleep. It then answers nothing and leaves `INT` released until `RST` goes low or the supply comes back.
+
+The chip scans the glass every 10 ms. Each scan that finds the finger down makes a report and pulls `INT` low 1 ps later, for the `cst816`'s 100 us. The first scan after a lift makes one more, with the last point. A press that comes and goes between two scans is missed.
+
+`RST` low or a lost supply clears everything and releases `INT`. The chip answers 25 ms after `RST` rises or the supply is there, and scans from then on. A finger that stayed on the glass is found again. The part runs once `VCC` is 2.7 V over `GND`, and stops below 2.43 V.
+
+These are estimates, to check on a real chip:
+
+- The 10 ms between scans, the 25 ms of start and both supply levels. The start is the CST3240 manual's, and SensorLib and ESPHome need an answer 30 ms after a reset. The CST328 runs from 2.7 V and the CST3240 from 2.8 V.
+- The width of the `INT` pulse, and that `INT` is open drain. Neither driver turns on a pull-up for it, so a scene needs one.
+- The project number, the version and the checksum, which a driver only prints, and `0003h` after a reset.
+- That a report which lands between a read and its `ABh` stays unread, and that a read gives the report it began on.
+- That only a reset ends sleep. The drivers reset it. The CST3240 and CST328 datasheets also name an external interrupt.
+
+A second finger, buttons, gestures, the slower scan of a chip nobody touches, the raw and factory modes and the bootloader are not modelled. A command, a read or a write outside the list above does nothing and reads 0, with one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `touch_access`. The part draws no current from `VCC`. The sister sheets give `RST` a pull-up of its own, which the model leaves out, so `RST` needs a wire or a resistor.
+
+A part file cannot name this kind yet.
+
 ### SSD1306
 
 `kind` is `ssd1306`, the controller of a 128 by 64 monochrome OLED panel on I2C. It is an active chip with no clock of its own, and an I2C target at `address`, 0x3C or 0x3D, the two addresses `SA0` selects. Pins are `VDD`, `VSS`, `SCL`, `SDA` and `RES`. Every pin is required. `SDA` is open drain into `VSS`, `low_drop` over `VSS` behind `low_resistance`. `SCL` and `RES` are inputs, and the part holds neither, as [engine.md](engine.md#i2c-targets) says. `RES` reads high above `input_threshold.high` times `V(VDD) - V(VSS)` over `VSS`, and low at or below `input_threshold.low` times it, and so do `SCL` and `SDA`.
@@ -1981,7 +2011,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
 | `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
-| `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
+| `cst816`, `cst9217`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `spi_replay`, `pulses_replay` | none | |

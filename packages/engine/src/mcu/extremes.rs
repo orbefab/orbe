@@ -272,6 +272,7 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::SdCard(_)
         | ChipModel::Hd44780(_)
         | ChipModel::Cst816(_)
+        | ChipModel::Cst9217(_)
         | ChipModel::Dht22(_)
         | ChipModel::Ds18b20(_)
         | ChipModel::HcSr501(_)

@@ -2,11 +2,14 @@
 //! engine runs `SCL` and `SDA` and hands this device each transfer's bytes.
 //!
 //! A touch is an event. The drives do not change then. `INT` falls 1 ps later and rises after
-//! [`INT_PULSE_PS`]. That width is a guess.
+//! [`INT_PULSE_PS`](finger::INT_PULSE_PS). That width is a guess.
 
+#[path = "finger.rs"]
+mod finger;
+
+use finger::{IntPulse, Point};
 use orbe_model::{
-    Ack, Cx, Device, Dir, Drive, Drives, Error, Event, Fields, I2cTarget, Levels, Params, State,
-    Stop, Time,
+    Ack, Cx, Device, Dir, Drives, Error, Event, I2cTarget, Levels, Params, State, Stop, Time,
 };
 
 /// Watch order: SCL, SDA, INT, RST.
@@ -31,9 +34,6 @@ pub const REG_CHIP: usize = 0xA7;
 /// The byte those drivers expect at [`REG_CHIP`] for a CST816S. A guess, with no sheet in hand.
 pub const CHIP_ID: u8 = 0xB4;
 
-/// How long INT stays low after the 1 ps fall. A guess.
-pub const INT_PULSE_PS: u64 = 100_000_000;
-
 /// The register file, `INT`, and whether `RST` holds it in reset.
 ///
 /// A write transfer's first data byte sets `pointer`. Each later write byte, and each read byte,
@@ -45,31 +45,10 @@ pub struct Cst816 {
     pointer: u8,
     set_pointer: bool,
     in_reset: bool,
-    int: Drive,
-    /// INT falls at this time.
-    int_low: Option<Time>,
-    /// INT releases at this time.
-    int_high: Option<Time>,
+    int: IntPulse,
 }
 
 impl State for Cst816 {}
-
-/// One point of a touch: the finger is down at `(x, y)`, or up.
-struct Point {
-    x: u16,
-    y: u16,
-    down: bool,
-}
-
-impl Point {
-    fn of(fields: Fields<'_>) -> Option<Point> {
-        Some(Point {
-            x: u16::try_from(fields.int("x")?).ok()?,
-            y: u16::try_from(fields.int("y")?).ok()?,
-            down: fields.bool("down")?,
-        })
-    }
-}
 
 impl Cst816 {
     const fn power_on() -> Cst816 {
@@ -80,9 +59,7 @@ impl Cst816 {
             pointer: 0,
             set_pointer: false,
             in_reset: false,
-            int: Drive::Off,
-            int_low: None,
-            int_high: None,
+            int: IntPulse::released(),
         }
     }
 
@@ -97,13 +74,6 @@ impl Cst816 {
         self.mem[REG_Y_HIGH] = ((point.y >> 8) as u8) & 0x0F;
         self.mem[REG_Y_LOW] = point.y as u8;
     }
-
-    fn release_int(&mut self, at: Time) {
-        self.int_low = None;
-        if self.int == Drive::Low || self.int_high.is_some() {
-            self.int_high = at.as_ps().checked_add(1).map(Time::from_ps);
-        }
-    }
 }
 
 impl Device for Cst816 {
@@ -112,21 +82,8 @@ impl Device for Cst816 {
     }
 
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
-        let at = [self.int_low, self.int_high]
-            .into_iter()
-            .flatten()
-            .min()
-            .filter(|&at| at <= limit)?;
-        if self.int_low == Some(at) {
-            self.int_low = None;
-            self.int = Drive::Low;
-        }
-        if self.int_high == Some(at) {
-            self.int_high = None;
-            if self.int_low.is_none() {
-                self.int = Drive::Off;
-            }
-        }
+        let at = self.int.next().filter(|&at| at <= limit)?;
+        self.int.run(at);
         Some(Stop {
             at,
             sample: false,
@@ -135,7 +92,7 @@ impl Device for Cst816 {
     }
 
     fn drive(&self) -> Drives {
-        Drives::new([self.int])
+        Drives::new([self.int.drive()])
     }
 
     /// `RST` low clears the register file and releases `INT` 1 ps later.
@@ -145,7 +102,7 @@ impl Device for Cst816 {
             self.mem = Cst816::power_on().mem;
             self.pointer = 0;
             self.set_pointer = false;
-            self.release_int(at);
+            self.int.release(at);
         }
         self.in_reset = reset;
     }
@@ -167,16 +124,7 @@ impl Device for Cst816 {
             return;
         }
         self.put(point);
-        let fall = Time::from_ps(at.as_ps().saturating_add(1));
-        let rise = Time::from_ps(fall.as_ps().saturating_add(INT_PULSE_PS));
-        let already = self.int == Drive::Low || self.int_low.is_some();
-        if !already {
-            self.int_low = Some(fall);
-        }
-        self.int_high = Some(match self.int_high {
-            Some(old) if already => old.max(rise),
-            _ => rise,
-        });
+        self.int.pulse(at);
     }
 }
 

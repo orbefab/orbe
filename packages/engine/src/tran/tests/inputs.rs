@@ -539,7 +539,9 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
                     let spec = row.events.iter().find(|spec| spec.name == event.name);
                     match spec.map(|spec| spec.declared(&event.fields)) {
                         None | Some(Err(Mismatch::Shape)) => Err(Rejected::WrongSetting),
-                        Some(Err(Mismatch::Span)) => Err(Rejected::Value(ValueRule::Span)),
+                        Some(Err(Mismatch::Span { max })) => {
+                            Err(Rejected::Value(ValueRule::Span { max }))
+                        }
                         Some(Ok(_)) => landing(events.earliest(from), stop),
                     }
                 }

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group};
+use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group, ValueRule};
 use orbe_engine::logic::Level as EngineLevel;
 use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
@@ -1640,13 +1640,13 @@ impl Open {
             .map_err(fail)?;
         let applied = self.engine.apply(&input).map_err(|e| {
             let error = match e {
-                Rejected::Value(_) => Error::new(
+                Rejected::Value(ValueRule::Span { max }) => Error::new(
                     Code::Value,
                     format!(
                         "the engine refused the point ({}, {}) for `{path}`",
                         finger.x, finger.y
                     ),
-                    "a touch controller takes x and y from 0 to 4095",
+                    format!("a touch controller takes x and y from 0 to {max}"),
                 ),
                 other => rejected(other, &path),
             };

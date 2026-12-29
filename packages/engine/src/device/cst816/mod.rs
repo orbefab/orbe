@@ -1,7 +1,8 @@
 //! The `cst816` touch controller part. [`model`] is the device: the register file, `INT` and
 //! `RST`. This file is its netlist struct, its JSON wire type, its row in the device table, and
 //! the electrical side: `SDA` and `INT` are open drain, and `SCL` is an input the part does not
-//! hold. The host's I2C engine runs the bus at address 0x15.
+//! hold. The host's I2C engine runs the bus at address 0x15. The `cst9217` has the same netlist
+//! struct and electrical side.
 
 mod model;
 #[cfg(test)]
@@ -52,7 +53,7 @@ const BUS: Bus = Bus {
 const COORD_MAX: i64 = 4095;
 
 /// A finger: down at `(x, y)`, or up.
-const TOUCH: EventSpec = EventSpec {
+pub(crate) const TOUCH: EventSpec = EventSpec {
     name: "touch",
     field: "touches",
     fields: &[
@@ -68,6 +69,17 @@ pub(crate) const ROW: Row = Row::new(&[TOUCH]);
 pub(crate) const DC_PATHS: [(usize, usize); 2] = [(SDA, GND), (INT_PIN, GND)];
 
 pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
+    let core = Core::Device(Box::new(Native::new(
+        model::Cst816::new(&Fields::NONE).expect("a cst816 takes no params"),
+        Engine::new(BUS),
+        model::OUTPUTS,
+    )));
+    chip_of(part, dev, core)
+}
+
+/// The electrical side of a touch controller around its `core`, which watches `SCL`, `SDA`,
+/// `INT` and `RST` in that order and drives `SDA`, then `INT`.
+pub(crate) fn chip_of(part: PartId, dev: &Cst816, core: Core) -> Chip {
     let pins = dev.pins;
     let low = Stage {
         drop: dev.low_drop.si.get(),
@@ -119,11 +131,7 @@ pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
         supply: None,
         draw: None,
         takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(
-            model::Cst816::new(&Fields::NONE).expect("a cst816 takes no params"),
-            Engine::new(BUS),
-            model::OUTPUTS,
-        ))),
+        core,
     }
 }
 
@@ -164,6 +172,8 @@ pub(crate) fn pin_ratings(dev: &Cst816) -> Option<PinRatings> {
 /// `low_drop`. `SCL` is an input, and the part does not hold it. `RST` low clears it. It reads
 /// each of those four pins through `input_threshold`, fractions of its supply.
 ///
+/// A `cst9217` part is one of these too, at its own address and with its own span of a touch.
+///
 /// `events` are the finger's touches. Each is one point, after t = 0 and at least
 /// [`MIN_GAP_PS`](crate::netlist::MIN_GAP_PS) after the previous one. `x` and `y` run from 0 to
 /// 4095.
@@ -188,6 +198,11 @@ pub struct Cst816Ratings {
 
 impl Cst816 {
     pub const PINS: [&'static str; 6] = ["VCC", "GND", "SCL", "SDA", "INT", "RST"];
+
+    /// The nets of `VCC` and `GND`.
+    pub(crate) fn supply(&self) -> [NetId; 2] {
+        [self.pins[VCC], self.pins[GND]]
+    }
 }
 
 #[derive(Deserialize)]
@@ -221,6 +236,15 @@ struct WireTouch {
 }
 
 pub(crate) fn resolve_cst816(ctx: ParseCtx<'_>, wire: WireCst816) -> Option<Cst816> {
+    resolve(ctx, wire, &TOUCH)
+}
+
+/// A touch controller's part, whose `touches` are each a `touch`.
+pub(crate) fn resolve(
+    ctx: ParseCtx<'_>,
+    wire: WireCst816,
+    touch: &'static EventSpec,
+) -> Option<Cst816> {
     let ParseCtx {
         name,
         part: part_ref,
@@ -256,7 +280,7 @@ pub(crate) fn resolve_cst816(ctx: ParseCtx<'_>, wire: WireCst816) -> Option<Cst8
             (touch.t_ps, fields)
         })
         .collect();
-    let events = resolve_events(part_ref, &TOUCH, touches, out);
+    let events = resolve_events(part_ref, touch, touches, out);
     let ratings = match wire.ratings {
         None => Some(None),
         Some(wire) => resolve_limit(part_ref, "ratings.supply_min", "V", wire.supply_min, out)

@@ -291,9 +291,11 @@ pub enum ValueRule {
     AboveDrop,
     /// A fuse byte selects a mode the model does not run.
     Unsupported,
-    /// A device event's integer is outside its span, such as a touch coordinate outside 0 to
-    /// 4095.
-    Span,
+    /// A device event's integer is outside its span, 0 to `max`, such as a touch coordinate of a
+    /// `cst816` outside 0 to 4095.
+    Span {
+        max: i64,
+    },
     /// An LED count is outside 1 to 1024.
     Leds,
     /// A `ws2812`'s `dout.delay` is past 1 µs.
@@ -335,7 +337,7 @@ impl ValueRule {
             ValueRule::AboveResistance => "above_resistance",
             ValueRule::AboveDrop => "above_drop",
             ValueRule::Unsupported => "unsupported",
-            ValueRule::Span => "span",
+            ValueRule::Span { .. } => "span",
             ValueRule::Leds => "leds",
             ValueRule::Delay => "delay",
             ValueRule::Range(_) => "range",
@@ -725,10 +727,12 @@ pub enum Feature {
     SdCommand,
     /// A screen's TE pulses at each line, or from a line the firmware picks.
     TearingLines,
+    /// A command or a register of a touch controller that the model does not have.
+    TouchAccess,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 16] = [
+    pub(crate) const ALL: [Feature; 17] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -745,6 +749,7 @@ impl Feature {
         Feature::SelfTest,
         Feature::SdCommand,
         Feature::TearingLines,
+        Feature::TouchAccess,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -801,6 +806,9 @@ impl Feature {
             }
             Feature::TearingLines => {
                 "was set to pulse TE at each line or from a line the firmware picks, so TE pulses once a refresh, at no known line"
+            }
+            Feature::TouchAccess => {
+                "took a command or a register access that its public drivers do not need for a finger, so the command did nothing or the register read 0. One finger's touch works"
             }
         }
     }
@@ -953,8 +961,8 @@ pub enum Diagnostic {
     /// why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An
     /// `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and
     /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 and 0x38 to 0x3F is
-    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095
-    /// breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
+    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095,
+    /// or a `cst9217` one above 465, breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
     /// 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above
     /// 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
     /// 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that
@@ -1453,6 +1461,7 @@ pub enum Diagnostic {
     /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
     /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
+    /// | `touch_access` | A `cst9217` took a command other than `D101h`, `D105h`, `D109h` and `D11Eh`, a read of a register the model does not have, or of the information block outside the information mode, or a write other than `ABh` to `D000h`. The command does nothing, the read gives 0 and the write is dropped. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -4210,8 +4219,8 @@ impl Diagnostic {
                     ValueRule::Unsupported => {
                         format!("{part} {field} is 0x{byte:02X}; the model does not run that mode")
                     }
-                    ValueRule::Span => {
-                        format!("{part} {field} is {value}; it must be from 0 to 4095")
+                    ValueRule::Span { max } => {
+                        format!("{part} {field} is {value}; it must be from 0 to {max}")
                     }
                     ValueRule::Leds => {
                         format!("{part} {field} is {count}; it must be from 1 to 1024")

@@ -346,3 +346,101 @@ fn the_default_build_refuses_a_part_that_names_an_h_bridge() {
     let refusal = "the engine model `h_bridge` is not in this orbe yet";
     assert!(check.stdout.contains(refusal), "{}", check.stdout);
 }
+
+/// An ESP32-S3 board and a CST9217, wired as the engine's `cst9217` tests wire theirs. `GPIO4`
+/// asks the sketch to read by interrupt, and `GPIO5` keeps the chip awake.
+const TOUCHED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "board": { "type": "esp32s3-devkitc-1", "app": "build/app.bin", "partitions": "build/partitions.bin" },
+    "usb": { "type": "usb-cable-micro-b" },
+    "tp": { "type": "./touch" },
+    "rsda": { "type": "resistor-axial", "resistance": "2.2k" },
+    "rscl": { "type": "resistor-axial", "resistance": "2.2k" },
+    "rint": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "wires": [
+    ["board.3V3", "tp.VCC"], ["board.GND", "tp.GND"],
+    ["board.GPIO9", "tp.SDA"], ["board.GPIO10", "tp.SCL"],
+    ["board.GPIO7", "tp.INT"], ["board.GPIO8", "tp.RST"],
+    ["rsda.a", "tp.VCC"], ["rsda.b", "tp.SDA"],
+    ["rscl.a", "tp.VCC"], ["rscl.b", "tp.SCL"],
+    ["rint.a", "tp.VCC"], ["rint.b", "tp.INT"],
+    ["board.GPIO4", "tp.VCC"], ["board.GPIO5", "tp.VCC"],
+  ],
+  "layout": {
+    "board": { "at": [0, 0, 0] },
+    "usb": { "mate": "board.j2" },
+  },
+}"#;
+
+/// A CST9217 with the values of the engine's `cst9217` tests.
+const TOUCH: &str = r#"{
+  "format": 13, "part": "touch", "version": "0.1.0", "title": "CST9217", "license": "MIT",
+  "pins": { "VCC": [1], "GND": [2], "SCL": [3], "SDA": [4], "INT": [5], "RST": [6] },
+  "model": {
+    "kind": "cst9217",
+    "pins": { "VCC": "VCC", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "INT": "INT", "RST": "RST" },
+    "low_drop": { "value": 0.0, "unit": "V", "source": "user" },
+    "low_resistance": { "value": 133.3, "unit": "ohm", "source": "user" },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": "user" },
+      "high": { "value": 0.7, "unit": "1", "source": "user" },
+    },
+  },
+}"#;
+
+/// A person presses the glass, drags to its corner and lets go.
+const TOUCHES: &str = r#"open
+step --until serial contains "ready CST9217" --timeout 2s
+press @tp 233 100
+step 40ms
+expect serial contains "at 233 100"
+press @tp 465 465
+step 40ms
+expect serial contains "at 465 465"
+release @tp
+step 40ms
+expect serial contains "up"
+expect no diagnostics
+close
+"#;
+
+fn touched(test: &str) -> TempDir {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures");
+    let app = orbe_scratch::program(&fixtures.join("esp32s3-stock-cst9217sensor/app.bin"));
+    let table = fs::read(fixtures.join("esp32s3-stock-blink/partitions.bin")).unwrap();
+    project(&[
+        ("scene.jsonc", TOUCHED.as_bytes()),
+        ("touch/part.jsonc", TOUCH.as_bytes()),
+        ("build/app.bin", &app),
+        ("build/partitions.bin", &table),
+        ("tests/a.test", test.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_finger_on_a_cst9217_s_glass_reaches_the_sketch() {
+    let test = orbe(touched(TOUCHES).path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_press_off_a_cst9217_s_glass_is_refused() {
+    let off = "open\npress @tp 466 0\nclose\n";
+    let test = orbe(touched(off).path(), &["test", "-v"]);
+    assert_ne!(test.code, 0, "{}", test.stdout);
+    let hint = "a touch controller takes x and y from 0 to 465";
+    assert!(test.stdout.contains(hint), "{}", test.stdout);
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_a_cst9217() {
+    let check = orbe(touched(TOUCHES).path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `cst9217` is not in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}

@@ -3,10 +3,12 @@
 //! wire type and its [`Row`], which `Model::device` maps its parts to. The `hd44780_i2c`
 //! backpack has no `model.rs` of its own: its device sits beside the HD44780U controller it
 //! shares with `hd44780`, in `hd44780/backpack.rs`, which `hd44780/model.rs` includes.
+//! The two touch controllers share `cst816/finger.rs` the same way.
 
 pub(crate) mod ahct125;
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
+pub(crate) mod cst9217;
 pub(crate) mod detent_knob;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
@@ -219,8 +221,8 @@ pub(crate) enum FieldSpec {
 pub(crate) enum Mismatch {
     /// A field is missing, unknown, repeated, or of the wrong kind.
     Shape,
-    /// An integer is outside its span.
-    Span,
+    /// An integer is outside its span, 0 to `max`.
+    Span { max: i64 },
 }
 
 impl EventSpec {
@@ -240,7 +242,7 @@ impl EventSpec {
             };
             match (spec, *value) {
                 (FieldSpec::Int { max }, Value::Int(int)) if !(0..=max).contains(&int) => {
-                    return Err(Mismatch::Span);
+                    return Err(Mismatch::Span { max });
                 }
                 (FieldSpec::Int { .. }, Value::Int(_)) | (FieldSpec::Bool, Value::Bool(_)) => {}
                 _ => return Err(Mismatch::Shape),
@@ -529,7 +531,7 @@ pub(crate) fn resolve_events(
                     part: part.clone(),
                     field: format!("{}[{index}].{name}", spec.field).into(),
                     value: int as f64,
-                    rule: ValueRule::Span,
+                    rule: ValueRule::Span { max: *max },
                 });
             }
         }
@@ -570,8 +572,14 @@ mod tests {
         let event = POINT.declared(&fields(9, true)).unwrap();
         assert_eq!(event.fields().int("x"), Some(9));
         assert_eq!(event.fields().bool("on"), Some(true));
-        assert_eq!(POINT.declared(&fields(10, true)), Err(Mismatch::Span));
-        assert_eq!(POINT.declared(&fields(-1, true)), Err(Mismatch::Span));
+        assert_eq!(
+            POINT.declared(&fields(10, true)),
+            Err(Mismatch::Span { max: 9 })
+        );
+        assert_eq!(
+            POINT.declared(&fields(-1, true)),
+            Err(Mismatch::Span { max: 9 })
+        );
         let mut extra = fields(1, true);
         extra.push(("y".to_string(), Value::Int(1)));
         assert_eq!(POINT.declared(&extra), Err(Mismatch::Shape));

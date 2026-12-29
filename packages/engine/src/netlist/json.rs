@@ -252,6 +252,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Hd44780I2c(_)
             | WirePart::Hd44780(_)
             | WirePart::Cst816(_)
+            | WirePart::Cst9217(_)
             | WirePart::Dht22(_)
             | WirePart::Ds18b20(_)
             | WirePart::HcSr501(_)

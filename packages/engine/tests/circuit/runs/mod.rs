@@ -11,6 +11,7 @@ mod board;
 mod button;
 mod chip_ratings;
 mod cst816;
+mod cst9217;
 mod detent_knob;
 mod dht22;
 mod ds18b20;
