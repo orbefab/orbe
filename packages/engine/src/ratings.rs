@@ -11,7 +11,7 @@ use crate::netlist::{
 use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
-    self, Relay,
+    self, HBridge, Relay,
     op_amp::InputsInRange,
     regulator::{
         LIMIT_HOLD_PS, LIMIT_KNEE_FRACTION, LIMIT_SAG_FRACTION, MIN_CHARGE_RATE, STALL_PS,
@@ -98,7 +98,7 @@ pub(crate) struct Ratings {
     /// A powered analog part's maximum operating supply voltage.
     supply_ceilings: Vec<SupplyCeiling>,
     chips: Vec<Gauge>,
-    contacts: Vec<Contacts>,
+    contacts: Vec<Pair>,
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
     last: Option<Time>,
@@ -461,8 +461,27 @@ enum Read {
     Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
-    /// The current from `com` into contact `k` of the [`Contacts`] at index `pair`.
+    /// The current from `com` into contact `k` of the [`Pair`] at index `pair`, or out of output
+    /// `k` of a bridge.
     Contact { pair: usize, k: usize },
+}
+
+/// The two currents a part's own state decides, which [`Read::Contact`] reads.
+#[derive(Clone)]
+enum Pair {
+    Contacts(Contacts),
+    Outputs(Outputs),
+}
+
+/// The two outputs of a motor driver's bridge.
+#[derive(Clone)]
+struct Outputs {
+    bridge: Arc<HBridge>,
+    /// Its index in a row's chip states.
+    slot: usize,
+    /// The column of each of its pins.
+    pins: [usize; 10],
+    state: chip::h_bridge::State,
 }
 
 /// The two contacts of a relay or a changeover switch, and which one is closed.
@@ -805,7 +824,7 @@ impl Feed {
     }
 
     /// Whether a source's current comes to the output in `row`, through parts that each carry it.
-    fn on(&self, row: &[Finite], contacts: &[Contacts]) -> bool {
+    fn on(&self, row: &[Finite], contacts: &[Pair]) -> bool {
         let carries = |step: &FeedStep| {
             let amps = match step.read {
                 Some(Read::Contact { pair, k }) => contacts[pair].current(k, row),
@@ -1090,8 +1109,8 @@ pub(crate) struct PowerPins {
     pub(crate) ground: NetId,
 }
 
-/// The supply and ground pins of a chip, an op-amp, a temperature sensor or a linear regulator.
-/// `None` for a part with no ground. A pin that shares its ground's net is no supply.
+/// The supply and ground pins of a chip, an op-amp, a motor driver's bridge, a temperature sensor
+/// or a linear regulator. `None` for a part with no ground. A pin that shares its ground's net is no supply.
 pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
     let (mut supplies, ground) = match model {
         Model::Chip(chip) => {
@@ -1109,6 +1128,12 @@ pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
         Model::OpAmp(op) => {
             let (_, vcc, gnd) = op.common_mode();
             (vec![("vcc", vcc, gnd)], gnd)
+        }
+        Model::HBridge(bridge) => {
+            let gnd = bridge.pins[HBridge::GND];
+            let supplies = bridge.supplies();
+            let pin = |(pin, _)| (HBridge::PINS[pin], bridge.pins[pin], gnd);
+            (supplies.map(pin).into(), gnd)
         }
         Model::AnalogTempSensor(sensor) => {
             let gnd = sensor.pins[2];
@@ -1571,6 +1596,20 @@ impl Ratings {
                 window("vcc", vcc, None, most, Role::Rated);
             }
         }
+        for (_, part) in netlist.parts() {
+            let Model::HBridge(bridge) = &part.model else {
+                continue;
+            };
+            let gnd = columns.net(bridge.pins[HBridge::GND]);
+            for rated in bridge.windows() {
+                windows.push(Window::new(
+                    Ref::Pin(part.name.clone(), Name::new(rated.pin).expect("a pin name")),
+                    [columns.net(rated.net), columns.net(rated.supply), gnd],
+                    rated.below,
+                    rated.above,
+                ));
+            }
+        }
         // A polarized capacitor and a regulator input use the same window. `vcc` is unread,
         // since `above` is `None` or fixed. Pin `b`, and the regulator's `gnd`, are the window's ground.
         for (_, part) in netlist.parts() {
@@ -1755,7 +1794,38 @@ impl Ratings {
                 closed: None,
             };
             pair.slide(netlist, Time::ZERO);
-            contacts.push(pair);
+            contacts.push(Pair::Contacts(pair));
+        }
+        let mut slots = 0..;
+        for (_, part) in netlist.parts() {
+            let slot = chip::passive(&part.model).and_then(|_| slots.next());
+            let (Model::HBridge(bridge), Some(slot)) = (&part.model, slot) else {
+                continue;
+            };
+            let Some(rating) = &bridge.ratings.output_current else {
+                continue;
+            };
+            for (k, pin) in HBridge::OUTPUTS.into_iter().enumerate() {
+                let pin = Name::new(HBridge::PINS[pin]).expect("a pin name");
+                watch(
+                    &mut watches,
+                    RatingKind::Current,
+                    Ref::Pin(part.name.clone(), pin),
+                    Read::Contact {
+                        pair: contacts.len(),
+                        k,
+                    },
+                    rating,
+                    sustained(Average::Rms),
+                    true,
+                );
+            }
+            contacts.push(Pair::Outputs(Outputs {
+                bridge: Arc::new(bridge.clone()),
+                slot,
+                pins: bridge.pins.map(|net| columns.net(net)),
+                state: chip::h_bridge::POWER_ON,
+            }));
         }
         reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
@@ -1929,6 +1999,37 @@ impl Ratings {
                             closed: 0,
                             flips: Flips::default(),
                         });
+                    }
+                }
+                Model::HBridge(bridge) => {
+                    for min in bridge.supply_mins() {
+                        supplies.push(SupplyWatch {
+                            near: Default::default(),
+                            pin: pin(min.pin),
+                            column: columns.net(min.net),
+                            gnd: columns.net(min.gnd),
+                            min: min.min,
+                            min_rounded: significant(min.min),
+                            clock_hz: None,
+                            last_band: None,
+                            episode: None,
+                            excursion: None,
+                            excursion_held: false,
+                            began: 0,
+                            closed: 0,
+                            flips: Flips::default(),
+                        });
+                    }
+                    let most = [&bridge.ratings.vs_voltage, &bridge.ratings.vcc_voltage];
+                    for ((k, supply), abs) in bridge.supplies().into_iter().zip(most) {
+                        let Some(max) = &supply.max else { continue };
+                        let nets = [bridge.pins[k], bridge.pins[HBridge::GND]];
+                        supply_ceilings.push(SupplyCeiling::new(
+                            pin(HBridge::PINS[k]),
+                            nets.map(|net| columns.net(net)),
+                            max.si.get(),
+                            abs.as_ref().map(|abs| abs.si.get()),
+                        ));
                     }
                 }
                 Model::AnalogTempSensor(sensor) => {
@@ -2577,7 +2678,7 @@ struct Step<'a> {
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
     /// Each relay's and changeover switch's contacts at the row.
-    contacts: &'a [Contacts],
+    contacts: &'a [Pair],
     decays: &'a mut Decays,
     /// The active chips, which tell a window when its line of an I2C bus of records would be low.
     /// `None` in a quiet check.
@@ -2600,7 +2701,7 @@ struct Inside<'a> {
 #[derive(Clone, Copy)]
 struct Gauges<'a> {
     chips: &'a [Gauge],
-    contacts: &'a [Contacts],
+    contacts: &'a [Pair],
     cores: &'a [active::Core],
     states: &'a [chip::State],
 }
@@ -4130,7 +4231,7 @@ impl WindowReading {
 
 impl Window {
     /// `contacts` do not move inside a step.
-    fn read(&self, row: &[Finite], contacts: &[Contacts]) -> WindowReading {
+    fn read(&self, row: &[Finite], contacts: &[Pair]) -> WindowReading {
         let ground = row[self.gnd].get();
         let mut v = row[self.column].get() - ground;
         if let Role::InputRange {
@@ -4714,6 +4815,38 @@ impl Gauges<'_> {
     }
 }
 
+impl Pair {
+    /// Takes what decides the currents from the chip states of a row.
+    fn read(&mut self, states: &[chip::State]) {
+        match self {
+            Pair::Contacts(contacts) => contacts.read(states),
+            Pair::Outputs(outputs) => {
+                if let Some(&chip::State::HBridge(state)) = states.get(outputs.slot) {
+                    outputs.state = state;
+                }
+            }
+        }
+    }
+
+    /// Takes a changeover switch's contact from its schedule, from `at` on.
+    fn slide(&mut self, netlist: &Netlist, at: Time) {
+        if let Pair::Contacts(contacts) = self {
+            contacts.slide(netlist, at);
+        }
+    }
+
+    /// Current `k` in `row`.
+    fn current(&self, k: usize, row: &[Finite]) -> f64 {
+        match self {
+            Pair::Contacts(contacts) => contacts.current(k, row),
+            Pair::Outputs(outputs) => {
+                let volts = |pin: usize| row[outputs.pins[pin]].get();
+                outputs.bridge.output_current(&outputs.state, k, volts)
+            }
+        }
+    }
+}
+
 impl Contacts {
     /// Takes a relay's contact from the chip states of a row.
     fn read(&mut self, states: &[chip::State]) {
@@ -4745,7 +4878,7 @@ impl Gauge {
     fn read(&mut self, at: Time, row: &[Finite], core: &active::Core, states: &[chip::State]) {
         let gate = self.gate.and_then(|slot| match states[slot] {
             chip::State::Supply(gate) => Some(gate),
-            chip::State::Ne555(_) | chip::State::Relay(_) => None,
+            chip::State::Ne555(_) | chip::State::Relay(_) | chip::State::HBridge(_) => None,
         });
         let released = gate.is_some_and(|gate| !gate.on);
         let drive = core.drive();

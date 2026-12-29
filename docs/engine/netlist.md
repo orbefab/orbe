@@ -497,7 +497,7 @@ It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` hol
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
 
-`motor_constant` is `K`, both the back-EMF per unit of speed and the torque per ampere, since in SI units the two are one number for any motor. The winding runs from `a` through `resistance` and `inductance`, with `loss_resistance` across the inductance when the part has one, then through a source of the back-EMF `u = K ω` to `b`. The shaft is an internal node whose voltage over ground is `u`. The winding current flows into it, and from it to ground sit the inertia as `inertia / K²` farad, the viscous friction as `viscous_friction / K²` siemens, and the friction and load torques as `(friction_torque + load_torque) / K * tanh(ω / 0.01 rad/s)` ampere. That node's current law is the shaft's `J dω/dt = K i - T(ω)` over `K`. The source takes `u i` from the circuit and the shaft gets `K i ω`, the same power. The inertia's charge holds `½ J ω²`, and the friction's conductance and current take the friction's power, so the motor makes no energy, driving or braking. The shaft sits on ground, not on `b`, because Newton settles a node to a share of its own voltage, and a back-EMF read between two nodes at a few volts carried that slack into the inertia's charge.
+`motor_constant` is `K`, both the back-EMF per unit of speed and the torque per ampere, since in SI units the two are one number for any motor. The winding runs from `a` through `resistance` and `inductance`, with `loss_resistance` across the inductance when the part has one, then through a source of the back-EMF `u = K ω` to `b`. The shaft is an internal node whose voltage over ground is `u`. The winding current flows into it, and from it to ground sit the inertia as `inertia / K²` farad, the viscous friction as `viscous_friction / K²` siemens, and the friction and load torques as `(friction_torque + load_torque / gear_ratio) / K * tanh(ω / 0.01 rad/s)` ampere. That node's current law is the shaft's `J dω/dt = K i - T(ω)` over `K`. The source takes `u i` from the circuit and the shaft gets `K i ω`, the same power. The inertia's charge holds `½ J ω²`, and the friction's conductance and current take the friction's power, so the motor makes no energy, driving or braking. The shaft sits on ground, not on `b`, because Newton settles a node to a share of its own voltage, and a back-EMF read between two nodes at a few volts carried that slack into the inertia's charge.
 
 | Field | Unit | Rule |
 | --- | --- | --- |
@@ -508,13 +508,63 @@ It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` hol
 | `inertia` | `kg*m^2` | greater than 0 |
 | `friction_torque` | `N*m` | at least 0 |
 | `viscous_friction` | `N*m*s/rad` | at least 0, optional, 0 when left out |
-| `load_torque` | `N*m` | at least 0, optional, 0 when left out |
+| `load_torque` | `N*m` | at least 0, optional, 0 when left out, on the output shaft |
+| `gear_ratio` | `1` | greater than 0, optional, 1 when left out, the rotor's turns in one of the output shaft |
 
-At the operating point the inductance is a short and the shaft is held at rest, so a motor starts from 0 rpm and draws its stall current at the first step. The friction has no static part: a shaft below the torque that starts it creeps, at a speed on the scale of 0.01 rad/s that grows as the torque nears the one that starts it. Its quantities are `i`, `v` and `p`, as [Sign rules](#sign-rules) says, and `rpm`, the shaft speed `u / K` in revolutions per minute. It is a DC path from `a` to `b`.
+A gearbox divides the speed and multiplies the torque. The shaft above is the rotor's, so `ω`, `inertia` and both frictions are the rotor's, with what the gearbox adds to them there. The wheel, or whatever sits on the output shaft, turns at `ω / gear_ratio`, and `load_torque` is what holds it back there.
+
+At the operating point the inductance is a short and the shaft is held at rest, so a motor starts from 0 rpm and draws its stall current at the first step. The friction has no static part: a shaft below the torque that starts it creeps, at a speed on the scale of 0.01 rad/s that grows as the torque nears the one that starts it. Its quantities are `i`, `v` and `p`, as [Sign rules](#sign-rules) says, and `rpm`, the output shaft's speed `u / K / gear_ratio` in revolutions per minute. It is a DC path from `a` to `b`.
 
 `ratings` is optional. When present it may hold `current`, a value in `A` that bounds `#<part>.i` and is a peak unless it carries a `basis`, and `voltage`, a positive value in `V`, the top of the sheet's operating range. A motor's sheet gives an operating range, not a maximum, so `|V(a) - V(b)|` past it warns `rating.voltage` as outside its operating voltage, checked on every accepted step.
 
 `packages/engine/tests/circuits/dc-motor-start` steps 3 V across the Mabuchi RF-300FA fit from `parts/dc-motor-rf300fa` for 200 ms, then 0 V. It starts at 0.38 A and settles at 3500 rpm on 0.022 A. `packages/engine/tests/circuits/dc-motor-pwm` switches the same motor from a 6 V source through an IRLZ44N with a 1N4007 across it, at 490 Hz and half duty. Both match ngspice.
+
+### H-bridge
+
+`kind` is `h_bridge`, one bridge of a motor driver: two half bridges with one enable. A chip with two bridges, such as the L298 or the TB6612FNG, is two parts on the same supplies. Pins are `vs`, `vcc`, `gnd`, `enable`, `in1`, `in2`, `standby`, `out1`, `out2` and `sense`. `vs` feeds the outputs and `vcc` the logic. The low side of both half bridges returns through `sense`, on `gnd` when the chip has no such pin. A chip with no standby input puts `standby` on the net of `enable`, which it then loads once.
+
+`control` is one of two tables. An open output is `off`.
+
+| `control` | `enable` | `standby` | `in1`, `in2` | `out1`, `out2` |
+| --- | --- | --- | --- | --- |
+| `half_bridges` | high | high | any | each follows its own input |
+| `half_bridges` | either low | either low | any | off, off |
+| `in_in_pwm` | high | high | high, low | high, low |
+| `in_in_pwm` | high | high | low, high | low, high |
+| `in_in_pwm` | any | high | high, high | low, low, a short brake |
+| `in_in_pwm` | low | high | one or both high | low, low, a short brake |
+| `in_in_pwm` | any | high | low, low | off, off |
+| `in_in_pwm` | any | low | any | off, off |
+
+`half_bridges` is the L298 (ST DS0218) and the L293D (TI SLRS008D). `in_in_pwm` is the TB6612FNG (Toshiba, 2007-06-30), whose PWM input is `enable`.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `source`, `sink` | | the stage from `vs` to an output, and from an output to `sense` |
+| `source.drop`, `sink.drop` | `V` | greater than 0, optional |
+| `source.resistance`, `sink.resistance` | `ohm` | greater than 0 |
+| `clamps.drop`, `clamps.resistance` | `V`, `ohm` | greater than 0. `clamps` is optional, the chip's own diodes |
+| `input_threshold` | `V` or `1` | `low` and `high`, each with its `typical`, in volts over `gnd` or in shares of `vcc` |
+| `input_resistance` | `ohm` | greater than 0, from each input to `gnd`, or to `vcc` with `open_input` `high` |
+| `open_input` | | `low` or `high`, optional, what an input with no wire reads by the sheet |
+| `input_delays`, `enable_delays` | `ps` | `source_on`, `source_off`, `sink_on` and `sink_off` of each |
+| `vs`, `vcc` | | the levels and the draw of each supply |
+| `min`, `release`, `max` | `V` | greater than 0, with `release` at most `min` and `max` optional |
+| `off_current`, `low_current`, `high_current` | `A` | at least 0 |
+
+A stage with a `drop` is bipolar. It passes current one way, `(v - drop) / resistance` once past a knee 50 mV wide, and nothing back. A stage without one is a MOSFET's channel, a resistance both ways. Each clamp follows the bipolar law, from an output to `vs` and from `sense` to an output, whether the stage beside it is on or off. A stage that is off passes nothing.
+
+`open_input` is `low` on a chip with pull-downs, such as the TB6612FNG with its 200 kohm. That joins each input to `gnd` for [`net.floating`](diagnostics.md#netfloating), so an input left open warns of nothing. It is `high` on a chip whose input current runs out of the pin, such as the L293D, and left out when the sheet does not say, such as the L298's. An open input of either warns `net.floating`. It reads high on the first and low on the second.
+
+Each stage turns after its own delay, to the picosecond. The delays count from the input that moved, `enable_delays` when that is `enable` or `standby` or a supply came up. An input that comes back before a delay ends leaves that stage as it was. A stage does not turn on before the other one of its half bridge is off, so the two never short the supply.
+
+The bridge drives its outputs once `vs` and `vcc` are both at their `min`, and lets go of them at once when either falls to its `release`. Between the two it drives on, and `rating.supply_low` warns. Each supply gives `off_current` while both outputs are off, and `low_current` or `high_current` for each half bridge by its output's level. A bridge that is not powered draws as a resistance of `off_current` at `min` would. A supply that carries the bridge off and not on leaves it off until the next step.
+
+`ratings` is optional, and so is each key. `output_current` bounds the current through `out1` and through `out2`, and `power` bounds `#<part>.p`, the heat in the bridge. `vs_voltage`, `vcc_voltage`, `input_voltage` and `sense_voltage` are the most each pin takes over `gnd`. `input_below_gnd` and `sense_below_gnd` are how far those pins may sit under it, and `output_margin` how far an output may pass `vs` or `gnd`. `max` of a supply is the top of its operating range.
+
+A bridge's only quantity is `p`, and its logic signals are `enable`, `in1`, `in2` and `standby`. It leaves out the slopes of its edges, the die's temperature with its thermal shutdown, and a current limit.
+
+The six `packages/engine/tests/circuits/h-bridge-*` examples run an RF-300FA motor forward, brake or let it coast, and reverse it, on an L298, an L293D and a TB6612FNG at 490 Hz and at 20 kHz. All match ngspice.
 
 ### Diode and LED
 
@@ -1893,13 +1943,14 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `h_bridge`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `h_bridge`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
 | `resistor` | `power`, optional `voltage` | `#<part>.p`, and `#<part>.v` (a max voltage limit or the peak of a sounding drive) |
 | `potentiometer` | `voltage`, optional | `#<part>.v` (`V(b) - V(a)` across the track) |
 | `switch` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the contact) |
+| `h_bridge` | `output_current`, `power`, `vs_voltage`, `vcc_voltage`, `input_voltage`, `input_below_gnd`, `output_margin`, `sense_voltage`, `sense_below_gnd`, optional | the current through `out1` and `out2`, `#<part>.p`, and the voltage at each pin |
 | `dc_motor` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the terminals) |
 | `diode`, `led` | `current`, `power`, optional `reverse_voltage` | `#<part>.i`, `#<part>.p`, and `#<part>.v` (reverse floor) |
 | `zener` | `current`, `power` | `#<part>.i`, `#<part>.p` |

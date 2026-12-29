@@ -326,6 +326,7 @@ impl Flow {
             layout: &circuit.layout,
             part,
             x,
+            chips: &[],
         };
         let own = probe.branch(0) * (cap.capacitance.si.get() / farad);
         let read = (self.reads.iter()).find(|read| read.start == start);

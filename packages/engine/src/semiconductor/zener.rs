@@ -169,6 +169,7 @@ mod tests {
             layout: &circuit.layout,
             part: id,
             x: &solution,
+            chips: &[],
         };
         let got = super::current(zener, &probe);
         let (_, gf, _, _) = jf.evaluate(0.0);
@@ -197,6 +198,7 @@ mod tests {
             layout: &circuit.layout,
             part: id,
             x: &solution,
+            chips: &[],
         };
         let (next, _) = update(zener, &probe, &[0.0, 100.0]);
         let (own, _) = pnjlim(solved, 100.0, jb.nvt, jb.vcrit);

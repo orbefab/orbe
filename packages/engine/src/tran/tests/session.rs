@@ -192,6 +192,15 @@ fn relay_flyback_in_chunks_writes_the_batch_folder() {
     chunks_write_the_batch_folder("relay-flyback", u64::MAX, BUDGET, 0x5eed_000c);
 }
 
+/// Calls end inside a bridge's pending delays, where its state holds a flip still to come.
+#[test]
+fn h_bridge_in_chunks_writes_the_batch_folder() {
+    let stop = 5_000_000_000;
+    chunks_write_the_batch_folder("h-bridge-l298-490hz", stop, BUDGET, 0x5eed_000d);
+    let stop = 300_000_000;
+    chunks_write_the_batch_folder("h-bridge-tb6612-20khz", stop, BUDGET, 0x5eed_000e);
+}
+
 /// 1 V through 1 kohm into 30 pF, which a 1 ohm switch shorts at 5.5 ns into a 30 ps mode,
 /// beside 10 pF held at 1 V that discharges through 1 kohm. The steps after the edge are
 /// short, and the 1 ns grid puts rows inside them.

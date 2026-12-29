@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 
-use crate::chip::Relay;
+use crate::chip::{HBridge, Relay};
 use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
@@ -331,6 +331,12 @@ impl Ways {
                 Model::OpAmp(_) => {
                     one(2, 3, 0.0);
                     one(4, 2, 0.0);
+                }
+                Model::HBridge(_) => {
+                    for out in HBridge::OUTPUTS {
+                        one(out, HBridge::VS, 0.0);
+                        one(HBridge::SENSE, out, 0.0);
+                    }
                 }
                 Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
             }

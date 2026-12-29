@@ -112,6 +112,22 @@ pub(crate) fn resolve_threshold(
     Some(Threshold { low, high, typical })
 }
 
+/// A threshold in volts over ground when `low` has the unit `V`, and in fractions of the supply
+/// otherwise, with whether it is in volts.
+pub(crate) fn resolve_any_threshold(
+    part: &Ref,
+    fields: [&'static str; 2],
+    wire: WireThreshold,
+    out: &mut Vec<Diagnostic>,
+) -> Option<(Threshold, bool)> {
+    if wire.low.unit != "V" {
+        return resolve_threshold(part, fields, wire, out).map(|threshold| (threshold, false));
+    }
+    let WireThreshold { low, high } = wire;
+    let wire = WireVoltageThreshold { low, high };
+    resolve_voltage_threshold(part, fields, wire, out).map(|threshold| (threshold, true))
+}
+
 /// An input threshold in volts over ground, not a fraction of the supply.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

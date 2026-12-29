@@ -1,7 +1,7 @@
 //! Behavioural models of packaged parts, and the questions the loop asks a `Chip`.
 //!
-//! A file in this directory is one packaged part. `ne555` is a `Chip`. `relay`, `regulator` and
-//! `op_amp` are their own `Model` variants, so none adds a `Passive` variant.
+//! A file in this directory is one packaged part. `ne555` is a `Chip`. The others are their own
+//! `Model` variants. Of those `relay` and `h_bridge` have a state, so each is a `Passive` too.
 //!
 //! This file is the dispatch. `kind` says whether a netlist `Chip` is passive or active, and
 //! every `Chip` answers `unknowns` and `dc_paths` here. A passive `Chip` adds a `Passive`
@@ -9,7 +9,7 @@
 //! `Passive`. An active kind adds an `Active` variant and its arm in `active::chip`. A device in
 //! `device/` builds an `active::Core::Device` and adds its row to `Model::device`. A
 //! microcontroller builds an `active::Core::Mcu` and adds its row to the table in `mcu/mod.rs`.
-//! The relay answers `unknowns` and `dc_paths` as an element.
+//! The relay and the bridge answer `unknowns` and `dc_paths` as elements.
 
 use crate::device::{
     Ahct125, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c,
@@ -18,12 +18,14 @@ use crate::device::{
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
+use orbe_model::Time;
 
 use crate::netlist::Chip;
 use crate::netlist::Model;
 
 pub(crate) mod analog_temp_sensor;
 pub(crate) mod dc_motor;
+pub(crate) mod h_bridge;
 pub(crate) mod ne555;
 pub(crate) mod op_amp;
 pub(crate) mod regulator;
@@ -31,6 +33,7 @@ pub(crate) mod relay;
 
 pub use analog_temp_sensor::AnalogTempSensor;
 pub use dc_motor::DcMotor;
+pub use h_bridge::HBridge;
 pub use ne555::{Discharge, Ne555};
 pub use op_amp::{InputsInRange, OpAmp};
 pub use regulator::LinearRegulator;
@@ -63,24 +66,40 @@ use crate::mna::{Layout, Stamp, Unknowns};
 use crate::watch::Watch;
 
 /// A passive chip's discrete state, or an active chip's supply gate. A value, replaced at an
-/// accepted time and never mutated. The loop restarts whenever a state changes, so it holds only
-/// what the stamp reads. A chip with memory that leaves its drive alone is an active chip,
-/// `active::Chip`, whose restart compares only its drive image.
+/// accepted time and never mutated. The loop restarts whenever what the stamp reads of a state
+/// changes, which [`State::code`] tells. A chip with memory that leaves its drive alone is an
+/// active chip, `active::Chip`, whose restart compares only its drive image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Ne555(ne555::State),
     Relay(relay::State),
+    HBridge(h_bridge::State),
     /// Whether an active chip's supply powers its outputs, which its stamp reads.
     Supply(SupplyGate),
 }
 
 impl State {
-    /// A number that tells this state from every other.
+    /// A number that tells what the stamp reads of this state from every other. Two states of one
+    /// chip with one code stamp the same.
     pub(crate) fn code(self) -> u64 {
         match self {
             State::Ne555(state) => u64::from(state.latch == Level::High),
             State::Relay(state) => 2 + u64::from(state.contact == crate::netlist::Contact::Closed),
             State::Supply(gate) => 4 + u64::from(gate.on) + 2 * u64::from(gate.loads),
+            State::HBridge(state) => 8 + state.code(),
+        }
+    }
+
+    /// Whether the stamps of `before` and `after` are the same, chip by chip.
+    pub(crate) fn same_stamps(before: &[State], after: &[State]) -> bool {
+        (before.iter().zip(after)).all(|(before, after)| before.code() == after.code())
+    }
+
+    /// When it changes by itself next, with no watch flipping.
+    pub(crate) fn next_due(self) -> Option<Time> {
+        match self {
+            State::HBridge(state) => state.next_due(),
+            State::Ne555(_) | State::Relay(_) | State::Supply(_) => None,
         }
     }
 }
@@ -90,11 +109,12 @@ pub(crate) enum Kind<'n> {
     Active(Active<'n>),
 }
 
-/// A chip whose whole state is what its stamp reads.
+/// A chip whose state changes only where the loop lands: where a watch flips, or a due time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Passive<'n> {
     Ne555(&'n Ne555),
     Relay(&'n Relay),
+    HBridge(&'n HBridge),
 }
 
 /// A chip whose core runs on the circuit's clock, as an `active::Chip`.
@@ -174,7 +194,8 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
     }
 }
 
-/// The passive chip a part is, a passive `Chip` or a relay. The layout gives each one a slot.
+/// The passive chip a part is, a passive `Chip`, a relay or a bridge. The layout gives each one a
+/// slot.
 pub(crate) fn passive(model: &Model) -> Option<Passive<'_>> {
     match model {
         Model::Chip(chip) => match kind(chip) {
@@ -182,6 +203,7 @@ pub(crate) fn passive(model: &Model) -> Option<Passive<'_>> {
             Kind::Active(_) => None,
         },
         Model::Relay(relay) => Some(Passive::Relay(relay)),
+        Model::HBridge(bridge) => Some(Passive::HBridge(bridge)),
         _ => None,
     }
 }
@@ -272,6 +294,7 @@ pub(crate) fn power_on(chip: Passive<'_>) -> State {
     match chip {
         Passive::Ne555(_) => State::Ne555(ne555::POWER_ON),
         Passive::Relay(_) => State::Relay(relay::POWER_ON),
+        Passive::HBridge(_) => State::HBridge(h_bridge::POWER_ON),
     }
 }
 
@@ -280,6 +303,7 @@ pub(crate) fn watches(chip: Passive<'_>, part: PartId, layout: &Layout) -> Vec<W
     match chip {
         Passive::Ne555(ne555) => ne555::watches(ne555, layout.internal(part, 0)),
         Passive::Relay(relay) => relay::watches(relay, layout.internal(part, 0)),
+        Passive::HBridge(bridge) => h_bridge::watches(bridge),
     }
 }
 
@@ -287,23 +311,32 @@ pub(crate) fn stamp(chip: Passive<'_>, state: State, stamp: &mut Stamp<'_>) {
     match (chip, state) {
         (Passive::Ne555(ne555), State::Ne555(state)) => ne555::stamp(ne555, state, stamp),
         (Passive::Relay(relay), State::Relay(state)) => relay::stamp(relay, state, stamp),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(bridge), State::HBridge(state)) => {
+            h_bridge::stamp(bridge, &state, stamp);
+        }
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
 }
 
-/// The next state from its watches' levels just before and just after one time. Pure.
-/// `before` is there for an edge-triggered chip. The 555 reads only `after`.
-pub(crate) fn react(chip: Passive<'_>, state: &State, _before: &[bool], after: &[bool]) -> State {
+/// The next state from its watches' levels just before and just after `at`, which is `None` at
+/// the operating point, where every delay has passed. Pure. Only a bridge reads `at` and
+/// `before`.
+pub(crate) fn react(
+    chip: Passive<'_>,
+    state: &State,
+    at: Option<Time>,
+    before: &[bool],
+    after: &[bool],
+) -> State {
     match (chip, state) {
         (Passive::Ne555(_), State::Ne555(state)) => State::Ne555(ne555::react(*state, after)),
         (Passive::Relay(_), State::Relay(_)) => State::Relay(relay::react(after)),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(bridge), State::HBridge(state)) => {
+            State::HBridge(h_bridge::react(bridge, *state, at, before, after))
+        }
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
@@ -314,6 +347,7 @@ pub(crate) fn signals(chip: Passive<'_>) -> &'static [&'static str] {
     match chip {
         Passive::Ne555(_) => &ne555::SIGNALS,
         Passive::Relay(_) => &relay::SIGNALS,
+        Passive::HBridge(_) => &h_bridge::SIGNALS,
     }
 }
 
@@ -322,9 +356,8 @@ pub(crate) fn levels(chip: Passive<'_>, state: &State, watched: &[bool]) -> Vec<
     match (chip, state) {
         (Passive::Ne555(_), State::Ne555(state)) => ne555::levels(*state, watched).to_vec(),
         (Passive::Relay(_), State::Relay(state)) => relay::levels(*state).to_vec(),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(_), State::HBridge(_)) => h_bridge::levels(watched).to_vec(),
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
