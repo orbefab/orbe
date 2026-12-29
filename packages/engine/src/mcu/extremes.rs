@@ -575,9 +575,9 @@ impl Extremes {
         }
         for low in [[false, false], [true, false], [false, true], [true, true]] {
             let mut solves: Vec<Settled> = Vec::new();
-            for most in 0..1usize << drawn.len() {
+            for (most, least) in least.iter().enumerate() {
                 let mut extras = self.extras(round, pull_ups, low, &drawn, most);
-                extras.extend(&least[most]);
+                extras.extend(least);
                 let base = Conditions {
                     extras: &extras,
                     ..Conditions::NOMINAL
