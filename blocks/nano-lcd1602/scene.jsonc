@@ -28,16 +28,16 @@
     ["bb.a14", "bb.X13", { "color": "#161616" }], // GND to the - rail
     ["bb.a22", "bb.X22", { "color": "#161616" }], // trim.a to GND
     ["bb.a24", "bb.W24", { "color": "#d12b2b" }], // trim.b to 5V
-    ["bb.e23", "bb.e34", { "color": "#2e8b57" }], // the wiper to V0
-    ["bb.c32", "bb.X25", { "color": "#161616" }], // VSS to GND
+    ["bb.e23", "bb.e34", { "color": "#8d5a2b" }], // the wiper to V0
+    ["bb.c32", "bb.X23", { "color": "#161616" }], // VSS to GND
     ["bb.c33", "bb.W25", { "color": "#d12b2b" }], // VDD to 5V
-    ["bb.c36", "bb.X23", { "color": "#161616" }], // RW to GND, so the LCD only reads
+    ["bb.c36", "bb.X27", { "color": "#161616" }], // RW to GND, so the LCD only reads
     ["bb.d35", "bb.j1", { "color": "#e07b24" }], // RS to D12
     ["bb.d37", "bb.j2", { "color": "#e0c224" }], // E to D11
     ["bb.d42", "bb.j8", { "color": "#2b6cd1" }], // D4 to D5
-    ["bb.d43", "bb.j9", { "color": "#2b6cd1" }], // D5 to D4
-    ["bb.d44", "bb.j10", { "color": "#2b6cd1" }], // D6 to D3
-    ["bb.d45", "bb.j11", { "color": "#2b6cd1" }], // D7 to D2
+    ["bb.d43", "bb.j9", { "color": "#16a34a" }], // D5 to D4
+    ["bb.d44", "bb.j10", { "color": "#e8e8e8" }], // D6 to D3
+    ["bb.d45", "bb.j11", { "color": "#9333ea" }], // D7 to D2
     ["bb.c50", "bb.W61", { "color": "#d12b2b" }], // r1.b to 5V, so A takes 5V through 220 ohm
     ["bb.c47", "bb.X61", { "color": "#161616" }], // K to GND
   ],
