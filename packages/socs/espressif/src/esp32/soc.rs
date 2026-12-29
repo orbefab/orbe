@@ -878,7 +878,12 @@ impl Soc {
                 self.outputs.read(now, block, offset).transpose()?
             }
             block if let Some(clock) = buses::clock(block) => {
-                self.bus(block, clock, offset)?;
+                // LovyanGFX and M5GFX wait for `SPI_USR` to clear before they give the controller
+                // its clock. No manual says what a board reads there. They go on, so the bit
+                // reads clear, as in a controller that sends nothing.
+                if !(super::spi::BASES.contains(&block) && offset == super::spi::CMD) {
+                    self.bus(block, clock, offset)?;
+                }
                 self.buses.read(block, offset)
             }
             sha::BASE if self.dport.crypto_runs(dport::SHA) => self.sha.read(offset),
@@ -1164,7 +1169,7 @@ impl Soc {
 
     /// Checks a use of `offset` in the bus controller at `base`.
     fn bus(&self, base: u32, bit: u32, offset: u32) -> Result<(), Refused> {
-        if i2c::BASES.contains(&base) && offset == i2c::SLAVE_ADDR {
+        if i2c::BASES.contains(&base) && offset == i2c::SLAVE_ADDR && !self.dport.runs(bit) {
             return Err(Refused::Setting(blocks::part(base), i2c::SLAVE));
         }
         self.runs(base, bit)

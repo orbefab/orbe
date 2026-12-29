@@ -32,7 +32,9 @@
 //!   transfer of a chain, and a display that answers a command in the next transfer has CS low all
 //!   along (`examples/peripherals/spi_master/lcd`). So clearing it does not raise CS, and with no
 //!   transfer after it CS stays low.
-//! - MOSI keeps its last level through a dummy or read phase and after the transfer.
+//! - MOSI keeps its last level through a dummy or read phase and after the transfer. With
+//!   `SPI_SIO` (20.3.3) a read takes that line, so it reads the level MOSI left there, as no part
+//!   here answers on it.
 //! - The two counts mark SCK's edges, and the time between them is high in every mode.
 //! - The DMA reads each 64 bytes as their first bit goes out, and stores what a transfer read at
 //!   the transfer's end.
@@ -45,8 +47,8 @@
 //! goes by its edges, which are that of modes 1 and 2 and that of a part of a byte.
 //!
 //! A transfer takes its settings and the buffer as they are when it starts. The model refuses the
-//! controller as a slave, two and four data lines, MOSI and MISO on one line, and the settings
-//! IDF's and Arduino's drivers leave alone.
+//! controller as a slave, two and four data lines, and the settings
+//! that the drivers of IDF, Arduino and LovyanGFX leave alone.
 //!
 //! ESP32 TRM v5.9, chapter 20, and IDF v5.5.5, `components/soc/esp32/register/soc/spi_reg.h`,
 //! `components/hal/esp32/include/hal/spi_ll.h`, `components/hal/spi_hal_iram.c` and
@@ -66,7 +68,7 @@ const PARTS: [&str; 2] = ["SPI2 (HSPI)", "SPI3 (VSPI)"];
 pub(crate) const OUTPUTS: [[u8; 5]; 2] = [[8, 10, 11, 61, 62], [63, 65, 68, 69, 70]];
 pub(crate) const MISO: [u8; 2] = [9, 64];
 
-const CMD: u32 = 0x00;
+pub(crate) const CMD: u32 = 0x00;
 const ADDR: u32 = 0x04;
 const CTRL: u32 = 0x08;
 const CTRL1: u32 = 0x0c;
@@ -117,8 +119,10 @@ const USR_ADDR: u32 = 1 << 30;
 const USR_DUMMY: u32 = 1 << 29;
 const USR_MISO: u32 = 1 << 28;
 const USR_MOSI: u32 = 1 << 27;
-/// `SPI_USR_DUMMY_IDLE`, the two halves of the buffer and the holds of each phase.
-const USER_OTHERS: u32 = 0x07fe_0000;
+/// `SPI_USR_MOSI_HIGHPART` and `SPI_USR_MISO_HIGHPART`.
+const HIGH_HALF: [u32; 2] = [1 << 25, 1 << 24];
+/// `SPI_USR_DUMMY_IDLE` and the holds of each phase.
+const USER_OTHERS: u32 = 0x04fe_0000;
 const SIO: u32 = 1 << 16;
 /// `SPI_FWRITE_QIO`, `_DIO`, `_QUAD` and `_DUAL`.
 const WRITE_LINES: u32 = 0xf << 12;
@@ -234,7 +238,8 @@ fn sram(address: u32) -> Option<Place> {
 /// Where a transfer's read data goes.
 #[derive(Clone, Debug)]
 enum Sink {
-    Buffer,
+    /// The buffer, from this byte of it on.
+    Buffer(usize),
     List(List),
 }
 
@@ -595,6 +600,15 @@ impl Spi {
         self.run.is_some()
     }
 
+    /// The input it reads: MISO, or D with `SPI_SIO`.
+    pub(crate) fn reads(&self) -> u8 {
+        if self.reg(USER) & SIO != 0 {
+            OUTPUTS[self.index][1]
+        } else {
+            MISO[self.index]
+        }
+    }
+
     /// The levels of [`OUTPUTS`].
     pub(crate) fn out(&self) -> [bool; 5] {
         self.out
@@ -712,8 +726,8 @@ impl Spi {
             self.regs[DMA_INT_RAW as usize / 4] |= OUT_DONE;
         }
         match run.sink {
-            Sink::Buffer => {
-                for (n, byte) in run.got.into_iter().enumerate() {
+            Sink::Buffer(from) => {
+                for (n, byte) in (from..).zip(run.got) {
                     let (word, shift) = (n % BUFFER / 4, 8 * (n % 4));
                     let word = &mut self.regs[W0 as usize / 4 + word];
                     *word = *word & !(0xff << shift) | u32::from(byte) << shift;
@@ -757,10 +771,13 @@ impl Spi {
                 self.reg(CTRL) & READ_LINES != 0 || user & WRITE_LINES != 0,
                 "two or four data lines",
             ),
-            (user & SIO != 0, "MOSI and MISO on one line"),
+            (
+                user & SIO != 0 && duplex,
+                "MOSI and MISO on one line in full duplex",
+            ),
             (
                 user & (USER_OTHERS | BYTE_ORDERS) != 0,
-                "a hold, half its buffer or a byte order",
+                "a hold or a byte order",
             ),
             (
                 duplex && user & USR_DUMMY != 0,
@@ -888,6 +905,14 @@ impl Spi {
             return self.refused("its DMA with no clock or no channel of its own");
         }
         let bytes = |clocks: &Clocks| (clocks.end - clocks.start).div_ceil(8);
+        let half = BUFFER / 2;
+        let halves = HIGH_HALF.map(|bit| if user & bit != 0 { half } else { 0 });
+        let past = |from: usize, clocks: &Clocks| from > 0 && bytes(clocks) > half as u64;
+        if past(halves[0], &writes) && out.is_none() || past(halves[1], &reads) && into.is_none() {
+            return self.refused("more bytes than the high half of its buffer holds");
+        }
+        let mut chunk = self.buffer();
+        chunk.rotate_left(halves[0]);
         let list = match out {
             Some(link) => match List::read(memory, link, bytes(&writes), true) {
                 Some(list) if list.bytes() >= bytes(&writes) => Some(list),
@@ -902,7 +927,7 @@ impl Spi {
                 Some(list) => Sink::List(list),
                 None => return self.refused(LIST),
             },
-            None => Sink::Buffer,
+            None => Sink::Buffer(halves[1]),
         };
         if out.is_some() {
             self.links[0] = None;
@@ -925,7 +950,7 @@ impl Spi {
             writes,
             reads,
             lsb_first,
-            chunk: self.buffer(),
+            chunk,
             list,
             sink,
             early: delay + fixed * self.clock,

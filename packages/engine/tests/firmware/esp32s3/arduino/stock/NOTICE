@@ -39,6 +39,11 @@ https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.tar.gz
 https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz with SHA-256
 59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d.
 
+The lovyangfx app also links LovyanGFX 1.3.2, by lovyan03, under the FreeBSD license, with parts of Adafruit ILI9341 and
+Adafruit GFX under the MIT and BSD licenses. The notices are in lovyangfx/LICENSE-lovyangfx. Its
+source is the archive at https://github.com/lovyan03/LovyanGFX/archive/refs/tags/1.3.2.tar.gz
+with SHA-256 ac006a570885b4b7c9382a8e1ba3d7e6d22d9787ebcf96c6574135b72777c384.
+
 The esp32servo app also links ESP32Servo 6.0.0, Copyright (c) 2017 John K. Bennett and its
 contributors, installed with `arduino-cli lib install`. It is free software under the GNU Lesser
 General Public License, version 2.1 or any later version (LGPL-2.1-or-later). Its text is in
@@ -120,6 +125,8 @@ neopixel     packages/scene/tests/fixtures/esp32s3-stock-neopixel
              app 302944 c558e0286bfd1fe262eaf4d8ed6eabcc92cc9e8b25e0d3e21ea872257ffdb54f
 oled         packages/scene/tests/fixtures/esp32s3-stock-oled
              app 337504 58197082b61635e95ed994f395ada8d8bf38fb7c5eaac78d36aaed1a799704a3
+lovyangfx    packages/scene/tests/fixtures/esp32s3-stock-lovyangfx
+             app 362240 8a2baa41a26210289b6ce39b87fa6b5e472bfe7798e83624c71918cca4171ebd
 rmtstrip     packages/scene/tests/fixtures/esp32s3-stock-rmtstrip
              app 298496 1a93820b57033f425268872709911bc64de1853cf22769b3ddafbe5b44b159a7
 rtcio        packages/scene/tests/fixtures/esp32s3-stock-rtcio

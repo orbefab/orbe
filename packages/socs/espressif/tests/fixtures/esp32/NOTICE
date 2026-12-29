@@ -188,6 +188,12 @@ The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all i
 "ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
 has. packages/scene/rom/NOTICE has that text and the notices it names.
 
+The m5gfx sketch also links M5GFX 0.3.2, Copyright (c) 2021 M5Stack, under the MIT License in
+m5gfx/LICENSE-m5gfx. Its source is https://github.com/m5stack/M5GFX/archive/refs/tags/0.3.2.tar.gz
+with SHA-256 1f48039b1f100912c885933cdf28c48492bf4c21a497b1f2326750d39708476c. M5GFX holds
+LovyanGFX, whose notices are in
+packages/engine/tests/firmware/esp32s3/arduino/stock/lovyangfx/LICENSE-lovyangfx.
+
 The station, joins, servers, adc2wifi, battery and lightsleep sketches also link ESP-IDF's Wi-Fi,
 PHY and coexistence libraries (esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which
 Espressif ships as object code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
