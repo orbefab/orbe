@@ -16,8 +16,8 @@ Every hole is a socket, lead n, with no node of its own, its anchor at the
 hole's mouth on the top face, axis +Z (out of the hole). So the merge keeps no
 node for a hole, and a breadboard is one mesh per material, six draw calls
 however many holes it has. The asset step checks that each socket has a vertex
-of the model within 1 mm of its mouth. A hole is drawn flat, a bevel round a
-dark square, which is a quarter of the bytes of a sunk one.
+of the model within 1 mm of its mouth. A hole is drawn flat, as a dark
+square, which counts more easily than a bevelled one and takes a fraction of a sunk one's bytes.
 Leads are numbered:
 
 - terminal hole at row r and column c: n = (index of r in a–j) × columns + c,
@@ -40,8 +40,7 @@ RAIL_INNER = 21.59  # verify
 RAIL_OUTER = 24.13  # verify
 # name, side (-Y or +Y), |y|, polarity
 RAILS = (("W", -1, RAIL_OUTER, "+"), ("X", -1, RAIL_INNER, "-"), ("Y", 1, RAIL_INNER, "+"), ("Z", 1, RAIL_OUTER, "-"))
-HOLE = 1.0  # square opening  # verify
-BEVEL = 1.6  # square, the chamfer round the opening  # verify
+HOLE = 1.1  # square opening  # verify
 GROOVE = (2.6, 1.5)  # centre channel wide, deep  # verify
 SEAM = (18.3, 0.22)  # |y| and width of the line where a rail strip clips onto the middle  # verify
 STRIPE = 0.6  # wide
@@ -55,8 +54,8 @@ _WHITE = plastic("#F2F1EC")
 _RED = plastic("#D0342A")
 _BLUE = plastic("#2F5FD0")
 _PRINT = plastic("#3A3A3A")
-_BEVEL = plastic("#C4C2BA")
-_HOLE = plastic("#55534E")
+_SEAM = plastic("#C4C2BA")
+_HOLE = plastic("#222220")
 
 
 def terminal_xy(columns, column, row):
@@ -125,12 +124,9 @@ def body(length, width, height):
 
 
 def holes_drawn(columns, rail_groups, height):
-    """(bevels, openings): each hole's chamfer and the dark square on it."""
+    """The dark square of each hole."""
     spots = [(x, y) for _, _, x, y in holes(columns, rail_groups)]
-    return (
-        [_face(*_square(x, y, height + mark.PRINT_T, BEVEL, BEVEL)) for x, y in spots],
-        [_face(*_square(x, y, height + 2 * mark.PRINT_T, HOLE, HOLE)) for x, y in spots],
-    )
+    return [_face(*_square(x, y, height + mark.PRINT_T, HOLE, HOLE)) for x, y in spots]
 
 
 def shape(columns, rail_groups, size, label):
@@ -138,7 +134,7 @@ def shape(columns, rail_groups, size, label):
     fifth column are numbered."""
     length, width, height = size
     shell = body(length, width, height)
-    bevels, openings = holes_drawn(columns, rail_groups, height)
+    openings = holes_drawn(columns, rail_groups, height)
     ink = {"+": [], "-": []}
     rail = rail_columns(columns, rail_groups)
     first, _ = terminal_xy(columns, rail[0], "a")
@@ -167,7 +163,7 @@ def shape(columns, rail_groups, size, label):
             print_ += mark.lines(x, y + side * NUMBER_OFF, height, str(c), NUMBER_SIZE, rotation=90, fit=NUMBER_LONG)
     painted = (
         (shell, "body", _WHITE),
-        ([*bevels, *seams], "bevels", _BEVEL),
+        (seams, "seams", _SEAM),
         (openings, "holes", _HOLE),
         (ink["+"], "plus", _RED),
         (ink["-"], "minus", _BLUE),
