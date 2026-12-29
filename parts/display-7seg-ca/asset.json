@@ -7,8 +7,8 @@
   },
   "files": {
     "display-7seg-ca.glb": {
-      "sha256": "deedf5273d527b0dbd73ca1da6e6e171f5b5ea6a59085890bbdddad64c979f37",
-      "bytes": 18224
+      "sha256": "059ed5098bb2e2bb56cf7379bb7e7f616e66645f3de2bff38edfb95e40f16a29",
+      "bytes": 20140
     },
     "display-7seg-ca.anchors.json": {
       "sha256": "75f454bfbcb857133b066e49b5a35154986970b52dcf5219ff985251598a7d75",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-6.3, -9.5, -3.3],
-    "max": [6.3, 9.5, 8.44]
+    "max": [6.3, 9.5, 8.04]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9", "seg-a", "seg-b", "seg-c", "seg-d", "seg-dp", "seg-e", "seg-f", "seg-g"],
-  "draw_calls": 19,
+  "draw_calls": 20,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["seg-a", "seg-b", "seg-c", "seg-d", "seg-dp", "seg-e", "seg-f", "seg-g"]
     },
     "merge": {
-      "primitives_in": 19,
-      "primitives_out": 19
+      "primitives_in": 20,
+      "primitives_out": 20
     }
   }
 }

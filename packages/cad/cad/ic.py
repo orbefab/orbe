@@ -184,12 +184,18 @@ def dip(
 # breadboard. The drawn leg is the 3.3 mm below the seating plane.
 DISPLAY_BODY = (12.6, 19.0, 8.0)
 DISPLAY_RED = plastic("#C23B2E")
+DISPLAY_PALE = plastic("#B7B2AB")
+# How much of the pale bar under it an unlit segment's red lets through. The viewer and the
+# renderer draw a lit segment solid, so its glow doesn't change.
+DISPLAY_UNLIT = 0.14
+SLANT = math.tan(math.radians(8.0))  # the digit leans to the right  # verify
 
 
 def seven_segment(face):
     """A 10-pin 0.56 inch single-digit display. `face` paints the package.
-    Segment bars sit on the top face, A toward +Y and the decimal point at
-    the lower right. Returns (children, anchors), the same shape as `dip`."""
+    Segment bars sit on the top face, slanted and mitred, pale while dark, A
+    toward +Y and the decimal point at the lower right. Returns (children,
+    anchors), the same shape as `dip`."""
     children, anchors = dip(
         10,
         DISPLAY_BODY,
@@ -200,30 +206,39 @@ def seven_segment(face):
         lead=(0.5, 0.5),
         shoulder=1.2,
         face=face,
+        notch=False,
     )
     height = DISPLAY_BODY[2]
-    digit_h, digit_w, stroke = 14.2, 7.2, 1.4
-    z = height + 0.22
-    thick = 0.44
+    digit_h, digit_w, stroke, gap = 14.2, 7.2, 1.4, 0.14
+    half_w, half_h, s = (digit_w - stroke) / 2.0, (digit_h - stroke) / 2.0, stroke / 2.0
 
-    def horizontal(name, y):
-        return paint(box(0, y, z, digit_w - stroke, stroke, thick), name, DISPLAY_RED)
+    def bar(x0, y0, x1, y1):
+        """The six corners of a bar from (x0, y0) to (x1, y1), along X or Y, its ends pointed."""
+        length = math.hypot(x1 - x0, y1 - y0)
+        ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        at = ((gap, 0.0), (gap + s, -s), (length - gap - s, -s), (length - gap, 0.0), (length - gap - s, s), (gap + s, s))
+        return [(x0 + u * ux - v * uy, y0 + u * uy + v * ux) for u, v in at]
 
-    def vertical(name, x, y):
-        return paint(box(x, y, z, stroke, digit_h / 2 - stroke, thick), name, DISPLAY_RED)
+    dot_x, dot_y = half_w + 1.7, -half_h
+    turns = [math.radians(30.0 * k) for k in range(12)]
+    outlines = {
+        "seg-a": bar(-half_w, half_h, half_w, half_h),
+        "seg-b": bar(half_w, 0.0, half_w, half_h),
+        "seg-c": bar(half_w, -half_h, half_w, 0.0),
+        "seg-d": bar(-half_w, -half_h, half_w, -half_h),
+        "seg-e": bar(-half_w, -half_h, -half_w, 0.0),
+        "seg-f": bar(-half_w, 0.0, -half_w, half_h),
+        "seg-g": bar(-half_w, 0.0, half_w, 0.0),
+        "seg-dp": [(dot_x + 0.65 * math.cos(t), dot_y + 0.65 * math.sin(t)) for t in turns],
+    }
 
-    half_w = digit_w / 2 - stroke / 2
-    half_h = digit_h / 2 - stroke / 2
-    children.extend(
-        [
-            horizontal("seg-a", half_h),
-            vertical("seg-b", half_w, digit_h / 4),
-            vertical("seg-c", half_w, -digit_h / 4),
-            horizontal("seg-d", -half_h),
-            vertical("seg-e", -half_w, -digit_h / 4),
-            vertical("seg-f", -half_w, digit_h / 4),
-            horizontal("seg-g", 0),
-            paint(box(digit_w / 2 + 0.9, -half_h, z, 1.15, 1.15, thick), "seg-dp", DISPLAY_RED),
-        ]
+    def flat(points, z):
+        wire = [bd.Vector(x + y * SLANT, y, z) for x, y in points]
+        return bd.Face(bd.Wire.make_polygon(wire, close=True))
+
+    children.append(
+        paint(bd.Compound([flat(points, height + mark.PRINT_T) for points in outlines.values()]), "pale", DISPLAY_PALE)
     )
+    red = plastic("#C23B2E", alpha=DISPLAY_UNLIT)
+    children += [paint(flat(points, height + 2 * mark.PRINT_T), name, red) for name, points in outlines.items()]
     return children, anchors
