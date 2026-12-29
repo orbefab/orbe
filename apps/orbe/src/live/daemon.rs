@@ -319,7 +319,7 @@ impl Held {
                     watchers.frame(sample, &progress.serial(), &progress.network(), None);
                 }
                 if let Some((film, _)) = &mut film {
-                    film.see(progress);
+                    film.see(progress.t_ps(), |panels| progress.glass(panels));
                 }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {

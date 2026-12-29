@@ -1,17 +1,24 @@
 //! `step --out <file>.gif`: a screen filmed while the session steps. A picture starts at the
-//! simulated time the glass changed, so the film runs at the board's speed however slow the run
-//! is, and a glass that rests adds none. Each picture is packed as it is taken. A step to the
-//! same file, from where the last one ended, goes on with the film, so a press lands inside it.
+//! simulated time the glass stood still after a change, so the film runs at the board's speed
+//! however slow the run is, and a glass that rests adds none. Each picture is packed as it is
+//! taken. A step to the same file, from where the last one ended, goes on with the film, so a
+//! press lands inside it.
 
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Code, Error, Glass, Live, Progress, Ref, narrow, time_text};
+use orbe_session::{Code, Error, Glass, Live, Ref, narrow, time_text};
 
 use super::rgb;
 
 /// The least time between two pictures. A browser shows one of under 20 ms for 100 ms. A change
 /// that comes sooner shows in the next picture.
 const APART_PS: u64 = 20_000_000_000;
+/// The longest slice of a step, after which the film looks at the glass.
+const SLICE_PS: u64 = 1_000_000_000;
+/// The longest a due picture waits for the glass to stand still for a slice, which ends most
+/// drawings. An SSD1306 stood still within 3 ms when a sketch drew a small ball, and within 6 ms
+/// when it drew the whole glass. A glass that never stands still is filmed all the same.
+const WAIT_PS: u64 = 10_000_000_000;
 /// The longest one picture stands. A GIF counts at most 655 s, so a glass that rests for longer
 /// takes another.
 const LONGEST_PS: u64 = 600_000_000_000_000;
@@ -28,6 +35,8 @@ pub(super) struct Film {
     at_ps: u64,
     /// When the last picture was taken, and the glass on it.
     last: (u64, Vec<Glass>),
+    /// The glass a slice ago, and when it last was as on the last picture.
+    before: (Vec<Glass>, u64),
     /// When a picture no longer fitted, which is where the film ends.
     full_ps: Option<u64>,
     gif: Gif,
@@ -68,6 +77,7 @@ impl Film {
             from_ps: now,
             at_ps: now,
             last: (now, Vec::new()),
+            before: (Vec::new(), now),
             full_ps: None,
             gif: Gif::new(width, height.unwrap_or(0), MOST_BYTES),
         };
@@ -75,15 +85,24 @@ impl Film {
         Ok(film)
     }
 
-    /// Looks at the glass after a slice of a step, and takes a picture when it changed.
-    pub(super) fn see(&mut self, progress: &Progress<'_>) {
-        let now = progress.t_ps();
-        let since = now - self.last.0;
-        if since >= APART_PS && self.full_ps.is_none() {
-            let glass = progress.glass(&self.panels);
-            if glass != self.last.1 || since >= LONGEST_PS {
-                self.take(now, glass);
-            }
+    /// Looks at the `glass` of the film's panels after a slice of a step that ended at `now`, and
+    /// takes a picture when it changed and the drawing is done.
+    pub(super) fn see(&mut self, now: u64, glass: impl FnOnce(&[usize]) -> Vec<Glass>) {
+        let due = self.last.0 + APART_PS;
+        if now + SLICE_PS < due || self.full_ps.is_some() {
+            return;
+        }
+        let glass = glass(&self.panels);
+        let still = glass == self.before.0;
+        self.before.0.clone_from(&glass);
+        let ready = if glass == self.last.1 {
+            self.before.1 = now;
+            now - self.last.0 >= LONGEST_PS
+        } else {
+            still || now >= self.before.1.max(due) + WAIT_PS
+        };
+        if ready && now >= due {
+            self.take(now, glass);
         }
     }
 
@@ -329,7 +348,12 @@ fn lzw(out: &mut Vec<u8>, bits: usize, dots: impl Iterator<Item = u8>) {
 
 #[cfg(test)]
 mod tests {
-    use super::Gif;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use orbe_session::Glass;
+
+    use super::{Film, Gif, MOST_BYTES, SLICE_PS};
 
     /// The delays of the pictures in `gif`, in hundredths of a second.
     fn delays(gif: &[u8]) -> Vec<u16> {
@@ -337,6 +361,65 @@ mod tests {
             .filter(|(_, bytes)| *bytes == [0x21, 0xf9, 4, 4])
             .map(|(k, _)| u16::from_le_bytes([gif[k + 4], gif[k + 5]]))
             .collect()
+    }
+
+    /// When a film takes its pictures, in slices, and what each shows, of a glass that shows
+    /// `drawn(k)` after slice `k`.
+    fn filmed(slices: u64, drawn: impl Fn(u64) -> u8) -> Vec<(u64, u8)> {
+        let glass = |dot: u8| Glass {
+            kind: "ssd1306",
+            width: 1,
+            height: 1,
+            rgba: Arc::new([dot; 4]),
+            light: 1.0,
+        };
+        let mut film = Film {
+            file: PathBuf::new(),
+            panels: vec![0],
+            from_ps: 0,
+            at_ps: 0,
+            last: (0, Vec::new()),
+            before: (Vec::new(), 0),
+            full_ps: None,
+            gif: Gif::new(1, 1, MOST_BYTES),
+        };
+        let mut shown = glass(drawn(0));
+        film.take(0, vec![shown.clone()]);
+        let mut taken = Vec::new();
+        for k in 1..slices {
+            // A glass that did not change shares its pixels with the one before.
+            if shown.rgba[0] != drawn(k) {
+                shown = glass(drawn(k));
+            }
+            film.see(k * SLICE_PS, |_| vec![shown.clone()]);
+            if film.last.0 == k * SLICE_PS {
+                taken.push((k, film.last.1[0].rgba[0]));
+            }
+        }
+        taken
+    }
+
+    #[test]
+    fn a_picture_waits_for_the_end_of_a_drawing() {
+        // Every 20 ms a drawing changes the glass for 3 slices. It is whole at each multiple of 3.
+        for first in 1..=20 {
+            let drawn = |k: u64| match (k + 20 - first) / 20 {
+                0 => 0,
+                n => ((n - 1) * 3 + ((k - first) % 20 + 1).min(3)) as u8,
+            };
+            let taken = filmed(200, drawn);
+            let torn = taken.iter().filter(|(_, dot)| dot % 3 != 0).count();
+            assert_eq!(torn, 0, "first drawn at {first} ms: {taken:?}");
+            // Each drawing has its picture.
+            assert!(taken.len() >= 9, "{first}: {}", taken.len());
+        }
+    }
+
+    #[test]
+    fn a_glass_that_never_stands_still_is_filmed() {
+        let taken = filmed(200, |k| k as u8);
+        assert!(taken[0].0 <= 30, "{taken:?}");
+        assert!(taken.windows(2).all(|two| two[1].0 - two[0].0 <= 30));
     }
 
     #[test]
