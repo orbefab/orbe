@@ -504,7 +504,7 @@ _check_lock_yielding=""
 # 0 when a job in line for a $1, `build slot` or `browser`, goes before this one: its worktree holds
 # fewer, or as many and it asked first. A job that has not taken a free one in time is passed.
 _check_lock_ahead() {
-  local watcher state since start waited class worktree text record mine there n ahead="" locks=browser
+  local watcher state since start waited class worktree text record pid me mine there n ahead="" locks=browser
   local -a line=()
   local -A slots=()
   for record in "${_check_lock_prefix}.queue"/*; do
@@ -514,15 +514,19 @@ _check_lock_ahead() {
     if [[ $state == "$1"* ]]; then
       slots[$worktree]=$((${slots[$worktree]:-0} + 1))
     elif [[ $state == "waiting for $1" && $record != "$_check_lock_record" ]]; then
-      line+=("$since"$'\t'"$record"$'\t'"$worktree")
+      pid=${record##*/}
+      line+=("$since"$'\t'"${pid%.*}"$'\t'"$worktree")
     fi
   done
+  me=${_check_lock_record##*/}
+  me=${me%.*}
   mine=${slots[$_check_lock_worktree]:-0}
   for n in "${line[@]}"; do
-    IFS=$'\t' read -r since record worktree <<<"$n"
+    IFS=$'\t' read -r since pid worktree <<<"$n"
     there=${slots[$worktree]:-0}
-    if ((there < mine)) || { ((there == mine)) &&
-      [[ "$since $record" < "$_check_lock_since $_check_lock_record" ]]; }; then
+    # Of two that asked in one second, the lower pid goes first, as a number: 9999 before 10000.
+    if ((there < mine || (there == mine && (since < _check_lock_since ||
+      (since == _check_lock_since && pid < me))))); then
       ahead=1
     fi
   done

@@ -40,7 +40,7 @@
   },
   "not_simulated": [
     { "what": "accuracy", "why": "A real DHT11 reads within about 5 %RH and 2 C of the truth, and the simulated one reads the scene's value rounded to 1 %RH and 0.1 C." },
-    { "what": "Adafruit's library below 0 C", "why": "It takes the tenths unlike the manual, so -10.1 C prints as -10.9 C. From 0 C up it is right.", "look": true },
+    { "what": "Adafruit's library below 0 C", "why": "It takes the tenths unlike the manual, so -10.1 C prints as -10.9 C. From 0 C up it is right." },
     { "what": "older sensors", "why": "Shops still sell ones whose pre-2017 sheets give 0 to 50 C and 20 to 90 %RH in whole degrees, so stay inside that range.", "look": true },
     { "what": "a DHT11 on a small board", "why": "The 3-pin module has its own pull-up and another pin order. Read the names on yours before you wire it.", "look": true },
     { "what": "response time", "why": "A real DHT11 takes up to 10 seconds to follow a change in the air, and the simulated one follows by its next measurement." },
