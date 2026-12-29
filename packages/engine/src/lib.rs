@@ -25,6 +25,7 @@ pub mod trace;
 mod active;
 mod air;
 pub mod chip;
+mod curve;
 pub mod device;
 mod element;
 mod inputs;

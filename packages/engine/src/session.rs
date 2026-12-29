@@ -26,6 +26,7 @@ use crate::RunStats;
 use crate::active::native::Hosted;
 use crate::active::{self, Actives};
 use crate::chip;
+use crate::curve::Averaged;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores, Taken};
 use crate::mna::{Solution, Solver};
@@ -393,6 +394,8 @@ pub struct Session {
     /// Integral of each analog column from t = 0 through the last accepted step, in `refs`
     /// order. The unit is the column's unit times picoseconds.
     integrals: Vec<f64>,
+    /// The rows before the last accepted step, which an integral reads.
+    averaged: Averaged<Finite>,
     /// Each LED's voltage column with the least and the most it held on an accepted step.
     lamp_volts: Vec<(usize, [f64; 2])>,
     /// Bytes a USART sent whose stop bit ended at or before the last accepted step, in the
@@ -794,6 +797,7 @@ impl Session {
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
+            averaged: Averaged::default(),
             lamp_volts,
             serial: Vec::new(),
             serial_forgotten: 0,
@@ -1452,8 +1456,9 @@ impl Session {
 
     /// Every analog column at `now`. On an accepted step it is that step's row. Between steps it
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
-    /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
-    /// accepted step to these values, and that piece is not stored.
+    /// The integrals run from t = 0 to that time. Between steps they add the piece from the
+    /// accepted step to these values, on the curve through the steps before it, and that piece is
+    /// not stored.
     pub fn probe(&self) -> Result<Probe<'_>, Diagnostic> {
         let (at, values, interpolated, integrals) = match &self.state {
             State::Running {
@@ -1473,7 +1478,8 @@ impl Session {
                 };
                 let mut integrals = self.integrals.clone();
                 let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
-                trapezoid(&mut integrals, (accepted.at, left), (*now, &values));
+                let from = (accepted.at, &left[..]);
+                integrate(&mut integrals, &self.averaged, from, (*now, &values));
                 (*now, values, interpolated, integrals)
             }
             State::Running { accepted, .. } => (
@@ -2234,7 +2240,7 @@ impl Session {
 
     /// Records `landing`, takes its chip events and any restart, and solves the step after it
     /// in a call to `to`.
-    fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
+    fn accept(&mut self, mut accepted: Accepted, landing: Landing, to: Time) -> State {
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -2295,8 +2301,9 @@ impl Session {
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
-        trapezoid(
+        integrate(
             &mut self.integrals,
+            &self.averaged,
             (accepted.at, left),
             (landing.at, &landing.row),
         );
@@ -2310,6 +2317,9 @@ impl Session {
                 *range = [range[0].min(volts), range[1].max(volts)];
             }
         }
+        // Nothing below reads the rows the step started from.
+        let left = (accepted.restart_row.take()).unwrap_or(std::mem::take(&mut accepted.row));
+        self.averaged.passed(accepted.at, left);
         self.stats.landings += 1;
         self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {
@@ -2597,6 +2607,7 @@ impl Session {
         // took at it, so a peak there is in no landing's row. A source's jump across a
         // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
         // carries.
+        self.averaged.restarted();
         self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
             self.ratings.sample_restart(
@@ -2621,7 +2632,7 @@ impl Session {
                 ..Conditions::NOMINAL
             };
             let after = flow.read(circuit, &conditions, &held.iterate);
-            flow.stands(after);
+            flow.restarted(after);
         }
         self.actives.input(
             circuit,
@@ -3037,15 +3048,18 @@ fn forget_prefix<T>(items: &mut Vec<T>, forgotten: &mut u64, cursor: u64) {
     *forgotten += n as u64;
 }
 
-/// The width is picoseconds, so the unit is the column's unit times picoseconds.
-fn trapezoid(integrals: &mut [f64], from: (Time, &[Finite]), to: (Time, &[Finite])) {
-    debug_assert_eq!(integrals.len(), from.1.len());
-    debug_assert_eq!(integrals.len(), to.1.len());
-    debug_assert!(to.0 >= from.0);
-    let h = (to.0.as_ps() - from.0.as_ps()) as f64;
-    for ((sum, left), right) in integrals.iter_mut().zip(from.1).zip(to.1) {
-        *sum += h * 0.5 * (left.get() + right.get());
-    }
+/// Adds the step between two rows to each column's integral. The width is picoseconds, so the unit
+/// is the column's unit times picoseconds.
+fn integrate(
+    integrals: &mut [f64],
+    averaged: &Averaged<Finite>,
+    (from, left): (Time, &[Finite]),
+    (to, right): (Time, &[Finite]),
+) {
+    let h = (to.as_ps() - from.as_ps()) as f64;
+    averaged.add(integrals, (from, left), (to, right), |sum, a, b, bend| {
+        *sum += h * (0.5 * (a + b) + bend);
+    });
 }
 
 /// The straight line from the row `from` to the row `to`, read at `at` between them.

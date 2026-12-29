@@ -699,8 +699,6 @@ fn a_switched_resistor_integrates_its_on_current() {
     assert!(error <= 1e-9, "{got} vs {expect}, relative {error}");
 }
 
-/// An integral runs straight from step to step, so it is as exact as the steps are dense: here
-/// about 1.9e-4 of the charge.
 #[ignore = "full tier"]
 #[test]
 fn a_capacitor_integrates_its_charge() {
@@ -724,7 +722,7 @@ fn a_capacitor_integrates_its_charge() {
     let expect = farad * (v1 - v0) * 1.0e12;
     let got = column_integral(&session, "#c1.i");
     let error = relative(got, expect);
-    assert!(error <= 2.5e-4, "{got} vs {expect}, relative {error}");
+    assert!(error <= 1e-4, "{got} vs {expect}, relative {error}");
 }
 
 const LED: &str = r#"{
