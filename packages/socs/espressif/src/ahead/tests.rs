@@ -13,7 +13,11 @@
 //! ORBE_SEEDS=5000 scripts/queue.sh cargo nextest run -p orbe-espressif random_programs
 //! ```
 
+use orbe_xtensa::{Config, Core, Cycle};
+
+use super::Ahead;
 use crate::program::Program;
+use crate::s3::CoreId;
 
 const RFE: [u8; 3] = [0x00, 0x30, 0x00];
 const MEMW: [u8; 3] = [0xc0, 0x20, 0x00];
@@ -94,15 +98,21 @@ pub(crate) struct Part {
 pub(crate) trait Rig: Clone {
     /// Runs to `cycle`, or to a halt, which it tells of.
     fn run(&mut self, cycle: u64) -> Option<String>;
-    fn keep_strict(&mut self);
     /// Everything a later output reads, as text, once `self` took `like`'s bookkeeping.
     fn text(&self, like: &Self) -> String;
     fn go_back(&mut self, to: &Self);
-    fn stretches(&self) -> u64;
+    fn ahead(&mut self) -> &mut Ahead;
     /// The word at `at` in RAM.
     fn word(&self, at: u32) -> u32;
-    /// Both cores, as text.
-    fn cores(&self) -> String;
+    fn cores(&self) -> [CoreState; 2];
+}
+
+/// A core's PC, cycle and address registers.
+pub(crate) type CoreState = (u32, Cycle, [u32; 16]);
+
+pub(crate) fn core_state<C: Config>(core: &Core<C>) -> CoreState {
+    let registers = std::array::from_fn(|n| core.a(n as u32));
+    (core.pc(), core.cycle(), registers)
 }
 
 /// The patched function: `addi a3, a3, by`, `nop.n` and `jx a0`, of which the first word moves.
@@ -347,62 +357,76 @@ pub(crate) fn lock_let_go(board: &Board, core: usize, wait: u8) -> [Program; 2] 
         program(board, id, &[], |program| {
             let top = program.pc();
             if id == core {
-                program.raw(&MEMW).l32i(10, 2, lock).bnez(10, top);
+                program.l32i(10, 2, lock).nop().nop().bnez(10, top);
                 program.addi(3, 3, 1).j(top);
                 return;
             }
             program.movi(10, 1).movi(8, 0).s32i(10, 2, lock);
             program.delay(7, wait);
             program.s32i(8, 2, lock).s32i(10, 2, lock);
-            program.delay(7, 9).j(top);
+            program.j(top);
         })
     })
 }
 
 /// Two programs in which `core` stores unaligned words whose second part a stretch does not
-/// store, and the other interrupts it, every so many cycles as `wait` says.
+/// store, and the other reads the first part and interrupts it, every so many cycles as `wait`
+/// says.
 pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8) -> [Program; 2] {
     [0, 1].map(|id| {
         program(board, id, &[], |program| {
+            let from = if id == core { -2 } else { -4 };
+            program.l32r(9, 5).addi(9, 9, from).movi(10, 1);
+            program.l32r(6, 6).l32r(8, 14);
             let top = program.pc();
             if id == core {
-                program.l32r(10, 6).callx0(10);
-                for literal in [14, 15] {
-                    program.l32r(10, 5).addi(10, 10, -2).l32r(8, literal);
-                    program.delay(7, 9).s32i(8, 10, 0);
-                }
+                // A store to a line counts as one to code only once the line was fetched again.
+                program.callx0(6).delay(7, 4).s32i(8, 9, 0).addi(8, 8, 1);
             } else {
-                program.delay(7, wait).movi(10, 1).s32i(10, 11, 0);
+                program.delay(7, wait);
+                for _ in 0..4 {
+                    program.l32i(4, 9, 0).add(3, 3, 4);
+                }
+                program.s32i(10, 11, 0);
             }
             program.j(top);
         })
     })
 }
 
-/// Compares the chips `make` builds for each wait, stopped once at each cycle of a while and a
-/// little later. `words` are those the programs change.
-pub(crate) fn compare_stops<R: Rig>(words: &[u32], make: impl Fn(u8) -> R) {
-    const FROM: u64 = 800;
-    const STOPS: u64 = 80;
-    const LATER: u64 = 20;
+/// Compares the chips `make` builds for each wait below 24. From each cycle in `starts` a chip
+/// runs ahead to each of `stops`, counted from there, and a little further, with either core
+/// first. `words` are those the programs change.
+pub(crate) fn compare_stops<R: Rig>(
+    words: &[u32],
+    starts: impl Iterator<Item = u64> + Clone,
+    stops: impl Iterator<Item = u64> + Clone,
+    make: impl Fn(u8) -> R,
+) {
+    const FURTHER: u64 = 20;
     let run = |chip: &mut R, cycle: u64| {
         while chip.run(cycle).is_some() {}
         let words: Vec<u32> = words.iter().map(|&at| chip.word(at)).collect();
         (chip.cores(), words)
     };
+    let last = stops.clone().max().expect("a stop") + FURTHER;
     for wait in 1..24 {
         let mut start = make(wait);
-        run(&mut start, FROM);
-        let mut strict = start.clone();
-        strict.keep_strict();
-        let stops = FROM + 1..=FROM + STOPS + LATER;
-        let want: Vec<_> = stops.map(|cycle| run(&mut strict, cycle)).collect();
         let mut ahead = start.clone();
-        for stop in 0..STOPS {
-            ahead.go_back(&start);
-            for at in [stop, stop + LATER] {
-                let got = run(&mut ahead, FROM + 1 + at);
-                assert_eq!(got, want[at as usize], "wait {wait}, stop {stop}, at {at}");
+        for from in starts.clone() {
+            run(&mut start, from);
+            let mut strict = start.clone();
+            strict.ahead().strict = true;
+            let want: Vec<_> = (0..=last).map(|at| run(&mut strict, from + at)).collect();
+            for stop in stops.clone() {
+                for first in [CoreId::Pro, CoreId::App] {
+                    ahead.go_back(&start);
+                    ahead.ahead().first = first;
+                    for at in [stop, stop + FURTHER] {
+                        let got = run(&mut ahead, from + at);
+                        assert_eq!(got, want[at as usize], "wait {wait}, from {from}, at {at}");
+                    }
+                }
             }
         }
     }
@@ -412,7 +436,7 @@ pub(crate) fn compare_stops<R: Rig>(words: &[u32], make: impl Fn(u8) -> R) {
 /// one that ran ahead with the fault that ended it, if one did.
 fn compared<R: Rig>(chip: R, random: &mut Random, through: u64, seed: u64) -> (R, Option<String>) {
     let (mut strict, mut ahead) = (chip.clone(), chip);
-    strict.keep_strict();
+    strict.ahead().strict = true;
     let same = |strict: &R, ahead: &R, cycle: u64| {
         let (want, got) = (strict.text(strict), ahead.text(strict));
         if want != got {
@@ -453,7 +477,7 @@ fn compared<R: Rig>(chip: R, random: &mut Random, through: u64, seed: u64) -> (R
         {
             strict.go_back(&was_strict);
             ahead.go_back(&was_ahead);
-            strict.keep_strict();
+            strict.ahead().strict = true;
             cycle = at;
         }
     }
@@ -476,8 +500,8 @@ pub(crate) fn compare_seeds<R: Rig>(
     for seed in from..from + seeds {
         let mut random = Random::new(seed);
         let chip = make(&mut random, seed % 2 == 0);
-        let (ran, fault) = compared(chip, &mut random, 12_000, seed);
-        stretches += ran.stretches();
+        let (mut ran, fault) = compared(chip, &mut random, 12_000, seed);
+        stretches += ran.ahead().stretches;
         for (again, &count) in again.iter_mut().zip(counts) {
             *again += ran.word(count);
         }

@@ -1,10 +1,12 @@
 //! The random programs of [`crate::ahead::tests`] on the S3.
 
 use super::*;
-use crate::ahead::Chip;
 use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Random, Rig};
+use crate::ahead::tests::{
+    CoreState, core_state, patched_function, random_program, store_in_parts,
+};
 use crate::ahead::tests::{compare_seeds, compare_stops, handler, lock_let_go};
-use crate::ahead::tests::{patched_function, random_program, store_in_parts};
+use crate::ahead::{Ahead, Chip};
 use crate::s3::events::Peripheral;
 use crate::s3::soc::{
     AES, GDMA, IO_MUX, LEDC, PCNT, RMT, RSA, SHA, SPI2, SYSTIMER, TIMG1, USB_SERIAL_JTAG,
@@ -279,22 +281,18 @@ impl Rig for Esp32s3 {
         halt
     }
 
-    fn keep_strict(&mut self) {
-        self.cores.strict = true;
-    }
-
     fn text(&self, like: &Self) -> String {
         let mut same = self.clone();
         same.take_bookkeeping(like);
-        format!("{same:?}").replace("strict: true", "strict: false")
+        format!("{same:?}")
     }
 
     fn go_back(&mut self, to: &Self) {
         self.copy_from(to);
     }
 
-    fn stretches(&self) -> u64 {
-        self.cores.ahead.stretches
+    fn ahead(&mut self) -> &mut Ahead {
+        &mut self.cores.ahead
     }
 
     fn word(&self, at: u32) -> u32 {
@@ -302,11 +300,8 @@ impl Rig for Esp32s3 {
         self.soc.ram().read(at.unwrap().unwrap(), Width::Word)
     }
 
-    fn cores(&self) -> String {
-        format!(
-            "{:?}",
-            [CoreId::Pro, CoreId::App].map(|id| self.cores.core(id))
-        )
+    fn cores(&self) -> [CoreState; 2] {
+        [CoreId::Pro, CoreId::App].map(|id| core_state(self.cores.core(id)))
     }
 }
 
@@ -439,24 +434,31 @@ fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
     });
 }
 
-/// Stops the chips `programs` give for each core and wait at every cycle of a while.
-fn stopped_anywhere(programs: impl Fn(&Board, usize, u8) -> [Program; 2]) {
+/// Stops the chips `programs` give for each core and wait, as [`compare_stops`] says.
+fn stopped(
+    starts: impl Iterator<Item = u64> + Clone,
+    stops: impl Iterator<Item = u64> + Clone,
+    programs: impl Fn(&Board, usize, u8) -> [Program; 2],
+) {
     let rom = boot_rom();
     let handlers = [0, 1].map(|core| handler(&BOARD, core, &[]));
     let words = [DATA + 8, DATA + 32, PATCHED_DATA - 4, PATCHED_DATA];
     for core in 0..2 {
-        compare_stops(&words, |wait| {
+        compare_stops(&words, starts.clone(), stops.clone(), |wait| {
             chip_of(&rom, From::Sram, &programs(&BOARD, core, wait), &handlers)
         });
     }
 }
 
+/// The lock is free for one cycle, and a run that stops a cycle or two later must not take the
+/// waiter for one that never saw it.
 #[test]
 fn a_core_that_waits_sees_a_lock_let_go_of_and_taken_again() {
-    stopped_anywhere(lock_let_go);
+    stopped(std::iter::once(800), 1..80, lock_let_go);
 }
 
+/// An interrupt comes in just before a store of which a stretch had stored the first part.
 #[test]
 fn a_store_that_stops_between_its_parts_leaves_none() {
-    stopped_anywhere(store_in_parts);
+    stopped((800..1200).step_by(16), std::iter::once(32), store_in_parts);
 }

@@ -180,9 +180,6 @@ pub(crate) struct Cores {
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
     pub(crate) ahead: Ahead,
-    /// Whether a test keeps every step in the strict order.
-    #[cfg(test)]
-    pub(crate) strict: bool,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
     /// stops moving fails rather than hangs.
     #[cfg(test)]
@@ -207,8 +204,6 @@ impl Cores {
             running: Running::new(running),
             waits: false,
             ahead: Ahead::default(),
-            #[cfg(test)]
-            strict: false,
             #[cfg(test)]
             slices_left: 1_000_000,
         }
@@ -559,10 +554,6 @@ impl Cores {
     /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
     /// run in the strict order. Every other case is left to the slices.
     fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
-        #[cfg(test)]
-        if self.strict {
-            return;
-        }
         let runs = [CoreId::Pro, CoreId::App].map(|id| self.key(id, soc).is_some());
         let App::Started(app) = &mut self.app else {
             return;

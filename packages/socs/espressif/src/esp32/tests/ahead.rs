@@ -4,10 +4,11 @@
 use super::super::matrix::{self, Levels};
 use super::super::{flash, i2c, ledc, pcnt, pins, rmt, rsa, spi, timers, uart};
 use super::*;
+use crate::ahead::Ahead;
 use crate::ahead::tests::{
     Board, OTHER_CORES, PARTS, Part, Rig, compare_seeds, handler, random_program,
 };
-use crate::ahead::tests::{Random, patched_function};
+use crate::ahead::tests::{CoreState, Random, core_state, patched_function};
 use crate::program::Program;
 
 const DPORT: u32 = 0x3ff0_0000;
@@ -210,10 +211,6 @@ impl Rig for Esp32 {
         Some(format!("{halt:?}"))
     }
 
-    fn keep_strict(&mut self) {
-        self.cores.strict = true;
-    }
-
     fn text(&self, like: &Self) -> String {
         let mut same = self.clone();
         same.take_bookkeeping(like);
@@ -221,26 +218,23 @@ impl Rig for Esp32 {
         if self.fault.is_some() {
             same.soc.parts = like.soc.parts;
         }
-        format!("{same:?}").replace("strict: true", "strict: false")
+        format!("{same:?}")
     }
 
     fn go_back(&mut self, to: &Self) {
         self.copy_from(to);
     }
 
-    fn stretches(&self) -> u64 {
-        self.cores.ahead.stretches
+    fn ahead(&mut self) -> &mut Ahead {
+        &mut self.cores.ahead
     }
 
     fn word(&self, at: u32) -> u32 {
         word(self, at)
     }
 
-    fn cores(&self) -> String {
-        format!(
-            "{:?}",
-            [CoreId::Pro, CoreId::App].map(|id| self.cores.core(id))
-        )
+    fn cores(&self) -> [CoreState; 2] {
+        [CoreId::Pro, CoreId::App].map(|id| core_state(self.cores.core(id)))
     }
 }
 

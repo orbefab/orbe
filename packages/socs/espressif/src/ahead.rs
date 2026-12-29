@@ -182,7 +182,10 @@ pub(crate) struct Ahead {
     /// How far the next stretch goes.
     room: u64,
     #[cfg(test)]
-    pub(crate) stretches: u64,
+    stretches: u64,
+    /// Whether a test keeps every step in the strict order.
+    #[cfg(test)]
+    strict: bool,
 }
 
 impl Default for Ahead {
@@ -193,6 +196,8 @@ impl Default for Ahead {
             room: 256,
             #[cfg(test)]
             stretches: 0,
+            #[cfg(test)]
+            strict: false,
         }
     }
 }
@@ -446,6 +451,10 @@ impl Ahead {
         chip: &mut M,
         until: Cycle,
     ) -> bool {
+        #[cfg(test)]
+        if self.strict {
+            return false;
+        }
         let [start, late] =
             [Cycle::min, Cycle::max].map(|of| of(cores[0].cycle(), cores[1].cycle()));
         let until = until.min(Cycle(start.0 + self.room));
