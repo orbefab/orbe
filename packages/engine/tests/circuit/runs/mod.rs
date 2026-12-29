@@ -16,6 +16,7 @@ mod dht22;
 mod ds18b20;
 mod esp32;
 mod esp32s3;
+mod esp32s3_power;
 mod fade;
 mod floating_input;
 mod hc595;

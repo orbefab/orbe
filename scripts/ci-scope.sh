@@ -122,11 +122,13 @@ free_rust() {
 }
 
 # Files the engine circuit checks never read. They build orbe-engine, the crates it runs and
-# orbe-run, and read parts/ for the catalog sweep, the ESP32-S3 ROM in packages/scene/rom, and
-# scripts/compare-runs.sh, which a pytest runs. Not blocks/.
+# orbe-run, and read parts/ for the catalog sweep, the ESP32-S3 ROM in packages/scene/rom, the
+# sketches in packages/scene/tests/fixtures, and scripts/compare-runs.sh, which a pytest runs.
+# Not blocks/.
 free_engine() {
   local path=$1
-  under "$path" packages/scene/rom || [[ $path == scripts/compare-runs.sh ]] && return 1
+  under "$path" packages/scene/rom || under "$path" packages/scene/tests/fixtures && return 1
+  [[ $path != scripts/compare-runs.sh ]] || return 1
   # Cargo loads every workspace manifest, whichever crate it builds.
   [[ ${path##*/} != Cargo.toml ]] || return 1
   free_rust "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0

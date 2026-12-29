@@ -158,7 +158,6 @@ pub(crate) fn fault(
             pin,
             high,
         },
-        Fault::PowerOnRestart => Diagnostic::ChipPowerOnRestart { part, at },
         Fault::UnmappedLoad { address, pc } => Diagnostic::ChipUnmappedLoad {
             part,
             at,
