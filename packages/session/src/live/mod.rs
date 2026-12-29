@@ -576,6 +576,7 @@ impl Live {
             error,
             previous_crash: None,
             pace: None,
+            video: None,
         }
     }
 

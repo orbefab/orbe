@@ -14,6 +14,7 @@ mod gestures;
 mod page;
 mod place;
 mod tested;
+mod video;
 mod viewer;
 
 use std::fs;
@@ -63,6 +64,12 @@ enum Ask {
     /// `get --out`. The process writes an SD card's files to `out` itself, since a reply cannot
     /// hold them. Anything else comes back in the reply, for the client to write.
     Out { command: Command, out: PathBuf },
+    /// `step --out`. The process films `screen`, or the scene's only one, while it steps.
+    Film {
+        command: Command,
+        out: PathBuf,
+        screen: Option<String>,
+    },
 }
 
 /// The longest line either side reads.
@@ -138,6 +145,8 @@ struct Invocation {
     show: Show,
     /// `get --out <file>`: where the screen, the serial text or an SD card's files go.
     out: Option<String>,
+    /// `step --out <file> --screen <ref>`: the screen to film, when the scene has several.
+    screen: Option<String>,
 }
 
 impl Invocation {
@@ -150,6 +159,7 @@ impl Invocation {
             browser: true,
             show: Show::default(),
             out: None,
+            screen: None,
         };
         let (words, flags) = crate::split_live(spec.name, args);
         invocation.words = words;
@@ -168,6 +178,10 @@ impl Invocation {
                     let file = value.ok_or("`--out` takes a file, such as `--out lcd.png`")?;
                     invocation.out = Some(file.to_string());
                 }
+                "--screen" => {
+                    let screen = value.ok_or("`--screen` takes a screen, such as `@oled`")?;
+                    invocation.screen = Some(screen.to_string());
+                }
                 _ => {
                     if let Some(name) = flag.strip_prefix("--session=") {
                         one_session(&mut invocation.session, name)?;
@@ -180,12 +194,17 @@ impl Invocation {
                         );
                     } else if let Some(file) = flag.strip_prefix("--out=") {
                         invocation.out = Some(file.to_string());
+                    } else if let Some(screen) = flag.strip_prefix("--screen=") {
+                        invocation.screen = Some(screen.to_string());
                     }
                 }
             }
         }
         if invocation.all && !invocation.words.is_empty() {
             return Err("`close --all` takes no other arguments".into());
+        }
+        if invocation.screen.is_some() && invocation.out.is_none() {
+            return Err("`--screen` goes with `--out`".into());
         }
         if !invocation.browser && !invocation.headed {
             return Err("`--no-browser` goes with `--headed`".into());
@@ -234,7 +253,12 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 return client.close_all().map(Answer::All);
             }
             let done = client
-                .run(spec, &invocation.words, invocation.out.as_deref())
+                .run(
+                    spec,
+                    &invocation.words,
+                    invocation.out.as_deref(),
+                    invocation.screen,
+                )
                 .map_err(|mut refused| {
                     if spec.name == "open"
                         && let Some(note) = client.still_open()
@@ -251,7 +275,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             };
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
-                && !matches!(reply.data, Data::Taken { .. })
+                && !matches!(reply.data, Data::Taken { .. } | Data::Stepped(_))
             {
                 let wrote = write_out(reply, Path::new(file))
                     .map_err(|message| client.refuse(Code::IoError, message, ""))?;
@@ -277,6 +301,9 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
         Ok(Answer::One(done, show, note)) => {
             if json {
                 let mut envelope = done.json_with(&show);
+                if let Some(video) = done.video() {
+                    envelope["data"]["wrote"] = json!(video);
+                }
                 if let (Some(note), Some(error)) = (&note, envelope.get_mut("error")) {
                     let hint = error["hint"].as_str().unwrap_or_default();
                     error["hint"] = with_note(hint, note).into();
@@ -284,6 +311,9 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 print_json(&envelope);
             } else {
                 crate::out::line(&done.text_with(&show));
+                if let Some(video) = done.video() {
+                    println!("wrote {video}");
+                }
                 if let Some(note) = note {
                     println!("{note}");
                 }
@@ -587,6 +617,14 @@ impl Done {
         }
     }
 
+    /// What `step --out` says of the video it wrote.
+    fn video(&self) -> Option<&str> {
+        match self {
+            Done::Reply(reply) => reply.video.as_deref(),
+            _ => None,
+        }
+    }
+
     fn text(&self) -> Text {
         self.text_with(&Show::default())
     }
@@ -660,6 +698,7 @@ impl Refusal {
             error: Some(self.error.clone()),
             previous_crash: self.previous_crash.as_deref().map(str::to_string),
             pace: None,
+            video: None,
         }
     }
 
@@ -912,7 +951,13 @@ impl Client {
     }
 
     /// `out` is where `get --out` writes.
-    fn run(&self, spec: &Spec, words: &[String], out: Option<&str>) -> Result<Done, Refusal> {
+    fn run(
+        &self,
+        spec: &Spec,
+        words: &[String],
+        out: Option<&str>,
+        screen: Option<String>,
+    ) -> Result<Done, Refusal> {
         let command = match spec.command(words, Path::new("")) {
             Ok(command) => command,
             Err(message) => return Err(self.usage(Error::new(Code::Usage, message, ""))),
@@ -921,7 +966,10 @@ impl Client {
             Command::Get(r) if out.is_some() => Command::GetPixels(r),
             command
                 if out.is_some()
-                    && !matches!(command, Command::GetSerial(_) | Command::GetFile { .. }) =>
+                    && !matches!(
+                        command,
+                        Command::GetSerial(_) | Command::GetFile { .. } | Command::Step(_)
+                    ) =>
             {
                 return Err(self.usage(Error::new(
                     Code::Usage,
@@ -937,6 +985,11 @@ impl Client {
             _ => match self.find()? {
                 Found::Listening(stream) => {
                     let ask = match out {
+                        Some(out) if matches!(command, Command::Step(_)) => Ask::Film {
+                            command,
+                            out: out.into(),
+                            screen,
+                        },
                         Some(out) => Ask::Out {
                             command,
                             out: out.into(),
@@ -1757,7 +1810,7 @@ fn listen_wait() -> Duration {
 fn reply_deadline(ask: &Ask) -> Duration {
     let slack = Duration::from_secs(30);
     match ask {
-        Ask::Run(Ok(Command::Step(_))) => orbe_session::STEP_BUDGET + slack,
+        Ask::Run(Ok(Command::Step(_))) | Ask::Film { .. } => orbe_session::STEP_BUDGET + slack,
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
         Ask::Render(_) => Duration::from_secs(120),

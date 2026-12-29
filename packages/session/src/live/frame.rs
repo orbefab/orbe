@@ -394,6 +394,17 @@ impl Live {
         self.open.is_some()
     }
 
+    /// Each screen of the open scene that `step --out` can record, such as `@oled`.
+    pub fn screens(&self) -> &[String] {
+        (self.open.as_ref()).map_or(&[], |open| &open.channels.names.screens)
+    }
+
+    /// What screen `k` of [`Self::screens`] shows now.
+    pub fn glass(&self, k: usize) -> Option<Glass> {
+        let open = self.open.as_ref()?;
+        Some(open.glass(k, open.channels.screens.get(k)?))
+    }
+
     /// The URL of each part model the open scene's `scene` message names, read without building
     /// that message, whose wire search takes a while.
     pub fn model_urls(&self) -> impl Iterator<Item = &str> {
@@ -513,6 +524,12 @@ impl Progress<'_> {
     /// Every network line since `open`, as [`Live::network`] reads them.
     pub fn network(&self) -> super::NetworkLines<'_> {
         self.open.network_lines()
+    }
+
+    /// What screen `k` of [`Live::screens`] shows at this slice's end. It draws the glass only
+    /// when the panel took something since the last one drawn.
+    pub fn glass(&self, k: usize) -> Glass {
+        self.open.glass(k, &self.open.channels.screens[k])
     }
 
     /// A sample taken inside a step. It reads `stepping` unless the slice it follows stopped or

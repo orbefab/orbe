@@ -94,6 +94,9 @@ pub struct Reply {
     /// ran below real time. Wall time is not a result, so `text` and `json` leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<f64>,
+    /// The video `step --out` wrote, as the client prints it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
 }
 
 /// The session's state in a reply. `closed` is a session with no scene open.

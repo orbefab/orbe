@@ -347,6 +347,58 @@ fn get_out_writes_a_screen_as_a_png_and_as_files_shows_reads_back() {
     run(&["close", "--session", "out"]).ok();
 }
 
+/// `step --out` films the screen, and a step to the same file goes on with the film, so a press
+/// between the two lands inside it. A film no step goes on with starts again.
+#[test]
+fn step_out_films_a_screen_with_a_press_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/knob-dial"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let runtime = Runtime::new();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), &[args, &["--session", "film"]].concat());
+    run(&["open"]).ok();
+    run(&["step", "800ms"]).ok();
+    let wrote = |args: &[&str]| {
+        let out = run(args).ok().stdout;
+        let line = out.lines().last().unwrap_or_default().to_string();
+        assert!(line.starts_with("wrote "), "{out}");
+        line
+    };
+    let still = wrote(&["step", "50ms", "--out", "tap.mp4"]);
+    assert!(still.contains("t=800ms to t=850ms"), "{still}");
+    assert!(still.contains("720x720, 1 pictures"), "{still}");
+    run(&["press", "@knob.tp", "180", "300"]).ok();
+    let tap = wrote(&["step", "100ms", "--out", "tap.mp4", "--screen", "@knob"]);
+    assert!(tap.contains("t=800ms to t=950ms"), "{tap}");
+    assert!(!tap.contains(", 1 pictures"), "{tap}");
+    let bytes = fs::read(dir.path().join("tap.mp4")).unwrap();
+    assert_eq!(&bytes[4..8], b"ftyp");
+    run(&["step", "10ms"]).ok();
+    let again = wrote(&["step", "10ms", "--out", "tap.gif"]);
+    assert!(again.contains("t=960ms to t=970ms"), "{again}");
+    assert!(
+        fs::read(dir.path().join("tap.gif"))
+            .unwrap()
+            .starts_with(b"GIF89a")
+    );
+    for (args, says) in [
+        (
+            ["step", "1ms", "--out", "tap.webm"],
+            "is not a video orbe writes",
+        ),
+        (
+            ["step", "1ms", "--out", "no/tap.mp4"],
+            "its folder is not there",
+        ),
+    ] {
+        let refused = run(&args);
+        assert_ne!(refused.code, 0, "{}", refused.stdout);
+        assert!(refused.stdout.contains(says), "{}", refused.stdout);
+    }
+    run(&["close"]).ok();
+}
+
 #[test]
 fn a_command_with_no_session_says_which_open_to_run() {
     let dir = project("open\n");

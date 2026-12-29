@@ -378,6 +378,7 @@ mod tests {
             error: Some(Error::new(Code::UntilTimeout, "not met", hint)),
             previous_crash: None,
             pace: None,
+            video: None,
         };
         for (hint, left) in [
             (

@@ -36,6 +36,9 @@ ctrlc.workspace = true
 rustix = { workspace = true, features = ["process", "stdio"] }
 httparse.workspace = true
 tungstenite.workspace = true
+# Prototype: packs the pictures of `step --out <file>.mp4`. No `asm` feature, so no unsafe code.
+rusty_h264-encoder = { version = "=1.0.0", default-features = false, features = ["std"] }
+rusty_h264-common = { version = "=1.0.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile.workspace = true

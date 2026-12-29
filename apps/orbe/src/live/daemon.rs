@@ -36,6 +36,7 @@ use super::gestures::Gestures;
 use super::page::Page;
 use super::place::{Name, Place, project_folder};
 use super::tested::Tested;
+use super::video::Video;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, card, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
@@ -125,6 +126,8 @@ struct Held {
     seams: Seams,
     /// Where the open scene's real path is kept, for `close --all`.
     scene_file: PathBuf,
+    /// What `step --out` films, kept so the next step to the same file goes on with it.
+    video: Option<Video>,
 }
 
 /// When `play` began and the session's time then, and when the last tick began and the time
@@ -244,7 +247,7 @@ impl Held {
             }) => return self.render(render),
             Ok(Request {
                 cwd,
-                ask: Ask::Run(Ok(command)) | Ask::Out { command, .. },
+                ask: Ask::Run(Ok(command)) | Ask::Out { command, .. } | Ask::Film { command, .. },
                 stop,
                 step_budget,
             }) => (
@@ -272,6 +275,16 @@ impl Held {
                 Err(error) => return self.live.refuse(error),
             }
         }
+        let mut video = match &job.request {
+            Ok(Request {
+                ask: Ask::Film { out, screen, .. },
+                ..
+            }) => match Video::film(self.video.take(), &self.live, cwd, out, screen.as_deref()) {
+                Ok(video) => Some(video),
+                Err(error) => return self.live.refuse(error),
+            },
+            _ => None,
+        };
         let closing = Arc::clone(&self.closing);
         let watchers = &mut self.watchers;
         let mut closed = false;
@@ -300,6 +313,9 @@ impl Held {
                 {
                     watchers.frame(sample, &progress.serial(), &progress.network(), None);
                 }
+                if let Some(video) = &mut video {
+                    video.see(progress.t_ps(), progress);
+                }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {
                     closed = true;
@@ -325,6 +341,15 @@ impl Held {
                 Ok(data) => self.live.report(data),
                 Err(error) => self.live.refuse(error),
             };
+        }
+        if let Some(mut video) = video {
+            match video.write(reply.t_ps) {
+                Ok(wrote) => reply.video = Some(wrote),
+                Err(error) => return self.live.refuse(error),
+            }
+            self.video = Some(video);
+        } else if matches!(command, Command::Open(_)) {
+            self.video = None;
         }
         self.hands.ran(command, &reply);
         if stepping {
@@ -817,6 +842,7 @@ pub fn run(name: &Name) -> ExitCode {
         watch,
         seams: Seams::from_env(),
         scene_file: place.scene(name),
+        video: None,
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, left, timer);
@@ -1366,6 +1392,7 @@ mod tests {
             watch: Watch::start(|_| Look::Going, |_| {}, |_, _| {}),
             seams: Seams::from_env(),
             scene_file: state.path().join("scene"),
+            video: None,
         };
         for command in [
             Command::Open(block.join("scene.jsonc")),

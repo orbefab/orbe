@@ -680,7 +680,8 @@ pub(crate) fn live_words(name: &str, args: &[String]) -> Vec<Word> {
             Word::Flag
                 if (arg == "--session"
                     || name == "step" && arg == "--timeout"
-                    || name == "get" && arg == "--out")
+                    || name == "step" && arg == "--screen"
+                    || (name == "get" || name == "step") && arg == "--out")
                     && args.next().is_some() =>
             {
                 words.push(Word::Value);
@@ -707,11 +708,14 @@ pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Fl
         "--all" => name == "close",
         "--headed" | "--no-browser" => name == "open",
         "--edges" => name == "step" || name == "pause",
-        "--art" | "--out" => name == "get",
+        "--art" => name == "get",
+        "--out" => name == "get" || name == "step",
+        "--screen" => name == "step",
         _ => {
             flag.starts_with("--session=")
                 || (name == "step" || name == "pause") && flag.starts_with("--edges=")
-                || name == "get" && flag.starts_with("--out=")
+                || (name == "get" || name == "step") && flag.starts_with("--out=")
+                || name == "step" && flag.starts_with("--screen=")
         }
     };
     let (mut words, mut flags, mut last) = (Vec::new(), Vec::new(), Vec::new());
@@ -747,7 +751,7 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 8] = [
+const VALUED: [&str; 9] = [
     "--session",
     "-C",
     "--timeout",
@@ -755,6 +759,7 @@ const VALUED: [&str; 8] = [
     "--step-timeout",
     "--jobs",
     "--out",
+    "--screen",
     "--only",
 ];
 

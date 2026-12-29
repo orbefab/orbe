@@ -159,8 +159,8 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "step",
-        usage: "step <duration> | step --until <condition> [--timeout <duration>]",
-        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did.",
+        usage: "step <duration> | step --until <condition> [--timeout <duration>] | step ... --out <file>.mp4 [--screen <ref>]",
+        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did. `--out ball.mp4` or `.gif` also films the scene's screen while it steps, at the board's own speed. A next step to the same file goes on with the film, so a `press` between two steps lands inside it. `--screen @oled` picks the screen when the scene has several.",
         parse: |args, _| parse_step(args).map(Command::Step),
     },
     Spec {
