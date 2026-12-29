@@ -6,7 +6,7 @@
 // that range, so inputs_in_range is "one" and the run warns when both leave it. The input
 // resistances are the LM358B's, p6 section 5.5.
 {
-  "format": 7, "part": "lm358-dip8", "version": "0.2.7", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "lm358-dip8", "version": "0.2.8", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
   "summary": "TI LM358P dual op-amp in PDIP-8, with two amplifiers sharing one supply. The notch marks lead 1.",
   "tags": ["op-amp", "opamp", "amplifier", "comparator", "through-hole"],
   "docs": { "TI SLOS068AB": "https://www.ti.com/lit/ds/symlink/lm358.pdf" },

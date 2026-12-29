@@ -1,5 +1,5 @@
 {
-  "format": 1, "part": "socket-strip-1x8", "version": "0.2.2", "title": "Socket strip, 1 x 8, 2.54 mm", "license": "MIT OR Apache-2.0",
+  "format": 1, "part": "socket-strip-1x8", "version": "0.2.3", "title": "Socket strip, 1 x 8, 2.54 mm", "license": "MIT OR Apache-2.0",
   "summary": "One row of 8 socket contacts on 2.54 mm, 8.5 mm tall, used for the Uno's digital and power headers. Lead 1 is at one end.",
   "tags": ["socket", "connector", "through-hole"],
   "joins_only": true,
