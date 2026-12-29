@@ -26,6 +26,9 @@ use orbe_model::{
 pub const WIDTH: u16 = 360;
 pub const HEIGHT: u16 = 360;
 const ROW_BYTES: usize = WIDTH as usize * 2;
+/// The chip's frame memory has 390 rows (p. 119). The glass shows the first `HEIGHT`, and the
+/// model keeps no others.
+const MEMORY_ROWS: u16 = 390;
 /// Rows of the frame memory in one page. A copy copies only the pages a write touched.
 const BAND_ROWS: usize = 8;
 const BAND_BYTES: usize = BAND_ROWS * ROW_BYTES;
@@ -73,7 +76,7 @@ pub(crate) const SETTINGS: [&str; 2] = ["madctl", "colmod"];
 const COLMOD_RESET: u8 = 0x66;
 
 /// A command that is not one the model runs: a word cut short, phases past it, an opcode the
-/// sheet does not have, the wrong lanes, too few parameter bytes, or a window past the panel.
+/// sheet does not have, the wrong lanes, or a window past the chip's frame memory.
 const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
@@ -154,6 +157,7 @@ struct Window {
     y1: u16,
 }
 
+/// The window a reset on `RST` leaves (pp. 173 and 174): the first 360 rows.
 const FULL: Window = Window {
     x0: 0,
     y0: 0,
@@ -161,7 +165,30 @@ const FULL: Window = Window {
     y1: HEIGHT - 1,
 };
 
-/// The register state a reset sets.
+impl Window {
+    /// The whole frame memory as MV lays it out, which power-on and `SWRESET` leave (pp. 173
+    /// and 174).
+    fn whole(madctl: u8) -> Window {
+        Window {
+            x0: 0,
+            y0: 0,
+            x1: columns(madctl) - 1,
+            y1: rows(madctl) - 1,
+        }
+    }
+}
+
+/// How many columns a window can span (p. 172).
+fn columns(madctl: u8) -> u16 {
+    if madctl & MV == 0 { WIDTH } else { MEMORY_ROWS }
+}
+
+/// How many rows a window can span (p. 174).
+fn rows(madctl: u8) -> u16 {
+    if madctl & MV == 0 { MEMORY_ROWS } else { WIDTH }
+}
+
+/// The register state a reset on `RST` sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Registers {
     sleep: bool,
@@ -206,7 +233,10 @@ impl Device for St77916 {
             controller: Controller {
                 reset: false,
                 selected: false,
-                registers: Registers::RESET,
+                registers: Registers {
+                    window: Window::whole(0),
+                    ..Registers::RESET
+                },
                 open: IDLE,
                 lanes: Lanes::One,
                 tearing: TearingLine::default(),
@@ -427,12 +457,17 @@ impl St77916 {
                         pixels.half = Some(byte);
                         continue;
                     };
-                    let (x, y) = place(registers.madctl, registers.cursor);
+                    let (column, row) = registers.cursor;
+                    registers.cursor = advance(pixels.window, registers.cursor);
+                    // Past the glass, in the memory's last 30 rows, nothing shows.
+                    if column >= WIDTH || row >= HEIGHT {
+                        continue;
+                    }
+                    let (x, y) = place(registers.madctl, (column, row));
                     let (x, y) = (usize::from(x), usize::from(y));
                     let band = self.frame.page_mut(y / BAND_ROWS);
                     let at = (y % BAND_ROWS) * ROW_BYTES + x * 2;
                     band[at..at + 2].copy_from_slice(&[first, byte]);
-                    registers.cursor = advance(pixels.window, registers.cursor);
                 }
             }
         }
@@ -472,20 +507,36 @@ impl St77916 {
     fn run(&mut self, cx: &mut Cx, at: Time, command: u8, params: &[u8]) {
         let registers = &mut self.controller.registers;
         match command {
-            SWRESET => *registers = Registers::RESET,
+            // MADCTL and COLMOD keep their values (pp. 184 and 190).
+            SWRESET => {
+                *registers = Registers {
+                    madctl: registers.madctl,
+                    colmod: registers.colmod,
+                    window: Window::whole(registers.madctl),
+                    ..Registers::RESET
+                }
+            }
             SLPIN | SLPOUT => registers.sleep = command == SLPIN,
             INVOFF | INVON => registers.inverted = command == INVON,
             DISPOFF | DISPON => registers.display_on = command == DISPON,
             CASET | RASET => {
-                let Some(&[s0, s1, e0, e1]) = params.first_chunk::<4>() else {
-                    return cx.broke(COMMAND, at);
+                let window = &mut registers.window;
+                let (start, end, limit) = if command == CASET {
+                    (window.x0, window.x1, columns(registers.madctl))
+                } else {
+                    (window.y0, window.y1, rows(registers.madctl))
                 };
+                // The bytes that came are stored, and the others keep their values (p. 58).
+                let mut bytes = [0; 4];
+                bytes[..2].copy_from_slice(&start.to_be_bytes());
+                bytes[2..].copy_from_slice(&end.to_be_bytes());
+                bytes[..params.len()].copy_from_slice(params);
+                let [s0, s1, e0, e1] = bytes;
                 let (start, end) = (u16::from_be_bytes([s0, s1]), u16::from_be_bytes([e0, e1]));
-                let limit = if command == CASET { WIDTH } else { HEIGHT };
-                if start > end || end >= limit {
+                let ends = params.len() > 2;
+                if !params.is_empty() && start > end || ends && end >= limit {
                     return cx.broke(COMMAND, at);
                 }
-                let window = &mut registers.window;
                 if command == CASET {
                     (window.x0, window.x1) = (start, end);
                 } else {
@@ -493,8 +544,9 @@ impl St77916 {
                 }
             }
             MADCTL | COLMOD => {
+                // With no byte it keeps its value (p. 58).
                 let Some(&value) = params.first() else {
-                    return cx.broke(COMMAND, at);
+                    return;
                 };
                 if command == MADCTL {
                     registers.madctl = value;

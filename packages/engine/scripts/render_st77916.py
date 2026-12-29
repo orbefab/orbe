@@ -63,7 +63,10 @@ The panel model, written from the MIPI DCS command set and the ST77916 QSPI fram
   MADCTL's MX mirrors the column, MY mirrors the row, and then MV exchanges them.
 - A pixel write that took bytes is one row when it closes, with its window and the first 16
   hex digits of the SHA-256 of its bytes.
-- A reset sets COLMOD to 0x66, MADCTL to 0, and the window to the whole panel.
+- CASET and RASET keep the value of each byte that did not come. The frame memory has 390 rows,
+  or columns under MV, and a pixel past the 360 the glass shows is not kept.
+- Power-on sets COLMOD to 0x66 and MADCTL to 0, and SWRESET keeps both. Either sets the window
+  to the whole frame memory.
 """
 
 import argparse
@@ -77,6 +80,7 @@ from typing import NamedTuple
 
 WIDTH = 360
 HEIGHT = 360
+MEMORY_ROWS = 390
 HEADER = ["part", "x0", "y0", "x1", "y1", "bytes", "hash"]
 LINK_HEADER = ["t_ps", "start_ps", "part", "pin", "kind", "cs", "phases", "bytes", "hash", "lanes"]
 BUFFER = 64
@@ -90,20 +94,24 @@ class Panel:
         self.frame = bytearray(WIDTH * HEIGHT * 2)
         self.rows = []
         self.stored = {}
+        self.madctl = 0
+        self.colmod = 0x66
         self.reset()
         self.open = None
         self.lanes = None
 
     def reset(self):
-        self.madctl = 0
-        self.colmod = 0x66
-        self.window = [0, 0, WIDTH - 1, HEIGHT - 1]
+        self.window = [0, 0, self.limit(0x2A) - 1, self.limit(0x2B) - 1]
         self.cursor = (0, 0)
         self.sleep = True
         self.display_on = False
         self.inverted = False
         self.reset_pin = False
         self.stored = {}
+
+    def limit(self, command):
+        long = 0x2A if self.madctl & 0x20 else 0x2B
+        return MEMORY_ROWS if command == long else WIDTH
 
     def transaction(self, event):
         phases = event["phases"]
@@ -149,9 +157,10 @@ class Panel:
                 if write["half"] is None:
                     write["half"] = byte
                     continue
-                x, y = self.place(*self.cursor)
-                at = (y * WIDTH + x) * 2
-                self.frame[at : at + 2] = bytes([write["half"], byte])
+                if self.cursor[0] < WIDTH and self.cursor[1] < HEIGHT:
+                    x, y = self.place(*self.cursor)
+                    at = (y * WIDTH + x) * 2
+                    self.frame[at : at + 2] = bytes([write["half"], byte])
                 write["half"] = None
                 self.cursor = self.advance(write["window"], *self.cursor)
 
@@ -195,12 +204,12 @@ class Panel:
         elif command == 0x29:
             self.display_on = True
         elif command in (0x2A, 0x2B):
-            if len(data) >= 4:
-                start, end = data[0] << 8 | data[1], data[2] << 8 | data[3]
-                limit = WIDTH if command == 0x2A else HEIGHT
-                if start <= end < limit:
-                    k = 0 if command == 0x2A else 1
-                    self.window[k], self.window[k + 2] = start, end
+            k = 0 if command == 0x2A else 1
+            held = b"".join(value.to_bytes(2, "big") for value in self.window[k::2])
+            data = data[:4] + held[len(data) :]
+            start, end = data[0] << 8 | data[1], data[2] << 8 | data[3]
+            if start <= end < self.limit(command):
+                self.window[k], self.window[k + 2] = start, end
         elif command == 0x36:
             if data:
                 self.madctl = data[0]

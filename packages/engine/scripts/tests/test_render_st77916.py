@@ -31,6 +31,26 @@ def replay(opcode, command, data, lanes, cs):
     return {"phases": phases, "lanes": lanes, "bytes": list(data), "cs": cs}
 
 
+def test_window_and_reset() -> None:
+    """A short CASET keeps its other bytes, SWRESET keeps COLMOD, and row 360 is not shown."""
+    rows, image, state = render(
+        [
+            replay(0x02, 0x3A, [0x55], 1, "released"),
+            replay(0x02, 0x01, [], 1, "released"),
+            replay(0x02, 0x2A, [0, 200, 0, 219], 1, "released"),
+            replay(0x02, 0x2A, [0, 210], 1, "released"),
+            replay(0x02, 0x2A, [], 1, "released"),
+            replay(0x02, 0x2B, [0x01, 0x67, 0x01, 0x68], 1, "released"),
+            replay(0x32, 0x2C, [7] * 40, 4, "released"),
+        ]
+    )
+    assert state["colmod"] == 0x55
+    assert rows[0][:5] == [210, 359, 219, 360, 40]
+    at = (359 * 360 + 210) * 2
+    assert image[at : at + 20] == bytes([7] * 20)
+    assert sum(1 for byte in image if byte) == 20
+
+
 def last_rectangle(events):
     """The first pixel transaction of the last rectangle."""
     pixel_writes = [event for event in events if event["phases"] and event["phases"][0]["value"] == 0x32]

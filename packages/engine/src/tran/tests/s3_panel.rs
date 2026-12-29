@@ -1,12 +1,15 @@
 //! An ESP32-S3 beside an `st77916`, sending as Arduino_GFX does: CS is a plain output of the
 //! firmware's, SPI2 has no chip select on a pad, RAMWR goes out alone on one lane, and the
-//! pixels follow on four, in transfers with no command word. The firmware then waits on TE.
+//! pixels follow on four, in transfers with no command word. The firmware then waits on TE. The
+//! same picture also goes out on the pins IO_MUX gives SPI2 past the GPIO matrix, and with SPI2's
+//! own chip select.
 
 use std::sync::Arc;
 
 use orbe_model::Time;
 
 use crate::blob::Blobs;
+use crate::diagnostic::{Diagnostic, ProtocolRule};
 use crate::logic::Level;
 use crate::name::{Name, Ref};
 use crate::netlist::Netlist;
@@ -21,7 +24,8 @@ const IO_MUX: u32 = 0x6000_9000;
 const SPI2: u32 = 0x6002_4000;
 
 const CS: u32 = 1 << 10;
-const TE: u32 = 1 << 13;
+const TE_PAD: u16 = 8;
+const TE: u32 = 1 << TE_PAD;
 /// Up once TE read high.
 const SEEN: u32 = 1 << 21;
 
@@ -32,6 +36,37 @@ const QUAD: u32 = 1 << 13;
 
 const TEON: Send = Send::Register(0x35, &[0]);
 
+/// `SPI_MISC` as ESP-IDF leaves it for a device whose CS the firmware drives, CS0 off and CS5
+/// on, and for one on CS0.
+const PLAIN_CS: u32 = 0x1f;
+const OWN_CS: u32 = 0x3e;
+
+/// The pads the bus is on, and what puts SPI2's signals there.
+#[derive(Clone, Copy)]
+struct Wiring {
+    /// CS, SCLK and D0 to D3. A CS the firmware drives is on GPIO10 whatever the first says.
+    pads: [u16; 6],
+    /// The IO_MUX function that carries the signals, `None` for the GPIO matrix.
+    function: Option<u32>,
+    /// CS is SPI2's own, not a plain output.
+    own_cs: bool,
+}
+
+const MATRIX: Wiring = Wiring {
+    pads: [10, 12, 11, 14, 15, 16],
+    function: None,
+    own_cs: false,
+};
+
+impl Wiring {
+    /// SPI2's signals in the order of `pads`: CS0, CLK, D, Q, WP and HD.
+    const SIGNALS: [u8; 6] = [110, 101, 103, 102, 105, 104];
+
+    fn cs(self) -> u16 {
+        if self.own_cs { self.pads[0] } else { 10 }
+    }
+}
+
 /// What one CS low carries.
 #[derive(Clone, Copy)]
 enum Send {
@@ -39,6 +74,10 @@ enum Send {
     Register(u8, &'static [u8]),
     /// RAMWRC under opcode 0x32 with the first four bytes, then the rest four at a time.
     Pixels(&'static [u8]),
+    /// The command, with CS up again while its transfer still runs.
+    CutShort(u8, &'static [u8]),
+    /// The command, with CS low only once its transfer runs.
+    Late(u8, &'static [u8]),
 }
 
 /// Two pixels of 0xabcd at the window's corner, then two of 0x1234 below them.
@@ -56,10 +95,13 @@ const PICTURE: [Send; 7] = [
 ];
 
 /// The transfers of one `Send`: `SPI_USER`, `SPI_USER2`, `SPI_ADDR` and up to four bytes.
-fn transfers(send: Send) -> Vec<(u32, u32, u32, &'static [u8])> {
+/// With `own_cs` each transfer releases CS, so each four pixels' bytes have a command word.
+fn transfers(send: Send, own_cs: bool) -> Vec<(u32, u32, u32, &'static [u8])> {
     let opcode = |code: u32| 7 << 28 | code;
     match send {
-        Send::Register(command, params) => {
+        Send::Register(command, params)
+        | Send::CutShort(command, params)
+        | Send::Late(command, params) => {
             let data = if params.is_empty() { 0 } else { DATA };
             vec![(WORD | data, opcode(0x02), u32::from(command) << 16, params)]
         }
@@ -67,7 +109,7 @@ fn transfers(send: Send) -> Vec<(u32, u32, u32, &'static [u8])> {
             .chunks(4)
             .enumerate()
             .map(|(k, chunk)| {
-                let word = if k == 0 { WORD } else { 0 };
+                let word = if k == 0 || own_cs { WORD } else { 0 };
                 (word | DATA | QUAD, opcode(0x32), 0x3c << 16, chunk)
             })
             .collect(),
@@ -75,26 +117,28 @@ fn transfers(send: Send) -> Vec<(u32, u32, u32, &'static [u8])> {
 }
 
 /// Sends `sends`, then raises `SEEN` once TE reads high.
-fn program(sends: &[Send]) -> Vec<u8> {
+fn program(sends: &[Send], wiring: Wiring) -> Vec<u8> {
     let mut words = vec![
         IO_MUX,
-        1 << 12,
+        wiring.function.unwrap_or(1) << 12 | 1 << 9,
         1 << 12 | 1 << 9,
         GPIO + 0x500,
         GPIO,
         CS | SEEN,
         CS,
         SPI2,
-        0x1f,
+        if wiring.own_cs { OWN_CS } else { PLAIN_CS },
         23 << 27,
         0x3,
         1 << 23,
         1 << 24,
         TE,
         SEEN,
+        1 << 12,
     ];
     let first = words.len();
-    for (user, user2, addr, data) in sends.iter().copied().flat_map(transfers) {
+    for (user, user2, addr, data) in (sends.iter()).flat_map(|&send| transfers(send, wiring.own_cs))
+    {
         let mut word = [0; 4];
         word[..data.len()].copy_from_slice(data);
         words.extend([
@@ -114,13 +158,19 @@ fn program(sends: &[Send]) -> Vec<u8> {
         .s32i(3, 8, 0x24)
         .l32r(2, 0)
         .l32r(3, 1);
-    for pad in [10, 11, 12, 14, 15, 16, 21] {
+    for pad in wiring.pads {
         code.s32i(3, 2, 0x04 + 4 * pad);
     }
-    code.l32r(3, 2).s32i(3, 2, 0x04 + 4 * 13).l32r(2, 3);
-    // FSPID, FSPICLK, FSPIQ, FSPIWP and FSPIHD.
-    for (pad, signal) in [(11, 103), (12, 101), (14, 102), (15, 105), (16, 104)] {
-        code.movi(3, signal).s32i(3, 2, 0x54 + 4 * pad);
+    code.l32r(3, 15).s32i(3, 2, 0x04 + 4 * 21);
+    if !wiring.own_cs {
+        code.s32i(3, 2, 0x04 + 4 * 10);
+    }
+    code.l32r(3, 2).s32i(3, 2, 0x04 + 4 * TE_PAD).l32r(2, 3);
+    if wiring.function.is_none() {
+        let from = usize::from(!wiring.own_cs);
+        for (pad, signal) in wiring.pads.into_iter().zip(Wiring::SIGNALS).skip(from) {
+            code.movi(3, signal).s32i(3, 2, 0x54 + 4 * pad);
+        }
     }
     // CS0 off and CS5 on in `SPI_MISC`, as ESP-IDF leaves them, 24 address bits, and the clock.
     code.l32r(2, 7)
@@ -134,13 +184,27 @@ fn program(sends: &[Send]) -> Vec<u8> {
         .l32r(4, 12);
     let mut literal = first;
     for &send in sends {
-        code.s32i(9, 8, 0x0c);
-        for _ in transfers(send) {
+        if !matches!(send, Send::Late(..)) {
+            code.s32i(9, 8, 0x0c);
+        }
+        for _ in transfers(send, wiring.own_cs) {
             for register in [0x10, 0x18, 0x04, 0x1c, 0x98] {
                 code.l32r(3, literal).s32i(3, 2, register);
                 literal += 1;
             }
             code.s32i(6, 2, 0x00).s32i(4, 2, 0x00);
+            let moves = match send {
+                Send::CutShort(..) => Some(0x08),
+                Send::Late(..) => Some(0x0c),
+                _ => None,
+            };
+            if let Some(register) = moves {
+                // A few clocks into the command word.
+                for _ in 0..8 {
+                    code.l32r(3, 12);
+                }
+                code.s32i(9, 8, register);
+            }
             let poll = code.pc();
             code.l32i(3, 2, 0x00).and(5, 3, 4).bnez(5, poll);
         }
@@ -157,7 +221,8 @@ fn program(sends: &[Send]) -> Vec<u8> {
     code.elf()
 }
 
-fn board(elf: Vec<u8>, stop: u64) -> Netlist {
+fn board(elf: Vec<u8>, stop: u64, wiring: Wiring) -> Netlist {
+    let pads = wiring.pads;
     let mut blobs = Blobs::new();
     let bytes = elf.len();
     let sha256 = blobs.add(Arc::from(elf));
@@ -180,9 +245,8 @@ fn board(elf: Vec<u8>, stop: u64) -> Netlist {
             {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vdd", "n": "gnd" }},
               "voltage": {{ "value": 3.3, "unit": "V" }} }},
             {{ "name": "u1", "kind": "esp32s3",
-              "pins": {{ "VCC": "vdd", "GND": "gnd", "GPIO10": "cs", "GPIO11": "d0",
-                        "GPIO12": "sclk", "GPIO13": "te", "GPIO14": "d1", "GPIO15": "d2",
-                        "GPIO16": "d3", "GPIO21": "seen" }},
+              "pins": {{ "VCC": "vdd", "GND": "gnd", {bus}, "GPIO{TE_PAD}": "te",
+                        "GPIO21": "seen" }},
               "firmware": {{ "elf": {{ "sha256": "{sha256}", "bytes": {bytes} }} }},
               "output": {mcu},
               "pull_up_resistance": {{ "value": 45000.0, "unit": "ohm" }},
@@ -201,15 +265,31 @@ fn board(elf: Vec<u8>, stop: u64) -> Netlist {
               "ratings": {{ "power": null }} }}
           ]
         }}"#,
+        bus = [wiring.cs(), pads[1], pads[2], pads[3], pads[4], pads[5]]
+            .iter()
+            .zip(["cs", "sclk", "d0", "d1", "d2", "d3"])
+            .map(|(pad, net)| format!(r#""GPIO{pad}": "{net}""#))
+            .collect::<Vec<_>>()
+            .join(", "),
         mcu = stage(17.0),
         panel = stage(660.0),
     );
     crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
 }
 
+/// `sends` run up to `stop` on `wiring`.
+fn sent(sends: &[Send], stop: u64, wiring: Wiring) -> Session {
+    let netlist = board(program(sends, wiring), stop, wiring);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(stop));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    session
+}
+
 /// `sends` run up to `stop`, and the edges the chip read on `pin`: each time and level.
 fn run(sends: &[Send], stop: u64, pin: &str) -> (Session, Vec<(u64, bool)>) {
-    let mut session = open(&board(program(sends), stop), Vec::new(), BUDGET);
+    let netlist = board(program(sends, MATRIX), stop, MATRIX);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
     let start = session.edge_cursor();
     session.advance_to(Time::from_ps(stop));
     assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
@@ -225,16 +305,70 @@ fn run(sends: &[Send], stop: u64, pin: &str) -> (Session, Vec<(u64, bool)>) {
     (session, edges)
 }
 
+fn image(session: &Session) -> Vec<u8> {
+    let display = session.display(&Name::new("lcd1").unwrap()).unwrap();
+    display.image().to_vec()
+}
+
+/// The panel is on and shows `PIXELS` in their window, and nothing else.
+fn shows_the_picture(session: &Session, case: &str) {
+    let display = session.display(&Name::new("lcd1").unwrap()).unwrap();
+    assert!(display.panel().flags.display_on, "{case}");
+    let image = image(session);
+    let at = |x: usize, y: usize| 2 * (360 * y + x);
+    assert_eq!(image[at(5, 7)..][..4], PIXELS[..4], "{case}");
+    assert_eq!(image[at(5, 8)..][..4], PIXELS[4..], "{case}");
+    let drawn = image.iter().filter(|&&byte| byte != 0).count();
+    assert_eq!(drawn, 8, "{case}");
+}
+
+/// ESP32-S3 Technical Reference Manual v1.8, Table 6.12-1: function 4 of GPIO9 to GPIO14 is SPI2's
+/// six signals. A sketch that uses them draws what it draws through the matrix, with SPI2's own CS
+/// and with a plain pin. Its second set, GPIO33 to GPIO38, has pads a netlist cannot name.
+#[test]
+fn a_picture_on_spi2s_own_pins_is_the_one_through_the_matrix() {
+    let sets = [(None, MATRIX.pads), (Some(4), [10, 12, 11, 13, 14, 9])];
+    for (function, pads) in sets {
+        for own_cs in [false, true] {
+            let wiring = Wiring {
+                pads,
+                function,
+                own_cs,
+            };
+            let case = format!("function {function:?}, own CS {own_cs}");
+            let session = sent(&PICTURE, 10 * MS, wiring);
+            assert_eq!(session.diagnostics(), [], "{case}");
+            shows_the_picture(&session, &case);
+        }
+    }
+}
+
+/// The ST77916 takes only the clocks that come while CS is low (V1.0, p. 59). A record has no
+/// part, so the transfer is dropped, and never in silence.
+#[test]
+fn a_chip_select_that_changes_inside_a_transfer_draws_nothing_and_warns() {
+    let green: &[u8] = &[7, 0xe0, 7, 0xe0];
+    for (case, send) in [
+        ("up early", Send::CutShort(0x2c, green)),
+        ("down late", Send::Late(0x2c, green)),
+    ] {
+        let mut sends = PICTURE[..4].to_vec();
+        sends.push(send);
+        let session = sent(&sends, 10 * MS, MATRIX);
+        let told = session.diagnostics();
+        let [Diagnostic::ChipProtocol { part, rule, .. }] = &told[..] else {
+            panic!("{case}: {told:?}");
+        };
+        assert_eq!(part.to_string(), "#lcd1", "{case}");
+        assert_eq!(*rule, ProtocolRule::CsInTransfer, "{case}");
+        assert!(image(&session).iter().all(|&byte| byte == 0), "{case}");
+    }
+}
+
 #[test]
 fn a_picture_sent_the_arduino_gfx_way_lands_in_its_window() {
-    let (session, te) = run(&PICTURE, 40 * MS, "GPIO13");
-    let display = session.display(&Name::new("lcd1").unwrap()).unwrap();
-    assert!(display.panel().flags.display_on);
-    let image = display.image();
-    let at = |x: usize, y: usize| 2 * (360 * y + x);
-    assert_eq!(image[at(5, 7)..][..4], PIXELS[..4]);
-    assert_eq!(image[at(5, 8)..][..4], PIXELS[4..]);
-    assert_eq!(image.iter().filter(|&&byte| byte != 0).count(), 8);
+    let (session, te) = run(&PICTURE, 40 * MS, "GPIO8");
+    shows_the_picture(&session, "Arduino_GFX");
     assert_eq!(te, [], "TE stays low for a sketch that never turns it on");
 }
 
@@ -257,7 +391,7 @@ fn a_sketch_that_waits_for_te_goes_on_at_the_first_pulse() {
 fn te_pulses_sixty_times_a_second_at_the_pin() {
     let mut sends = PICTURE.to_vec();
     sends.push(TEON);
-    let (_, te) = run(&sends, 500 * MS, "GPIO13");
+    let (_, te) = run(&sends, 500 * MS, "GPIO8");
     let rises = te.iter().filter(|(_, level)| *level).count();
     assert!(
         (29..=30).contains(&rises),

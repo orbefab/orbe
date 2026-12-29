@@ -107,6 +107,8 @@ enum ReadsAt {
 pub(crate) struct Landed<'a> {
     pub(crate) x: &'a Solution,
     pub(crate) levels: &'a Levels,
+    /// When each framed SPI target's `CS` last changed, as [`Routing::note_cs`] keeps it.
+    pub(crate) cs_moved: &'a [Option<Time>],
 }
 
 impl Taker {
@@ -179,6 +181,8 @@ pub(crate) struct Routing {
     lines: Vec<Vec<NetId>>,
     /// Netlist parts that take `Spi` records, with package pin indices `[CS, SCLK, D0..D3]`.
     spi_targets: Vec<(PartId, [usize; 6])>,
+    /// The watch on each of `spi_targets`' `CS`, in the circuit's order, `None` for a shifter.
+    cs_watches: Vec<Option<usize>>,
     /// The SPI targets that shift on every clock whatever their `CS` reads, which no `CS`
     /// frames.
     shifters: Vec<PartId>,
@@ -211,6 +215,7 @@ impl Routing {
         }
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
+        let mut cs_watches = Vec::new();
         let mut shifters = Vec::new();
         let mut holders = Vec::new();
         let mut pulses_targets = Vec::new();
@@ -225,6 +230,7 @@ impl Routing {
                 && let Some(pins) = target.pins
             {
                 spi_targets.push((part, pins));
+                cs_watches.push((target.cs_watch).map(|own| circuit.active_watches(k).start + own));
                 if target.shifts.is_some() {
                     shifters.push(part);
                 }
@@ -260,6 +266,7 @@ impl Routing {
             line_of,
             lines,
             spi_targets,
+            cs_watches,
             shifters,
             holders,
             pulses_targets,
@@ -267,6 +274,28 @@ impl Routing {
             duty_targets,
             outputs,
             led_loads: led_loads(&circuit.netlist),
+        }
+    }
+
+    /// When each framed SPI target's `CS` last changed, before any did.
+    pub(crate) fn cs_still(&self) -> Vec<Option<Time>> {
+        vec![None; self.cs_watches.len()]
+    }
+
+    /// Notes in `moved` each framed SPI target whose `CS` changes at `at`.
+    pub(crate) fn note_cs(
+        &self,
+        moved: &mut [Option<Time>],
+        at: Time,
+        before: &Levels,
+        after: &Levels,
+    ) {
+        for (moved, watch) in moved.iter_mut().zip(&self.cs_watches) {
+            if let Some(k) = *watch
+                && before.of(k..k + 1) != after.of(k..k + 1)
+            {
+                *moved = Some(at);
+            }
         }
     }
 
@@ -325,7 +354,8 @@ impl Routing {
     /// Refuses each SPI target on `record`'s `SCLK` line whose `CS` is off the record's own
     /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
     /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
-    /// selected. An SD card part that holds `DO` all the time holds the record's MISO then. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
+    /// selected. A `CS` that changed inside the transfer refuses it too, and warns: the target
+    /// took a part of the clocks, and a record has no part. An SD card part that holds `DO` all the time holds the record's MISO then. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
     /// register takes the clocks whatever its `CS` reads, so none frames it.
     fn frame_by_cs(
         &self,
@@ -336,14 +366,20 @@ impl Routing {
         landed: Landed<'_>,
         checked: &mut Checked,
     ) {
-        let RecordKind::Spi { nets, pins, .. } = &record.kind else {
+        let RecordKind::Spi {
+            nets, pins, spi, ..
+        } = &record.kind
+        else {
             return;
         };
+        // A `CS` that falls within the first clock, as its edge ends, is still set up in time.
+        let first = 1_000_000_000_000 / u64::from(spi.clock_hz.max(1));
+        let sampled = record.start.as_ps().saturating_add(first);
         let (Some(sclk), Some(sclk_pin)) = (nets.sclk, pins.sclk) else {
             return;
         };
         let x = landed.x;
-        for &(part, target) in &self.spi_targets {
+        for (&(part, target), moved) in self.spi_targets.iter().zip(landed.cs_moved) {
             let wired = netlist.part(part).model.pins();
             let cs = wired[target[0]];
             if self.line(wired[target[1]]) != self.line(sclk)
@@ -356,6 +392,17 @@ impl Routing {
                 checked.refuse(part);
                 continue;
             };
+            if let Some(moved) = moved.filter(|moved| moved.as_ps() > sampled) {
+                checked.refuse(part);
+                let cut = Diagnostic::ChipProtocol {
+                    part: Ref::Part(netlist.part(part).name.clone()),
+                    at: moved,
+                    rule: ProtocolRule::CsInTransfer,
+                };
+                let input = (cs, LinkLevel::Low, part, target[0]);
+                checked.levels.push((input, cut));
+                continue;
+            }
             let input = &taker.input;
             let span = taker.span(x);
             let volts = x.voltage(cs) - x.voltage(input.gnd);

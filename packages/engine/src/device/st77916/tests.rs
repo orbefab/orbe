@@ -502,6 +502,107 @@ fn a_ramwr_with_no_bytes_moves_the_next_pixel_to_the_corner() {
     assert_eq!(core.closed, [4, 2]);
 }
 
+/// p. 58: the parameters that came are stored, and the others keep their value. Arduino_GFX's
+/// start-up sends a CASET and a RASET with none.
+#[test]
+fn a_window_with_too_few_bytes_keeps_the_rest_and_breaks_nothing() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 200, 0, 219]),
+            write(0x02, RASET, &[0, 60, 0, 79]),
+            write(0x02, CASET, &[]),
+            write(0x02, RASET, &[]),
+            write(0x02, MADCTL, &[]),
+            write(0x02, COLMOD, &[]),
+            write(0x02, CASET, &[0, 210]),
+            write(0x32, RAMWR, &[7; 22]),
+        ],
+    );
+    assert_eq!(core.broke_rules().count(), 0);
+    let image = core.image();
+    assert_eq!(pixel(&image, 210, 60), &[7, 7]);
+    assert_eq!(pixel(&image, 219, 60), &[7, 7]);
+    assert_eq!(pixel(&image, 210, 61), &[7, 7], "the end stays at 219");
+    assert_eq!(image.iter().filter(|&&byte| byte != 0).count(), 22);
+}
+
+#[test]
+fn a_window_start_past_the_end_it_keeps_breaks_command() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 20, 0, 29]),
+            write(0x02, CASET, &[0, 30]),
+            write(0x32, RAMWR, &[7, 7]),
+        ],
+    );
+    assert_eq!(
+        core.broke_rules().collect::<Vec<_>>(),
+        [(ProtocolRule::Command, Time::from_ps(1))]
+    );
+    assert_eq!(pixel(&core.image(), 20, 0), &[7, 7]);
+}
+
+/// pp. 184 and 190: SWRESET changes neither MADCTL nor COLMOD, and a reset on RST does both.
+#[test]
+fn a_picture_after_swreset_needs_no_new_pixel_format() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, MADCTL, &[MX]),
+            write(0x02, 0x01, &[]),
+            write(0x32, RAMWR, &[1, 2]),
+        ],
+    );
+    assert_eq!(core.unmodeled(), []);
+    assert_eq!(pixel(&core.image(), 359, 0), &[1, 2], "still mirrored");
+    core.input(Time::from_ps(2), IN_RESET);
+    core.input(Time::from_ps(3), RUNNING);
+    assert_eq!(core.panel().settings.get("madctl").unwrap(), 0);
+    assert_eq!(core.panel().settings.get("colmod").unwrap(), 0x66);
+}
+
+/// The frame memory has 390 rows (p. 174), and columns under MV (p. 172). The glass shows 360.
+#[test]
+fn rows_past_the_glass_are_taken_and_not_shown() {
+    for (madctl, long, short) in [(0, RASET, CASET), (MV, CASET, RASET)] {
+        let case = format!("madctl {madctl:#x}");
+        let mut core = ready();
+        core.take(
+            Time::from_ps(1),
+            &[
+                write(0x02, MADCTL, &[madctl]),
+                write(0x02, long, &[0x01, 0x68, 0x01, 0x68]),
+                write(0x02, short, &[0, 0, 0, 0]),
+                write(0x32, RAMWR, &[5, 5]),
+                write(0x02, long, &[0x01, 0x67, 0x01, 0x85]),
+                write(0x32, RAMWR, &[6; 62]),
+            ],
+        );
+        assert_eq!(core.broke_rules().count(), 0, "{case}");
+        let image = core.image();
+        assert_eq!(pixel(&image, 0, 359), &[6, 6], "{case}");
+        let drawn = image.iter().filter(|&&byte| byte != 0).count();
+        assert_eq!(drawn, 2, "{case}: 30 pixels past the glass, and one on it");
+        core.take(
+            Time::from_ps(2),
+            &[
+                write(0x02, long, &[0, 0, 0x01, 0x86]),
+                write(0x02, short, &[0, 0, 0x01, 0x68]),
+            ],
+        );
+        assert_eq!(
+            core.broke_rules().collect::<Vec<_>>(),
+            [(ProtocolRule::Command, Time::from_ps(2))],
+            "{case}: past the memory"
+        );
+    }
+}
+
 const RISE_PS: u64 = TearingLine::PERIOD_PS - TearingLine::HIGH_PS;
 
 /// Section 9.5.2: high for at least 1 ms and low for at least 13 ms, at 60 refreshes a second.

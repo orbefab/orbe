@@ -7,7 +7,8 @@
 //! target's bytes come at the transfer's end, before the firmware can read `SPI_USR` as 0.
 //!
 //! Each transfer is one [`Transfer`], with the phases and the data as the registers set them when
-//! `SPI_USR` was written, and the pads the GPIO matrix routed its signals to then. It lasts its
+//! `SPI_USR` was written, and the pads its signals had then, through the GPIO matrix or, for
+//! SPI2, past it by a pad's IO_MUX function. It lasts its
 //! clocks at the rate `SPI_CLOCK` and the `SPI_CLK_GATE` source give. Until it ends `SPI_USR`
 //! reads 1, and at its end `SPI_TRANS_DONE_INT_RAW` sets. Its interrupt line is that bit and
 //! `SPI_TRANS_DONE_INT_ENA`. A write of `SPI_USR` while one runs starts nothing.
@@ -258,7 +259,7 @@ pub struct Phase {
     pub value: u32,
 }
 
-/// The pads the GPIO matrix routed SPI2's signals to when a transfer started. `None` for a
+/// The pads the GPIO matrix or IO_MUX gave SPI2's signals when a transfer started. `None` for a
 /// signal no pad carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pads {
@@ -313,6 +314,8 @@ pub(crate) struct Spi {
     transfers: VecDeque<Transfer>,
     /// The wire timing of the last transfer started.
     wire: Option<Wire>,
+    /// The last transfer that used D1 sent on it, and did not read it.
+    drives_d1: bool,
 }
 
 impl Spi {
@@ -339,6 +342,7 @@ impl Spi {
             done_at: None,
             transfers: VecDeque::new(),
             wire: None,
+            drives_d1: false,
         }
     }
 
@@ -410,6 +414,12 @@ impl Spi {
             let (transfer, wire) = self.transfer(now, cpu, gpio, dma)?;
             self.done_at = Some(transfer.end);
             self.wire = Some(wire);
+            let lanes = (transfer.phases.iter()).map(|phase| phase.lanes);
+            if transfer.miso != Miso::None {
+                self.drives_d1 = false;
+            } else if lanes.chain([transfer.lanes]).any(|lanes| lanes > 1) {
+                self.drives_d1 = true;
+            }
             self.transfers.push_back(transfer);
         }
         let reg = &mut self.regs[(offset / 4) as usize];
@@ -627,6 +637,12 @@ impl Spi {
             },
         };
         Ok((transfer, wire))
+    }
+
+    /// Whether it holds D1 as an output between transfers. The manual names no idle state, so
+    /// this keeps what the last transfer that used the line made it, and an input before one.
+    pub(crate) fn drives_d1(&self) -> bool {
+        self.drives_d1
     }
 
     /// The wire timing of the last transfer started.

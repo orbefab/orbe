@@ -616,10 +616,12 @@ pub enum ProtocolRule {
     Bus,
     /// An SD card module drove `MISO` while its `CS` was high, on a line another chip answers on.
     MisoHeld,
+    /// An SPI target's `CS`, which the firmware drives itself, changed inside a transfer.
+    CsInTransfer,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 22] = [
+    pub(crate) const ALL: [ProtocolRule; 23] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -642,6 +644,7 @@ impl ProtocolRule {
         ProtocolRule::Timing,
         ProtocolRule::Bus,
         ProtocolRule::MisoHeld,
+        ProtocolRule::CsInTransfer,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -672,6 +675,7 @@ impl ProtocolRule {
             ProtocolRule::Converting => "converting",
             ProtocolRule::TriggerWidth => "trigger_width",
             ProtocolRule::MisoHeld => "miso_held",
+            ProtocolRule::CsInTransfer => "cs_in_transfer",
             ProtocolRule::Timing => "timing",
             ProtocolRule::Bus => "bus",
         }
@@ -1416,6 +1420,7 @@ pub enum Diagnostic {
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
+    /// | `cs_in_transfer` | The `CS` of an `st77916`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -4794,6 +4799,18 @@ impl Diagnostic {
                 format!(
                     "{part} drives MISO while its CS is high, so no other chip on that line can answer, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::MisoHeld),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::CsInTransfer,
+            } => {
+                let part = namer(part);
+                format!(
+                    "the CS of {part} changed while a transfer still ran, so the real part takes only some of it and orbe drops it all. Wait for the transfer to end before CS changes. This breaks rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::CsInTransfer),
                     time(at.as_ps())
                 )
             }

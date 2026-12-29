@@ -222,6 +222,7 @@ pub(crate) fn chip(part: PartId, card: &SdCard, on: On) -> Chip {
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DI, DO, DI, DI]),
                 shifts: None,
+                cs_watch: Some(model::WATCH_CS),
             }),
             levels: Some(InputLevels {
                 vcc: pins[VCC],

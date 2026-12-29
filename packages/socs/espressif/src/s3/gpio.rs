@@ -6,9 +6,10 @@
 //! pad's own `GPIO_OUT` bit, with `GPIO_ENABLE` as its output enable. A peripheral signal the
 //! SoC gives a level, as SPI2 does its idle levels, RMT does signal 81, and the UARTs do signals
 //! 12, 15 and 18, drives that level, enabled by the peripheral
-//! unless `OEN_SEL` hands the enable to `GPIO_ENABLE`. Two UART functions bypass the matrix.
+//! unless `OEN_SEL` hands the enable to `GPIO_ENABLE`. Some functions bypass the matrix.
 //! GPIO43 in function 0 drives UART0 TXD, signal 12, and GPIO17 in function 2 drives UART1 TXD,
-//! signal 15. The peripheral enables the pad. UART2 has no such pin. A pad routed to a signal
+//! signal 15. SPI2's CS0, clock and four data lines each have two pads, as [`Gpio::direct`]
+//! lists. The peripheral enables the pad. UART2 and SPI3 have no such pin. A pad routed to a signal
 //! with no level, or to another IO_MUX function, drives nothing. A pad whose `GPIO_PINn` sets
 //! `PAD_DRIVER` is open drain, and drives nothing for a high level. A pad that does not drive
 //! pulls up when `FUN_WPU` is set, pulls down when `FUN_WPD` is set, and pulls both ways when
@@ -70,6 +71,9 @@ const IO_MUX_RESET: u32 = 0x800;
 /// 3-1 (p. 32): GPIO0, the boot-mode strapping pin, defaults to a weak pull-up, bit value 1.
 const IO_MUX_RESET_GPIO0: u32 = IO_MUX_RESET | FUN_WPU | FUN_IE;
 
+/// `FSPIQ`, SPI2's D1 and its MISO.
+const FSPIQ: u16 = 102;
+
 /// The pads whose IO_MUX function 0 is their GPIO, from IDF's `io_mux_reg.h`: 0 to 21, 33 to
 /// 38, 45 and 46. Function 0 of the others is flash SPI, JTAG, UART0 or the SPI clock pair.
 const GPIO_FUNCTION_0: u64 = 0x3fffff | (0x3f << 33) | (0x3 << 45);
@@ -117,6 +121,9 @@ pub(crate) struct Gpio {
     /// Whether the USB PHY's Full-Speed D+ pull-up is asserted on GPIO20 (when `usb_pad_enable`
     /// is also set).
     usb_dp_pullup: bool,
+    /// Whether SPI2 drives `FSPIQ` on a pad whose IO_MUX function is that signal. It is its input
+    /// on a bus with a MISO, which the pad must leave to the target.
+    fspiq_out: bool,
     /// Bitmask of netted pads (`pads[pad].is_some()`).
     netted_mask: u64,
     /// Bitmask of netted pads currently at [`PadDrive::Off`].
@@ -207,6 +214,7 @@ impl Gpio {
             pull_down: true,
             usb_pad_enable: true,
             usb_dp_pullup: true,
+            fspiq_out: false,
             netted_mask,
             prev_off: 0,
             off_reads: [None; PADS],
@@ -488,6 +496,14 @@ impl Gpio {
         }
     }
 
+    /// Whether SPI2 drives its D1 from now on, for a pad that carries it past the matrix.
+    pub(crate) fn set_fspiq_out(&mut self, out: bool) {
+        if self.fspiq_out != out {
+            self.fspiq_out = out;
+            self.sense();
+        }
+    }
+
     /// Whether `signal` at `level` would move the drive of a pad with a net.
     pub(crate) fn moves(&self, signal: u16, level: bool) -> bool {
         self.signals[usize::from(signal)] != Some(level)
@@ -502,7 +518,7 @@ impl Gpio {
     pub(crate) fn input(&self, signal: u16) -> Option<bool> {
         let sel = self.in_sel[usize::from(signal)];
         if sel & SIG_IN_SEL == 0 {
-            return self.direct_rx(signal);
+            return (self.direct_in(signal)).map(|pad| self.levels >> pad & 1 != 0);
         }
         let level = match sel & IN_SEL {
             IN_HIGH => true,
@@ -513,9 +529,13 @@ impl Gpio {
         Some(level ^ (sel & IN_INV_SEL != 0))
     }
 
-    /// The pad input `signal` reads through the matrix, uninverted.
+    /// The pad input `signal` reads, uninverted, through the matrix or, with `SIG_IN_SEL` clear,
+    /// past it.
     pub(crate) fn reads(&self, signal: u16) -> Option<u8> {
         let sel = self.in_sel[usize::from(signal)];
+        if sel & SIG_IN_SEL == 0 {
+            return self.direct_in(signal).map(|pad| pad as u8);
+        }
         let pad = (sel & IN_SEL) as usize;
         (sel & (SIG_IN_SEL | IN_INV_SEL) == SIG_IN_SEL && pad < PADS).then_some(pad as u8)
     }
@@ -525,10 +545,14 @@ impl Gpio {
         self.pin[usize::from(pad)] & PAD_DRIVER != 0
     }
 
-    /// The lowest pad whose output `signal` drives, enabled.
+    /// The lowest pad that carries output `signal`: one the matrix drives with it, enabled, or
+    /// one whose IO_MUX function is the signal.
     pub(crate) fn routed(&self, signal: u16) -> Option<u8> {
         (0..PADS)
-            .find(|&pad| self.out_sel[pad] & OUT_SEL == u32::from(signal) && self.output(pad).0)
+            .find(|&pad| match self.direct(pad) {
+                Some(direct) => direct == signal && self.signals[usize::from(signal)].is_some(),
+                None => self.out_sel[pad] & OUT_SEL == u32::from(signal) && self.output(pad).0,
+            })
             .map(|pad| pad as u8)
     }
 
@@ -539,11 +563,10 @@ impl Gpio {
     }
 
     /// The peripheral signal the pad drives, enabled, and whether `OUT_INV_SEL` inverts it. A
-    /// UART function that bypasses the matrix is not inverted here.
+    /// function that bypasses the matrix is not inverted here.
     pub(crate) fn carries(&self, pad: usize) -> Option<(u16, bool)> {
-        if let Some(signal) = self.direct_tx(pad) {
-            let driven = self.signals[usize::from(signal)].is_some();
-            return driven.then_some((signal, false));
+        if let Some(signal) = self.direct(pad) {
+            return self.output(pad).0.then_some((signal, false));
         }
         let sel = self.out_sel[pad];
         let signal = (sel & OUT_SEL) as u16;
@@ -553,36 +576,49 @@ impl Gpio {
 
     /// Whether the pad takes its output from the GPIO matrix.
     fn matrix_drives(&self, pad: usize) -> bool {
-        match (self.io_mux[pad] & MCU_SEL) >> MCU_SEL_SHIFT {
+        match self.function(pad) {
             1 => true,
             0 => GPIO_FUNCTION_0 >> pad & 1 != 0,
             _ => false,
         }
     }
 
-    /// UART TXD from the pad's IO_MUX function, not the matrix. GPIO43 function 0 is U0TXD.
-    /// GPIO17 function 2 is U1TXD. UART2 has no such pin.
-    fn direct_tx(&self, pad: usize) -> Option<u16> {
-        let func = (self.io_mux[pad] & MCU_SEL) >> MCU_SEL_SHIFT;
-        match (pad, func) {
-            (43, 0) => Some(12),
-            (17, 2) => Some(15),
-            _ => None,
-        }
+    fn function(&self, pad: usize) -> u32 {
+        (self.io_mux[pad] & MCU_SEL) >> MCU_SEL_SHIFT
     }
 
-    /// The pad level a UART RXD signal reads when `SIG_IN_SEL` leaves it on IO_MUX.
-    fn direct_rx(&self, signal: u16) -> Option<bool> {
-        let (pad, func) = match signal {
-            12 => (44, 0),
-            15 => (18, 2),
+    /// The output signal the pad's IO_MUX function puts on it, past the matrix: U0TXD, U1TXD, or
+    /// one of SPI2's on either of its two sets of pads. ESP32-S3 Technical Reference Manual
+    /// v1.8, Table 6.12-1 (p. 493). SPI2's other five chip selects reach a pad only through the
+    /// matrix (Table 6.11-1). `FSPIIO4` to `FSPIIO7` and `FSPIDQS`, function 2 of GPIO10 to
+    /// GPIO14, carry only octal transfers, which SPI2 refuses, so those pads drive nothing.
+    fn direct(&self, pad: usize) -> Option<u16> {
+        Some(match (pad, self.function(pad)) {
+            (43, 0) => 12,
+            (17, 2) => 15,
+            (9, 4) | (33, 2) => 104,
+            (10, 4) | (34, 2) => 110,
+            (11, 4) | (35, 2) => 103,
+            (12, 4) | (36, 2) => 101,
+            (13, 4) | (37, 2) => FSPIQ,
+            (14, 4) | (38, 2) => 105,
             _ => return None,
+        })
+    }
+
+    /// The pad an input `signal` reads when `SIG_IN_SEL` leaves it on IO_MUX, its input on.
+    fn direct_in(&self, signal: u16) -> Option<usize> {
+        let pads: &[(usize, u32)] = match signal {
+            12 => &[(44, 0)],
+            15 => &[(18, 2)],
+            FSPIQ => &[(13, 4), (37, 2)],
+            _ => &[],
         };
-        let mux = self.io_mux[pad];
-        if (mux & MCU_SEL) >> MCU_SEL_SHIFT != func || mux & FUN_IE == 0 {
-            return None;
-        }
-        Some(self.levels >> pad & 1 != 0)
+        pads.iter()
+            .find(|&&(pad, function)| {
+                self.function(pad) == function && self.io_mux[pad] & FUN_IE != 0
+            })
+            .map(|&(pad, _)| pad)
     }
 
     /// The output enable and the level the pad drives when enabled.
@@ -590,10 +626,10 @@ impl Gpio {
         if self.usb_pad_enable && matches!(pad, 19 | 20) {
             return (false, false);
         }
-        if let Some(signal) = self.direct_tx(pad) {
+        if let Some(signal) = self.direct(pad) {
             return match self.signals[usize::from(signal)] {
-                Some(level) => (true, level),
-                None => (false, false),
+                Some(level) if signal != FSPIQ || self.fspiq_out => (true, level),
+                _ => (false, false),
             };
         }
         let sel = self.out_sel[pad];
@@ -852,6 +888,57 @@ mod tests {
         gpio.set_pad(18, true);
         assert_eq!(gpio.input(15), Some(true));
         assert_eq!(gpio.input(18), None, "UART2 has no direct pin");
+    }
+
+    /// ESP32-S3 Technical Reference Manual v1.8, Table 6.12-1 (p. 493).
+    #[test]
+    fn each_spi2_signal_has_two_pads_past_the_matrix() {
+        for (signal, pads) in [
+            (104, [(9, 4), (33, 2)]),
+            (110, [(10, 4), (34, 2)]),
+            (103, [(11, 4), (35, 2)]),
+            (101, [(12, 4), (36, 2)]),
+            (102, [(13, 4), (37, 2)]),
+            (105, [(14, 4), (38, 2)]),
+        ] {
+            for (pad, function) in pads {
+                let case = format!("signal {signal} on GPIO{pad}");
+                let mut gpio = Gpio::new(&[pad as u8]);
+                gpio.set_signal(signal, true);
+                gpio.set_fspiq_out(true);
+                assert_eq!(gpio.routed(signal), None, "{case}");
+                for other in 0..5 {
+                    gpio.write_io_mux(4 + 4 * pad, other << MCU_SEL_SHIFT)
+                        .unwrap();
+                    let carries = (other == function).then_some(pad as u8);
+                    assert_eq!(gpio.routed(signal), carries, "{case}, function {other}");
+                }
+                gpio.write_io_mux(4 + 4 * pad, function << MCU_SEL_SHIFT)
+                    .unwrap();
+                assert_eq!(gpio.drive(pad as usize), PadDrive::High, "{case}");
+                gpio.set_signal(signal, false);
+                assert_eq!(gpio.drive(pad as usize), PadDrive::Low, "{case}");
+            }
+        }
+    }
+
+    /// A target drives MISO, so SPI2's own pad for it stays an input until SPI2 sends on it.
+    #[test]
+    fn spi2s_miso_pad_past_the_matrix_drives_nothing_and_is_read_with_its_input_on() {
+        for (pad, function) in [(13, 4), (37, 2)] {
+            let mut gpio = Gpio::new(&[pad as u8]);
+            gpio.set_signal(FSPIQ, true);
+            gpio.write_io_mux(4 + 4 * pad, function << MCU_SEL_SHIFT)
+                .unwrap();
+            assert_eq!(gpio.drive(pad as usize), PadDrive::Off, "GPIO{pad}");
+            assert_eq!(gpio.reads(FSPIQ), None, "GPIO{pad}, its input off");
+            gpio.write_io_mux(4 + 4 * pad, function << MCU_SEL_SHIFT | FUN_IE)
+                .unwrap();
+            assert_eq!(gpio.reads(FSPIQ), Some(pad as u8), "GPIO{pad}");
+            gpio.write(0x154 + 4 * u32::from(FSPIQ), SIG_IN_SEL | 5)
+                .unwrap();
+            assert_eq!(gpio.reads(FSPIQ), Some(5), "the matrix names GPIO5");
+        }
     }
 
     #[test]

@@ -661,9 +661,7 @@ impl Soc {
         soc.plain.insert(RTC_CNTL + sleep::DIG_PWC, 0);
         soc.plain.insert(RTC_CNTL + app::SW_CPU_STALL, 0);
         for port in 0..2 {
-            for (signal, level) in soc.spi[port].idle() {
-                soc.gpio.set_signal(signal, level);
-            }
+            soc.idle_spi(port);
             soc.idle_i2c(port);
         }
         soc.idle_ledc();
@@ -2491,9 +2489,7 @@ impl Soc {
                     }
                     Err(setting) => self.ending = Some(Ending::Setting(spi2::NAMES[port], setting)),
                 }
-                for (signal, level) in self.spi[port].idle() {
-                    self.gpio.set_signal(signal, level);
-                }
+                self.idle_spi(port);
                 true
             }
             _ if MMU_TABLE.contains(&addr) => {
@@ -2801,8 +2797,16 @@ impl Soc {
 
     fn reset_spi(&mut self, port: usize) {
         self.spi[port].reset();
+        self.idle_spi(port);
+    }
+
+    /// Puts the host's idle levels on the pads that carry its signals.
+    fn idle_spi(&mut self, port: usize) {
         for (signal, level) in self.spi[port].idle() {
             self.gpio.set_signal(signal, level);
+        }
+        if spi2::BASES[port] == spi2::SPI2 {
+            self.gpio.set_fspiq_out(self.spi[port].drives_d1());
         }
     }
 
