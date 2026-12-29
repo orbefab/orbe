@@ -105,8 +105,10 @@ fn each_pixel_format_shows_its_colour() {
         (0x55, &[0xfc, 0x00][..], [255, 130, 0]),
         (0x66, &[0xfc, 0x83, 0x00], [255, 130, 0]),
         (0x77, &[0xff, 0x82, 0x01], [255, 130, 1]),
-        // Bit 3 takes the format from the high bits (7.5.32).
-        (0x7d, &[0xff, 0x82, 0x01], [255, 130, 1]),
+        // Bit 7 takes the format from the high bits, and bit 3 is not used (pp. 135 and 176).
+        (0xd7, &[0xf8, 0x00], [255, 0, 0]),
+        (0xf5, &[0xff, 0x82, 0x01], [255, 130, 1]),
+        (0x7d, &[0xfc, 0x00], [255, 130, 0]),
     ] {
         let mut core = sent(START);
         core.send(2, &[&[COLMOD, colmod]]);

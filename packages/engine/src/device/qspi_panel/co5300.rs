@@ -89,9 +89,9 @@ impl Chip for Co5300 {
         })
     }
 
-    /// Bit 3 picks the high format bits over the low (7.5.32).
+    /// Bit 7 picks the high format bits over the low (pp. 135 and 176).
     fn pixel(colmod: u8) -> Option<Pixel> {
-        let format = if colmod & 0x08 == 0 {
+        let format = if colmod & 0x80 == 0 {
             colmod
         } else {
             colmod >> 4
