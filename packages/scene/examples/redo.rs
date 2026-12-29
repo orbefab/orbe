@@ -161,6 +161,9 @@ fn case(seed: u64) -> Case {
     // From 1000 on the circuits lean on what makes a run go back.
     let hard = seed >= 1000;
     if hard && r.below(4) > 0 { sk = r.one_of(&["s45", "s60", "s90", "s20", "s7", "as40", "fs50", "ms30"]); }
+    // From 4000 on the sketch reads a capacitor it charges slowly, by the time its pin turns.
+    let slow = seed >= 4000;
+    if slow { sk = r.one_of(&["rs30", "rs30", "rs12", "r8"]); }
     let sensor = if sk.starts_with('m') { r.one_of(&["gy-bmp280@3V3+gy-521@5V", "gy-bme280@3V3+gy-521@3V3"]) } else { r.one_of(&["gy-bmp280", "gy-bmp280", "gy-bme280"]) };
     if oled == "-" && r.below(2) == 0 { sk = "w0"; }
     let (json, blobs) = build(board, oled, o_rail, sensor, "3V3", sk);
@@ -173,6 +176,12 @@ fn case(seed: u64) -> Case {
             3 => { let ohms = r.value(200.0, 2e3); b.resistor("b__D9", "led", ohms); b.junction("led", "led", "GND"); }
             _ => b.plain(&mut r),
         }
+    }
+    if slow {
+        let ohms = r.value(1e4, 1e5);
+        b.resistor("b__D9", "b__D2", ohms);
+        let farads = r.value(0.003, 0.03) / ohms;
+        b.capacitor("b__D2", farads);
     }
     if hard {
         match r.below(6) {
@@ -195,7 +204,7 @@ fn case(seed: u64) -> Case {
         let rest = json!({ "on_resistance": {"value":0.1,"unit":"ohm"}, "off_resistance": {"value":1e9,"unit":"ohm"}, "initial": "open", "bounce": null, "events": [] });
         let load = r.below(2) == 0;
         if load { let ohms = r.value(500.0, 2e4); b.resistor("b__3V3", "loaded", ohms); }
-        b.add("switch", json!({ "a": if load { "loaded" } else { "b__D2" }, "b": "GND" }), rest);
+        b.add("switch", json!({ "a": if load { "loaded" } else if slow { "b__D7" } else { "b__D2" }, "b": "GND" }), rest);
         b.parts.last_mut().unwrap()["name"] = "live".into();
         let at = from + (r.share() * (stop - from) as f64 * 0.7) as u64;
         presses.push((at, true));
@@ -361,9 +370,10 @@ fn main() {
                 f.advance_to(Time::from_ps(at));
                 e.advance_to(Time::from_ps(at));
                 let (x, y) = (found(&f, vec![]), found(&e, vec![]));
+                if at == from && std::env::var("NETS").as_deref() == Ok("list") { for r in f.probe().unwrap().refs() { print!("{r} "); } println!(); return; }
                 if std::env::var("RAW").is_ok() {
-                    let v = |s: &Session| { let p = s.probe().unwrap(); ["#net.b__3V3", "#net.b__A5", "#net.m__u__CSB", "#net.m__VCC"].iter().filter_map(|n| p.refs().iter().position(|r| r.to_string() == *n).map(|k| p.values()[k].get())).collect::<Vec<_>>() };
-                    println!("{:.4} fast {:?} {:.3?} edges {:?} {:.3?} next {:?} {:?}", at as f64 / 1e9, x.warned.get(1).map(|w| w.3 / 1e6), v(&f), y.warned.get(1).map(|w| w.3 / 1e6), v(&e), f.next_at().map(|t| t.as_ps() / 1000), e.next_at().map(|t| t.as_ps() / 1000));
+                    let v = |s: &Session| { let p = s.probe().unwrap(); std::env::var("NETS").unwrap_or_default().split(',').filter_map(|n| p.refs().iter().position(|r| r.to_string() == n).map(|k| p.values()[k].get())).collect::<Vec<_>>() };
+                    println!("{:.4} fast {:?} {:.3?} edges {:?} {:.3?} next {:?} {:?}", at as f64 / 1e9, x.warned.last().map(|w| w.3 / 1e6), v(&f), y.warned.last().map(|w| w.3 / 1e6), v(&e), f.next_at().map(|t| t.as_ps() / 1000), e.next_at().map(|t| t.as_ps() / 1000));
                 }
                 if f.redone()[0] != redone[0] { redone = f.redone(); println!("{:.3} ms redo {redone:?}", at as f64 / 1e9); }
                 for (p, q) in x.warned.iter().zip(&y.warned) {
@@ -379,7 +389,7 @@ fn main() {
                         if !r.starts_with("#net.") { continue; }
                         if let Some(k) = q.refs().iter().position(|o| o.to_string() == r) {
                             let w = q.values()[k].get();
-                            if (v.get() - w).abs() > a[5].parse::<f64>().unwrap() { line += &format!(" {} {:.6}/{:.6}", &r[5..], v.get(), w); }
+                            if (v.get() - w).abs() > a[5].parse::<f64>().unwrap() { line += &format!(" {} {:.4}{:+.3}uV", &r[5..], w, (v.get() - w) * 1e6); }
                         }
                     }
                     if !line.is_empty() { println!("{:.3} ms{line}", at as f64 / 1e9); }

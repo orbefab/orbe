@@ -234,6 +234,19 @@ impl Watches {
             .filter_map(|(k, watch)| Some((k, watch.guaranteed.as_ref()?.net)))
     }
 
+    /// Whether an input or a supply that some chip reads is within `volts` of where it turns, or of
+    /// where its sheet guarantees a level. The columns `besides` don't count.
+    pub(crate) fn close(&self, x: &Solution, besides: &[Node], volts: f64) -> bool {
+        let near = |form: &Signal| {
+            !form.terms.iter().any(|(node, _)| besides.contains(node)) && form.at(x).abs() < volts
+        };
+        self.watches.iter().any(|watch| match &watch.guaranteed {
+            Some(band) => [&watch.rise, &watch.fall, &band.rise, &band.fall].into_iter().any(near),
+            // A plain comparator is no level: a form that says whether a regulator holds its rail.
+            None => watch.rise != watch.fall && (near(&watch.rise) || near(&watch.fall)),
+        })
+    }
+
     /// How many watches there are.
     pub(crate) fn len(&self) -> usize {
         self.watches.len()

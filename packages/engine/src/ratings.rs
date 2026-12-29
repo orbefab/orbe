@@ -2070,6 +2070,22 @@ impl Ratings {
         self.follow_rails(row, cores, states);
     }
 
+    /// The columns of the I2C lines that may run as records.
+    pub(crate) fn i2c_columns(&self) -> Vec<usize> {
+        (self.windows.iter()).filter(|window| window.line.is_some()).map(|window| window.column).collect()
+    }
+
+    /// Whether a voltage in `row` that some rating here watches would read the other side of its
+    /// limit with it, or the supply the limit hangs on, up to `volts` off. The columns `besides`
+    /// don't count.
+    pub(crate) fn close(&self, row: &[Finite], besides: &[usize], volts: f64) -> bool {
+        let mut windows = self.windows.iter().filter(|window| !besides.contains(&window.column));
+        windows.any(|window| window.close(row, &self.contacts, volts))
+            || self.supplies.iter().any(|supply| supply.close(row, volts))
+            || (self.supply_ceilings.iter()).any(|ceiling| ceiling.close(row, volts))
+            || (self.limits.iter()).any(|limit| limit.read(row).margin().abs() < volts)
+    }
+
     /// The highs a record put on a pin, judged by the pin's window.
     pub(crate) fn passed_highs(&mut self, highs: &active::PassedHighs) {
         if let Some(&k) = self.rated.get(&highs.pin) {
@@ -3722,11 +3738,20 @@ impl SupplyCeiling {
     /// past the absolute maximum, where the window warns instead.
     fn read(&self, row: &[Finite]) -> (f64, bool) {
         let v = row[self.vs].get() - row[self.gnd].get();
+        (v, self.outside(v))
+    }
+
+    fn close(&self, row: &[Finite], volts: f64) -> bool {
+        let v = row[self.vs].get() - row[self.gnd].get();
+        self.outside(v - volts) != self.outside(v + volts)
+    }
+
+    fn outside(&self, v: f64) -> bool {
         let over_operating = exceeds_rounded(v, self.max_rounded);
         let over_abs = self
             .abs_max_rounded
             .is_some_and(|abs| exceeds_rounded(v, abs));
-        (v, over_operating && !over_abs)
+        over_operating && !over_abs
     }
 }
 
@@ -4131,6 +4156,18 @@ impl WindowReading {
 impl Window {
     /// `contacts` do not move inside a step.
     fn read(&self, row: &[Finite], contacts: &[Contacts]) -> WindowReading {
+        self.read_off(row, contacts, 0.0)
+    }
+
+    /// Whether the window would tell something else with the voltage and its supply up to `volts`
+    /// off.
+    fn close(&self, row: &[Finite], contacts: &[Contacts], volts: f64) -> bool {
+        let [up, down] = [volts, -volts].map(|off| self.read_off(row, contacts, off));
+        (up.above, up.below) != (down.above, down.below)
+    }
+
+    /// [`Self::read`] with the voltage `off` higher and the supply as much lower.
+    fn read_off(&self, row: &[Finite], contacts: &[Contacts], off: f64) -> WindowReading {
         let ground = row[self.gnd].get();
         let mut v = row[self.column].get() - ground;
         if let Role::InputRange {
@@ -4151,7 +4188,7 @@ impl Window {
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
-        self.judge(v, row[self.vcc].get() - ground, real, fed)
+        self.judge(v + off, row[self.vcc].get() - ground - off, real, fed)
     }
 
     /// `v` against the window of a part whose supply is `supply`, both over its ground. Not
@@ -4596,6 +4633,15 @@ impl SupplyWatch {
 
     fn read(&self, row: &[Finite]) -> (f64, SupplyBand) {
         let v = row[self.column].get() - row[self.gnd].get();
+        (v, self.band(v))
+    }
+
+    fn close(&self, row: &[Finite], volts: f64) -> bool {
+        let v = row[self.column].get() - row[self.gnd].get();
+        self.band(v - volts) != self.band(v + volts)
+    }
+
+    fn band(&self, v: f64) -> SupplyBand {
         let band = if v <= SUPPLY_UNPOWERED_V {
             SupplyBand::Off
         } else if v < self.min && (v < self.min * 0.99 || significant(v) < self.min_rounded) {
@@ -4603,7 +4649,7 @@ impl SupplyWatch {
         } else {
             SupplyBand::On
         };
-        (v, band)
+        band
     }
 
     fn excursion_from(&self, ep: &SupplyEpisode) -> (SupplyExcursion, bool) {

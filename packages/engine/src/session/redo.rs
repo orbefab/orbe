@@ -27,9 +27,17 @@ const FORGETS_PS: u64 = 100_000_000;
 /// The least picoseconds past the step the rail was let go at that the bus stays on its edges.
 const AFTER_PS: u64 = 200_000_000;
 
+/// Microvolt. The most a low is taken to move anything but the lines.
+const CLOSE_UV: u64 = 5_000;
+
 /// The trial's knob: `name` from the environment, in ps, or `own`.
 fn knob(name: &str, own: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(own)
+}
+
+/// The first time past `at` that a chip's cycle may start, since a window starts on a whole one.
+fn after(at: Time) -> Time {
+    Time::from_ps(at.as_ps() + 62_500)
 }
 
 /// The copies kept. The oldest that may be needed is one before the last [`FORGETS_PS`].
@@ -53,8 +61,12 @@ pub(crate) struct Redo {
     edges_to: Time,
     /// From when on that stretch is as the edges have it.
     exact_from: Time,
+    /// The I2C lines, whose own levels and limits the build has seen to.
+    lines: (Vec<usize>, Vec<crate::mna::Node>),
     /// Whether every rail was held at the last accepted step.
     held: bool,
+    /// Whether a reading was close to turning a verdict or a level there.
+    close: bool,
     /// The run at this time is as the edges have it, and no whole byte came since.
     exact: bool,
     pub(crate) count: u64,
@@ -74,17 +86,37 @@ impl Session {
         };
         let at = accepted.at;
         let held = self.actives.i2c_rails_held();
+        let mut extend = None;
         let whole = self.actives.runs_i2c_records();
         // Up to `edges_to` it ran on the edges already, so to go back would tell nothing new.
         let again = at < redo.edges_to;
-        let lets_go = redo.held && !held && !redo.exact && !again;
+        let volts = knob("CLOSE_UV", CLOSE_UV) as f64 * 1e-6;
+        let row = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
+        let close = volts > 0.0
+            && (self.ratings.close(row, &redo.lines.0, volts)
+                || self.circuit.watches.close(&accepted.iterate.solution, &redo.lines.1, volts));
+        let lets_go = (redo.held && !held || close) && !redo.exact && !again;
         redo.exact = again && at >= redo.exact_from || !whole && (!held || redo.exact);
         redo.held = held;
+        redo.close = close;
+        // While it stays close, so does the bus on its edges.
+        if again && close && redo.edges_to.as_ps() < at.as_ps() + AFTER_PS {
+            redo.edges_to = Time::from_ps(at.as_ps() + 2 * AFTER_PS);
+            extend = Some(after(at)..redo.edges_to);
+        }
         if lets_go && let Some(copy) = redo.back_to(at) {
             return self.go_back(redo, copy, at);
         }
+        if let Some(window) = extend {
+            self.actives.keep_i2c_on_edges(&window);
+            self.redo = Some(redo);
+            let State::Running { accepted, .. } = state else {
+                unreachable!("it runs");
+            };
+            return self.solved(accepted, None);
+        }
         let due = |copy: &Copied| at.as_ps() >= copy.at.as_ps() + knob("EVERY", EVERY_PS) || redo.exact && !copy.exact;
-        if held && redo.copies.back().is_none_or(due) {
+        if held && !close && redo.copies.back().is_none_or(due) {
             self.state = state;
             let (edges, serial) = (std::mem::take(&mut self.edges), std::mem::take(&mut self.serial));
             let copy = Copied {
@@ -114,14 +146,14 @@ impl Session {
         serial.truncate(copy.serial);
         let (delivered, declared) = (self.delivered, std::mem::take(&mut self.declared));
         if std::env::var_os("REDO_SAYS").is_some() {
-            eprintln!("back from {} to {} exact {} whole {}", at.as_ps(), copy.at.as_ps(), copy.exact, copy.session.actives.runs_i2c_records());
+            eprintln!("back from {} to {} exact {} whole {} close {}", at.as_ps(), copy.at.as_ps(), copy.exact, copy.session.actives.runs_i2c_records(), redo.close);
         }
         redo.count += 1;
         redo.again_ps += at.as_ps() - copy.at.as_ps();
         // Twice as long as what it runs again, so a rail that is let go over and over costs at most
         // half as much again as the edges alone.
-        let after = AFTER_PS.max(2 * (at.as_ps() - copy.at.as_ps()));
-        redo.edges_to = Time::from_ps(at.as_ps() + after);
+        let more = AFTER_PS.max(2 * (at.as_ps() - copy.at.as_ps()));
+        redo.edges_to = Time::from_ps(at.as_ps() + more);
         let forgets = if copy.exact { 0 } else { FORGETS_PS };
         redo.exact_from = Time::from_ps(copy.at.as_ps() + forgets);
         (redo.exact, redo.held) = (copy.exact, true);
@@ -131,7 +163,7 @@ impl Session {
         serial.append(&mut self.serial);
         (self.edges, self.serial, self.declared) = (edges, serial, declared);
         let _ = delivered;
-        let window = copy.at..redo.edges_to;
+        let window = after(copy.at)..redo.edges_to;
         redo.copies.push_back(copy);
         self.redo = Some(redo);
         self.actives.keep_i2c_on_edges(&window);
@@ -179,13 +211,29 @@ impl Session {
     }
 }
 
+impl Redo {
+    pub(super) fn new(session: &Session) -> Redo {
+        let nets: Vec<_> = (session.circuit.actives.iter())
+            .flat_map(crate::mcu::i2c_records::armed_lines)
+            .flatten()
+            .map(crate::mna::Node::from)
+            .collect();
+        Redo {
+            lines: (session.ratings.i2c_columns(), nets),
+            ..Redo::default()
+        }
+    }
+}
+
 impl Default for Redo {
     fn default() -> Redo {
         Redo {
             copies: VecDeque::new(),
             edges_to: Time::ZERO,
             exact_from: Time::ZERO,
+            lines: Default::default(),
             held: false,
+            close: false,
             exact: false,
             count: 0,
             again_ps: 0,

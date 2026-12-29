@@ -832,7 +832,7 @@ impl Session {
             delivered: Time::ZERO,
             redo: None,
         };
-        session.redo = (session.actives.waits_for_i2c_rails()).then(Default::default);
+        session.redo = (session.actives.waits_for_i2c_rails()).then(|| Box::new(redo::Redo::new(&session)));
         session.passed.extend(session.actives.linked_nets());
         session.state = session.solved(accepted, None);
         Ok(session)
