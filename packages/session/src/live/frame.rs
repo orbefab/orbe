@@ -323,8 +323,9 @@ pub struct Currents {
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
 /// top to bottom and each row left to right, and how much of its full light it gives.
 ///
-/// Two glasses are equal when they share their pixels and give the same light. [`Open::glass`]
-/// shares them for as long as none changes, so a comparison never reads them.
+/// Two glasses are equal when they share their pixels, give the same light and are both wrong or
+/// both not. [`Open::glass`] shares the pixels for as long as none changes, so a comparison never
+/// reads them.
 #[derive(Clone, Debug)]
 pub struct Glass {
     pub kind: &'static str,
@@ -334,6 +335,9 @@ pub struct Glass {
     pub rgba: Arc<[u8]>,
     /// From 0, dark, to 1, full, as [`orbe_engine::display::light`] gives it.
     pub light: f64,
+    /// It shows a picture that will likely look wrong on the real screen, because a setting its
+    /// glass needs is missing or different.
+    pub wrong: bool,
 }
 
 impl Glass {
@@ -344,7 +348,7 @@ impl Glass {
 
 impl PartialEq for Glass {
     fn eq(&self, other: &Glass) -> bool {
-        self.same_pixels(other) && self.light == other.light
+        self.same_pixels(other) && self.light == other.light && self.wrong == other.wrong
     }
 }
 
@@ -807,6 +811,7 @@ impl Open {
             height: source.panel.height,
             rgba: Arc::clone(&rgba),
             light,
+            wrong: light > 0.0 && display.glass_wrong(),
         };
         drawn[k] = Some((source, rgba));
         glass

@@ -5,7 +5,8 @@
 //! The host's SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the
 //! `Duty` records on `BLK`.
 
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 
 use orbe_model::{Device, Fields};
 
@@ -13,6 +14,7 @@ use crate::active::native::Native;
 use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes, duty, spi};
 use crate::mna::Node;
 use crate::netlist::NetId;
+use crate::netlist::Netlist;
 use crate::netlist::PartId;
 use crate::netlist::Threshold;
 use crate::netlist::Value;
@@ -84,6 +86,10 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
             (against(pin, high), against(pin, low))
         }),
     };
+    let mut device = model::St77916::new(&Fields::NONE).expect("an st77916 takes no params");
+    if let Some(glass) = &panel.glass_settings {
+        device = device.with_glass(&glass.list);
+    }
     Chip {
         part: Some(part),
         outputs: vec![output],
@@ -121,11 +127,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 floor: Floor::Rated,
             }),
         },
-        core: Core::Device(Box::new(Native::new(
-            model::St77916::new(&Fields::NONE).expect("an st77916 takes no params"),
-            port(&pins),
-            model::OUTPUTS,
-        ))),
+        core: Core::Device(Box::new(Native::new(device, port(&pins), model::OUTPUTS))),
     }
 }
 
@@ -180,6 +182,27 @@ pub struct St77916 {
     pub output: OutputStage,
     pub input_threshold: Threshold,
     pub ratings: Option<St77916Ratings>,
+    pub glass_settings: Option<GlassSettings>,
+}
+
+/// The settings a panel's glass needs from its firmware.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlassSettings {
+    /// The file a sketch can take them from, which a warning names.
+    pub file: String,
+    /// Each command with its parameters, in the order the file sends them.
+    pub list: Vec<Vec<u8>>,
+}
+
+/// The file `part`, a panel that gives its glass's settings, names for them.
+pub(crate) fn glass_list(netlist: &Netlist, part: Option<PartId>) -> &str {
+    let part = part.expect("a panel is a part");
+    match &netlist.part(part).model {
+        crate::netlist::Model::Chip(crate::netlist::Chip::St77916(panel)) => {
+            (panel.glass_settings.as_ref()).map_or("", |glass| &glass.file)
+        }
+        _ => unreachable!("only an st77916 checks its glass's settings"),
+    }
 }
 
 /// An ST77916's ratings.
@@ -204,6 +227,46 @@ pub(crate) struct WireSt77916 {
     input_threshold: WireThreshold,
     #[serde(default)]
     ratings: Option<WireRatings>,
+    #[serde(default)]
+    glass_settings: Option<WireGlassSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireGlassSettings {
+    file: String,
+    #[serde(deserialize_with = "glass_commands")]
+    list: Vec<Vec<u8>>,
+}
+
+/// Each command as hex bytes apart by spaces, such as `"F0 28"`.
+fn glass_commands<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<u8>>, D::Error> {
+    let bytes = |entry: &String| -> Option<Vec<u8>> {
+        let hex = |word: &str| (word.len() == 2).then(|| u8::from_str_radix(word, 16).ok())?;
+        let bytes: Vec<u8> = entry.split(' ').map(hex).collect::<Option<_>>()?;
+        (bytes.len() <= 1 + model::PARAMS).then_some(bytes)
+    };
+    let list: Vec<Vec<u8>> = Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|entry| {
+            bytes(entry).ok_or_else(|| {
+                D::Error::custom(format!(
+                    "`{entry}` is no command: it takes the command and up to {} parameters as hex bytes, such as `F0 28`",
+                    model::PARAMS
+                ))
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    match model::setting_bytes(&list) {
+        0 => Err(D::Error::custom(
+            "the list sets no register on an open page",
+        )),
+        1..=model::GLASS_BYTES => Ok(list),
+        bytes => Err(D::Error::custom(format!(
+            "the list sets {bytes} register bytes, and orbe checks up to {}",
+            model::GLASS_BYTES
+        ))),
+    }
 }
 
 #[derive(Deserialize)]
@@ -239,5 +302,7 @@ pub(crate) fn resolve_st77916(ctx: ParseCtx<'_>, wire: WireSt77916) -> Option<St
         output: output?,
         input_threshold: input_threshold?,
         ratings: ratings?,
+        glass_settings: (wire.glass_settings)
+            .map(|WireGlassSettings { file, list }| GlassSettings { file, list }),
     })
 }

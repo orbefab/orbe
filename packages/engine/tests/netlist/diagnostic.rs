@@ -172,6 +172,14 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(4_200),
             work: LowSupplyWork::Move,
         },
+        Diagnostic::ChipGlassSettings {
+            part: part("lcd1"),
+            at: Time::from_ps(4_300),
+            start: 1,
+            wrong: 3,
+            settings: 170,
+            list: "glass_settings.h".into(),
+        },
         Diagnostic::ChipInputLevel(Box::new(InputLevel {
             pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
@@ -738,6 +746,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_100)));
         } else if code == "chip.supply_low" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_200)));
+        } else if code == "chip.glass_settings" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(4_300)));
         } else if code == "chip.link_levels" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(7_500)));
         } else if code == "rating.supply_low" {

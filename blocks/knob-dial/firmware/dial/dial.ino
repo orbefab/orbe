@@ -8,6 +8,7 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
+#include "glass_settings.h"
 
 // A clockwise detent pulls the knob's EC1_B contact on GPIO1 low, and a counter-clockwise one
 // its EC1_A contact on GPIO2.
@@ -40,6 +41,8 @@ constexpr int MAX_VALUE = 100;
 // The ST77916 takes a 32-bit word before each QSPI write: an opcode, then the command.
 constexpr uint32_t WRITE_CMD = 0x02;
 constexpr uint32_t WRITE_COLOR = 0x32;
+
+const uint8_t GLASS[] = {GLASS_SETTINGS_BYTES};
 
 struct Mode {
   const char *name;
@@ -155,14 +158,16 @@ static void lcd_begin()
   digitalWrite(LCD_RST, HIGH);
   delay(120);
 
-  lcd_command(0x11, nullptr, 0);  // SLPOUT
-  delay(120);
   const uint8_t madctl = 0x00;
   lcd_command(0x36, &madctl, 1);  // MADCTL: rows top to bottom, columns left to right
   const uint8_t colmod = 0x55;
   lcd_command(0x3a, &colmod, 1);  // COLMOD: 16 bits a pixel
-  lcd_command(0x21, nullptr, 0);  // INVON: this glass shows true colours inverted
-  lcd_command(0x29, nullptr, 0);  // DISPON
+  // What this glass needs, which ends with the screen awake and on. Without it the real one
+  // shows stripes.
+  for (const uint8_t *p = GLASS; p < GLASS + sizeof(GLASS); p += p[1] + 3) {
+    lcd_command(p[0], p + 2, p[1]);
+    delay(p[p[1] + 2]);
+  }
 }
 
 static void touch_begin()

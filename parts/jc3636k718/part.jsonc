@@ -29,7 +29,7 @@
   "part": "jc3636k718",
   "version": "0.1.7",
   "title": "Guition JC3636K718 round knob display (ESP32-S3)",
-  "summary": "Guition JC3636K718: ESP32-S3R8, 8 MB PSRAM, round 360 x 360 ST77916 QSPI screen, CST816S IRQ on GPIO7, knob on GPIO1 (clockwise)/GPIO2, LEDs px1 to px12 chained from GPIO0. Turn @<id>.detents.",
+  "summary": "Guition JC3636K718: ESP32-S3R8, 8 MB PSRAM, round 360 x 360 ST77916 screen needing glass_settings.h, CST816S IRQ GPIO7, knob GPIO1 (clockwise)/GPIO2, LEDs px1 to px12 on GPIO0. Turn @<id>.detents.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "display", "round", "touch", "knob", "st77916", "cst816", "psram", "guition"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -210,6 +210,7 @@
   },
   "load": { "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB", "arduino_ide": "ESP32S3 Dev Module" },
   "not_simulated": [
+    { "what": "a picture without the glass's settings", "why": "The screen's glass needs the settings in parts/jc3636k718/parts/st77916-round-lcd-360/glass_settings.h from the sketch, or the real one shows stripes." },
     { "what": "the backlight switch", "why": "The real board lights the backlight through an AO3400A on GPIO21. The simulated panel reads GPIO21 itself, lit while high as on the board." },
     { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },
     { "what": "detent timing", "why": "A real detent holds its contact as long as a hand takes. This one holds 80 ms and turns one detent every 130 ms, not verified as typical." },

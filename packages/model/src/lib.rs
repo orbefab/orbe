@@ -16,9 +16,9 @@ mod time;
 mod world;
 
 pub use device::{
-    Ack, Cx, Device, Dir, Draw, Drawn, DutyTarget, Error, Event, Fields, I2cTarget, Idle, Inputs,
-    OneWireTarget, Panel, Params, PulseTarget, Settings, Shifted, Shows, Slot, SpiTarget, State,
-    Talk, Value, View,
+    Ack, Cx, Device, Dir, Draw, Drawn, DutyTarget, Error, Event, Fields, GlassCheck, I2cTarget,
+    Idle, Inputs, OneWireTarget, Panel, Params, PulseTarget, Settings, Shifted, Shows, Slot,
+    SpiTarget, State, Talk, Value, View, WrongStart,
 };
 pub use pages::HeapPages;
 pub use pins::{Drive, Drives, Levels, Stop};

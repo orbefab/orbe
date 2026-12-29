@@ -30,6 +30,7 @@ Equal generations mean equal pages only between a state and a copy made before o
 | `shows()` | What this device shows, `SHOWS` by default. A device whose params size its screen returns that size, with the same variant and kind. The engine reads this and not the const. |
 | `view()` | What it shows now, the `View` that `shows()` declares. `View::Nothing` by default. |
 | `shifted()` | The bits its serial shift register took from its pins or from a record, how many it had taken when it was last cleared, and how many when it last latched, as `Shifted`. `None` by default. `net.undriven` reads it. |
+| `glass_check()` | For a screen whose part gives the settings its glass needs: how many there are, each start whose first picture came with one missing or different, and whether the screen shows such a picture now, as `GlassCheck`. `None` by default. [`chip.glass_settings`](diagnostics.md#chipglass_settings) and the page's mark on a screen read it. |
 
 `SHOWS` is what a device shows besides its drives, and `view()` returns the matching `View`.
 

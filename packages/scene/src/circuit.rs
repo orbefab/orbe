@@ -668,6 +668,22 @@ impl<'p> Circuit<'p> {
         self.insts[inst].part.map(|p| &project.parts[p])
     }
 
+    /// The folder of `part`, which `inst` is, by its path in the project. For a Block that reads
+    /// the catalog's flat `parts/`, it is the folder `orbe add` writes, so both give one netlist.
+    fn part_folder(&self, inst: usize, part: &Part) -> String {
+        if self.project.store == Store::Copies || self.insts[inst].own {
+            let file = &self.project.sources.file(part.file).display;
+            return file.trim_end_matches("/part.jsonc").to_string();
+        }
+        let mut at = 0;
+        let mut folders = Vec::new();
+        for name in &self.insts[inst].path {
+            at = self.insts[at].children[name];
+            folders.extend(self.part(at).map(|part| format!("parts/{}", part.label)));
+        }
+        folders.join("/")
+    }
+
     /// The engine parts `inst` writes: none when orbe leaves it out or it is [`Inst::open`].
     fn bodies(&self, inst: usize) -> &'p [Body] {
         let at = &self.insts[inst];
@@ -2158,6 +2174,12 @@ impl<'p> Circuit<'p> {
                     .and_then(|field| field["value"].as_f64())
                 {
                     pin_capacitance.insert(flat.clone(), farads);
+                }
+                // A warning names the file of a glass's settings by its path in the project.
+                if let Some(Value::String(file)) =
+                    (object.get_mut("glass_settings")).and_then(|glass| glass.get_mut("file"))
+                {
+                    *file = format!("{}/{file}", self.part_folder(inst, part));
                 }
                 object.insert("name".into(), Value::String(flat.clone()));
                 object.insert("kind".into(), Value::String(body.kind.clone()));

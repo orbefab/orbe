@@ -2284,6 +2284,19 @@ impl Actives {
                             work,
                         });
                     }
+                    if let Some(check) = dev.glass_check() {
+                        let list = st77916::glass_list(&circuit.netlist, chip.part);
+                        for start in check.starts {
+                            found.push(Diagnostic::ChipGlassSettings {
+                                part: part(),
+                                at: start.at,
+                                start: start.start,
+                                wrong: start.wrong,
+                                settings: check.settings,
+                                list: list.to_owned(),
+                            });
+                        }
+                    }
                     if let Some((at, sender)) = dev.miswired() {
                         found.push(Diagnostic::ChipLinkMiswired {
                             part: part(),

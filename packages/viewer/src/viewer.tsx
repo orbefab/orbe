@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   memo,
   type ReactNode,
+  type RefObject,
   Suspense,
   useCallback,
   useEffect,
@@ -61,6 +62,7 @@ import {
 import { Redraw } from "./redraw";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
+import { ScreenMarkPlaces, ScreenMarks, wrongScreens } from "./screen-mark";
 import { type Answer, commandLine, errorText, type SessionSource } from "./session";
 import { stored } from "./stored";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
@@ -333,6 +335,8 @@ const Picture = memo(function Picture({
   turn,
   warned,
   warnedMark,
+  wrong,
+  wrongMarks,
   ...shown
 }: Omit<SceneProps, "scene"> & {
   scene: SceneMessage | null;
@@ -349,6 +353,9 @@ const Picture = memo(function Picture({
   turn: Turn;
   warned: Ref | null;
   warnedMark: { readonly current: HTMLElement | null };
+  /** The screens that will likely look wrong on the real part, as `wrongScreens` lists them. */
+  wrong: string;
+  wrongMarks: RefObject<Map<string, HTMLElement>>;
 }) {
   return (
     // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
@@ -358,6 +365,7 @@ const Picture = memo(function Picture({
       <ProbeMarks built={built} marks={marks} probes={probes} />
       <PartMark built={built} mark={warnedMark} of={warned} />
       <PartMark built={built} mark={pointedMark} of={pointed} />
+      <ScreenMarkPlaces built={built} nodes={wrongMarks} wrong={wrong} />
       {scene === null ? null : (
         <Suspense fallback={null}>
           <SceneView {...shown} scene={scene} />
@@ -690,6 +698,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [networked, setNetworked] = useState(false);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
+  const [wrong, setWrong] = useState("");
+  const wrongMarks = useRef(new Map<string, HTMLElement>());
   const [pointed, setPointed] = useState<Ref | null>(null);
   const pointedMark = useRef<HTMLDivElement>(null);
   /** A person has pressed or moved something on the board or in the list. It outlasts a new scene, so
@@ -798,6 +808,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           setUnread({});
           setNetworked(false);
           setWarned(null);
+          setWrong("");
           setPointed(null);
           // The next one follows, unless the session sends none, as a Block's does.
           setTested(null);
@@ -816,6 +827,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           landed.current?.();
           setLive(true);
           setWarned(message.warning?.ref ?? null);
+          setWrong(wrongScreens(message.screen_wrong));
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
           // What arrived while its card was out of sight.
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
@@ -1054,6 +1066,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           used={used}
           warned={warned}
           warnedMark={warnedMark}
+          wrong={wrong}
+          wrongMarks={wrongMarks}
         />
       </ShowError>
       {built === null && closed === null ? (
@@ -1069,6 +1083,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       {pointed === null || desk.sceneOnly ? null : (
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-fg" data-ref={pointed} data-testid="pointed-part" ref={pointedMark} style={{ visibility: "hidden" }} />
       )}
+      <ScreenMarks nodes={wrongMarks} wrong={wrong} />
       {flows === null ? null : <CurrentNumbers nodes={numbers} />}
       {closed === null ? <TestedStatus tested={tested} /> : null}
       {closed === null && box !== null && scene !== null && live ? (

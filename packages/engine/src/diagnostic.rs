@@ -117,6 +117,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.supply_low", Group::Margin),
     ("chip.input_level", Group::Margin),
     ("net.slow_edge", Group::Margin),
+    ("chip.glass_settings", Group::BuildProblem),
     ("chip.link_miswired", Group::BuildProblem),
     ("chip.link_unsupported", Group::OrbeLimit),
     ("chip.link_levels", Group::BuildProblem),
@@ -222,6 +223,7 @@ impl Subject {
             | "chip.supply_cycling"
             | "chip.protocol"
             | "chip.supply_low"
+            | "chip.glass_settings"
             | "chip.link_miswired"
             | "chip.halted"
             | "chip.watchdog"
@@ -1469,6 +1471,26 @@ pub enum Diagnostic {
         part: Ref,
         at: Time,
         work: LowSupplyWork,
+    },
+    /// A screen showed the first picture of a start while settings its glass needs were missing or
+    /// different. A screen's controller drives many glasses, and each glass needs its own power,
+    /// gamma and row timing. The simulated picture stays perfect. The real screen likely shows
+    /// stripes or a wrong picture.
+    ///
+    /// Refs are the part. `t_ps` is the first picture of that start: the first moment the display
+    /// is on and awake with a pixel write since its last reset. The run reports each start once,
+    /// from power-on, from the reset pin or from `SWRESET`, up to 4 starts. `start` counts them
+    /// from 1. `settings` is how many registers the glass's list leaves set, `wrong` how many of
+    /// those hold another value or none was sent, and `list` the file that has the right ones.
+    /// Only a part that gives a list is checked, such as the `st77916`'s
+    /// [`glass_settings`](netlist.md#st77916).
+    ChipGlassSettings {
+        part: Ref,
+        at: Time,
+        start: u32,
+        wrong: usize,
+        settings: usize,
+        list: String,
     },
     /// A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` while
     /// powered, where the sheet does not guarantee which level it reads. It is a margin case:
@@ -3696,6 +3718,7 @@ impl Diagnostic {
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
             Diagnostic::ChipUnmodeledFeature { .. } => "chip.unmodeled_feature",
             Diagnostic::ChipSupplyLow { .. } => "chip.supply_low",
+            Diagnostic::ChipGlassSettings { .. } => "chip.glass_settings",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::NetSlowEdge(_) => "net.slow_edge",
             Diagnostic::NetUndriven(_) => "net.undriven",
@@ -3774,6 +3797,7 @@ impl Diagnostic {
             | Diagnostic::ChipProtocol { .. }
             | Diagnostic::ChipUnmodeledFeature { .. }
             | Diagnostic::ChipSupplyLow { .. }
+            | Diagnostic::ChipGlassSettings { .. }
             | Diagnostic::ChipInputLevel(_)
             | Diagnostic::NetSlowEdge(_)
             | Diagnostic::NetUndriven(_)
@@ -3856,6 +3880,7 @@ impl Diagnostic {
             | Diagnostic::ChipProtocol { at, .. }
             | Diagnostic::ChipUnmodeledFeature { at, .. }
             | Diagnostic::ChipSupplyLow { at, .. }
+            | Diagnostic::ChipGlassSettings { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -3960,6 +3985,7 @@ impl Diagnostic {
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipUnmodeledFeature { part, .. }
             | Diagnostic::ChipSupplyLow { part, .. }
+            | Diagnostic::ChipGlassSettings { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -4861,6 +4887,31 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipGlassSettings {
+                part,
+                at,
+                start,
+                wrong,
+                settings,
+                list,
+            } => {
+                let again = match start {
+                    1 => String::new(),
+                    start => format!(" after start {start}"),
+                };
+                let what = if wrong == settings {
+                    format!("none of the {settings} settings its glass needs")
+                } else {
+                    format!(
+                        "{wrong} of the {settings} settings its glass needs missing or different"
+                    )
+                };
+                format!(
+                    "{} showed its first picture{again} at {} with {what}, so the real screen will likely show stripes or a wrong picture. Send the list in {list}",
+                    namer(part),
+                    time(at.as_ps()),
+                )
+            }
             Diagnostic::ChipProtocol { part, at, rule } => {
                 let part = namer(part);
                 format!(
@@ -5690,6 +5741,18 @@ impl Diagnostic {
                 serde_json::json!({ "feature": feature })
             }
             Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
+            Diagnostic::ChipGlassSettings {
+                start,
+                wrong,
+                settings,
+                list,
+                ..
+            } => serde_json::json!({
+                "list": list,
+                "settings": settings,
+                "start": start,
+                "wrong": wrong,
+            }),
             Diagnostic::NetUndriven(undriven) => serde_json::json!({
                 "amps": undriven.amps,
                 "clock": undriven.clock,

@@ -320,6 +320,11 @@ export interface FrameMessage {
    * its backlight pin is high, so a page dims the glass by it. Every other screen gives 1,
    * because its glass already shows its light. Absent when the scene has no screen. */
   readonly screen_light?: readonly number[];
+  /** Per `channels.screens`, whether that screen's picture will likely look wrong on the real
+   * part, because a setting its glass needs is missing or different, as `chip.glass_settings`
+   * tells once a start. It holds for as long as that is so and the glass is lit. Absent when no
+   * screen's will. */
+  readonly screen_wrong?: readonly boolean[];
   /** Per `channels.screens`, the glass of each screen that shows something new since the
    * previous frame, else null. Absent when no screen changed. The first frame a page gets
    * carries every screen. */

@@ -461,6 +461,14 @@ Refs are the part. `t_ps` is the first such moment. The run reports each `work` 
 | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
 | `bus_cycle` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
 
+## chip.glass_settings
+
+Severity `warning`. Group `build_problem`. `data` holds `list`, `settings`, `start` and `wrong`.
+
+A screen showed the first picture of a start while settings its glass needs were missing or different. A screen's controller drives many glasses, and each glass needs its own power, gamma and row timing. The simulated picture stays perfect. The real screen likely shows stripes or a wrong picture.
+
+Refs are the part. `t_ps` is the first picture of that start: the first moment the display is on and awake with a pixel write since its last reset. The run reports each start once, from power-on, from the reset pin or from `SWRESET`, up to 4 starts. `start` counts them from 1. `settings` is how many registers the glass's list leaves set, `wrong` how many of those hold another value or none was sent, and `list` the file that has the right ones. Only a part that gives a list is checked, such as the `st77916`'s [`glass_settings`](netlist.md#st77916).
+
 ## chip.input_level
 
 Severity `warning`. Group `margin`. `data` holds `fall`, `high`, `low`, `reads`, `rise` and `volts`.
@@ -1261,6 +1269,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.supply_low` | `margin` |
 | `chip.input_level` | `margin` |
 | `net.slow_edge` | `margin` |
+| `chip.glass_settings` | `build_problem` |
 | `chip.link_miswired` | `build_problem` |
 | `chip.link_unsupported` | `orbe_limit` |
 | `chip.link_levels` | `build_problem` |
