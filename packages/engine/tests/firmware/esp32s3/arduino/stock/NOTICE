@@ -218,7 +218,7 @@ qmi8658idf   packages/scene/tests/fixtures/esp32s3-stock-qmi8658idf
 qmi8658accel packages/scene/tests/fixtures/esp32s3-stock-qmi8658accel
              app 330560 e9d12fcf5a271b0fcae07fce58980b3a88fd9eeeefea581010f18126da774efd
 axp2101      packages/scene/tests/fixtures/esp32s3-stock-axp2101
-             app 310800 a47aa8681fb66349b5303a827421a38fec5dcaf5335401fe0666fd8a9a05a332
+             app 310960 dfae3deda1d23d18288efa7b6f1547d0500927b51ab7dc312ffe78eed3c2760c
 flash32      packages/scene/tests/fixtures/esp32s3-stock-flash32
              app 274496 ad6d96c2799a17baf1db5d10a5f9ee722eb67b25ef0a5f1200f783060dde01ac
 hspi         packages/scene/tests/fixtures/esp32s3-stock-hspi

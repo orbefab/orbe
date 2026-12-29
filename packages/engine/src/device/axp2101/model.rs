@@ -53,6 +53,8 @@ const MS: u64 = 1_000_000_000;
 const START_PS: u64 = 10 * MS;
 /// From `PWROK` low to the rails off (`REG25` bit 3).
 const STOP_PS: u64 = 4 * MS;
+/// From a rail on to its switch closed (§6.5.4.2's soft boot). An estimate.
+const SOFT_PS: u64 = 2 * MS;
 /// A press or a release shorter than this is a bounce. An estimate.
 const DEBOUNCE_PS: u64 = 16 * MS;
 /// From one round of the ADC to the next, and from a write that asks for one to it. Estimates.
@@ -150,6 +152,11 @@ const NOT_CHARGING: u8 = 5;
 
 /// `TS` with 10 kohm to `GND` and 50 uA, which is 25 °C (Table 6-3).
 const TS_10K: u16 = 0x3E8;
+
+/// What the channel of `VBUS` reads with no supply there, near the top of its 14 bits. M5Unified's
+/// `AXP2101_Class.inl` at 9aac9ff has it from a CoreS3 with nothing connected. The Sheet stops at
+/// 0x1FFF, 8.191 V (Table 6-5).
+const NO_VBUS: u16 = 16372;
 
 /// One register: its address, what it holds after a power-on reset, the bits a write changes, and
 /// the bits that go back as the rails come on, which is the Sheet's system reset.
@@ -355,6 +362,15 @@ enum Phase {
     Stopping(Time, bool),
 }
 
+/// The switch of a rail with a pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Switch {
+    Off,
+    /// It comes on softly until this time.
+    Soft(Time),
+    On,
+}
+
 /// `PWRON`, with its bounces out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Key {
@@ -380,6 +396,8 @@ pub struct Axp2101 {
     phase: Phase,
     /// What turned the chip on.
     source: u8,
+    /// `DCDC1`'s and `ALDO1`'s.
+    switches: [Switch; 2],
     levels: Levels,
     vbus: bool,
     battery: bool,
@@ -397,6 +415,14 @@ pub struct Axp2101 {
 }
 
 impl State for Axp2101 {}
+
+/// Whether the Sheet, or a driver, has the register.
+fn has(reg: u8) -> bool {
+    matches!(
+        reg,
+        REG_GAUGE_RESET | REG_GAUGE_DATA | REG_GAUGE_CONTROL | REG_PERCENT
+    ) || REGS.iter().any(|&(of, ..)| of == reg)
+}
 
 fn after(at: Time, ps: u64) -> Time {
     Time::from_ps(at.as_ps().saturating_add(ps))
@@ -462,7 +488,12 @@ impl Axp2101 {
             Phase::Dead | Phase::Off | Phase::On(None) => None,
         };
         let kick = self.kick.then_some(self.floor);
-        let times = [kick, phase, self.round, self.key.turns, self.held()];
+        let [dcdc1, aldo1] = self.switches.map(|switch| match switch {
+            Switch::Soft(at) => Some(at),
+            Switch::Off | Switch::On => None,
+        });
+        let turns = self.key.turns;
+        let times = [kick, phase, dcdc1, aldo1, self.round, turns, self.held()];
         let next = times.into_iter().flatten().min();
         next.map_or(Time::from_ps(u64::MAX), |at| at.max(self.floor))
     }
@@ -571,24 +602,33 @@ impl Axp2101 {
             }
             _ => {}
         }
+        let on = matches!(self.phase, Phase::On(_) | Phase::Stopping(..));
+        for (switch, rail) in self.switches.iter_mut().zip([DCDC1, ALDO1]) {
+            *switch = match *switch {
+                _ if !on || !RAILS[rail].on(&self.mem) => Switch::Off,
+                Switch::Off => Switch::Soft(after(at, SOFT_PS)),
+                Switch::Soft(due) if due <= at => Switch::On,
+                same => same,
+            };
+        }
     }
 
     /// `VSYS` from `VBUS`, `VSYS` from `BAT`, `DCDC1` and `ALDO1` from `VSYS`, `PWRON`'s pull-up,
     /// `IRQ`, `PWROK`, and what the chip itself takes from `VSYS`.
     fn image(&self) -> Drives {
-        let on = matches!(self.phase, Phase::On(_) | Phase::Stopping(..));
         let alive = self.phase != Phase::Dead;
         let when = |on, drive| if on { drive } else { Drive::Off };
-        let rail = |rail: usize| match on && RAILS[rail].on(&self.mem) {
-            true => Drive::High,
-            false => Drive::Low,
-        };
+        let [dcdc1, aldo1] = self.switches.map(|switch| match switch {
+            Switch::Off => Drive::Low,
+            Switch::Soft(_) => Drive::PullUp,
+            Switch::On => Drive::High,
+        });
         let irq = [REG_IRQ0, REG_IRQ1, REG_IRQ2].map(|reg| self.reg(reg)) != [0; 3];
         Drives::new([
             when(alive && self.vbus, Drive::High),
             when(alive && !self.vbus, Drive::High),
-            rail(DCDC1),
-            rail(ALDO1),
+            dcdc1,
+            aldo1,
             when(alive, Drive::PullUp),
             when(irq, Drive::Low),
             when(alive && self.phase != Phase::On(None), Drive::Low),
@@ -741,7 +781,7 @@ impl Axp2101 {
         self.touch(at);
     }
 
-    fn load(&mut self, reg: u8) -> u8 {
+    fn load(&mut self, cx: &mut Cx, at: Time, reg: u8) -> u8 {
         match reg {
             REG_STATUS1 => {
                 let open = self.on_battery() || self.charging();
@@ -760,6 +800,10 @@ impl Axp2101 {
                 self.low = Some((reg + 1, self.reg(reg + 1)));
                 self.reg(reg)
             }
+            _ if !has(reg) => {
+                cx.unmodeled("power_access", at);
+                0
+            }
             _ => match self.low.take_if(|&mut (of, _)| of == reg) {
                 Some((_, low)) => low,
                 None => self.reg(reg),
@@ -776,6 +820,7 @@ impl Axp2101 {
             low: None,
             phase: Phase::Dead,
             source: 0,
+            switches: [Switch::Off; 2],
             levels: Levels::from_slice(&[]),
             vbus: false,
             battery: false,
@@ -860,10 +905,14 @@ impl Device for Axp2101 {
         let millivolts = |volts: f64| (volts * 1000.0).round().clamp(0.0, 8191.0) as u16;
         // XPowersLib's scale. The Sheet gives only the 0.1 mV of a step.
         let die = 7274.0 - 20.0 * (cx.world(Quantity::Temperature) - 22.0);
+        let vbus = match self.vbus {
+            true => millivolts(volts[1]),
+            false => NO_VBUS,
+        };
         let channels = [
             (REG_BAT, millivolts(volts[0])),
             (REG_TS, TS_10K),
-            (REG_VBUS, millivolts(volts[1])),
+            (REG_VBUS, vbus),
             (REG_VSYS, millivolts(volts[2])),
             (REG_DIE, die.round() as u16),
         ];
@@ -902,8 +951,8 @@ impl I2cTarget for Axp2101 {
         Ack::Yes
     }
 
-    fn read(&mut self, _cx: &mut Cx, _at: Time) -> u8 {
-        let byte = self.load(self.pointer);
+    fn read(&mut self, cx: &mut Cx, at: Time) -> u8 {
+        let byte = self.load(cx, at, self.pointer);
         self.pointer = self.pointer.wrapping_add(1);
         byte
     }

@@ -186,7 +186,10 @@ fn a_sketch_starts_the_chip_and_reads_battery_usb_and_charge() {
         on_usb.starts_with("battery 3915 mV 80%, USB 4985 mV, system 498"),
         "{on_usb}"
     );
-    assert!(on_usb.ends_with(" mV, constant current, 25 C"), "{on_usb}");
+    assert!(
+        on_usb.contains(" mV, constant current, 25 C, 38h 498"),
+        "{on_usb}"
+    );
     board.level("u2", "battery_charge", 0.42);
     board.run(150);
     assert!(last(&mut board).starts_with("battery 3915 mV 42%, "));
@@ -198,11 +201,12 @@ fn a_sketch_starts_the_chip_and_reads_battery_usb_and_charge() {
         full.starts_with("battery 4200 mV 42%, USB 5000 mV, "),
         "{full}"
     );
-    assert!(full.ends_with(" mV, full, 25 C"), "{full}");
+    assert!(full.contains(" mV, full, 25 C, "), "{full}");
     board.assert_no_warning();
 }
 
-/// The cable comes out, and the chip runs on from the battery. It goes in again and charges.
+/// The cable comes out, and the chip runs on from the battery. XPowersLib says 0 mV then, and the
+/// register it does not read then is near its top. The cable goes in again and the battery charges.
 #[test]
 fn a_cable_pulled_and_plugged_moves_the_board_to_its_battery_and_back() {
     let mut board = board();
@@ -212,10 +216,25 @@ fn a_cable_pulled_and_plugged_moves_the_board_to_its_battery_and_back() {
     let said = last(&mut board);
     assert!(said.contains("discharging, no charge"), "{said}");
     assert!(said.contains(", USB 0 mV, "), "{said}");
+    assert!(said.ends_with(", 38h 16372"), "{said}");
     close(&mut board, "usb", true);
     board.run(250);
     let said = last(&mut board);
     assert!(said.contains(", constant current, "), "{said}");
+    assert!(said.contains(", 38h 49"), "{said}");
+    board.assert_no_warning();
+}
+
+/// A thin cable carries what the rails' capacitors take, since the rails come on softly.
+#[test]
+fn a_cable_of_two_ohm_starts_a_board_with_no_battery() {
+    let mut board = Board::new(SKETCH, "no power chip", &[], |netlist| {
+        power(netlist, true, false);
+        part(netlist, "usb")["on_resistance"] = unit(2.0, "ohm");
+    });
+    assert!(board.session.now().as_ps() < 300 * MS);
+    board.run(200);
+    assert_eq!(events(&mut board), [READY]);
     board.assert_no_warning();
 }
 

@@ -45,8 +45,10 @@ const PWRON: usize = 10;
 
 /// Ohm, of the switch into a rail's regulator, and to `GND` while the rail is off. Estimates.
 const RAIL_OHM: f64 = 0.01;
+/// Ohm, of that switch while the rail comes on softly. An estimate.
+const RAIL_SOFT_OHM: f64 = 10.0;
 const RAIL_OFF_OHM: f64 = 100.0;
-/// Ohm, from `PWRON` to `VSYS`. An estimate: the Sheet says only that a key to `GND` is enough.
+/// Ohm, from `PWRON` to `VSYS`. The Sheet's Table 4-1 has it to `VINT`, which has no pin.
 const PWRON_OHM: f64 = 100_000.0;
 
 /// Ohm, from `VSYS` to `GND`: the 40 uA the chip takes from a 4 V battery with its rails off (Table
@@ -129,7 +131,10 @@ pub(crate) fn chip(part: PartId, dev: &Axp2101) -> Chip {
     let low = ohm(&dev.low_resistance);
     let open_drain = |pin| output(pin, VSYS, low, low);
     let feed = |from, resistance: &Value| output(VSYS, from, ohm(resistance), ohm(resistance));
-    let rail = |pin| output(pin, VSYS, RAIL_OHM, RAIL_OFF_OHM);
+    let rail = |pin| Output {
+        pull_up: Some(RAIL_SOFT_OHM),
+        ..output(pin, VSYS, RAIL_OHM, RAIL_OFF_OHM)
+    };
     let volts = |pin: usize| Signal {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: 0.0,

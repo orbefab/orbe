@@ -46,6 +46,13 @@ const char *charge() {
   }
 }
 
+// The voltage of USB as ESPHome's components read it, with no question whether a cable is there.
+unsigned usbRegister() {
+  uint8_t bytes[2] = {0, 0};
+  power.readRegister(0x38, bytes, 2);
+  return (bytes[0] & 0x3F) << 8 | bytes[1];
+}
+
 void loop() {
   if (digitalRead(SOUND_OFF) == sound) {
     sound = !sound;
@@ -64,10 +71,10 @@ void loop() {
   power.clearIrqStatus();
 
   char line[120];
-  snprintf(line, sizeof line, "battery %u mV %d%%, USB %u mV, system %u mV, %s%s, %.0f C",
+  snprintf(line, sizeof line, "battery %u mV %d%%, USB %u mV, system %u mV, %s%s, %.0f C, 38h %u",
            power.getBattVoltage(), power.getBatteryPercent(), power.getVbusVoltage(),
            power.getSystemVoltage(), power.isDischarge() ? "discharging, " : "", charge(),
-           power.getTemperature());
+           power.getTemperature(), usbRegister());
   if (strcmp(line, last) != 0) {
     strcpy(last, line);
     Serial.println(line);

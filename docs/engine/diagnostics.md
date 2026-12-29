@@ -453,7 +453,7 @@ Refs are the part. `t_ps` is the first time the firmware used that feature. The 
 | `power_rail` | An `axp2101` took a write that turns on or moves a rail with no pin here, or that gives `DCDC1` or `ALDO1` a voltage other than the one it starts with. The registers hold it. The rail's voltage stays what its regulator gives. |
 | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
 | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
-| `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. |
+| `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
 | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
 
 ## chip.supply_low

@@ -232,8 +232,10 @@ fn a_supply_on_vbus_brings_the_rails_up_and_then_pwrok() {
     let mut bench = Bench::new(5.0, 0.0);
     bench.run(100);
     assert_eq!(bench.when(FROM_VBUS, Drive::High).round(), 0.0);
-    assert_eq!(bench.when(DCDC1, Drive::High).round(), 10.0);
-    assert_eq!(bench.when(ALDO1, Drive::High).round(), 10.0);
+    for rail in [DCDC1, ALDO1] {
+        assert_eq!(bench.when(rail, Drive::PullUp).round(), 10.0);
+        assert_eq!(bench.when(rail, Drive::High).round(), 12.0);
+    }
     assert_eq!(bench.when(PWROK, Drive::Off).round(), 18.0);
     // Its id, on by `VBUS`, and the rails of the part.
     assert_eq!(bench.byte(0x03), 0x4A);
@@ -379,6 +381,10 @@ fn the_adc_reads_the_pins_that_are_enabled() {
     bench.set(|bench| (bench.bat, bench.celsius) = (3.7, 42.0));
     bench.run(200);
     assert_eq!((bench.word(0x34), bench.word(0x3C)), (3912, 6874));
+    // Whatever is left on `VBUS` once the cable is out.
+    bench.set(|bench| bench.vbus = 3.7);
+    bench.run(2);
+    assert_eq!(bench.word(0x38), 16372);
 }
 
 #[test]
@@ -482,6 +488,11 @@ fn what_the_model_does_not_run_says_so() {
         }
         assert_eq!(bench.unmodeled, warnings, "{writes:02X?}");
     }
+    let mut bench = Bench::on(5.0, 3.9);
+    bench.read::<2>(0xA1);
+    assert_eq!(bench.unmodeled, [""; 0]);
+    assert_eq!(bench.byte(0xA5), 0);
+    assert_eq!(bench.unmodeled, ["power_access"]);
 }
 
 #[test]
