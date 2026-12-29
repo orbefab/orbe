@@ -158,6 +158,9 @@ fn case(seed: u64) -> Case {
     let oled = r.one_of(&["ssd", "ssd", "sh", "sh", "-"]);
     let o_rail = r.one_of(&["5V", "5V", "3V3"]);
     let mut sk = r.one_of(&SKETCHES);
+    // From 1000 on the circuits lean on what makes a run go back.
+    let hard = seed >= 1000;
+    if hard && r.below(4) > 0 { sk = r.one_of(&["s45", "s60", "s90", "s20", "s7", "as40", "fs50", "ms30"]); }
     let sensor = if sk.starts_with('m') { r.one_of(&["gy-bmp280@3V3+gy-521@5V", "gy-bme280@3V3+gy-521@3V3"]) } else { r.one_of(&["gy-bmp280", "gy-bmp280", "gy-bme280"]) };
     if oled == "-" && r.below(2) == 0 { sk = "w0"; }
     let (json, blobs) = build(board, oled, o_rail, sensor, "3V3", sk);
@@ -169,6 +172,17 @@ fn case(seed: u64) -> Case {
             2 => { let f = r.value(1e-7, 1e-5); b.capacitor("b__3V3", f); }
             3 => { let ohms = r.value(200.0, 2e3); b.resistor("b__D9", "led", ohms); b.junction("led", "led", "GND"); }
             _ => b.plain(&mut r),
+        }
+    }
+    if hard {
+        match r.below(6) {
+            // A pin that pushes into the rail, or takes from it, as the sketch toggles it.
+            0 => { let ohms = r.value(300.0, 2e4); b.resistor("b__D9", "b__3V3", ohms); }
+            // A load that takes about what the lines and the pull-ups push in.
+            1 => { let ohms = r.value(3e3, 3e4); b.resistor("b__3V3", "GND", ohms); }
+            2 => { let ohms = r.value(3e3, 1e5); b.resistor("b__5V", "b__3V3", ohms); }
+            3 => { let ohms = r.value(4e3, 4e4); for line in ["b__A4", "b__A5"] { b.resistor("b__5V", line, ohms); } }
+            _ => {}
         }
     }
     if sk.starts_with('a') { let d = r.value(3e3, 3e4); b.resistor("b__3V3", "b__A0", d); b.resistor("b__A0", "GND", d); }
@@ -224,6 +238,7 @@ fn one(seed: u64) -> (String, bool) {
     if !armed(&net) { return (format!("{seed} on edges anyway"), false); }
     let mut s = Session::open(net).unwrap();
     let waits = s.waits_for_rails();
+    if !waits && seed >= 1000 { return (format!("{seed} main's own whole bytes"), false); }
     let t = Instant::now();
     let fast = run(&mut s, c.stop, &c.cuts, &c.presses);
     let took = t.elapsed().as_secs_f64();
@@ -355,6 +370,23 @@ fn main() {
                 }
                 at += step;
             }
+        }
+        "pace" => {
+            let mut c = case(a[1].parse().unwrap());
+            println!("{}", c.name);
+            if a[2] == "edges" { keep_on_edges(&mut c.json, ["b__A4", "b__A5"]); }
+            let mut s = open(&c.json, &c.blobs);
+            if a[2] == "noredo" { s.never_redo(); }
+            let t = Instant::now();
+            let mut at = 66.0;
+            let mut last = 0.0;
+            while at * 1e9 < c.stop as f64 && t.elapsed().as_secs_f64() < 25.0 {
+                at += 0.5;
+                s.advance_to(Time::from_ps((at * 1e9) as u64));
+                let now = t.elapsed().as_secs_f64();
+                if now - last > 1.0 { println!("{at} ms {now:.1}s redo {:?}", s.redone()); last = now; }
+            }
+            println!("end {at} ms {:.1}s redo {:?}", t.elapsed().as_secs_f64(), s.redone());
         }
         "one" => println!("{}", one(a[1].parse().unwrap()).0),
         _ => panic!("time or rand"),

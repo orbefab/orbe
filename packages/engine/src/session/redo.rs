@@ -24,7 +24,7 @@ const EVERY_PS: u64 = 1_000_000_000;
 /// forgotten what the bytes left.
 const FORGETS_PS: u64 = 100_000_000;
 
-/// Picoseconds past the step the rail was let go at that the bus stays on its edges.
+/// The least picoseconds past the step the rail was let go at that the bus stays on its edges.
 const AFTER_PS: u64 = 200_000_000;
 
 /// The trial's knob: `name` from the environment, in ps, or `own`.
@@ -51,6 +51,8 @@ pub(crate) struct Redo {
     copies: VecDeque<Copied>,
     /// The bus stays on its edges up to here.
     edges_to: Time,
+    /// From when on that stretch is as the edges have it.
+    exact_from: Time,
     /// Whether every rail was held at the last accepted step.
     held: bool,
     /// The run at this time is as the edges have it, and no whole byte came since.
@@ -67,13 +69,16 @@ impl Session {
             return state;
         };
         let State::Running { accepted, .. } = &state else {
+            self.redo = Some(redo);
             return state;
         };
         let at = accepted.at;
         let held = self.actives.i2c_rails_held();
         let whole = self.actives.runs_i2c_records();
-        let lets_go = redo.held && !held && !redo.exact;
-        redo.exact = !whole && (!held || redo.exact || at < redo.edges_to);
+        // Up to `edges_to` it ran on the edges already, so to go back would tell nothing new.
+        let again = at < redo.edges_to;
+        let lets_go = redo.held && !held && !redo.exact && !again;
+        redo.exact = again && at >= redo.exact_from || !whole && (!held || redo.exact);
         redo.held = held;
         if lets_go && let Some(copy) = redo.back_to(at) {
             return self.go_back(redo, copy, at);
@@ -110,7 +115,12 @@ impl Session {
         let (delivered, declared) = (self.delivered, std::mem::take(&mut self.declared));
         redo.count += 1;
         redo.again_ps += at.as_ps() - copy.at.as_ps();
-        redo.edges_to = Time::from_ps(at.as_ps() + AFTER_PS);
+        // Twice as long as what it runs again, so a rail that is let go over and over costs at most
+        // half as much again as the edges alone.
+        let after = AFTER_PS.max(2 * (at.as_ps() - copy.at.as_ps()));
+        redo.edges_to = Time::from_ps(at.as_ps() + after);
+        let forgets = if copy.exact { 0 } else { FORGETS_PS };
+        redo.exact_from = Time::from_ps(copy.at.as_ps() + forgets);
         (redo.exact, redo.held) = (copy.exact, true);
         *self = (*copy.session).clone();
         (self.edges, self.serial, self.declared) = (edges, serial, declared);
@@ -168,6 +178,7 @@ impl Default for Redo {
         Redo {
             copies: VecDeque::new(),
             edges_to: Time::ZERO,
+            exact_from: Time::ZERO,
             held: false,
             exact: false,
             count: 0,
