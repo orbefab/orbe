@@ -1,5 +1,5 @@
 //! The ST77916 360 by 360 QSPI panel controller as a device. The host's SPI engine gives it each
-//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST` and `CS`, and
+//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST`, `CS` and `BLK`, and
 //! pulses `TE` once a refresh while the firmware has it on.
 //!
 //! The page numbers are those of the ST77916 sheet, Sitronix V1.0.
@@ -19,8 +19,8 @@
 //!
 //! Commands past the ones the model runs set the chip's power, gamma and row timing, which each
 //! glass needs its own values of. They sit on pages that `CSC1` to `CSC4` open. Given the list its
-//! glass needs, the model keeps which of those registers hold the list's values, and checks them
-//! once a start, at its first picture.
+//! glass needs, the model keeps which of those registers hold the list's values. It looks at them
+//! each time a person sees a new picture, and tells of the first wrong one of each start.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,10 +43,11 @@ const BAND_ROWS: usize = 8;
 const BAND_BYTES: usize = BAND_ROWS * ROW_BYTES;
 const BANDS: usize = (HEIGHT as usize).div_ceil(BAND_ROWS);
 
-/// It drives `TE`, and reads `RST` and `CS`.
+/// It drives `TE`, and reads `RST`, `CS` and `BLK`.
 pub(crate) const OUTPUTS: usize = 1;
 pub(crate) const WATCH_RST: usize = 0;
 pub(crate) const WATCH_CS: usize = 1;
+pub(crate) const WATCH_BLK: usize = 2;
 
 /// The write opcode that sends the command's 24 bits on four lanes.
 const OPCODE_QUAD_WORD: u32 = 0x38;
@@ -123,7 +124,7 @@ pub struct St77916 {
     frame: HeapPages,
     /// What its glass needs, in the order of page and command. Empty when its part gives no list.
     glass: Arc<[Setting]>,
-    /// The first [`STARTS`] starts whose first picture came with settings the glass does not take.
+    /// The first [`STARTS`] starts that showed a picture with settings the glass does not take.
     wrong_starts: Vec<WrongStart>,
 }
 
@@ -150,8 +151,14 @@ struct Controller {
     lanes: Lanes,
     tearing: TearingLine,
     backlight: Option<Duty>,
-    /// How many starts were checked.
+    /// The `BLK` pin reads high, which lights the glass while no PWM does.
+    lit: bool,
+    /// How many starts showed a picture.
     starts: u32,
+    /// A person sees a picture.
+    seen: bool,
+    /// The picture seen came with wrong settings, and some still are.
+    wrong: bool,
 }
 
 impl State for St77916 {
@@ -262,8 +269,10 @@ struct Registers {
     right: [u64; GLASS_BYTES / 64],
     /// A pixel write has landed since the reset.
     drawn: bool,
-    /// This start's first picture was checked.
-    checked: bool,
+    /// A picture was seen since the reset.
+    shown: bool,
+    /// This start's wrong picture was told of.
+    told: bool,
 }
 
 impl Registers {
@@ -280,13 +289,9 @@ impl Registers {
         csc: CSC_RESET,
         right: [0; GLASS_BYTES / 64],
         drawn: false,
-        checked: false,
+        shown: false,
+        told: false,
     };
-
-    /// The display is on, awake and holds a picture sent since the reset.
-    fn shows(&self) -> bool {
-        self.display_on && !self.sleep && self.drawn
-    }
 }
 
 impl Device for St77916 {
@@ -310,7 +315,10 @@ impl Device for St77916 {
                 lanes: Lanes::One,
                 tearing: TearingLine::default(),
                 backlight: None,
+                lit: false,
                 starts: 0,
+                seen: false,
+                wrong: false,
             },
             frame: HeapPages::new(BANDS, BAND_BYTES),
             glass: Arc::new([]),
@@ -331,7 +339,7 @@ impl Device for St77916 {
         Drives::new([self.controller.tearing.drive()])
     }
 
-    /// The levels of RST and CS from `at` on. RST going low resets the registers and drops an
+    /// The levels of RST, CS and BLK from `at` on. RST going low resets the registers and drops an
     /// open command with no row. The frame memory keeps its pixels. CS going high closes an open
     /// command.
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
@@ -348,6 +356,8 @@ impl Device for St77916 {
             self.close(cx, at);
         }
         self.controller.selected = selected;
+        self.controller.lit = levels.high(WATCH_BLK);
+        self.look(at, false);
     }
 
     fn view(&self) -> View<'_> {
@@ -380,13 +390,10 @@ impl Device for St77916 {
         if self.glass.is_empty() {
             return None;
         }
-        let Controller {
-            reset, registers, ..
-        } = &self.controller;
         Some(GlassCheck {
             settings: self.glass.len(),
             starts: &self.wrong_starts,
-            wrong_now: !reset && registers.shows() && self.wrong() > 0,
+            wrong_now: self.controller.wrong,
         })
     }
 }
@@ -401,8 +408,9 @@ impl St77916 {
 }
 
 impl DutyTarget for St77916 {
-    fn duty(&mut self, _cx: &mut Cx, _at: Time, duty: Option<Duty>) {
+    fn duty(&mut self, _cx: &mut Cx, at: Time, duty: Option<Duty>) {
         self.controller.backlight = duty;
+        self.look(at, false);
     }
 }
 
@@ -566,7 +574,7 @@ impl St77916 {
             Open::Pixels(pixels) => {
                 if pixels.bytes > 0 {
                     self.controller.registers.drawn = true;
-                    self.check_glass(at);
+                    self.look(at, true);
                     let Window { x0, y0, x1, y1 } = pixels.window;
                     let digest = pixels.hash.finish();
                     let mut hash = [0; 8];
@@ -588,7 +596,7 @@ impl St77916 {
             } => {
                 self.run(cx, at, command, &params[..usize::from(taken)]);
                 self.controller.follow_tearing(at);
-                self.check_glass(at);
+                self.look(at, false);
             }
         }
     }
@@ -612,19 +620,40 @@ impl St77916 {
             .count()
     }
 
-    /// Checks the settings once a start, when the screen first shows a picture.
-    fn check_glass(&mut self, at: Time) {
-        let registers = &mut self.controller.registers;
-        if self.glass.is_empty() || registers.checked || !registers.shows() {
+    /// Looks at the settings when a person sees a new picture: a pixel write that lands on a lit
+    /// screen, as `landed` says, or the screen turning on or its light over the picture it holds.
+    /// A setting sent between two pictures is judged at the next, so half a list is no fault.
+    fn look(&mut self, at: Time, landed: bool) {
+        if self.glass.is_empty() {
             return;
         }
-        registers.checked = true;
-        self.controller.starts += 1;
-        let wrong = self.wrong();
-        if wrong > 0 && self.wrong_starts.len() < STARTS {
+        let controller = &self.controller;
+        let Registers {
+            display_on, sleep, ..
+        } = controller.registers;
+        let lit = (controller.backlight).map_or(controller.lit, |duty| duty.duty > 0);
+        let on = !controller.reset && display_on && !sleep && lit;
+        let seen = on && controller.registers.drawn;
+        let new = seen && (landed || !controller.seen);
+        let wrong = if new || controller.wrong {
+            self.wrong()
+        } else {
+            0
+        };
+        let controller = &mut self.controller;
+        controller.seen = seen;
+        controller.wrong = seen && wrong > 0;
+        if !new {
+            return;
+        }
+        let registers = &mut controller.registers;
+        controller.starts += u32::from(!registers.shown);
+        registers.shown = true;
+        if wrong > 0 && !registers.told && self.wrong_starts.len() < STARTS {
+            registers.told = true;
             self.wrong_starts.push(WrongStart {
                 at,
-                start: self.controller.starts,
+                start: controller.starts,
                 wrong,
             });
         }

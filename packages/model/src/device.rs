@@ -138,18 +138,18 @@ pub trait Device: State {
 pub struct GlassCheck<'a> {
     /// How many settings the glass needs.
     pub settings: usize,
-    /// The starts whose first picture came with a setting missing or different, in time order.
+    /// The starts that showed a picture with a setting missing or different, in time order.
     pub starts: &'a [WrongStart],
-    /// The screen shows a picture now with a setting missing or different.
+    /// The picture seen now came with a setting missing or different, and one still is.
     pub wrong_now: bool,
 }
 
-/// A start of a screen whose first picture came with settings its glass does not take.
+/// A start of a screen that showed a picture with settings its glass does not take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrongStart {
-    /// When that picture came.
+    /// When the first such picture was seen.
     pub at: Time,
-    /// Which start of the screen in this run, from 1.
+    /// Which start of the screen that showed a picture in this run, from 1.
     pub start: u32,
     /// How many settings were missing or different.
     pub wrong: usize,

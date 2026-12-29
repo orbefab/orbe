@@ -811,7 +811,7 @@ impl Open {
             height: source.panel.height,
             rgba: Arc::clone(&rgba),
             light,
-            wrong: light > 0.0 && display.glass_wrong(),
+            wrong: display.glass_wrong(),
         };
         drawn[k] = Some((source, rgba));
         glass

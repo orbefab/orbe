@@ -1,6 +1,7 @@
 //! `orbe test`: each test file is a transcript of live commands, run in a fresh session and
 //! stopped at its first failed line.
 
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -158,9 +159,9 @@ impl Report {
     }
 
     /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
-    /// line asked for, one per code, rule or kind of crash, and name, in the order of
-    /// [`crate::verdict::by_cause`]. A failed line's own reply already prints its fault, so a
-    /// fault is left out.
+    /// line asked for, one per code, rule, kind of crash or start of a screen, and name, in the
+    /// order of [`crate::verdict::by_cause`]. A failed line's own reply already prints its fault,
+    /// so a fault is left out.
     pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
         let fault = self.failure().is_some_and(|line| {
             line.reply
@@ -168,7 +169,7 @@ impl Report {
                 .as_ref()
                 .is_some_and(|e| e.code == Code::Faulted || e.code == Code::Stopped)
         });
-        let mut shown: Vec<(&str, &str, String, &str)> = Vec::new();
+        let mut shown: Vec<(&str, Cow<'_, str>, String, &str)> = Vec::new();
         let mut out = Vec::new();
         for d in self.seen.iter().flat_map(|seen| &seen.warnings) {
             if crate::verdict::kind(d) != crate::verdict::Kind::Problem

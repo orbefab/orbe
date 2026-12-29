@@ -465,9 +465,9 @@ Refs are the part. `t_ps` is the first such moment. The run reports each `work` 
 
 Severity `warning`. Group `build_problem`. `data` holds `list`, `settings`, `start` and `wrong`.
 
-A screen showed the first picture of a start while settings its glass needs were missing or different. A screen's controller drives many glasses, and each glass needs its own power, gamma and row timing. The simulated picture stays perfect. The real screen likely shows stripes or a wrong picture.
+A screen showed a picture while settings its glass needs were missing or different. A screen's controller drives many glasses, and each glass needs its own power, gamma and row timing. The simulated picture stays perfect. The real screen likely shows stripes or a wrong picture.
 
-Refs are the part. `t_ps` is the first picture of that start: the first moment the display is on and awake with a pixel write since its last reset. The run reports each start once, from power-on, from the reset pin or from `SWRESET`, up to 4 starts. `start` counts them from 1. `settings` is how many registers the glass's list leaves set, `wrong` how many of those hold another value or none was sent, and `list` the file that has the right ones. Only a part that gives a list is checked, such as the `st77916`'s [`glass_settings`](netlist.md#st77916).
+Refs are the part. `t_ps` is the first such picture of a start. orbe looks at the settings each time a person sees a new picture: a pixel write that lands while the display is on, awake and lit, or the display or its light turning on over the picture it holds. So a picture nobody sees, with the backlight still off, and a setting sent before the next picture count for nothing. A backlight dimmed by PWM is lit at any duty above 0, and one whose pin is wired to nothing is lit. The run reports each start once, from power-on, from the reset pin or from `SWRESET`, up to 4 starts. `start` counts the starts that showed a picture, from 1. `settings` is how many registers the glass's list leaves set, `wrong` how many of those hold another value or none was sent, and `list` the file that has the right ones. Only a part that gives a list is checked, such as the `st77916`'s [`glass_settings`](netlist.md#st77916).
 
 ## chip.input_level
 

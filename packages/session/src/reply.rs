@@ -1,6 +1,7 @@
 //! What a command answers: the session's time and state, the command's data, and an error
 //! with its fix when it failed. Text by default, one JSON envelope with `--json`.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -538,7 +539,7 @@ impl Diagnostic {
     /// What tells one warning from another, however often it lists: its code, the rule or the
     /// feature it names, the engine refs it is about, and whether it is a rating over now, a
     /// sustained one or a peak one.
-    pub(crate) fn key(&self) -> (&str, &str, &str, bool, bool) {
+    pub(crate) fn key(&self) -> (&str, Cow<'_, str>, &str, bool, bool) {
         let data = &self.json["data"];
         let sustained = data["average"].is_string();
         (
@@ -567,9 +568,12 @@ impl Diagnostic {
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
     /// `chip.crashed`, or `input_range` of an op-amp input past its range, or
     /// `operating_supply` of a supply over its operating maximum, or `pulled_up` of a module's
-    /// supply that only pull-ups lift, or nothing.
-    pub fn about(&self) -> &str {
+    /// supply that only pull-ups lift, or the start of a `chip.glass_settings`, or nothing.
+    pub fn about(&self) -> Cow<'_, str> {
         let data = &self.json["data"];
+        if self.code == "chip.glass_settings" {
+            return format!("start {}", data["start"]).into();
+        }
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
         (data["rule"].as_str())
             .or(data["feature"].as_str())
@@ -578,6 +582,7 @@ impl Diagnostic {
             .or((data["operating_supply"] == true).then_some("operating_supply"))
             .or((data["pulled_up"] == true).then_some("pulled_up"))
             .unwrap_or_default()
+            .into()
     }
 
     /// Who accepted it and why, as `{"by": "part" | "scene", "name", "why"}`, with the part's

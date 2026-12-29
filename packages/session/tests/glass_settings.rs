@@ -45,11 +45,20 @@ enum Library {
     ArduinoGfx,
 }
 
-/// The transfers of a bus, one after another.
-#[derive(Default)]
+/// What the panel's backlight pin is wired to.
+#[derive(Clone, Copy)]
+enum Light {
+    Supply,
+    Nothing,
+    /// The supply from this many ms on, and ground before.
+    From(u64),
+}
+
+/// The transfers of a bus, one after another, and the backlight beside them.
 struct Bus {
     events: Vec<Value>,
     at_ps: u64,
+    light: Light,
 }
 
 impl Bus {
@@ -57,6 +66,7 @@ impl Bus {
         Bus {
             events: Vec::new(),
             at_ps: 1_000_000_000,
+            light: Light::Supply,
         }
     }
 
@@ -110,9 +120,11 @@ impl Bus {
             }
         }
         self.send(library, ["2A 00 00 00 03", "2B 00 00 00 00"]);
-        self.send(library, ["2C", "pixels F8 00 07 E0 00 1F FF FF"]);
+        self.send(library, PICTURE);
     }
 }
+
+const PICTURE: [&str; 2] = ["2C", "pixels F8 00 07 E0 00 1F FF FF"];
 
 /// A project whose replay sends `bus` to the panel, with `accept` on the panel.
 fn project(bus: Bus, accept: &str) -> tempfile::TempDir {
@@ -155,9 +167,32 @@ fn project(bus: Bus, accept: &str) -> tempfile::TempDir {
           "voltage": { "value": 3.3, "unit": "V", "source": { "closed_form": { "note": "a test" } } } } }"#,
     )
     .unwrap();
+    let (from_ms, light) = match bus.light {
+        Light::Supply => (1, r#"["v1.pos", "lcd.LEDK"], "#),
+        Light::Nothing => (1, ""),
+        Light::From(ms) => (ms, r#"["sw.b", "lcd.LEDK"], ["down.a", "lcd.LEDK"], "#),
+    };
+    let two_pins = |id: &str, model: Value| {
+        fs::create_dir_all(parts.join(id)).unwrap();
+        let part = json!({ "format": 1, "pins": { "a": [1], "b": [2] }, "model": model });
+        fs::write(parts.join(id).join("part.jsonc"), part.to_string()).unwrap();
+    };
+    let ohm = |value: f64| json!({ "value": value, "unit": "ohm", "source": "user" });
+    two_pins(
+        "light-switch",
+        json!({
+            "kind": "switch", "on_resistance": ohm(0.1), "off_resistance": ohm(1e9), "initial": "open",
+            "events": [{ "t_ps": from_ms * 1_000_000_000, "state": "closed" }], "bounce": null,
+        }),
+    );
+    two_pins(
+        "pull-down",
+        json!({ "kind": "resistor", "resistance": ohm(1e4), "ratings": { "power": null } }),
+    );
     let scene = format!(
-        r#"{{ "format": 1, "parts": {{ "v1": {{ "type": "supply" }}, "bus": {{ "type": "replay" }}, "lcd": {{ "type": "{PANEL}"{accept} }} }},
-          "wires": [["v1.pos", "bus.VCC"], ["v1.neg", "bus.GND"], ["v1.pos", "lcd.RESET"], ["v1.pos", "lcd.LEDK"], {wires}],
+        r#"{{ "format": 1, "parts": {{ "v1": {{ "type": "supply" }}, "bus": {{ "type": "replay" }}, "lcd": {{ "type": "{PANEL}"{accept} }},
+            "sw": {{ "type": "light-switch" }}, "down": {{ "type": "pull-down" }} }},
+          "wires": [["v1.pos", "sw.a"], ["v1.neg", "down.b"], ["v1.pos", "bus.VCC"], ["v1.neg", "bus.GND"], ["v1.pos", "lcd.RESET"], {light}{wires}],
           "ground": "v1.neg" }}"#
     );
     fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
@@ -168,8 +203,8 @@ fn files() -> Files {
     Files::disk().with_test_kinds()
 }
 
-/// What `orbe test` makes of `lines` after 5 ms, and the panel's warnings of its settings.
-fn tested(bus: Bus, accept: &str, lines: &str) -> (bool, Vec<Diagnostic>) {
+/// What `orbe test` makes of `lines` after 5 ms.
+fn report(bus: Bus, accept: &str, lines: &str) -> test::Report {
     let dir = project(bus, accept);
     let report = test::run(
         files(),
@@ -180,6 +215,12 @@ fn tested(bus: Bus, accept: &str, lines: &str) -> (bool, Vec<Diagnostic>) {
     assert!(report.refused.is_none(), "{:?}", report.refused);
     let opened = report.lines[0].reply.ok();
     assert!(opened, "{}", report.lines[0].reply.text());
+    report
+}
+
+/// [`report`]'s verdict, and the panel's warnings of its settings.
+fn tested(bus: Bus, accept: &str, lines: &str) -> (bool, Vec<Diagnostic>) {
+    let report = report(bus, accept, lines);
     let warned = (report.seen.iter())
         .flat_map(|seen| &seen.warnings)
         .filter(|d| d.code == CODE)
@@ -207,7 +248,7 @@ fn a_sketch_that_sends_no_settings_warns_once_and_fails_its_test() {
     assert_eq!(
         only.message(),
         format!(
-            "lcd showed its first picture at 1.02ms with none of the {needs} settings its glass needs, so the real screen will likely show stripes or a wrong picture. Send the list in {list}"
+            "lcd showed a picture at 1.02ms with none of the {needs} settings its glass needs, so the real screen will likely show stripes or a wrong picture. Send the list in {list}"
         )
     );
 }
@@ -268,26 +309,119 @@ fn a_screen_reset_and_started_again_is_checked_again() {
     assert!(
         warned[0]
             .message()
-            .contains("showed its first picture after start 2 at "),
+            .contains("showed a picture after start 2 at "),
         "{}",
         warned[0].message()
     );
-
-    let mut bus = started(Library::ArduinoGfx, &[]);
-    bus.send(Library::ArduinoGfx, ["01"]);
-    bus.start(Library::ArduinoGfx, []);
-    let (_, warned) = tested(bus, "", "");
-    let starts: Vec<_> = (warned.iter())
-        .map(|d| d.json["data"]["start"].clone())
-        .collect();
-    assert_eq!(starts, [json!(1), json!(2)]);
 }
 
-/// The page marks the screen from its first picture on for as long as a setting is wrong.
+/// Two starts with no settings, the second at 3 ms.
+fn two_wrong_starts() -> Bus {
+    let mut bus = started(Library::ArduinoGfx, &[]);
+    bus.at_ps = 3_000_000_000;
+    bus.send(Library::ArduinoGfx, ["01"]);
+    bus.start(Library::ArduinoGfx, []);
+    bus
+}
+
+fn starts<'a>(warned: impl IntoIterator<Item = &'a Diagnostic>) -> Vec<u64> {
+    (warned.into_iter())
+        .filter(|d| d.code == CODE)
+        .map(|d| d.json["data"]["start"].as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_test_names_each_wrong_start() {
+    let report = report(two_wrong_starts(), "", "");
+    assert_eq!(starts(report.problems()), [1, 2]);
+    let seen = report.seen.iter().flat_map(|seen| &seen.warnings);
+    assert_eq!(starts(seen), [1, 2]);
+}
+
+#[test]
+fn a_step_over_a_later_wrong_start_lists_it() {
+    let dir = project(two_wrong_starts(), "");
+    let mut live = Live::new("t", files());
+    let mut listed = |line: &str| {
+        let reply = live.run(&Command::parse(line, dir.path()).unwrap().unwrap());
+        assert!(reply.ok(), "{line}: {}", reply.text());
+        starts(reply.warnings())
+    };
+    assert_eq!(listed("open"), [0; 0]);
+    assert_eq!(listed("step 2ms"), [1]);
+    assert_eq!(listed("step 2ms"), [2]);
+    assert_eq!(listed("step 2ms"), [0; 0]);
+}
+
+/// A sketch that draws or clears to black in the dark, sends the list and then lights the glass
+/// shows nobody a wrong picture.
+#[test]
+fn a_picture_in_the_dark_before_the_list_is_clean() {
+    let list = part_list();
+    for (first, again) in [
+        (PICTURE, true),
+        (["2C", "pixels 00 00 00 00"], true),
+        (PICTURE, false),
+    ] {
+        let mut bus = Bus::new();
+        bus.light = Light::From(4);
+        bus.send(Library::ArduinoGfx, ["3A 55", "11", "29"]);
+        bus.send(Library::ArduinoGfx, first);
+        bus.send(Library::ArduinoGfx, list.iter().map(String::as_str));
+        if again {
+            bus.send(Library::ArduinoGfx, PICTURE);
+        }
+        assert!(bus.at_ps < 4_000_000_000);
+        let (passed, warned) = tested(bus, "", "expect no diagnostics");
+        assert!(passed && warned.is_empty(), "{warned:#?}");
+    }
+}
+
+#[test]
+fn a_wrong_picture_warns_when_the_light_shows_it() {
+    let mut bus = started(Library::ArduinoGfx, &[]);
+    bus.light = Light::From(4);
+    let (passed, warned) = tested(bus, "", "");
+    assert!(!passed && warned.len() == 1, "{warned:#?}");
+    let message = warned[0].message();
+    assert!(
+        message.starts_with("lcd showed a picture at 4ms "),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_backlight_pin_wired_to_nothing_counts_as_lit() {
+    let mut bus = started(Library::ArduinoGfx, &[]);
+    bus.light = Light::Nothing;
+    let (_, warned) = tested(bus, "", "");
+    assert_eq!(starts(&warned), [1]);
+}
+
+#[test]
+fn a_setting_changed_after_a_right_picture_warns_at_the_next() {
+    let spoilt = || {
+        let mut bus = started(Library::ArduinoGfx, &part_list());
+        bus.send(Library::ArduinoGfx, ["F0 01", "F1 01", "B0 57", "F0 00"]);
+        bus
+    };
+    let (passed, _) = tested(spoilt(), "", "expect no diagnostics");
+    assert!(passed, "no picture came after it");
+    let mut bus = spoilt();
+    bus.send(Library::ArduinoGfx, PICTURE);
+    let (passed, warned) = tested(bus, "", "");
+    assert!(!passed && warned.len() == 1, "{warned:#?}");
+    assert_eq!(warned[0].json["data"]["wrong"], 1);
+}
+
+/// The page marks the screen from the picture the warning is about on, until the settings are
+/// right.
 #[test]
 fn a_frame_says_which_screen_will_likely_look_wrong() {
     let list = part_list();
     let mut bus = started(Library::ArduinoGfx, &[]);
+    bus.light = Light::From(2);
     bus.at_ps = 5_000_000_000;
     bus.send(Library::ArduinoGfx, list.iter().map(String::as_str));
     let dir = project(bus, "");
@@ -305,8 +439,11 @@ fn a_frame_says_which_screen_will_likely_look_wrong() {
         frame.map_or(Value::Null, |frame| frame["screen_wrong"].clone())
     };
     assert_eq!(wrong(&live), Value::Null);
-    run(&mut live, "step 3ms");
-    assert_eq!(wrong(&live), json!([true]));
+    let warned = |live: &mut Live| starts(&live.seen(&[]).unwrap().warnings).len();
+    run(&mut live, "step 1500us");
+    assert_eq!((wrong(&live), warned(&mut live)), (Value::Null, 0));
+    run(&mut live, "step 1ms");
+    assert_eq!((wrong(&live), warned(&mut live)), (json!([true]), 1));
     run(&mut live, "step 7ms");
     assert_eq!(wrong(&live), Value::Null);
 }

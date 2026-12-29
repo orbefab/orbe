@@ -992,7 +992,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::St7789(panel) => tft::chip::<tft::model::St7789v>(part, panel),
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
-        Active::St77916(panel) => st77916::chip(part, panel),
+        Active::St77916(panel) => st77916::chip(part, panel, netlist),
         Active::SdCard(card) => {
             crate::device::sd_card::chip(part, card, crate::device::sd_card::On::Records)
         }

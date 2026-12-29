@@ -321,9 +321,9 @@ export interface FrameMessage {
    * because its glass already shows its light. Absent when the scene has no screen. */
   readonly screen_light?: readonly number[];
   /** Per `channels.screens`, whether that screen's picture will likely look wrong on the real
-   * part, because a setting its glass needs is missing or different, as `chip.glass_settings`
-   * tells once a start. It holds for as long as that is so and the glass is lit. Absent when no
-   * screen's will. */
+   * part, because it came with a setting its glass needs missing or different, as
+   * `chip.glass_settings` tells once a start. It holds until the settings are right or the
+   * screen goes dark. Absent when no screen's will. */
   readonly screen_wrong?: readonly boolean[];
   /** Per `channels.screens`, the glass of each screen that shows something new since the
    * previous frame, else null. Absent when no screen changed. The first frame a page gets

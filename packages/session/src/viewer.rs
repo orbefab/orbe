@@ -174,9 +174,9 @@ pub(crate) struct FrameMessage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     screen_light: Option<&'a [f64]>,
     /// Per `channels.screens`, whether that screen's picture will likely look wrong on the real
-    /// part, because a setting its glass needs is missing or different, as `chip.glass_settings`
-    /// tells once a start. It holds for as long as that is so and the glass is lit. Absent when
-    /// no screen's will.
+    /// part, because it came with a setting its glass needs missing or different, as
+    /// `chip.glass_settings` tells once a start. It holds until the settings are right or the
+    /// screen goes dark. Absent when no screen's will.
     #[serde(skip_serializing_if = "Option::is_none")]
     screen_wrong: Option<&'a [bool]>,
     /// Each value per the scene's `world`: the value from `t_ps` on, or from where the

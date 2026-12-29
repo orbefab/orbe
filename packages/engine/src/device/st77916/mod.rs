@@ -1,7 +1,7 @@
 //! The `st77916` panel controller part. [`model`] is the device: the command decoder, the
 //! registers and the frame memory. This file is its netlist struct, its JSON wire type, its row
-//! in the device table, and the electrical side: it reads `RST` and `CS` through watches and drives
-//! `TE`.
+//! in the device table, and the electrical side: it reads `RST`, `CS` and `BLK` through watches and
+//! drives `TE`.
 //! The host's SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the
 //! `Duty` records on `BLK`.
 
@@ -51,7 +51,7 @@ pub(crate) const ROW: crate::device::Row = crate::device::Row::new(&[]);
 /// The host engines of its SPI bus and of its `BLK` pin.
 pub(crate) type Port = (spi::Engine, duty::Pin);
 
-pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
+pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
     let pins = panel.pins;
     let stage = |drop: &Value, resistance: &Value| Stage {
         drop: drop.si.get(),
@@ -86,6 +86,21 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
             (against(pin, high), against(pin, low))
         }),
     };
+    // Only the check of a glass's settings reads the light. A backlight pin wired to nothing counts
+    // as lit.
+    let wired = (netlist.parts())
+        .any(|(other, own)| other != part && own.model.pins().contains(&pins[BLK]));
+    let light = if panel.glass_settings.is_some() && wired {
+        Watch {
+            guaranteed: None,
+            ..watch(BLK)
+        }
+    } else {
+        Watch::comparator(Signal {
+            terms: Vec::new(),
+            offset: -1.0,
+        })
+    };
     let mut device = model::St77916::new(&Fields::NONE).expect("an st77916 takes no params");
     if let Some(glass) = &panel.glass_settings {
         device = device.with_glass(&glass.list);
@@ -93,7 +108,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
     Chip {
         part: Some(part),
         outputs: vec![output],
-        watches: vec![watch(RST), watch(CS)],
+        watches: vec![watch(RST), watch(CS), light],
         signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
         samples: Vec::new(),
         usarts: &[],
@@ -173,9 +188,9 @@ pub(crate) fn pin_ratings(panel: &St77916) -> Option<PinRatings> {
 }
 
 /// A 360 by 360 QSPI panel controller, an active chip with no clock of its own. It takes the
-/// `Spi` records on its `CS` and `SCLK` nets and the `Duty` records on `BLK`. It reads `RST`
-/// and `CS` through `input_threshold`, fractions of its supply, and drives `TE` through `output`
-/// from `VCC` and into `GND`.
+/// `Spi` records on its `CS` and `SCLK` nets and the `Duty` records on `BLK`. It reads `RST`,
+/// `CS` and, for `glass_settings`, `BLK` through `input_threshold`, fractions of its supply, and
+/// drives `TE` through `output` from `VCC` and into `GND`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct St77916 {
     pub pins: [NetId; 11],

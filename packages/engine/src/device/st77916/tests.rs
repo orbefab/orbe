@@ -17,10 +17,12 @@ use crate::netlist::NetId;
 const OPCODE_PIXELS: u32 = 0x32;
 const ROW_BYTES: usize = WIDTH as usize * 2;
 
-/// The levels of RST and CS: out of reset with CS high, out of reset with CS low, and in reset.
-const RUNNING: &[bool] = &[true, true];
-const SELECTED: &[bool] = &[true, false];
-const IN_RESET: &[bool] = &[false, true];
+/// The levels of RST, CS and BLK: out of reset with CS high, out of reset with CS low, in reset,
+/// and out of reset with the backlight dark.
+const RUNNING: &[bool] = &[true, true, true];
+const SELECTED: &[bool] = &[true, false, true];
+const IN_RESET: &[bool] = &[false, true, true];
+const DARK: &[bool] = &[true, true, false];
 
 /// The panel behind its SPI engine and its PWM pin, with every data lane on one net, and the
 /// bytes of each pixel write it closed so far.
@@ -1013,6 +1015,67 @@ fn the_first_picture_is_when_the_display_is_on_and_awake_with_pixels() {
     assert_eq!(core.glass(), (vec![], false), "it still sleeps");
     core.send(3, &[&[SLPOUT]]);
     assert_eq!(core.glass(), (vec![(3, 1, 4)], true));
+}
+
+/// A picture nobody sees, with the light off, is not judged, and turning the light on judges what
+/// the registers hold then.
+#[test]
+fn a_picture_in_the_dark_counts_once_the_light_shows_it() {
+    let dark = |list: &[&[u8]]| {
+        let mut core = Core::with_glass(GLASS);
+        core.input(Time::ZERO, DARK);
+        core.send(1, PICTURE);
+        assert_eq!(core.glass(), (vec![], false));
+        core.send(2, list);
+        core
+    };
+    let mut right = dark(GLASS);
+    right.input(Time::from_ps(3), RUNNING);
+    assert_eq!(right.glass(), (vec![], false));
+    let mut none = dark(&[]);
+    none.input(Time::from_ps(3), RUNNING);
+    assert_eq!(none.glass(), (vec![(3, 1, 4)], true));
+    none.input(Time::from_ps(4), DARK);
+    assert!(!none.glass().1, "nobody sees it");
+}
+
+/// A backlight on PWM is lit at any duty above 0, whatever level its pin has at the moment.
+#[test]
+fn a_dimmed_backlight_shows_the_picture_and_a_duty_of_0_does_not() {
+    let mut core = Core::with_glass(GLASS);
+    core.input(Time::ZERO, RUNNING);
+    core.take(Time::from_ps(1), &[duty(0)]);
+    core.send(2, PICTURE);
+    assert_eq!(core.glass(), (vec![], false));
+    core.input(Time::from_ps(3), DARK);
+    core.take(Time::from_ps(4), &[duty(1)]);
+    assert_eq!(core.glass(), (vec![(4, 1, 4)], true));
+    // Off its PWM, the pin's level is the light again.
+    core.take(Time::from_ps(5), &[pwm(None)]);
+    assert!(!core.glass().1);
+}
+
+/// A setting changed after a right picture is judged at the next one, and the mark comes with the
+/// warning. A list sent again passes through wrong settings and is no fault.
+#[test]
+fn a_setting_changed_later_is_judged_at_the_next_picture() {
+    let mut core = started(GLASS);
+    let spoil: &[&[u8]] = &[&[0xf0, 0x02], &[0xe0, 0xf1, 0x0a, 0x10], &[0xf0, 0x00]];
+    core.send(3, spoil);
+    assert_eq!(core.glass(), (vec![], false));
+    core.send(4, GLASS);
+    core.send(5, PICTURE);
+    assert_eq!(core.glass(), (vec![], false));
+    core.send(6, spoil);
+    core.send(7, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true));
+    core.send(8, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true), "once a start");
+    core.send(9, GLASS);
+    core.send(10, spoil);
+    assert!(!core.glass().1, "right once, so the next picture judges");
+    core.send(11, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true));
 }
 
 #[test]
