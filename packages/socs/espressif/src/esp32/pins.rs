@@ -702,8 +702,9 @@ impl Pins {
         let sel = self.in_sel[usize::from(signal)];
         match sel & IN_SEL {
             _ if sel & SIG_IN_SEL == 0 => {
-                let pad = SPI_MISO.iter().find(|given| given.1 == signal);
-                let pad = pad.filter(|given| self.spi_signal(&SPI_MISO, given.0).is_some());
+                let mut direct = SPI_MISO.iter().chain(&SPI_PADS);
+                let pad = direct.find(|given| given.1 == signal);
+                let pad = pad.filter(|given| self.function(given.0) == SPI_FUNCTION);
                 pad.map(|given| given.0).ok_or(false)
             }
             IN_HIGH => Err(true),

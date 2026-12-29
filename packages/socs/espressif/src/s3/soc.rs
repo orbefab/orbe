@@ -1413,7 +1413,7 @@ impl Soc {
         gates: &Gates,
         external: &External<'_>,
         peripheral: u32,
-        bytes: usize,
+        bytes: Option<usize>,
         read: &mut Read,
     ) -> Result<Vec<u8>, Setting> {
         if !gates.clocked(Block::Gdma) {
@@ -1853,6 +1853,14 @@ impl Soc {
             }
             GDMA => {
                 self.settle_aes(now);
+                if let Some(channel) = Gdma::fifo_status_of(offset) {
+                    let (linked, block) = self.gdma.link(channel);
+                    let [linked, now] = [linked, now].map(|at| self.clock.cycle_after(at).0);
+                    let landed = self.psram.as_deref();
+                    let landed = landed.map_or(0, |psram| psram.landed(linked, block, now));
+                    let byte = |addr| Self::dma_byte(&self.sram, &mut Vec::new(), addr);
+                    return Some(self.gdma.fifo_status(channel, landed, byte));
+                }
                 self.gdma.read(offset)
             }
             SHA => {
@@ -2075,15 +2083,15 @@ impl Soc {
                 let mut read = Read::default();
                 let dma = |bytes| {
                     let external = Self::external_of(flash, psram, plain, spi1, now);
-                    Self::feed(
-                        gdma,
-                        sram,
-                        gates,
-                        &external,
-                        sha::PERIPHERAL,
-                        bytes,
-                        &mut read,
-                    )
+                    let peripheral = sha::PERIPHERAL;
+                    let bytes = Some(bytes);
+                    let sent =
+                        Self::feed(gdma, sram, gates, &external, peripheral, bytes, &mut read)?;
+                    // A list longer than the message is not SHA's to share.
+                    match gdma.out_link(peripheral) {
+                        Some(_) => Err(Setting::DmaLength),
+                        None => Ok(sent),
+                    }
                 };
                 self.sha
                     .write(now, apb, offset, value, dma)
@@ -2482,6 +2490,9 @@ impl Soc {
                 match self.spi[port].write(now, cpu, offset, value, &self.gpio, dma) {
                     Ok(started) => {
                         self.started |= started;
+                        for segment in &mut read.segments {
+                            segment.at = self.spi[port].sent_at(segment.at);
+                        }
                         if started && !read.segments.is_empty() {
                             self.stream_psram(port, now, &mut read);
                         }
@@ -2907,6 +2918,23 @@ impl Soc {
         Some(Refused::Register(block.name(), why))
     }
 
+    /// What `word` reads in a module with its clock off, for the two registers LovyanGFX and M5GFX
+    /// load there: `SPI_CMD`, to wait for a transfer to end before they turn SPI on, and
+    /// `GDMA_OUT_PERI_SEL_CHn`, to look for a channel that serves SPI when they asked for none. No
+    /// manual says what a board reads. The words the model keeps say that nothing sends and which
+    /// peripheral each channel serves, and both libraries go on from there as they do on a board.
+    fn unclocked(&mut self, word: u32) -> Option<u32> {
+        let (base, offset) = (word & !(BLOCK - 1), word & (BLOCK - 1));
+        let now = self.latest;
+        match spi2::index(base) {
+            Some(port) if offset == spi2::CMD && !self.spi[port].busy(now) => {
+                self.spi[port].read(now, offset)
+            }
+            None if base == GDMA && Gdma::selects_out(offset) => self.gdma.read(offset),
+            _ => None,
+        }
+    }
+
     /// An access of an RMT FIFO register, which the model does not run.
     fn rmt_fifo(&self, word: u32) -> bool {
         word & !(BLOCK - 1) == RMT && Rmt::fifo(word & (BLOCK - 1))
@@ -3241,6 +3269,9 @@ impl Soc {
         }
         self.events.touch(word);
         if let Some(refused) = self.gated(word) {
+            if let Some(value) = self.unclocked(word) {
+                return Ok((value >> shift) & mask);
+            }
             self.ending = Some(Ending::Refused(refused));
             return Err(Exit::Stop);
         }

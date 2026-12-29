@@ -10,9 +10,10 @@
 //! bit 30 and `owner` in bit 31, then the buffer's address, then the next descriptor's. An OUT
 //! channel sends `length` bytes of each buffer in turn, through the one with `suc_eof`.
 //! `GDMA_{IN,OUT}LINK_ADDR` holds the low 20 bits of the first descriptor's address in the
-//! data-bus SRAM window (`0x3fc8_8000..0x3fd0_0000`). The model reads the whole OUT list when the
-//! transfer starts, and the CPU cannot change a byte of it while SPI2 or SPI3 sends from it, as
-//! `Soc::in_flight` says.
+//! data-bus SRAM window (`0x3fc8_8000..0x3fd0_0000`). The model reads what a transfer sends from
+//! the OUT list when the transfer starts, and the CPU cannot change a byte of it while SPI2 or
+//! SPI3 sends from it, as `Soc::in_flight` says. A transfer of SPI2 or SPI3 may send only part of
+//! a list, and the next one goes on where it ended.
 //!
 //! An OUT buffer may also lie in external RAM, the data bus's `0x3c00_0000..0x3e00_0000`, which
 //! GDMA reaches through its second AHB bus and the MMU, not through the data cache (ESP32-S3 TRM
@@ -56,6 +57,12 @@ const IN_PRI: u32 = 0x44;
 const IN_PERI_SEL: u32 = 0x48;
 /// The OUT registers sit this far above their IN twins.
 const OUT: u32 = 0x60;
+/// `GDMA_OUTFIFO_STATUS_CHn_REG`: a full and an empty bit for each of the three FIFOs, L1's
+/// first, and then the bytes each holds, in 5, 7 and 5 bits.
+pub(crate) const OUTFIFO_STATUS: u32 = 0x78;
+/// The bytes the OUT FIFOs L1, L2 and L3 hold. L3 is next to the peripheral and fills first (TRM
+/// v1.8 §3.4.4).
+const OUTFIFOS: [u32; 3] = [24, 128, 16];
 
 const RST: u32 = 1 << 0;
 /// `GDMA_OUT_AUTO_WRBACK`, which writes each OUT descriptor back once its buffer is sent.
@@ -192,9 +199,9 @@ pub(crate) struct ReceivePlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Gdma {
     regs: [[u32; WORDS]; CHANNELS],
-    /// The descriptor each OUT channel's link started at, until a transfer takes it, or a stop
-    /// or a channel reset drops it.
-    started: [Option<u32>; CHANNELS],
+    /// The descriptor of each OUT channel's started link that is sent next, and the bytes of it
+    /// already sent, until a transfer takes the last, or a stop or a channel reset drops it.
+    started: [Option<(u32, u32)>; CHANNELS],
     /// The tick each OUT channel's link last started, from which it fills its FIFO.
     linked: [Tick; CHANNELS],
     /// The descriptor each IN channel's link started at in SRAM, until a transfer completes, or a
@@ -237,9 +244,14 @@ impl Gdma {
         let (Some(channel), None) = (feeding.next(), feeding.next()) else {
             return None;
         };
+        Some(self.link(channel))
+    }
+
+    /// The tick OUT `channel`'s link last started, and the bytes of its bursts from external RAM.
+    pub(crate) fn link(&self, channel: usize) -> (Tick, u32) {
         let conf1 = self.regs[channel][((OUT + IN_CONF1) / 4) as usize];
         let block = 16 << ((conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3).min(2);
-        Some((self.linked[channel], block))
+        (self.linked[channel], block)
     }
 
     /// Interrupt source bitmask for GDMA IN CH0..CH4 and OUT CH0..CH4.
@@ -359,7 +371,7 @@ impl Gdma {
                     self.started[channel] = None;
                 }
                 if value & OUTLINK_START != 0 {
-                    self.started[channel] = Some(LINK_BASE | value & OUTLINK_ADDR);
+                    self.started[channel] = Some((LINK_BASE | value & OUTLINK_ADDR, 0));
                 }
             }
             IN_LINK => {
@@ -376,30 +388,100 @@ impl Gdma {
         Ok(true)
     }
 
-    /// Reads `bytes` bytes from the unique OUT channel started for `peripheral` and immediately
-    /// latches its OUT completion interrupts. Used for synchronous OUT consumers (SPI2, SPI3,
-    /// SHA).
+    /// Whether `offset` is a channel's `GDMA_OUT_PERI_SEL_CHn_REG`.
+    pub(crate) fn selects_out(offset: u32) -> bool {
+        offset / 0xc0 < CHANNELS as u32 && offset % 0xc0 == OUT + IN_PERI_SEL
+    }
+
+    /// The channel of the FIFO status register at `offset`.
+    pub(crate) fn fifo_status_of(offset: u32) -> Option<usize> {
+        let channel = (offset / 0xc0) as usize;
+        (channel < CHANNELS && offset % 0xc0 == OUTFIFO_STATUS).then_some(channel)
+    }
+
+    /// `GDMA_OUTFIFO_STATUS_CHn_REG`. From the start of its link a channel fills its FIFOs with
+    /// what is left of its list. Bytes from the SRAM take no time here, and `landed` of those from
+    /// external RAM have come.
+    pub(crate) fn fifo_status(
+        &self,
+        channel: usize,
+        mut landed: u32,
+        mut byte: impl FnMut(u32) -> u8,
+    ) -> u32 {
+        let most: u32 = OUTFIFOS.iter().sum();
+        let mut held = 0;
+        let mut next = self.started[channel];
+        while let Some((at, sent)) = next
+            && held < most
+            && inside_sram(at, 12)
+        {
+            let [head, buffer, link] = [at, at + 4, at + 8].map(|word| word_at(&mut byte, word));
+            let left = (head >> 12 & 0xfff).saturating_sub(sent);
+            let here = if EXT_RAM.contains(&buffer) {
+                left.min(landed)
+            } else {
+                left
+            };
+            landed -= if EXT_RAM.contains(&buffer) { here } else { 0 };
+            held += here;
+            let more = head & SUC_EOF == 0 && here == left && left > 0;
+            next = more.then_some((link, 0));
+        }
+        let mut status = 0;
+        for (fifo, shift) in [(2, 18), (1, 11), (0, 6)] {
+            let here = held.min(OUTFIFOS[fifo]);
+            held -= here;
+            let bits = u32::from(here == OUTFIFOS[fifo]) | u32::from(here == 0) << 1;
+            // L2's count has 7 bits, so it reads 0 when the FIFO is full.
+            let count = here & if fifo == 1 { 0x7f } else { 0x1f };
+            status |= bits << (2 * fifo) | count << shift;
+        }
+        status
+    }
+
+    /// Reads the next `bytes` bytes of the unique OUT channel started for `peripheral`, or what
+    /// is left of its list when `None`, for SPI2 and SPI3. The end of the list latches the
+    /// channel's OUT interrupts.
     pub(crate) fn send(
+        &mut self,
+        peripheral: u32,
+        bytes: Option<usize>,
+        byte: impl FnMut(u32) -> u8,
+        external: impl FnMut(u32, u32, &mut Vec<u8>) -> Result<(), Setting>,
+    ) -> Result<Vec<u8>, Setting> {
+        let (channel, data) = self.next_of_list(peripheral, bytes, byte, external)?;
+        if self.started[channel].is_none() {
+            self.finish_send(channel);
+        }
+        Ok(data)
+    }
+
+    /// Reads the `bytes` bytes of the list of the unique OUT channel started for `peripheral`,
+    /// which must hold no more, without yet latching its OUT interrupts, returning
+    /// `(channel, data)` so an asynchronous peripheral (such as AES DMA) can latch completion when
+    /// it finishes.
+    pub(crate) fn read_out_list(
         &mut self,
         peripheral: u32,
         bytes: usize,
         byte: impl FnMut(u32) -> u8,
         external: impl FnMut(u32, u32, &mut Vec<u8>) -> Result<(), Setting>,
-    ) -> Result<Vec<u8>, Setting> {
-        let (channel, data) = self.read_out_list(peripheral, bytes, byte, external)?;
-        self.finish_send(channel);
-        Ok(data)
+    ) -> Result<(usize, Vec<u8>), Setting> {
+        let before = self.started;
+        let (channel, data) = self.next_of_list(peripheral, Some(bytes), byte, external)?;
+        if self.started[channel].is_some() {
+            self.started = before;
+            return Err(Setting::DmaLength);
+        }
+        Ok((channel, data))
     }
 
-    /// Reads `bytes` bytes from the unique OUT channel started for `peripheral` without yet
-    /// latching its OUT interrupts, returning `(channel, data)` so an asynchronous peripheral
-    /// (such as AES DMA) can latch completion when it finishes. `byte` reads the data-bus SRAM,
-    /// and `external(addr, len, data)` appends the `len` bytes of a buffer at `addr` in
-    /// [`EXT_RAM`] to `data`, or refuses them.
-    pub(crate) fn read_out_list(
+    /// `byte` reads the data-bus SRAM, and `external(addr, len, data)` appends the `len` bytes at
+    /// `addr` in [`EXT_RAM`] to `data`, or refuses them.
+    fn next_of_list(
         &mut self,
         peripheral: u32,
-        bytes: usize,
+        bytes: Option<usize>,
         mut byte: impl FnMut(u32) -> u8,
         mut external: impl FnMut(u32, u32, &mut Vec<u8>) -> Result<(), Setting>,
     ) -> Result<(usize, Vec<u8>), Setting> {
@@ -413,37 +495,43 @@ impl Gdma {
         let conf1 = self.regs[channel][((OUT + IN_CONF1) / 4) as usize];
         let check_owner = conf1 & CHECK_OWNER != 0;
         let block_size = (conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3;
-        let mut at = self.started[channel].expect("started");
+        let (mut at, mut sent) = self.started[channel].expect("started");
+        let most = bytes.unwrap_or(usize::MAX);
         // `bytes` comes from a count the sketch wrote, such as SHA's `BLOCK_NUM` times 64, so it
         // may be far more than any list carries. Reserve no more than one SRAM window up front
         // and let the walk grow the rest, or refuse it.
-        let mut data = Vec::with_capacity(bytes.min((DMA_RAM.end - DMA_RAM.start) as usize));
+        let window = (DMA_RAM.end - DMA_RAM.start) as usize;
+        let mut data = Vec::with_capacity(bytes.unwrap_or(0).min(window));
         for _ in 0..=MOST_DESCRIPTORS {
             if !at.is_multiple_of(4) || !inside_sram(at, 12) {
                 return Err(Setting::DmaDescriptor);
             }
-            let [head, buffer, next] = [at, at + 4, at + 8]
-                .map(|word| u32::from_le_bytes([0, 1, 2, 3].map(|k| byte(word + k))));
+            let [head, buffer, next] = [at, at + 4, at + 8].map(|word| word_at(&mut byte, word));
             let length = (head >> 12) & 0xfff;
-            if check_owner && head & OWNER == 0 {
+            let loops = data.len() > (EXT_RAM.end - EXT_RAM.start) as usize;
+            if check_owner && head & OWNER == 0 || loops {
                 return Err(Setting::DmaDescriptor);
             }
-            if length == 0 {
+            let left = length.saturating_sub(sent);
+            let take = (left as usize).min(most - data.len()) as u32;
+            let from = buffer.wrapping_add(sent);
+            if take == 0 {
             } else if inside_sram(buffer, length) {
-                data.extend((buffer..buffer + length).map(&mut byte));
+                data.extend((from..from + take).map(&mut byte));
             } else if inside(&EXT_RAM, buffer, length) {
                 if block_size == EXT_MEM_BK_SIZE_RESERVED {
                     return Err(Setting::DmaBlockSize);
                 }
-                external(buffer, length, &mut data)?;
+                external(from, take, &mut data)?;
             } else {
                 return Err(Setting::DmaDescriptor);
             }
-            if data.len() > bytes {
-                return Err(Setting::DmaLength);
+            if take < left {
+                self.started[channel] = Some((at, sent + take));
+                return Ok((channel, data));
             }
             if head & SUC_EOF != 0 {
-                if data.len() != bytes {
+                if bytes.is_some_and(|bytes| data.len() != bytes) {
                     return Err(Setting::DmaLength);
                 }
                 self.started[channel] = None;
@@ -451,7 +539,7 @@ impl Gdma {
                 self.regs[channel][((OUT + IN_DSCR) / 4) as usize] = next;
                 return Ok((channel, data));
             }
-            at = next;
+            (at, sent) = (next, 0);
         }
         Err(Setting::DmaDescriptor)
     }
@@ -529,6 +617,10 @@ impl Gdma {
         self.regs[ch][(IN_DSCR / 4) as usize] = plan.eof_desc;
         self.regs[ch][(IN_INT_RAW / 4) as usize] |= IN_DONE | IN_SUC_EOF;
     }
+}
+
+fn word_at(byte: &mut impl FnMut(u32) -> u8, addr: u32) -> u32 {
+    u32::from_le_bytes([0, 1, 2, 3].map(|k| byte(addr + k)))
 }
 
 fn inside_sram(addr: u32, len: u32) -> bool {
@@ -644,11 +736,10 @@ mod tests {
         let refused = |at: u32, bytes: usize| {
             let mut gdma = Gdma::new();
             start(&mut gdma, at, SPI2);
-            gdma.send(SPI2, bytes, memory.byte(), sram_only)
+            gdma.send(SPI2, Some(bytes), memory.byte(), sram_only)
         };
         assert_eq!(refused(0x3fce_0000, 4).map(|data| data.len()), Ok(4));
         assert_eq!(refused(0x3fce_0000, 5), Err(Setting::DmaLength));
-        assert_eq!(refused(0x3fce_0000, 3), Err(Setting::DmaLength));
         assert_eq!(refused(0x3fce_0010, 4), Err(Setting::DmaDescriptor));
         assert_eq!(refused(0x3fc0_0000, 4), Err(Setting::DmaDescriptor));
         assert_eq!(refused(0x3fc8_0000, 4), Err(Setting::DmaDescriptor));
@@ -657,11 +748,62 @@ mod tests {
             Err(Setting::DmaDescriptor),
             "a loop"
         );
+        let mut gdma = Gdma::new();
+        start(&mut gdma, 0x3fce_0030, SPI2);
         assert_eq!(
-            refused(0x3fce_0030, 8),
-            Err(Setting::DmaLength),
-            "a loop that holds bytes, as soon as it holds more than the transfer"
+            gdma.send(SPI2, None, memory.byte(), sram_only),
+            Err(Setting::DmaDescriptor),
+            "a loop that holds bytes has no end"
         );
+        let mut gdma = Gdma::new();
+        start(&mut gdma, 0x3fce_0030, sha::PERIPHERAL);
+        assert_eq!(
+            gdma.read_out_list(sha::PERIPHERAL, 8, memory.byte(), sram_only),
+            Err(Setting::DmaLength),
+            "more than SHA asked for"
+        );
+    }
+
+    /// Two transfers share a list of 10 and 6 bytes, whose interrupts come at its end. The FIFO
+    /// status follows what is left, and counts a byte from external RAM once it has landed.
+    #[test]
+    fn transfers_go_on_where_the_last_left_the_list() {
+        let mut memory = Memory::default();
+        memory.descriptor(0x3fce_0000, 10, false, 0x3fca_0000, 0x3fce_0010);
+        memory.descriptor(0x3fce_0010, 6, true, 0x3fcb_0000, 0);
+        memory.put(0x3fca_0000, b"0123456789");
+        memory.put(0x3fcb_0000, b"abcdef");
+        let mut gdma = Gdma::new();
+        assert_eq!(gdma.fifo_status(2, 0, memory.byte()), 0b10_10_10, "empty");
+        start(&mut gdma, 0x3fce_0000, SPI2);
+        let full = 1 << 4;
+        assert_eq!(
+            gdma.fifo_status(2, 0, memory.byte()),
+            16 << 18 | full | 0b10_10
+        );
+        let mut send = |bytes| gdma.send(SPI2, bytes, memory.byte(), sram_only);
+        assert_eq!(send(Some(12)).unwrap(), b"0123456789ab");
+        assert_eq!(gdma.read(CH + OUT + IN_INT_RAW), Some(0));
+        assert_eq!(
+            gdma.fifo_status(2, 0, memory.byte()),
+            4 << 18 | 0b10_10,
+            "4 bytes left"
+        );
+        let mut send = |bytes| gdma.send(SPI2, bytes, memory.byte(), sram_only);
+        assert_eq!(send(None).unwrap(), b"cdef");
+        assert_eq!(send(Some(1)), Err(Setting::DmaLink), "the list has ended");
+        assert_ne!(gdma.read(CH + OUT + IN_INT_RAW), Some(0));
+
+        memory.descriptor(0x3fce_0020, 4, false, 0x3fca_0000, 0x3fce_0030);
+        memory.descriptor(0x3fce_0030, 200, true, 0x3c00_0000, 0);
+        start(&mut gdma, 0x3fce_0020, SPI2);
+        for (landed, status) in [
+            (0, 4 << 18 | 0b10_10),
+            (32, 16 << 18 | full | 20 << 11 | 0b10),
+        ] {
+            assert_eq!(gdma.fifo_status(2, landed, memory.byte()), status);
+        }
+        assert_eq!(gdma.fifo_status(2, 192, memory.byte()) & 0x3f, 0b01_01_01);
     }
 
     /// At reset a peripheral may read all of external RAM. Moved boundaries and cleared read
@@ -706,14 +848,14 @@ mod tests {
         let mut gdma = Gdma::new();
         start(&mut gdma, 0x3fce_0000, SPI2);
         assert_eq!(
-            gdma.send(SPI2, 4, memory.byte(), sram_only)
+            gdma.send(SPI2, Some(4), memory.byte(), sram_only)
                 .map(|d| d.len()),
             Ok(4)
         );
         start(&mut gdma, 0x3fce_0000, SPI2);
         gdma.write(CH + OUT + IN_CONF1, CHECK_OWNER).unwrap();
         assert_eq!(
-            gdma.send(SPI2, 4, memory.byte(), sram_only),
+            gdma.send(SPI2, Some(4), memory.byte(), sram_only),
             Err(Setting::DmaDescriptor)
         );
     }
@@ -725,7 +867,7 @@ mod tests {
         let mut gdma = Gdma::new();
         start(&mut gdma, 0x3fce_0000, sha::PERIPHERAL);
         assert_eq!(
-            gdma.send(SPI2, 1, memory.byte(), sram_only),
+            gdma.send(SPI2, Some(1), memory.byte(), sram_only),
             Err(Setting::DmaLink),
             "the SHA accelerator's"
         );
@@ -734,7 +876,7 @@ mod tests {
             start(&mut gdma, 0x3fce_0000, SPI2);
             gdma.write(CH + drop.0, drop.1).unwrap();
             assert_eq!(
-                gdma.send(SPI2, 1, memory.byte(), sram_only),
+                gdma.send(SPI2, Some(1), memory.byte(), sram_only),
                 Err(Setting::DmaLink),
                 "{drop:x?}"
             );
@@ -743,7 +885,7 @@ mod tests {
         gdma.write(OUT + IN_PERI_SEL, SPI2).unwrap();
         gdma.write(OUT + IN_LINK, OUTLINK_START).unwrap();
         assert_eq!(
-            gdma.send(SPI2, 1, memory.byte(), sram_only),
+            gdma.send(SPI2, Some(1), memory.byte(), sram_only),
             Err(Setting::DmaLink),
             "two channels"
         );

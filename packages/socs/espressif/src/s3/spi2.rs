@@ -19,6 +19,15 @@
 //! the model does not run, such as a dummy phase, or a register written since the last
 //! `SPI_UPDATE`, refuses the transfer with a [`Setting`]. The registers come from IDF's
 //! `soc/esp32s3/register/soc/spi_reg.h`.
+//!
+//! A store of `SPI_USR` and `SPI_UPDATE` together starts the transfer with the registers it
+//! syncs. The manual does not say so. LovyanGFX and M5GFX start every transfer that way on boards.
+//!
+//! With `SPI_USR_CONF`, SPI2 sends a configurable segmented transfer (ESP32-S3 TRM v1.8
+//! §30.5.8.5): the DMA's list holds a CONF buffer and then the data of each segment. The model
+//! runs one that only sends data, at one clock, on the same lanes and with no CS of SPI2's own,
+//! as one [`Transfer`] that lasts all its segments and the CONF states between them. Any other
+//! is refused.
 
 use std::collections::VecDeque;
 
@@ -27,7 +36,8 @@ use orbe_model::Miso;
 use super::clock::{TICK_HZ, Tick, XTAL};
 use super::gpio::Gpio;
 
-const CMD: u32 = 0x00;
+/// `SPI_CMD`, whose `SPI_USR` software waits on.
+pub(crate) const CMD: u32 = 0x00;
 const ADDR: u32 = 0x04;
 const CTRL: u32 = 0x08;
 const CLOCK: u32 = 0x0c;
@@ -77,6 +87,8 @@ const USR_MISO: u32 = 1 << 28;
 const USR_MOSI: u32 = 1 << 27;
 const USR_MOSI_HIGHPART: u32 = 1 << 25;
 const USR_MISO_HIGHPART: u32 = 1 << 24;
+/// Another segment follows this one.
+const USR_CONF_NXT: u32 = 1 << 15;
 const SIO: u32 = 1 << 17;
 const FWRITE_OCT: u32 = 1 << 14;
 const FWRITE_QUAD: u32 = 1 << 13;
@@ -102,6 +114,12 @@ const AFIFO_RST: u32 = 0x7 << 29;
 const FIFO_STATUS: u32 = 0x3;
 
 const USR_CONF: u32 = 1 << 28;
+/// `SPI_DMA_SEG_MAGIC_VALUE`, which the top four bits of each CONF buffer's first word match.
+const SEG_MAGIC_SHIFT: u32 = 22;
+/// The registers bits 0 to 10 of a CONF buffer's first word load, `SPI_ADDR` to `SPI_DOUT_MODE`
+/// (Table 30.5-11). Bits 11 to 13 load the DMA's registers, which the model does not run.
+const CONF_REGS: u32 = 11;
+const CONF_OTHERS: u32 = 0x7 << CONF_REGS;
 const SLAVE_MODE: u32 = 1 << 26;
 const MST_CLK_SEL: u32 = 1 << 2;
 const MST_CLK_ACTIVE: u32 = 1 << 1;
@@ -109,6 +127,8 @@ const CLK_EN: u32 = 1 << 0;
 
 /// `SPI_TRANS_DONE_INT_*`, the one interrupt each host raises here.
 pub(crate) const TRANS_DONE: u32 = 1 << 12;
+/// `SPI_DMA_SEG_TRANS_DONE_INT_RAW`, at the end of a segmented transfer.
+const SEG_TRANS_DONE: u32 = 1 << 13;
 
 /// Base addresses of SPI2 and SPI3 (`DR_REG_SPI2_BASE`, `DR_REG_SPI3_BASE`).
 pub(crate) const SPI2: u32 = 0x6002_4000;
@@ -169,8 +189,11 @@ const SYNCED: std::ops::RangeInclusive<usize> = (ADDR / 4) as usize..=(DOUT_MODE
 pub enum Setting {
     /// `SPI_SLAVE_MODE`.
     Slave,
-    /// `SPI_DMA_RX_ENA`, or `SPI_USR_CONF`, which starts a segmented transfer the DMA feeds.
+    /// `SPI_DMA_RX_ENA`, or `SPI_USR_CONF` on SPI3, which has no segmented transfers.
     Dma,
+    /// A segmented transfer with a segment that does more than send data as the first does, or
+    /// a CONF buffer with another magic value.
+    Segment,
     /// `SPI_DMA_TX_ENA` with no GDMA OUT channel started on SPI2, or more than one.
     DmaLink,
     /// A GDMA descriptor outside the data-bus SRAM, a buffer outside it and outside external
@@ -184,7 +207,7 @@ pub enum Setting {
     DmaPermission,
     /// A GDMA buffer in external RAM read with the reserved `GDMA_OUT_EXT_MEM_BK_SIZE_CHn` 3.
     DmaBlockSize,
-    /// A GDMA descriptor list that holds more or fewer bytes than the data phase sends.
+    /// A GDMA descriptor list that holds fewer bytes than the data phase sends.
     DmaLength,
     /// GDMA fell behind a transfer it sends from PSRAM: a burst reached the FIFO after SPI2
     /// needed its first byte. ESP-IDF's driver reports the underflow at the transfer's end, and
@@ -204,7 +227,7 @@ pub enum Setting {
     Read,
     /// `SPI_USR_MOSI_HIGHPART` or `SPI_USR_MISO_HIGHPART`.
     HighPart,
-    /// `SPI_SIO`, MOSI and MISO on one line.
+    /// `SPI_SIO`, MOSI and MISO on one line, in full duplex.
     ThreeLine,
     /// `SPI_DOUTDIN` with the data on more than one lane.
     FullDuplex,
@@ -226,6 +249,7 @@ impl Setting {
         match self {
             Setting::Slave => "slave",
             Setting::Dma => "dma",
+            Setting::Segment => "segment",
             Setting::DmaLink => "dma_link",
             Setting::DmaDescriptor => "dma_descriptor",
             Setting::DmaExternal => "dma_external",
@@ -266,7 +290,7 @@ pub struct Pads {
     pub cs: Option<u8>,
     pub sclk: Option<u8>,
     /// D0 to D3. On a read D1 is the pad `FSPIQ`'s input reads, and on one that also sends on D1
-    /// it is that pad only when the output is on it too.
+    /// it is that pad only when the output is on it too. With `SPI_SIO` it is D0's pad.
     pub data: [Option<u8>; 4],
 }
 
@@ -319,6 +343,9 @@ pub(crate) struct Spi {
     wire: Option<Wire>,
     /// The last transfer that used D1 sent on it, and did not read it.
     drives_d1: bool,
+    /// Where each CONF buffer of the last transfer lies in the bytes its DMA list held, and how
+    /// long it is.
+    confs: Vec<(u32, u32)>,
 }
 
 impl Spi {
@@ -346,6 +373,7 @@ impl Spi {
             transfers: VecDeque::new(),
             wire: None,
             drives_d1: false,
+            confs: Vec::new(),
         }
     }
 
@@ -360,7 +388,12 @@ impl Spi {
     /// Sets `SPI_TRANS_DONE_INT_RAW` once the last transfer has ended by `now`.
     fn settle(&mut self, now: Tick) {
         if self.done_at.is_some_and(|at| at <= now) {
-            self.regs[(DMA_INT_RAW / 4) as usize] |= TRANS_DONE;
+            let segmented = if self.confs.is_empty() {
+                0
+            } else {
+                SEG_TRANS_DONE
+            };
+            self.regs[(DMA_INT_RAW / 4) as usize] |= TRANS_DONE | segmented;
             self.done_at = None;
         }
     }
@@ -403,9 +436,9 @@ impl Spi {
 
     /// Writes the register at `offset` at `now`. A write of `SPI_USR` starts a transfer, with
     /// its pads as `gpio` routes them and, with `SPI_DMA_TX_ENA`, the bytes `dma` gives for
-    /// its data length, unless one runs. `Ok(true)` when it started one, and the setting that
-    /// refused it otherwise, which leaves every register as it was. A write of `SPI_UPDATE`
-    /// syncs the registers after any start in the same write.
+    /// its data length, or for `None` those left in its list, unless one runs. `Ok(true)` when it
+    /// started one, and the setting that refused it otherwise, which leaves every register as it
+    /// was. A write of `SPI_UPDATE` syncs the registers, before any start in the same write.
     pub(crate) fn write(
         &mut self,
         now: Tick,
@@ -413,13 +446,24 @@ impl Spi {
         offset: u32,
         value: u32,
         gpio: &Gpio,
-        dma: impl FnOnce(usize) -> Result<Vec<u8>, Setting>,
+        dma: impl FnOnce(Option<usize>) -> Result<Vec<u8>, Setting>,
     ) -> Result<bool, Setting> {
         debug_assert!(Self::kept(offset), "{offset:#x} is kept");
         self.settle(now);
         let start = offset == CMD && value & USR != 0 && !self.busy(now);
+        let update = offset == CMD && value & UPDATE != 0;
         if start {
-            let (transfer, wire) = self.transfer(now, cpu, gpio, dma)?;
+            if !update && self.regs[SYNCED] != self.synced {
+                return Err(self.refused(gpio).unwrap_or(Setting::Unsynced));
+            }
+            let segmented = self.port == 0 && self.reg(SLAVE) & USR_CONF != 0;
+            let (transfer, wire) = if segmented {
+                self.segments(now, cpu, gpio, dma)?
+            } else {
+                let sent = self.transfer(now, cpu, gpio, dma)?;
+                self.confs.clear();
+                sent
+            };
             self.done_at = Some(transfer.end);
             self.wire = Some(wire);
             let lanes = (transfer.phases.iter()).map(|phase| phase.lanes);
@@ -440,7 +484,7 @@ impl Spi {
             DMA_CONF => *reg = value & !(AFIFO_RST | FIFO_STATUS),
             _ => *reg = value,
         }
-        if offset == CMD && value & UPDATE != 0 {
+        if update || start {
             self.synced.copy_from_slice(&self.regs[SYNCED]);
         }
         Ok(start)
@@ -487,7 +531,7 @@ impl Spi {
                 user & (USR_MOSI_HIGHPART | USR_MISO_HIGHPART) != 0,
                 Setting::HighPart,
             ),
-            (user & SIO != 0, Setting::ThreeLine),
+            (user & SIO != 0 && user & DOUTDIN != 0, Setting::ThreeLine),
             (
                 user & DOUTDIN != 0 && user & (FWRITE_DUAL | FWRITE_QUAD) != 0,
                 Setting::FullDuplex,
@@ -504,7 +548,6 @@ impl Spi {
                 Setting::DataLength,
             ),
             (self.reg(CLK_GATE) & clocked != clocked, Setting::ClockOff),
-            (self.regs[SYNCED] != self.synced, Setting::Unsynced),
         ]
         .into_iter()
         .find_map(|(refused, setting)| refused.then_some(setting))
@@ -525,7 +568,7 @@ impl Spi {
         now: Tick,
         cpu: u64,
         gpio: &Gpio,
-        dma: impl FnOnce(usize) -> Result<Vec<u8>, Setting>,
+        dma: impl FnOnce(Option<usize>) -> Result<Vec<u8>, Setting>,
     ) -> Result<(Transfer, Wire), Setting> {
         if let Some(setting) = self.refused(gpio) {
             return Err(setting);
@@ -566,7 +609,7 @@ impl Spi {
         let data: Vec<u8> = if user & USR_MOSI == 0 {
             Vec::new()
         } else if self.reg(DMA_CONF) & DMA_TX_ENA != 0 {
-            dma(bytes)?
+            dma(Some(bytes))?
         } else {
             self.regs[(W0 / 4) as usize..=(W15 / 4) as usize]
                 .iter()
@@ -622,9 +665,16 @@ impl Spi {
         let signals = SIGNALS[self.port];
         let mut data_pads = signals.lanes.map(|signal| gpio.routed(signal));
         if miso != Miso::None {
-            let sends = data_lanes > 1 || phases.iter().any(|phase| phase.lanes > 1);
-            let out = data_pads[1];
-            data_pads[1] = (gpio.reads(signals.lanes[1])).filter(|&pad| !sends || out == Some(pad));
+            let one_line = user & SIO != 0;
+            let line = usize::from(!one_line);
+            let sends = if one_line {
+                !data.is_empty() || !phases.is_empty()
+            } else {
+                data_lanes > 1 || phases.iter().any(|phase| phase.lanes > 1)
+            };
+            let out = data_pads[line];
+            data_pads[1] =
+                (gpio.reads(signals.lanes[line])).filter(|&pad| !sends || out == Some(pad));
         }
         let transfer = Transfer {
             peripheral: NAMES[self.port],
@@ -648,6 +698,84 @@ impl Spi {
             },
         };
         Ok((transfer, wire))
+    }
+
+    /// The transfer SPI2's `SPI_USR_CONF` starts, whose segments `dma` gives. It leaves the
+    /// registers as the last CONF buffer loads them.
+    fn segments(
+        &mut self,
+        now: Tick,
+        cpu: u64,
+        gpio: &Gpio,
+        dma: impl FnOnce(Option<usize>) -> Result<Vec<u8>, Setting>,
+    ) -> Result<(Transfer, Wire), Setting> {
+        if self.reg(DMA_CONF) & DMA_TX_ENA == 0 {
+            return Err(Setting::Segment);
+        }
+        let list = dma(None)?;
+        let slave = self.reg(SLAVE);
+        let magic = slave >> SEG_MAGIC_SHIFT & 0xf;
+        let mut spi = self.clone();
+        spi.regs[(SLAVE / 4) as usize] = slave & !USR_CONF;
+        spi.confs.clear();
+        let mut whole: Option<(Transfer, Wire)> = None;
+        let mut at = 0;
+        loop {
+            let conf = at;
+            let mut word = || {
+                let bytes = list.get(at..at + 4).ok_or(Setting::DmaLength)?;
+                at += 4;
+                Ok(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+            };
+            let map = word()?;
+            if map >> 28 != magic || map & CONF_OTHERS != 0 {
+                return Err(Setting::Segment);
+            }
+            for k in (0..CONF_REGS).filter(|k| map >> k & 1 != 0) {
+                spi.regs[(ADDR / 4 + k) as usize] = word()?;
+            }
+            spi.confs.push((conf as u32, (at - conf) as u32));
+            // "The CS high time in each segment is about (SPI_CONF_BITLEN + 5) x T_APB_CLK."
+            let configures = u64::from(spi.reg(CMD) & 0x3ffff) + 5;
+            let from = whole.as_ref().map_or(now, |(sent, _)| sent.end);
+            let from = Tick(from.0 + configures * (TICK_HZ / PLL_F80M));
+            let (part, wire) = spi.transfer(from, cpu, gpio, |bytes| {
+                let data = &list[at..];
+                let data = data.get(..bytes.expect("a segment's length"));
+                Ok(data.ok_or(Setting::DmaLength)?.to_vec())
+            })?;
+            at += part.data.len();
+            let sends = part.miso == Miso::None && part.phases.is_empty() && part.pads.cs.is_none();
+            if !sends || part.data.is_empty() {
+                return Err(Setting::Segment);
+            }
+            match &mut whole {
+                None => whole = Some((Transfer { start: now, ..part }, wire)),
+                Some((sent, _)) => {
+                    if (sent.lanes, sent.clock_hz) != (part.lanes, part.clock_hz) {
+                        return Err(Setting::Segment);
+                    }
+                    sent.data.extend(part.data);
+                    sent.end = part.end;
+                }
+            }
+            if spi.reg(USER) & USR_CONF_NXT == 0 {
+                break;
+            }
+        }
+        if at != list.len() {
+            return Err(Setting::DmaLength);
+        }
+        spi.regs[(SLAVE / 4) as usize] = slave;
+        *self = spi;
+        Ok(whole.expect("a segment"))
+    }
+
+    /// Where byte `at` of the last transfer's DMA list goes out in its data, which leaves the
+    /// CONF buffers out.
+    pub(crate) fn sent_at(&self, at: u32) -> u32 {
+        let before = self.confs.iter().filter(|conf| conf.0 < at);
+        at - before.map(|conf| conf.1).sum::<u32>()
     }
 
     /// Whether it holds D1 as an output between transfers. The manual names no idle state, so
@@ -746,7 +874,7 @@ mod tests {
 
     const CLOCKED: u32 = CLK_EN | MST_CLK_ACTIVE;
 
-    fn no_dma(_: usize) -> Result<Vec<u8>, Setting> {
+    fn no_dma(_: Option<usize>) -> Result<Vec<u8>, Setting> {
         panic!("a transfer from the buffer reads no DMA")
     }
 
@@ -911,6 +1039,24 @@ mod tests {
         }
     }
 
+    /// With `SPI_SIO` a read takes D0's pad, the line it sends on.
+    #[test]
+    fn a_read_on_one_line_takes_the_pad_of_d0() {
+        let (mut spi, _) = spi();
+        let mut gpio = Gpio::new(&[11, 13]);
+        for pad in [11, 13] {
+            let io_mux = 4 + 4 * pad;
+            gpio.write_io_mux(io_mux, 4 << 12 | FUN_IE).unwrap();
+        }
+        for (user, read) in [(USR_MISO, 13), (USR_MISO | SIO, 11)] {
+            set(&mut spi, &gpio, &[(USER, user), (MS_DLEN, 7)]);
+            let at = spi.end(0).unwrap_or(c(100));
+            assert_eq!(spi.write(at, XTAL, CMD, USR, &gpio, no_dma), Ok(true));
+            let transfer = spi.transfers.back().unwrap();
+            assert_eq!(transfer.pads.data[1], Some(read));
+        }
+    }
+
     /// With `SPI_DOUTDIN` the read is one byte beside each byte it sends, and adds no clocks.
     #[test]
     fn a_full_duplex_transfer_reads_beside_its_data() {
@@ -983,7 +1129,7 @@ mod tests {
         let rows = [
             (vec![(SLAVE, slave | SLAVE_MODE)], Setting::Slave),
             (vec![(DMA_CONF, DMA_RX_ENA)], Setting::Dma),
-            (vec![(SLAVE, slave | USR_CONF)], Setting::Dma),
+            (vec![(SLAVE, slave | USR_CONF)], Setting::Segment),
             (vec![(CTRL, ctrl | 1 << 25)], Setting::LsbFirst),
             (vec![(CTRL, ctrl | 2 << 25)], Setting::LsbFirst),
             (
@@ -1014,7 +1160,7 @@ mod tests {
             ),
             (vec![(USER, user | USR_MOSI_HIGHPART)], Setting::HighPart),
             (vec![(USER, user | USR_MISO_HIGHPART)], Setting::HighPart),
-            (vec![(USER, user | SIO)], Setting::ThreeLine),
+            (vec![(USER, user | SIO | DOUTDIN)], Setting::ThreeLine),
             (
                 vec![(USER, user | DOUTDIN | FWRITE_QUAD)],
                 Setting::FullDuplex,
@@ -1050,10 +1196,16 @@ mod tests {
         command_and_data(&mut spi, &gpio, &[1], false);
         spi.write(c(0), XTAL, ADDR, 0, &gpio, no_dma).unwrap();
         assert_eq!(
-            spi.write(c(0), XTAL, CMD, USR | UPDATE, &gpio, no_dma),
-            Err(Setting::Unsynced),
-            "a start in the update's own store uses the registers the last update synced"
+            spi.write(c(0), XTAL, CMD, USR, &gpio, no_dma),
+            Err(Setting::Unsynced)
         );
+        let mut both = spi.clone();
+        assert_eq!(
+            both.write(c(0), XTAL, CMD, USR | UPDATE, &gpio, no_dma),
+            Ok(true),
+            "a start in the update's own store uses the registers it syncs"
+        );
+        assert_eq!(both.transfers.back().unwrap().phases[1].value, 0);
         spi.write(c(0), XTAL, CMD, UPDATE, &gpio, no_dma).unwrap();
         spi.write(c(0), XTAL, W0, 0xff, &gpio, no_dma).unwrap();
         assert_eq!(
@@ -1150,9 +1302,9 @@ mod tests {
             ],
         );
         let mut asked = None;
-        let dma = |bytes: usize| {
-            asked = Some(bytes);
-            Ok((0..bytes).map(|k| k as u8).collect())
+        let dma = |bytes: Option<usize>| {
+            asked = bytes;
+            Ok((0..bytes.unwrap()).map(|k| k as u8).collect())
         };
         assert_eq!(spi.write(c(0), XTAL, CMD, USR, &gpio, dma), Ok(true));
         assert_eq!(asked, Some(pixels as usize));
@@ -1174,6 +1326,60 @@ mod tests {
             Err(Setting::DataLength),
             "65 bytes need DMA"
         );
+    }
+
+    /// Two segments, each a CONF buffer of the four words LovyanGFX sends and then its data, go
+    /// out as one transfer of the data alone. It lasts each CONF state, with CS setup after it,
+    /// and each data phase.
+    #[test]
+    fn a_segmented_transfer_sends_the_data_of_each_segment() {
+        let conf = |user: u32, bytes: u32| {
+            let map = 0xa << 28 | 1 << 3 | 1 << 4 | 1 << 6;
+            [map, user, 0, 8 * bytes - 1].map(u32::to_le_bytes).concat()
+        };
+        let user = USR_MOSI | CS_SETUP;
+        let first = conf(user | USR_CONF_NXT, 3);
+        let list = [&first[..], &[1, 2, 3], &conf(user, 2), &[4, 5]].concat();
+        let start = |list: Vec<u8>| {
+            let (mut spi, gpio) = spi();
+            command_and_data(&mut spi, &gpio, &[1], false);
+            let slave = 0xa << SEG_MAGIC_SHIFT | USR_CONF;
+            let writes = [(SLAVE, slave), (DMA_CONF, DMA_TX_ENA), (USER, user)];
+            set(&mut spi, &gpio, &writes);
+            let before = spi.clone();
+            let started = spi.write(c(0), XTAL, CMD, USR, &gpio, |_| Ok(list));
+            if started.is_err() {
+                assert_eq!(spi, before, "a refusal writes nothing");
+            }
+            started.map(|_| spi)
+        };
+        let mut spi = start(list.clone()).unwrap();
+        let transfer = spi.transfers.back().unwrap();
+        assert_eq!(transfer.data, [1, 2, 3, 4, 5]);
+        assert_eq!(transfer.start, c(0));
+        // 5 cycles of 80 MHz and one clock of 10 MHz before the bits of each segment.
+        let clock = 4 * XTAL;
+        let ends = 2 * 5 * XTAL / 2 + (2 + 8 * 5) * clock;
+        assert_eq!(transfer.end, Tick(ends));
+        assert_eq!(
+            [0, 16, 18, 35, 36].map(|at| spi.sent_at(at)),
+            [0, 0, 2, 3, 4]
+        );
+        assert_eq!(spi.reg(MS_DLEN), 15, "as the last CONF buffer has it");
+        let raw = spi.read(Tick(ends), DMA_INT_RAW).unwrap();
+        assert_eq!(raw, TRANS_DONE | SEG_TRANS_DONE);
+
+        let mut magic = list.clone();
+        magic[3] = 0x5a;
+        let reads = [&conf(user | USR_MISO, 1)[..], &[1]].concat();
+        for (list, setting) in [
+            (magic, Setting::Segment),
+            (reads, Setting::Segment),
+            (list[..list.len() - 1].to_vec(), Setting::DmaLength),
+            ([&list[..], &[0]].concat(), Setting::DmaLength),
+        ] {
+            assert_eq!(start(list), Err(setting));
+        }
     }
 
     #[test]
