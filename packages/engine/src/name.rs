@@ -87,6 +87,18 @@ impl Quantity {
             Quantity::Rpm => "rpm",
         }
     }
+
+    pub(crate) fn is_current(self) -> bool {
+        match self {
+            Quantity::Ib
+            | Quantity::Ic
+            | Quantity::Id
+            | Quantity::Iin
+            | Quantity::Iout
+            | Quantity::I => true,
+            Quantity::V | Quantity::P | Quantity::Rpm => false,
+        }
+    }
 }
 
 /// A stable name for something in a run.

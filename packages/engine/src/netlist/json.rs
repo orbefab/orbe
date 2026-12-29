@@ -58,6 +58,10 @@ struct WireNetlist {
     /// Optional: nets a part's design leaves open, which `net.floating` leaves out.
     #[serde(default)]
     open: Vec<String>,
+    /// Optional: nets a pin of one of the scene's own parts is on, whose names are of a pin inside
+    /// a part.
+    #[serde(default)]
+    scene_pins: Vec<String>,
     /// Optional: farads the scene's wiring adds to each net the maker wires, for the edge
     /// check only, which then judges only those nets.
     #[serde(default)]
@@ -304,20 +308,25 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         .collect();
 
     let analysis = resolve_analysis(&wire.analysis, &mut out);
-    let mut open = BTreeSet::new();
-    for name in &wire.open {
-        match net_ids.get(name) {
-            Some(&id) => {
-                open.insert(id);
+    let mut listed = |field: &str, names: &[String]| {
+        let mut ids = BTreeSet::new();
+        for name in names {
+            match net_ids.get(name) {
+                Some(&id) => {
+                    ids.insert(id);
+                }
+                None => out.push(Diagnostic::NetlistUnknownNet {
+                    pin: Ref::Net(
+                        Name::new(name).unwrap_or_else(|_| Name::new(field).expect("a valid name")),
+                    ),
+                    net: name.clone(),
+                }),
             }
-            None => out.push(Diagnostic::NetlistUnknownNet {
-                pin: Ref::Net(
-                    Name::new(name).unwrap_or_else(|_| Name::new("open").expect("a valid name")),
-                ),
-                net: name.clone(),
-            }),
         }
-    }
+        ids
+    };
+    let open = listed("open", &wire.open);
+    let scene_pins = listed("scene_pins", &wire.scene_pins);
     let mut wiring = wire.wiring.as_ref().map(|_| vec![None; nets.len()]);
     for (name, &farads) in wire.wiring.iter().flatten() {
         let net = Ref::Net(
@@ -405,6 +414,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         analysis: analysis.expect("an analysis without diagnostics resolved"),
         nets,
         open,
+        scene_pins,
         wiring,
         pin_capacitance,
         modules,
