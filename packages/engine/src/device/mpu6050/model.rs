@@ -18,6 +18,13 @@
 //! self-test. A write that turns one of the last seven on warns `chip.unmodeled_feature` once, so a sketch that
 //! counts on one is told.
 
+#[path = "axes.rs"]
+pub mod axes;
+// The QMI8658's device, beside the MPU-6050's for what `axes` holds.
+#[path = "qmi8658.rs"]
+pub mod qmi8658;
+
+use axes::{ACCEL_X, AXES, GYRO_X, counts};
 use orbe_model::{
     Ack, Cx, Device, Dir, Draw, Drives, Error, I2cTarget, Levels, Params, Quantity, State, Stop,
     Time,
@@ -51,11 +58,6 @@ pub const OUTPUTS: usize = 0;
 
 /// 7-bit address with `AD0` low. `AD0` high selects the next address.
 pub const ADDRESS: u8 = 0x68;
-
-/// The live inputs, in [`Device::INPUTS`] order: acceleration in g and rotation in degrees per
-/// second.
-pub const ACCEL_X: usize = 0;
-pub const GYRO_X: usize = 3;
 
 const REG_GYRO_CONFIG: u8 = 0x1B;
 const REG_ACCEL_CONFIG: u8 = 0x1C;
@@ -184,21 +186,15 @@ impl Mpu6050 {
         let gyro_lsb = GYRO_LSB_PER_DPS[usize::from(fs_sel)];
         for axis in 0..3u8 {
             let at = REG_ACCEL_XOUT_H + 2 * axis;
-            self.put(
-                at,
-                saturate(cx.input(ACCEL_X + usize::from(axis)) * accel_lsb),
-            );
+            self.put(at, counts(cx.input(ACCEL_X + usize::from(axis)), accel_lsb));
             let at = REG_GYRO_XOUT_H + 2 * axis;
-            self.put(
-                at,
-                saturate(cx.input(GYRO_X + usize::from(axis)) * gyro_lsb),
-            );
+            self.put(at, counts(cx.input(GYRO_X + usize::from(axis)), gyro_lsb));
         }
         if self.reg(REG_PWR_MGMT_1) & TEMP_DIS == 0 {
             let celsius = cx.world(Quantity::Temperature);
             self.put(
                 REG_TEMP_OUT_H,
-                saturate((celsius - TEMP_OFFSET_C) * TEMP_LSB_PER_C),
+                counts(celsius - TEMP_OFFSET_C, TEMP_LSB_PER_C),
             );
         }
     }
@@ -299,18 +295,9 @@ impl Mpu6050 {
     }
 }
 
-/// Rounded to the nearest count, and held to the register's `i16` range.
-fn saturate(counts: f64) -> i16 {
-    counts
-        .round()
-        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
-}
-
 impl Device for Mpu6050 {
     const WORLD: &'static [Quantity] = &[Quantity::Temperature];
-    const INPUTS: &'static [&'static str] = &[
-        "accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z",
-    ];
+    const INPUTS: &'static [&'static str] = &AXES;
 
     fn new(_params: &Params<'_>) -> Result<Mpu6050, Error> {
         Ok(Mpu6050::power_on())

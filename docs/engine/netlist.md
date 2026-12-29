@@ -1698,6 +1698,45 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 `VDD` draws PS §6.3's typicals into `GND`, 3.8 mA while it samples and 5 µA asleep. The part starts once `VDD` rises to 2.375 V and `VLOGIC` to 1.71 V, and stops once either falls below 90 % of its own, 2.14 V or 1.54 V. The sheet gives no falling threshold, so that band is a guess. Off, it draws its 5 µA of sleep, faded below 2.375 V, leaves `SDA` released, and starts from reset, asleep, when the supply comes back. An `mpu6050` has no `i`, `v`, or `p`. Its logic signals are `SCL`, `SDA` and `AD0`. It joins `SDA` to `GND` through the stage its drive stamps. `VLOGIC` draws no current of its own.
 
+### QMI8658
+
+`kind` is `qmi8658`, a QST QMI8658 accelerometer, gyroscope and thermometer, QMI8658A Datasheet Rev A. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `SCL`, `SDA`, `SA0`, `CS`, `INT1` and `INT2`. Every pin is required. Its fields, its six live inputs and its `temperature` are those of an [`mpu6050`](#mpu-6050), except that `gyro_x`, `gyro_y` and `gyro_z` run from -2048 to 2048 `deg/s`.
+
+`SA0` low is address 0x6B, and `SA0` high or open is 0x6A (§16.3.1). `CS` low is SPI, and the part does not answer on I2C then. `SA0` and `CS` have 200 kohm to `VDDIO`, so an open `CS` is I2C. `SDA` is open drain into `GND` behind `low_resistance`. `INT1` and `INT2` float until `CTRL1` turns them on, and then drive both ways through `low_resistance` (§6). The part reads `SCL`, `SDA`, `SA0` and `CS` through `input_threshold`, fractions of `VDDIO`.
+
+A register address moves on after each byte once `ADDR_AI` in `CTRL1` is set. Until then a burst repeats one register (§16.1). `WHO_AM_I` reads 0x05 and `REVISION_ID` 0x7C.
+
+Each sensor samples at its output rate, and its registers hold that sample until the next.
+
+- `CTRL2` and `CTRL3` pick the full scale, ±2 to ±16 g and ±16 to ±2048 dps, at 16384 to 2048 counts per g and 2048 to 16 counts per deg/s. A value rounds to the nearest count and holds at -32768 and 32767. Each value is two bytes, low byte first, with `BE` in `CTRL1` set or clear.
+- The accelerometer alone samples at 1000, 500, 250, 125, 62.5 or 31.25 Hz, or at 128, 21, 11 or 3 Hz in low power. With the gyroscope on, both rates are 7174.4 Hz or a half, a quarter and so on down to 28.025 Hz.
+- The first sample comes 3 ms after `aEN` or 150 ms after `gEN` in `CTRL7`, and 3 more periods for the filter (§7.3).
+- `STATUS0` has a bit for each sensor with a new sample, and a read clears it. The time stamp counts the samples of the faster sensor, and starts at 0 with the accelerometer. The temperature is in 1/256 °C, 8 times a second.
+- `INT2` rises at each sample unless `DRDY_DIS` is set, and is back low before the next. Outside the sync mode, `STATUSINT` bits 1 and 0 read the levels of `INT1` and `INT2`.
+- In the sync mode, `CTRL7` bit 7, a read of `STATUSINT` locks the sample that is there, and a read of the last byte of the enabled sensors ends the lock. Samples in between are dropped (§13). Outside it, a read that runs across a sample can take some bytes from each.
+- A command in `CTRL9` sets `CmdDone` in `STATUSINT`, and raises `INT1` unless `CTRL8` bit 7 is set. `00h` clears both. `10h` copies the firmware version and the chip's number, which a reset does too. `11h` and `12h`, the pull-ups and the clock gating, are taken and change nothing.
+- `B0h` in `RESET` (0x60) and a supply that comes back clear every register. The part acknowledges its address again after 1 ms. After 14 ms it has started, and 0x4D reads 0x80. A register write before that is dropped, and is [`chip.protocol`](diagnostics.md#chipprotocol) rule `init_write`. A part that is powered as the run starts has started, since a run starts at the sketch, after the time a real board spends in its boot ROM and its bootloader.
+
+`VDD` draws the typicals of Tables 15 to 17 into `GND`: 132 to 182 µA with the accelerometer on, 30 to 55 µA in its low power, 651 to 908 µA with the gyroscope, 750 to 1004 µA with both, 15 µA with both off and 6 µA with `SensorDisable` set. The part starts once `VDD` and `VDDIO` are both 1.71 V, and stops once either falls below 1.54 V.
+
+`ratings.supply_voltage` is the ceiling on `VDD` and `VDDIO` over `GND`, 3.6 V in Table 5. `ratings.pin_margin` is how far any pin but `GND` may sit below `GND`, and how far each other pin may sit above `VDDIO`, 0.3 V.
+
+The QMI8658C is the same chip on paper, and parts sold under that name answer with 0x7C and take `CTRL9`'s acknowledge, as the QMI8658A sheet says. The QMI8658C Datasheet Rev 0.9 differs in this: it gives the revision 0x79, up to 150 ms to start, a gyroscope that is on after 60 ms, rates of 7520 Hz and its halves with the gyroscope on, idle currents of 20 to 50 µA, a `CmdDone` that a read of `STATUSINT` clears, and no enable bits for `INT1` and `INT2`.
+
+These are estimates, to check on a real chip:
+
+- The 1 ms with no acknowledge after a reset, which is what SensorLib's users see, and the 14 ms. The datasheet gives 15 ms at most, and drivers wait just that.
+- The pulse on `INT2`, half a period. The datasheet says its width depends on the rate.
+- That a sample is there only once the filter has settled, and that both sensors sample on one clock.
+- That a command is done at once, and that a sample is locked at once. The datasheet gives a lock 2 to 270 µs.
+- The firmware version and the chip's number, which a driver only prints.
+- That `CmdDone` shows in `STATUSINT` also when `CTRL8` puts the handshake on `INT1`.
+- The 1.54 V it stops at.
+
+SPI, the FIFO, the tap, step and motion engines, wake on motion, self-test, calibration and offsets are not modelled, and neither is the delay of the low-pass filters. Asking for one, or for a range or a rate the datasheet does not have, is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `motion_access`. A sensor with no such rate gives no samples, and the warning comes once it has been on for 20 ms, since a driver turns the accelerometer on some milliseconds before the gyroscope. The 200 kohm the datasheet has on `SCL` and `SDA` is left out, so a bus needs its own pull-ups.
+
+A part file cannot name this kind yet.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -1997,6 +2036,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `st7789`, `ili9341`, `gc9a01` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `CS`, `SCLK`, `DIN`, `DC` and `RST` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |
@@ -2038,7 +2078,7 @@ A resistor may also carry `voltage`, either as a single positive value object in
 "voltage": { "min": { "value": 3.0, "unit": "V" }, "max": { "value": 5.0, "unit": "V" } }
 ```
 
-The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and the `VDDIO` of a `bmp280` or `bme280` and `mpu6050`'s `VLOGIC` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
+The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and the `VDDIO` of a `bmp280`, a `bme280` or a `qmi8658`, and `mpu6050`'s `VLOGIC` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
 
 A transistor's limit between two pins is a positive magnitude, the sheet's absolute maximum. `collector_emitter_voltage`, `collector_base_voltage`, `drain_source_voltage` and `drain_gate_voltage` bound the side the transistor blocks, up on an `npn` or `nmos` and down on a `pnp` or `pmos`. `emitter_base_voltage` bounds the reverse of the base junction. `gate_source_voltage` bounds both ways. Every accepted step counts, so an inductive load's kick does. A left out key and `null` both leave the pair unchecked in a netlist, and a part file must write one or the other for each pair. The model has no breakdown, so once a transistor's collector or drain is past its limit, its other pairs give no warning from that kick.
 

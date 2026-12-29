@@ -3960,7 +3960,7 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
 }
 
 /// The engine kinds other than screens that have not launched.
-const UNLAUNCHED_KINDS: &[&str] = &["h_bridge", "cst9217"];
+const UNLAUNCHED_KINDS: &[&str] = &["h_bridge", "cst9217", "qmi8658"];
 
 /// Whether `kind` has not launched, one of [`UNLAUNCHED_KINDS`] or a screen `SCREEN_KINDS`
 /// lacks, which only a preview build takes.

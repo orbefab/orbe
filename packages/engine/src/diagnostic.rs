@@ -618,10 +618,13 @@ pub enum ProtocolRule {
     MisoHeld,
     /// An SPI target's `CS`, which the firmware drives itself, changed inside a transfer.
     CsInTransfer,
+    /// A motion sensor's register was written before its start-up was over, and the write was
+    /// dropped.
+    InitWrite,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 23] = [
+    pub(crate) const ALL: [ProtocolRule; 24] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -645,6 +648,7 @@ impl ProtocolRule {
         ProtocolRule::Bus,
         ProtocolRule::MisoHeld,
         ProtocolRule::CsInTransfer,
+        ProtocolRule::InitWrite,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -676,6 +680,7 @@ impl ProtocolRule {
             ProtocolRule::TriggerWidth => "trigger_width",
             ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::CsInTransfer => "cs_in_transfer",
+            ProtocolRule::InitWrite => "init_write",
             ProtocolRule::Timing => "timing",
             ProtocolRule::Bus => "bus",
         }
@@ -727,10 +732,13 @@ pub enum Feature {
     TearingLines,
     /// A command or a register of a touch controller that the model does not have.
     TouchAccess,
+    /// SPI, or a register write or a command of a `qmi8658`, for something other than reading its
+    /// motion.
+    MotionAccess,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 17] = [
+    pub(crate) const ALL: [Feature; 18] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -748,6 +756,7 @@ impl Feature {
         Feature::SdCommand,
         Feature::TearingLines,
         Feature::TouchAccess,
+        Feature::MotionAccess,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -807,6 +816,9 @@ impl Feature {
             }
             Feature::TouchAccess => {
                 "took a command or a register access that its public drivers do not need for a finger, so the command did nothing or the register read 0. One finger's touch works"
+            }
+            Feature::MotionAccess => {
+                "was asked for something past its motion and temperature readings, such as SPI, its FIFO, a step or tap engine, self-test, calibration or a rate it does not have, so that part does nothing"
             }
         }
     }
@@ -1426,6 +1438,7 @@ pub enum Diagnostic {
     /// | `contrast_knob` | The same, with a potentiometer between `V0` and `VSS`, nothing else that holds `V0`, and `VDD - VSS` high enough at that moment, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. On a lower supply no turn helps, and the rule is `contrast`, once the supply has held within 0.1% for 10 ms. So a supply that climbs or falls past such a level is not judged by it. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
+    /// | `init_write` | A `qmi8658` took a register write within 14 ms of a reset, or of a supply that came up during the run (QMI8658A Rev A §3.3.1). It drops the write. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
@@ -1460,6 +1473,7 @@ pub enum Diagnostic {
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
     /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
     /// | `touch_access` | A `cst9217` took a command other than `D101h`, `D105h`, `D109h` and `D11Eh`, a read of a register the model does not have, or of the information block outside the information mode, or a write other than `ABh` to `D000h`. The command does nothing, the read gives 0 and the write is dropped. |
+    /// | `motion_access` | A `qmi8658` was clocked or addressed with `CS` low, which is SPI, took a write that sets a self-test bit, a full scale or an output rate its sheet does not have, a FIFO mode, a motion engine in `CTRL8`, or a value other than `B0h` in `RESET`, took a `CTRL9` command other than `00h`, `10h`, `11h` and `12h`, took more than one byte in a write of `CTRL1` to `CTRL9`, or had `FIFO_DATA` read. What was asked for does nothing. A `CTRL9` command still says that it is done. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -2905,6 +2919,9 @@ pub enum Diagnostic {
     /// part keeps answering past either edge. The model has no clamp diodes, so a pin outside the
     /// window draws no clamp current.
     ///
+    /// A `qmi8658` checks its sheet's Table 5 the same way. `VDD` and `VDDIO` warn below -0.3 V or
+    /// above 3.6 V over `GND`, and every other pin below -0.3 V or above `VDDIO` + 0.3 V.
+    ///
     /// An `mpu6050` checks PS-MPU-6000A-00 §6.9 the same way. `VDD` warns below -0.5 V or above 6 V
     /// over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` warn below -0.5 V or above `VDD` + 0.5 V, so a
     /// bus pulled up while the part is unpowered warns. A pin exactly on the edge is inside, and
@@ -3045,8 +3062,9 @@ pub enum Diagnostic {
     ///
     /// `data` holds `limit`, `over_ps`, `peak_ps`, and `voltage`, unrounded, plus `clock_hz` when
     /// the minimum depends on the clock frequency. `limit` is the part's declared
-    /// `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280` or `bme280`
-    /// and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on `atmega328p`).
+    /// `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280`, a `bme280` or a
+    /// `qmi8658` and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on
+    /// `atmega328p`).
     /// `voltage` is `V(pin) - V(ground)` at `peak_ps`, the supply voltage the rail held
     /// continuously for at least 1 us most recently while strictly above the unpowered floor and
     /// below the minimum (for an operating point or when no warning episode lasted 1 us, the
@@ -4816,6 +4834,18 @@ impl Diagnostic {
                 format!(
                     "{part} ignored a TRIG pulse shorter than 9 us, where its datasheet asks for at least 10 us, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::InitWrite,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} dropped a register write that came before its start-up was over, up to 15 ms after a reset or power-on, breaking rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::InitWrite),
                     time(at.as_ps())
                 )
             }

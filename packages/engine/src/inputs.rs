@@ -273,6 +273,7 @@ impl Drivers {
                     | Chip::Bmp280(_)
                     | Chip::Bme280(_)
                     | Chip::Mpu6050(_)
+                    | Chip::Qmi8658(_)
                     | Chip::Hc595(_)
                     | Chip::Ahct125(_)
                     | Chip::HcSr04(_)

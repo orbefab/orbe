@@ -14,6 +14,8 @@
 //!   "Release 4. Motors and battery power".
 //! - `cst9217`, the touch controller of a round display board, in `UNLAUNCHED_KINDS` in
 //!   `model.rs`. Its milestone is the finished round devices.
+//! - `qmi8658`, the motion sensor of the same board, in `UNLAUNCHED_KINDS` in `model.rs`. Its
+//!   milestone is the finished round devices.
 //! - `gear_ratio` of a `dc_motor`, in `UNLAUNCHED_KEYS` in `model.rs`. Milestone "Release 4.
 //!   Motors and battery power".
 //!
