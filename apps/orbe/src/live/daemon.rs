@@ -32,6 +32,7 @@ use orbe_session::{
 use orbe_session::{EXIT_IO as IO, EXIT_LOST as LOST};
 use serde_json::Value;
 
+use super::film::Film;
 use super::gestures::Gestures;
 use super::page::Page;
 use super::place::{Name, Place, project_folder};
@@ -125,6 +126,8 @@ struct Held {
     seams: Seams,
     /// Where the open scene's real path is kept, for `close --all`.
     scene_file: PathBuf,
+    /// What `step --out` filmed last, so the next step to the same file goes on with it.
+    film: Option<Film>,
 }
 
 /// When `play` began and the session's time then, and when the last tick began and the time
@@ -272,6 +275,21 @@ impl Held {
                 Err(error) => return self.live.refuse(error),
             }
         }
+        let mut film = match &job.request {
+            Ok(Request {
+                ask:
+                    Ask::Out {
+                        command: Command::Step(_),
+                        out,
+                        screen,
+                    },
+                ..
+            }) => match Film::to(&mut self.film, &self.live, cwd, out, screen.as_deref()) {
+                Ok(film) => Some((film, out)),
+                Err(error) => return self.live.refuse(error),
+            },
+            _ => None,
+        };
         let closing = Arc::clone(&self.closing);
         let watchers = &mut self.watchers;
         let mut closed = false;
@@ -300,6 +318,9 @@ impl Held {
                 {
                     watchers.frame(sample, &progress.serial(), &progress.network(), None);
                 }
+                if let Some((film, _)) = &mut film {
+                    film.see(progress);
+                }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {
                     closed = true;
@@ -325,6 +346,16 @@ impl Held {
                 Ok(data) => self.live.report(data),
                 Err(error) => self.live.refuse(error),
             };
+        }
+        if let Some((mut film, out)) = film {
+            // A refused step ran nothing, and leaves the file as it is.
+            if reply.ok() || reply.t_ps > from_ps {
+                match film.write(reply.t_ps, out) {
+                    Ok(wrote) => reply.film = Some(wrote),
+                    Err(error) => reply.error = reply.error.or(Some(error)),
+                }
+            }
+            self.film = Some(film);
         }
         self.hands.ran(command, &reply);
         if stepping {
@@ -478,6 +509,7 @@ impl Held {
         if let Data::Opened { .. } = reply.data {
             self.models_from_scene();
             self.gestures.left(None);
+            self.film = None;
         }
         self.ticked = match (self.live.playing(), self.ticked) {
             (true, None) => Some(wall()),
@@ -817,6 +849,7 @@ pub fn run(name: &Name) -> ExitCode {
         watch,
         seams: Seams::from_env(),
         scene_file: place.scene(name),
+        film: None,
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, left, timer);
@@ -1366,6 +1399,7 @@ mod tests {
             watch: Watch::start(|_| Look::Going, |_| {}, |_, _| {}),
             seams: Seams::from_env(),
             scene_file: state.path().join("scene"),
+            film: None,
         };
         for command in [
             Command::Open(block.join("scene.jsonc")),

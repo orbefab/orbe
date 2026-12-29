@@ -55,7 +55,8 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges.
+- `orbe step 3s --out ball.gif` films the screen at the board's speed. A next step to that file goes on with the film, so a `press` between them lands in it.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 106ms`.
@@ -78,7 +79,7 @@ A command sent while a `step` runs waits for it. Ctrl-C during a long `step` sto
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
-A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, and `orbe expect serial contains -- --json` looks for `--` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains -- --json` looks for `--` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
 ## The page
 
