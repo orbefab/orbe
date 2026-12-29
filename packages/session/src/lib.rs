@@ -41,7 +41,7 @@ pub use live::scenes_built;
 pub use live::{
     BRIGHTNESS_WINDOW, Channels, EDGES, EVENTS, FrameState, Glass, Live, NetworkLines, PAGE_PRESS,
     Pace, Progress, SERIAL_LINES, SPEED_SHOWN_AFTER, STEP_BUDGET, Sample, StepTimeoutHint,
-    TEST_STEP_BUDGET, TOUCH_REPORT, Taken, below_real_time, not_checked, real_time_text,
+    TEST_STEP_BUDGET, TOUCH_REPORT, Taken, below_real_time, narrow, not_checked, real_time_text,
     speed_note, test_step_budget,
 };
 pub use orbe_engine::diagnostic::Group;

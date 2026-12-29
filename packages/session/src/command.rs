@@ -160,7 +160,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec {
         name: "step",
         usage: "step <duration> | step --until <condition> [--timeout <duration>]",
-        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did.",
+        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did. `--out ball.gif` films the screen, at the speed the real board has. A next step to the same file goes on with the film, so a `press` between the two lands inside it. `--screen @oled` picks one of several screens.",
         parse: |args, _| parse_step(args).map(Command::Step),
     },
     Spec {
@@ -220,8 +220,15 @@ impl Command {
             let before: Vec<&str> = args[..k].iter().map(String::as_str).collect();
             (arg == "--out" || arg.starts_with("--out=")) && !takes_text(name, &before)
         };
-        if name == "get" && args.iter().enumerate().any(to_file) {
-            return Err("`get --out` writes a file, and a test writes none. use it in a session: `orbe open`, `orbe step 1s`, then `orbe get @lcd --out lcd.png`".into());
+        let session = match name.as_str() {
+            "get" => "`orbe open`, `orbe step 1s`, then `orbe get @lcd --out lcd.png`",
+            "step" => "`orbe open`, then `orbe step 1s --out lcd.gif`",
+            _ => "",
+        };
+        if !session.is_empty() && args.iter().enumerate().any(to_file) {
+            return Err(format!(
+                "`{name} --out` writes a file, and a test writes none. use it in a session: {session}"
+            ));
         }
         spec.command(args, root).map(Some)
     }
