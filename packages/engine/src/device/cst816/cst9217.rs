@@ -79,22 +79,27 @@ const BEFORE_SLEEP: u8 = 0x1E;
 
 /// `SensorLib` reads four bytes here to see that a mode took, and wants the mode in the second.
 const MODE: u16 = 0x0002;
+const MODE_LOW: u16 = 0x0003;
 const MODE_LAST: u16 = 0x0005;
 
-/// The information block, which reads in the information mode.
+/// The information block, which reads in the information mode. Its bytes are const tables, because
+/// rustc 1.98.1 for AArch64 can lose an array that is built where it is indexed.
 const RESOLUTION: u16 = 0xD1F8;
 const CHECK_CODE_LAST: u16 = 0xD1FF;
+/// The glass, X then Y, and the check code `CACA4E20h`, each low byte first. The high half of the
+/// code is what `SensorLib`, `ESPHome` and `NuttX` check. The low half, a boot timer, is what one
+/// real board read.
+const SIZE_AND_CHECK_CODE: [u8; 8] = {
+    let [x, y] = GLASS;
+    let ([a, b], [c, d]) = (x.to_le_bytes(), y.to_le_bytes());
+    [a, b, c, d, 0x20, 0x4E, 0xCA, 0xCA]
+};
 const PROJECT: u16 = 0xD204;
 const CHECKSUM_LAST: u16 = 0xD20F;
-/// The high half is what `SensorLib`, `ESPHome` and `NuttX` check. The low half, a boot timer, is
-/// what one real board read.
-const CHECK_CODE: u32 = 0xCACA_4E20;
-const CHIP_TYPE: u16 = 0x9217;
-/// Estimates. A driver prints these. `SensorLib` and `NuttX` refuse a version of `0xA5A5A5A5`, a
-/// chip with no firmware.
-const PROJECT_ID: u16 = 1;
-const VERSION: u32 = 0x0100_0000;
-const CHECKSUM: u32 = 0;
+/// The project number, the chip type `9217h`, the version and the checksum, each low byte first.
+/// All but the type are estimates. A driver prints them. `SensorLib` and `NuttX` refuse a version
+/// of `0xA5A5A5A5`, a chip with no firmware.
+const IDS: [u8; 12] = [0x01, 0x00, 0x17, 0x92, 0, 0, 0, 0x01, 0, 0, 0, 0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -206,17 +211,12 @@ impl Cst9217 {
         let from = |first: u16| usize::from(register - first);
         Some(match register {
             REPORT..=REPORT_LAST => self.reading.get(from(REPORT)).copied().unwrap_or(0),
-            MODE..=MODE_LAST => [0, self.mode, 0, 0][from(MODE)],
+            MODE_LOW => self.mode,
+            MODE..=MODE_LAST => 0,
             RESOLUTION..=CHECK_CODE_LAST if self.mode == INFO => {
-                let [x, y] = GLASS.map(u16::to_le_bytes);
-                let [a, b, c, d] = CHECK_CODE.to_le_bytes();
-                [x[0], x[1], y[0], y[1], a, b, c, d][from(RESOLUTION)]
+                SIZE_AND_CHECK_CODE[from(RESOLUTION)]
             }
-            PROJECT..=CHECKSUM_LAST if self.mode == INFO => {
-                let ids = u32::from(CHIP_TYPE) << 16 | u32::from(PROJECT_ID);
-                let word = [ids, VERSION, CHECKSUM][from(PROJECT) / 4];
-                word.to_le_bytes()[from(PROJECT) % 4]
-            }
+            PROJECT..=CHECKSUM_LAST if self.mode == INFO => IDS[from(PROJECT)],
             _ => return None,
         })
     }
