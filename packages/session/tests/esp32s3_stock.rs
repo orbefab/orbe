@@ -942,6 +942,54 @@ fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
     );
 }
 
+/// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as
+/// records and a 74HC595 as edges, and the wires are as slow for the one as for the other.
+#[test]
+fn a_stock_spi_clock_too_slow_for_its_wire_warns_on_records_as_on_edges() {
+    let slow = |part: &str, [clock, data, latch]: [&str; 3], more: &str, length: &str| {
+        let scene = format!(
+            r#"{{
+              "format": 4,
+              "parts": {{
+                "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+                "usb": {{ "type": "usb-cable-micro-b" }},
+                "r1": {{ "type": "resistor-axial", "resistance": "330" }},
+                "r2": {{ "type": "resistor-axial", "resistance": "330" }},
+                "to": {{ "type": "{part}" }}
+              }},
+              "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }} }},
+              "wires": [
+                ["board.GPIO12", "r1.a"],
+                ["r1.b", "to.{clock}", {{ "length": "{length}" }}],
+                ["board.GPIO11", "r2.a"],
+                ["r2.b", "to.{data}", {{ "length": "{length}" }}],
+                ["board.GPIO10", "to.{latch}"],{more}
+                ["board.3V3", "to.VCC"],
+                ["board.GND", "to.GND"]
+              ],
+              "ground": "board.GND"
+            }}"#
+        );
+        let project = project("esp32s3-stock-hspi");
+        let path = project.path();
+        fs::write(path.join("scene.jsonc"), scene).unwrap();
+        let mut live = Live::new("t", Files::disk());
+        run(&mut live, path, "open");
+        run(&mut live, path, r#"step --until serial contains "ready""#);
+        let seen = live.seen(&[]).unwrap();
+        let slow = seen.warnings.iter().filter(|d| d.code == "net.slow_edge");
+        slow.count()
+    };
+    let on = r#"["board.3V3", "to.SRCLR"], ["board.GND", "to.OE"],"#;
+    for (part, pins, more) in [
+        ("max7219-matrix-8x8", ["CLK", "DIN", "CS"], ""),
+        ("hc595-dip16", ["SRCLK", "SER", "RCLK"], on),
+    ] {
+        assert_eq!(slow(part, pins, more, "20cm"), 0, "{part}");
+        assert_eq!(slow(part, pins, more, "2m"), 2, "{part}");
+    }
+}
+
 #[test]
 fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
     let scene = r#"{
