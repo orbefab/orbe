@@ -185,11 +185,11 @@ def dip(
 # row span is six times 2.54 mm, so the leads sit on 2.54 mm and enter a
 # breadboard. The drawn leg is the 3.3 mm below the seating plane.
 DISPLAY_BODY = (12.6, 19.0, 8.0)
-DISPLAY_RED = plastic("#C23B2E")
 DISPLAY_PALE = plastic("#B7B2AB")
 # How much of the pale bar under it an unlit segment's red lets through. The viewer and the
 # renderer draw a lit segment solid, so its glow doesn't change.
 DISPLAY_UNLIT = 0.14
+DISPLAY_RED = plastic("#C23B2E", alpha=DISPLAY_UNLIT)
 SLANT = math.tan(math.radians(8.0))  # the digit leans to the right  # verify
 
 
@@ -218,7 +218,8 @@ def seven_segment(face):
         """The six corners of a bar from (x0, y0) to (x1, y1), along X or Y, its ends pointed."""
         length = math.hypot(x1 - x0, y1 - y0)
         ux, uy = (x1 - x0) / length, (y1 - y0) / length
-        at = ((gap, 0.0), (gap + s, -s), (length - gap - s, -s), (length - gap, 0.0), (length - gap - s, s), (gap + s, s))
+        lower = ((gap, 0.0), (gap + s, -s), (length - gap - s, -s))
+        at = (*lower, (length - gap, 0.0), (length - gap - s, s), (gap + s, s))
         return [(x0 + u * ux - v * uy, y0 + u * uy + v * ux) for u, v in at]
 
     dot_x, dot_y = half_w + 1.7, -half_h
@@ -241,6 +242,5 @@ def seven_segment(face):
     children.append(
         paint(bd.Compound([flat(points, height + mark.PRINT_T) for points in outlines.values()]), "pale", DISPLAY_PALE)
     )
-    red = plastic("#C23B2E", alpha=DISPLAY_UNLIT)
-    children += [paint(flat(points, height + 2 * mark.PRINT_T), name, red) for name, points in outlines.items()]
+    children += [paint(flat(points, height + 2 * mark.PRINT_T), name, DISPLAY_RED) for name, points in outlines.items()]
     return children, anchors

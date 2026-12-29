@@ -174,13 +174,28 @@ def led_plates(d, height, pitch=BREADBOARD_PITCH):
     s = min(pitch / 2.0, 0.7 * r)
     w = 0.1 * r
     post = _plate(
-        [(-s - w, LED_PLATE_Z), (-s + w, LED_PLATE_Z), (-s + w, 0.56 * h), (-0.45 * r, 0.6 * h), (-0.45 * r, 0.66 * h),
-         (-0.75 * r, 0.66 * h), (-s - w, 0.6 * h)],
+        [
+            (-s - w, LED_PLATE_Z),
+            (-s + w, LED_PLATE_Z),
+            (-s + w, 0.56 * h),
+            (-0.45 * r, 0.6 * h),
+            (-0.45 * r, 0.66 * h),
+            (-0.75 * r, 0.66 * h),
+            (-s - w, 0.6 * h),
+        ],
         0.2 * r,
     )
     anvil = _plate(
-        [(s - w, LED_PLATE_Z), (s + w, LED_PLATE_Z), (s + w, 0.4 * h), (0.75 * r, 0.5 * h), (0.75 * r, 0.66 * h),
-         (-0.25 * r, 0.66 * h), (-0.25 * r, 0.56 * h), (s - w, 0.42 * h)],
+        [
+            (s - w, LED_PLATE_Z),
+            (s + w, LED_PLATE_Z),
+            (s + w, 0.4 * h),
+            (0.75 * r, 0.5 * h),
+            (0.75 * r, 0.66 * h),
+            (-0.25 * r, 0.66 * h),
+            (-0.25 * r, 0.56 * h),
+            (s - w, 0.42 * h),
+        ],
         0.55 * r,
     )
     return post, anvil

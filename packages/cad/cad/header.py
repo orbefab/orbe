@@ -72,8 +72,7 @@ def row_shape(count):
 
 def row_anchors(count):
     return [
-        glb.Anchor(lead, "pins", (_x(lead, count), 0.0, -PIN_BELOW), also=("housing",))
-        for lead in range(1, count + 1)
+        glb.Anchor(lead, "pins", (_x(lead, count), 0.0, -PIN_BELOW), also=("housing",)) for lead in range(1, count + 1)
     ]
 
 
@@ -122,9 +121,7 @@ def _icsp_xy(lead):
 
 def block_2x3_shape():
     """One block, `housing`, and its pins, `pins`, which stand `ICSP_PIN_ABOVE` above its top."""
-    pins = [
-        box(*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE / 2.0, PIN, PIN, ICSP_PIN_ABOVE) for lead in range(1, 7)
-    ]
+    pins = [box(*_icsp_xy(lead), PLASTIC + ICSP_PIN_ABOVE / 2.0, PIN, PIN, ICSP_PIN_ABOVE) for lead in range(1, 7)]
     children = [
         paint(box(0, 0, PLASTIC / 2.0, 2 * PITCH, 3 * PITCH, PLASTIC), "housing", _BLACK),
         paint(bd.Compound(pins), "pins", _TIN),
