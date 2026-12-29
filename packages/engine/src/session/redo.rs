@@ -113,6 +113,9 @@ impl Session {
         edges.truncate(copy.edges);
         serial.truncate(copy.serial);
         let (delivered, declared) = (self.delivered, std::mem::take(&mut self.declared));
+        if std::env::var_os("REDO_SAYS").is_some() {
+            eprintln!("back from {} to {} exact {} whole {}", at.as_ps(), copy.at.as_ps(), copy.exact, copy.session.actives.runs_i2c_records());
+        }
         redo.count += 1;
         redo.again_ps += at.as_ps() - copy.at.as_ps();
         // Twice as long as what it runs again, so a rail that is let go over and over costs at most
@@ -123,6 +126,9 @@ impl Session {
         redo.exact_from = Time::from_ps(copy.at.as_ps() + forgets);
         (redo.exact, redo.held) = (copy.exact, true);
         *self = (*copy.session).clone();
+        // An input a copy took handed on what came up to it.
+        edges.append(&mut self.edges);
+        serial.append(&mut self.serial);
         (self.edges, self.serial, self.declared) = (edges, serial, declared);
         let _ = delivered;
         let window = copy.at..redo.edges_to;

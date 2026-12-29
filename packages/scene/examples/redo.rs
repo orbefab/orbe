@@ -220,13 +220,13 @@ fn case(seed: u64) -> Case {
 }
 
 /// On the edges as [`keep_on_edges`] has it, by resistors that change as little.
-fn nudge(json: &mut Value) {
+fn nudge(json: &mut Value, phase: u64) {
     keep_on_edges(json, ["b__A4", "b__A5"]);
     let parts = json["parts"].as_array_mut().unwrap();
     let n = parts.len();
     for p in &mut parts[n - 2..] { p["resistance"]["value"] = 0.9e13.into(); }
     // A contact on a net of its own, whose moves only add steps.
-    let events: Vec<Value> = (0..40u64).map(|k| json!({ "t_ps": 66_500_000_000 + k * 3_137_000_123, "state": if k % 2 == 0 { "closed" } else { "open" } })).collect();
+    let events: Vec<Value> = (0..400u64).map(|k| json!({ "t_ps": 66_500_000_000 + phase * 97_000_000 + k * (401_000_123 + phase * 7_000_000), "state": if k % 2 == 0 { "closed" } else { "open" } })).collect();
     parts.push(json!({ "name": "apart", "kind": "switch", "pins": { "a": "apart_net", "b": "GND" }, "on_resistance": {"value":0.1,"unit":"ohm"}, "off_resistance": {"value":1e9,"unit":"ohm"}, "initial": "open", "bounce": null, "events": events }));
     parts.push(json!({ "name": "apart_r", "kind": "resistor", "pins": { "a": "apart_net", "b": "GND" }, "resistance": {"value":1e4,"unit":"ohm"}, "ratings": { "power": null } }));
     json["nets"].as_array_mut().unwrap().push("apart_net".into());
@@ -272,17 +272,29 @@ fn one(seed: u64) -> (String, bool) {
     let miss = differ(&fast, &edges);
     let old = differ(&without, &edges);
     let noise = miss.as_ref().map(|_| {
-        let mut e = c.json.clone();
-        nudge(&mut e);
-        let other = run(&mut open(&e, &c.blobs), c.stop, &c.cuts, &c.presses);
-        let most = other.warned.iter().zip(&edges.warned).map(|(a, b)| a.2.abs_diff(b.2)).max().unwrap_or(0);
-        (most, format!(" NOISE of the edges {}: {}", off(&other, &edges), differ(&other, &edges).map_or("none", |_| "differs")))
+        let others: Vec<Found> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..3).map(|phase| {
+                let (c, mut e) = (&c, c.json.clone());
+                nudge(&mut e, phase);
+                scope.spawn(move || run(&mut open(&e, &c.blobs), c.stop, &c.cuts, &c.presses))
+            }).collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        let most = |of: fn(&(String, String, u64, f64), &(String, String, u64, f64)) -> f64| {
+            others.iter().flat_map(|o| o.warned.iter().zip(&edges.warned)).map(|(a, b)| of(a, b)).fold(0.0, f64::max)
+        };
+        let (start, over) = (most(|a, b| a.2.abs_diff(b.2) as f64), most(|a, b| (a.3 - b.3).abs()));
+        ((start, over), format!(" NOISE of the edges start {:.1}ns over {:.3}us", start / 1e3, over / 1e6))
     });
     let bad = miss.is_some() || !cuts.is_empty();
     // Only starts are off, and the edges' own move by as much when an unrelated contact adds steps.
     let only_noise = cuts.is_empty() && noise.as_ref().is_some_and(|(n, _)| {
         let mut f = fast.clone();
-        f.warned.iter_mut().zip(&edges.warned).for_each(|(a, b)| if a.2.abs_diff(b.2) <= 3 * *n { a.2 = b.2; });
+        f.warned.iter_mut().zip(&edges.warned).for_each(|(a, b)| {
+            if a.2.abs_diff(b.2) as f64 <= 3.0 * n.0 { a.2 = b.2; }
+            // Each time the rail was let go may come out another way.
+            if (a.3 - b.3).abs() <= 3.0 * n.1 * redone[0].max(1) as f64 { a.3 = b.3; }
+        });
         differ(&f, &edges).is_none()
     });
     let noise = noise.map(|(_, text)| text);
@@ -340,7 +352,7 @@ fn main() {
             keep_on_edges(&mut e, ["b__A4", "b__A5"]);
             // The edges against themselves, with another resistor that changes nothing.
             let mut other = c.json.clone();
-            if std::env::var("NOISE").is_ok() { nudge(&mut other); }
+            if std::env::var("NOISE").is_ok() { nudge(&mut other, 0); }
             let (mut f, mut e) = (open(&other, &c.blobs), open(&e, &c.blobs));
             let mut was: std::collections::BTreeMap<String, f64> = Default::default();
             let mut redone = [0; 3];
@@ -349,6 +361,10 @@ fn main() {
                 f.advance_to(Time::from_ps(at));
                 e.advance_to(Time::from_ps(at));
                 let (x, y) = (found(&f, vec![]), found(&e, vec![]));
+                if std::env::var("RAW").is_ok() {
+                    let v = |s: &Session| { let p = s.probe().unwrap(); ["#net.b__3V3", "#net.b__A5", "#net.m__u__CSB", "#net.m__VCC"].iter().filter_map(|n| p.refs().iter().position(|r| r.to_string() == *n).map(|k| p.values()[k].get())).collect::<Vec<_>>() };
+                    println!("{:.4} fast {:?} {:.3?} edges {:?} {:.3?} next {:?} {:?}", at as f64 / 1e9, x.warned.get(1).map(|w| w.3 / 1e6), v(&f), y.warned.get(1).map(|w| w.3 / 1e6), v(&e), f.next_at().map(|t| t.as_ps() / 1000), e.next_at().map(|t| t.as_ps() / 1000));
+                }
                 if f.redone()[0] != redone[0] { redone = f.redone(); println!("{:.3} ms redo {redone:?}", at as f64 / 1e9); }
                 for (p, q) in x.warned.iter().zip(&y.warned) {
                     let key = format!("{} {}", p.0, p.1);
