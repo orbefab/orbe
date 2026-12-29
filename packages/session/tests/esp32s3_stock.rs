@@ -1607,8 +1607,7 @@ fn a_stock_littlefs_sketch_formats_writes_appends_remounts_and_reads_back() {
 /// Written flash survives the board's USB supply dropping to 0 V for 500 us and returning inside
 /// a session, and a button-driven read-modify-write after it. The board's 3.3 V capacitors carry
 /// the chip's draw through the dip, down to about 2.93 V, above its 2.44 V brown-out. A loss of
-/// about 2 ms or more browns it out, and the run ends with `chip.power_on_restart` when the
-/// supply returns, since the `esp32s3` model does not boot again.
+/// about 2 ms or more browns it out, and the chip starts again when the supply returns.
 #[test]
 fn written_flash_survives_a_supply_dip_in_a_session() {
     let dir = project("esp32s3-stock-preferences");
@@ -1800,9 +1799,9 @@ fn schedule_devkit_usb_brownout(project_dir: &Path, drop_ps: u64, restore_ps: u6
 
 /// Dropping the DevKitC-1's 5 V rail to 0 V mid-run discharges 3V3 below 2.44 V: the LED turns
 /// off and stays off across blink periods, driven/pulled GPIO pins release to unpowered, serial
-/// stops, and restoring 5 V stops the run with `chip.power_on_restart`.
+/// stops, and restoring 5 V starts the sketch again.
 #[test]
-fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
+fn devkitc_supply_drop_stops_led_serial_and_pins_and_its_return_starts_them() {
     // Part 1: stock blink sketch with external 100 kohm pull-downs on TX (UART0 TXD driven high)
     // and GPIO20 (USB D+ 2.4 kohm pull-up) so we can verify pins release to unpowered.
     let blink_dir = project("esp32s3-stock-blink");
@@ -1865,33 +1864,16 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
     run(&mut live, blink_dir.path(), "expect @board.GPIO20 low");
     run(&mut live, blink_dir.path(), "expect @board.GPIO20 < 0.05V");
 
-    // Step past 1000 ms where 5 V returns: run must fault with chip.power_on_restart.
-    let step = Command::parse("step 100ms", blink_dir.path())
-        .unwrap()
-        .unwrap();
-    let reply = live.run(&step);
-    assert!(
-        !reply.ok(),
-        "restoring 5 V after power loss must stop with chip.power_on_restart: {}",
-        reply.text()
-    );
-    assert!(
-        reply.text().contains("chip.power_on_restart"),
-        "expected chip.power_on_restart, got:\n{}",
-        reply.text()
-    );
-    let snap = live
-        .run(
-            &Command::parse("snapshot", blink_dir.path())
-                .unwrap()
-                .unwrap(),
-        )
-        .text();
-    assert!(
-        snap.contains("error[chip.power_on_restart]")
-            && snap.contains("power-on restart of the ESP32-S3 is not simulated yet"),
-        "snapshot missing power-on restart error:\n{snap}"
-    );
+    // Past 1000 ms, where 5 V returns, the sketch starts again and lights the LED.
+    run(&mut live, blink_dir.path(), "step 300ms");
+    run(&mut live, blink_dir.path(), "expect @led1 lit");
+    run(&mut live, blink_dir.path(), "expect @board.GPIO4 high");
+    run(&mut live, blink_dir.path(), "expect @board.TX high");
+    run(&mut live, blink_dir.path(), "expect @board.GPIO20 high");
+    let Data::Snapshot(back) = run(&mut live, blink_dir.path(), "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(printed(&back).matches("ready").count(), 2);
 
     // Part 2: stock serial counter sketch (prints "tick" every 100 ms).
     let serial_dir = project("esp32s3-stock-serial");
@@ -1931,21 +1913,21 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
         "serial must stop while unpowered"
     );
 
-    // Step past 950 ms where 5 V returns: faults with chip.power_on_restart.
-    let step = Command::parse("step 100ms", serial_dir.path())
-        .unwrap()
-        .unwrap();
-    let reply = live.run(&step);
+    // Past 950 ms, where 5 V returns, the sketch starts again.
+    run(&mut live, serial_dir.path(), "step 300ms");
+    let Data::Snapshot(back) = run(&mut live, serial_dir.path(), "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let since = printed(&back)[printed(&after).len()..].to_string();
     assert!(
-        !reply.ok() && reply.text().contains("chip.power_on_restart"),
-        "expected chip.power_on_restart on power return, got:\n{}",
-        reply.text()
+        since.trim_start().starts_with("ready\ntick\ntick"),
+        "{since:?}"
     );
 }
 
 /// Stepping an ideal `3V3` rail on the DevKitC-1 from 0 V to exactly 3.0 V (which is both the
 /// ESP32-S3's Table 5-2 minimum and the onboard SK68XXMINI-HS RGB LED's 3.0 V `min_supply`)
-/// completes promptly, boots into `"ready"`, keeps ticking, and raises no `chip.power_on_restart`.
+/// completes promptly, boots into `"ready"` and keeps ticking.
 #[test]
 fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
     let dir = project("esp32s3-stock-serial");
@@ -2025,13 +2007,6 @@ fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
         printed(&after).matches("tick").count() >= 2,
         "expected chip to keep ticking after ready, got: {:?}",
         after.serial
-    );
-    let snap_text = live
-        .run(&Command::parse("snapshot", dir.path()).unwrap().unwrap())
-        .text();
-    assert!(
-        !snap_text.contains("chip.power_on_restart"),
-        "cold start to 3.0 V must not raise chip.power_on_restart:\n{snap_text}"
     );
 }
 

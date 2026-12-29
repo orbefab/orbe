@@ -776,7 +776,7 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
         "{gaps}"
     );
     assert!(gaps.contains("    clamp diodes: "), "{gaps}");
-    assert!(gaps.contains("    power-on restart: "), "{gaps}");
+    assert!(gaps.contains("    brown-out reset: "), "{gaps}");
     assert!(
         gaps.contains("    LNA_IN: The real chip's radio works through this pin"),
         "{gaps}"

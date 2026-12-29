@@ -136,7 +136,6 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.strap", Group::BuildProblem),
     ("chip.flash_pin", Group::BuildProblem),
-    ("chip.power_on_restart", Group::BuildProblem),
     ("chip.unmapped_load", Group::OrbeLimit),
     ("chip.psram_past_end", Group::OrbeLimit),
     ("chip.unmodeled_register", Group::OrbeLimit),
@@ -232,7 +231,6 @@ impl Subject {
             | "chip.fault_restart"
             | "chip.strap"
             | "chip.flash_pin"
-            | "chip.power_on_restart"
             | "rating.temperature"
             | "network.http"
             | "network.tls"
@@ -2445,21 +2443,6 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's supply returned after power loss, and power-on restart is not simulated yet. It
-    /// ends the run.
-    ///
-    /// Refs are the chip. `t_ps` is 1 ps after the supply returned to the chip's operating range
-    /// following a brown-out. It ends the run.
-    ///
-    /// When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.5.5
-    /// `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level; ESP32-S3 Series
-    /// Datasheet v2.2 Section 2.5.3), the chip stops executing instructions, stops all peripherals
-    /// and releases every GPIO pad to off (leaving only pad leakage). When `V(VCC) - V(GND)` rises
-    /// back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended
-    /// operating `VDD`) after a power loss, the run stops here because booting again from power-on
-    /// is not simulated yet. A chip that starts unpowered at t = 0 and powers on once does not
-    /// raise this error.
-    ChipPowerOnRestart { part: Ref, at: Time },
     /// A chip's core loaded from `address` from `pc`, in a cache window where the MMU maps no
     /// flash. It ends the run.
     ///
@@ -3721,7 +3704,6 @@ impl Diagnostic {
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipStrap { .. } => "chip.strap",
             Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
-            Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
             Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
             Diagnostic::ChipUnmodeledRegister { .. } => "chip.unmodeled_register",
@@ -3839,7 +3821,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { .. }
             | Diagnostic::ChipStrap { .. }
             | Diagnostic::ChipFlashPin { .. }
-            | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
             | Diagnostic::TraceTooLarge { .. } => Severity::Error,
@@ -3877,7 +3858,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipStrap { at, .. }
             | Diagnostic::ChipFlashPin { at, .. }
-            | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
             | Diagnostic::ChipPsramPastEnd { at, .. }
             | Diagnostic::ChipUnmodeledRegister { at, .. }
@@ -3979,7 +3959,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipStrap { part, .. }
             | Diagnostic::ChipFlashPin { part, .. }
-            | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
             | Diagnostic::ChipPsramPastEnd { part, .. }
             | Diagnostic::ChipUnmodeledRegister { part, .. } => vec![part.clone()],
@@ -5406,13 +5385,6 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipPowerOnRestart { part, at } => {
-                let part = namer(part);
-                format!(
-                    "{part} supply returned at {}; power-on restart of the ESP32-S3 is not simulated yet",
-                    time(at.as_ps())
-                )
-            }
             Diagnostic::ChipUnmappedLoad {
                 part,
                 at,
@@ -5600,8 +5572,7 @@ impl Diagnostic {
             Diagnostic::NetlistDuplicate { .. }
             | Diagnostic::NetFloating { .. }
             | Diagnostic::NetShort { .. }
-            | Diagnostic::ChipFloatingInput { .. }
-            | Diagnostic::ChipPowerOnRestart { .. } => {
+            | Diagnostic::ChipFloatingInput { .. } => {
                 serde_json::json!({})
             }
             Diagnostic::NetlistUnknownNet { net, .. } => serde_json::json!({ "net": net }),

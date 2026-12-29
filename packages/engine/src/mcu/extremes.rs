@@ -919,7 +919,6 @@ mod tests {
         "chip.unsettled",
         "chip.supply_cycling",
         "chip.restart",
-        "chip.power_on_restart",
         "chip.strap",
         "chip.floating_input",
         "chip.link_levels",

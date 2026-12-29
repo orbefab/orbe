@@ -187,8 +187,6 @@ pub enum Fault {
     Clock(Pc),
     /// The store at this PC reset the chip for this cause.
     FaultRestart(ResetCause, Pc),
-    /// Supply returned after power loss; power-on restart is not simulated yet.
-    PowerOnRestart,
     /// The store at this PC set something the model does not run.
     Refused(Refused, Pc),
     /// The load at `pc` read `address` in a cache window, where the MMU maps no flash.
@@ -579,10 +577,10 @@ impl Esp32s3 {
         self.soc.spi1.busy_until(now)
     }
 
-    /// Resets the chip as a `CHIP_PU` low-to-high chip reset does: clears cores, SRAM, RTC memory
-    /// and all internal peripherals, preserves external SPI flash contents (with MMU entries
-    /// invalidated and remapped by the boot path), and sets `RTC_CNTL_RESET_STATE_REG` to
-    /// `POWERON_RESET` (`0x01`).
+    /// Resets the chip as a `CHIP_PU` low-to-high chip reset or a power-on does: clears cores,
+    /// SRAM, RTC memory and all internal peripherals, preserves external SPI flash contents (with
+    /// MMU entries invalidated and remapped by the boot path), and sets
+    /// `RTC_CNTL_RESET_STATE_REG` to `POWERON_RESET` (`0x01`).
     pub(crate) fn reset_chip_pu(&mut self) {
         let mut flash = self.soc.take_flash();
         if let Some(flash) = flash.as_mut() {

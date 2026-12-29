@@ -75,7 +75,6 @@ A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a co
 | `FaultRestart` | `chip.fault_restart` |
 | `Strap` | `chip.strap` |
 | `FlashPin` | `chip.flash_pin` |
-| `PowerOnRestart` | `chip.power_on_restart` |
 | `UnmappedLoad` | `chip.unmapped_load` |
 | `PsramPastEnd` | `chip.psram_past_end` |
 

@@ -842,16 +842,6 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`, `flash_quad_pin`, and the run goes on without the second, which then only guards the flash's settings.
 
-## chip.power_on_restart
-
-Severity `error`. Group `build_problem`. `data` is `{}`.
-
-A chip's supply returned after power loss, and power-on restart is not simulated yet. It ends the run.
-
-Refs are the chip. `t_ps` is 1 ps after the supply returned to the chip's operating range following a brown-out. It ends the run.
-
-When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.5.5 `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level; ESP32-S3 Series Datasheet v2.2 Section 2.5.3), the chip stops executing instructions, stops all peripherals and releases every GPIO pad to off (leaving only pad leakage). When `V(VCC) - V(GND)` rises back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended operating `VDD`) after a power loss, the run stops here because booting again from power-on is not simulated yet. A chip that starts unpowered at t = 0 and powers on once does not raise this error.
-
 ## chip.unmapped_load
 
 Severity `error`. Group `orbe_limit`. `data` holds `address`, `pc` and `symbol`.
@@ -1280,7 +1270,6 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.fault_restart` | `build_problem` |
 | `chip.strap` | `build_problem` |
 | `chip.flash_pin` | `build_problem` |
-| `chip.power_on_restart` | `build_problem` |
 | `chip.unmapped_load` | `orbe_limit` |
 | `chip.psram_past_end` | `orbe_limit` |
 | `chip.unmodeled_register` | `orbe_limit` |
