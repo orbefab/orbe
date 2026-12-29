@@ -2,8 +2,8 @@
   "part": "sk68xxmini-hs",
   "source": {
     "script": "model.py",
-    "sha256": "1e8aea1084a2ccada9e647183af6004bb70135fc4c563e9de8462630c50e8743",
-    "bytes": 2793
+    "sha256": "1b0f22a7d675f74570781eaea3aa377277af1316fedab7b0df190f8ceeb23b4c",
+    "bytes": 2905
   },
   "files": {
     "sk68xxmini-hs.glb": {

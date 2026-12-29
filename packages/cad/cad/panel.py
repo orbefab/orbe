@@ -48,12 +48,14 @@ def front(panel, active, active_y, ledge, driver, tail_wide):
     ]
     chip_wide, chip_deep = driver
     chip_y = near + EDGE + (ledge - 1.5 * EDGE) * 0.6
-    chip = _span(-chip_wide / 2.0, chip_wide / 2.0, chip_y - chip_deep / 2.0, chip_y + chip_deep / 2.0, z + mark.PRINT_T)
+    chip_near, chip_far = chip_y - chip_deep / 2.0, chip_y + chip_deep / 2.0
+    chip = _span(-chip_wide / 2.0, chip_wide / 2.0, chip_near, chip_far, z + mark.PRINT_T)
     # A few of the traces, from the driver's long side out to the tail's width.
     traces = []
     for k in range(TRACES):
         along = (k / (TRACES - 1) - 0.5) * 2.0
-        traces += mark.track(((along * chip_wide / 2.2, chip_y - chip_deep / 2.0), (along * tail_wide / 2.0, near + EDGE)), z, 0.14)
+        run = ((along * chip_wide / 2.2, chip_near), (along * tail_wide / 2.0, near + EDGE))
+        traces += mark.track(run, z, 0.14)
     return [
         paint(bd.Compound([*rim, *traces, chip]), "glass-edge", _EDGE),
         paint(bd.Compound(polarizer), "polarizer", _POLARIZER),

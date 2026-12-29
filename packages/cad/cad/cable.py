@@ -305,10 +305,12 @@ def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
         along = plug.relief * k / (RELIEF_RINGS + 0.5)
         r = relief_r0 + (CABLE_D / 2.0 + 0.35 - relief_r0) * along / plug.relief + 0.3
         turns = (math.tau * i / 16 for i in range(16))
-        rings.append(_prism(tuple((r * math.cos(a), r * math.sin(a)) for a in turns), end - along - 0.4, end - along + 0.4, zc))
+        round_ = tuple((r * math.cos(a), r * math.sin(a)) for a in turns)
+        rings.append(_prism(round_, end - along - 0.4, end - along + 0.4, zc))
     children.append(paint(bd.Compound(rings), "rings", _BOOT))
+    across = wide - 2.0 * plug.boot_round - 1.0
     ridges = [
-        bd.Pos(back - length * 0.45 - 2.0 * k, 0, zc + tall / 2.0 + 0.1) * bd.Box(0.9, wide - 2.0 * plug.boot_round - 1.0, 0.4)
+        bd.Pos(back - length * 0.45 - 2.0 * k, 0, zc + tall / 2.0 + 0.1) * bd.Box(0.9, across, 0.4)
         for k in range(RIDGES)
     ]
     children.append(paint(bd.Compound(ridges), "ridges", _JACKET))

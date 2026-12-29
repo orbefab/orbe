@@ -31,6 +31,8 @@ BODY = (3.7, 3.50, 1.80)  # above the pads, so the overall height is 1.95
 PAD_T = 0.15  # verify, the sheet gives no pad thickness
 PAD = (0.9, 0.8)  # along the 3.7 side, along the 3.50 side
 LENS_R = 1.425  # diameter 2.85
+# The driver (x, y, long, wide), the three emitters and their radius, in the window.  # verify
+_DIES = ((-0.3, 0.0, 0.7, 0.9), ((0.45, -0.4), (0.45, 0.0), (0.45, 0.4)), 0.13)
 # lead, x, y. Section 6, top view.
 PADS = (
     (1, 1.39, -0.89),  # GND
@@ -54,7 +56,7 @@ def sk68xxmini_hs_shape():
     children = [
         paint(box(0, 0, PAD_T + bh / 2.0, bx, by, bh) - lens - cut, "body", _WHITE),
         paint(cyl_z(0, 0, top - 0.45, top, LENS_R), "lens", _LENS),
-        paint(pixel_dies(top + 0.01, (-0.3, 0.0, 0.7, 0.9), ((0.45, -0.4), (0.45, 0.0), (0.45, 0.4)), 0.13), "chip", DIE),
+        paint(pixel_dies(top + 0.01, *_DIES), "chip", DIE),
     ]
     for lead, x, y in PADS:
         children.append(paint(box(x, y, PAD_T / 2.0, px, py, PAD_T), f"lead-{lead}", _TIN))
