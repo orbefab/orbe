@@ -40,7 +40,7 @@
       "children": 28,
       "lowest_node": "usb_serial/(unnamed)",
       "z_mm": 0.77,
-      "draw_calls": 138
+      "draw_calls": 77
     }
   }
 }
