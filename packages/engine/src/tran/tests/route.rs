@@ -825,7 +825,7 @@ fn s3_spi2_miso_through_a_series_resistor_faults_on_read() {
     let message = session.fault().unwrap().message_with(&|r| r.to_string());
     assert!(
         message.contains("this is orbe's limit, not a fault it found in the build")
-            && message.contains("ask the maker before you change the sketch"),
+            && message.contains("it runs without #rmiso.pin.a on that net"),
         "{message}"
     );
 }

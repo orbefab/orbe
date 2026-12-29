@@ -705,7 +705,7 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
         "esp32s3-stock-rtcio",
         &[
             "step 300ms",
-            r#"expect serial contains "adc 1779 1178 2430 spi ff""#,
+            r#"expect serial contains "adc 1779 1178 2430 spi 00""#,
             r#"expect serial contains "ready""#,
             "expect @board.GPIO7 high",
             "expect @board.GPIO8 high",
@@ -876,6 +876,44 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_shows_its_colours() {
       "ground": "board.GND"
     }"#;
     shows_its_first_colours(scene);
+}
+
+/// Each start sends `0xA0` and its count to the 74HC595 and a green to the pixels behind the level
+/// shifter. Each sleep cuts a longer SPI transfer, so no pin moves until the wake.
+#[test]
+fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer() {
+    let (project, mut live) = open("esp32s3-stock-sendsleep");
+    let path = project.path();
+    for boot in 1..3u8 {
+        run(
+            &mut live,
+            path,
+            &format!(r#"step --until serial contains "sent {boot}" --timeout 200ms"#),
+        );
+        run(&mut live, path, "step 1ms");
+        let shown = |live: &mut Live| {
+            for (bit, output) in ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"]
+                .iter()
+                .enumerate()
+            {
+                let level = match (0xa0 | boot) >> bit & 1 {
+                    1 => "> 3V",
+                    _ => "< 0.3V",
+                };
+                run(live, path, &format!("expect @shift.{output} {level}"));
+            }
+        };
+        shown(&mut live);
+        for pixel in 1..9 {
+            let want = format!("expect @stick.px{pixel} rgb(0,{},0)", 16 * boot);
+            run(&mut live, path, &want);
+        }
+        run(&mut live, path, "step 40ms");
+        let asleep = Command::parse("step 30ms", path).unwrap().unwrap();
+        let text = live.run(&asleep).text();
+        assert!(!text.contains("edges"), "asleep: {text}");
+        shown(&mut live);
+    }
 }
 
 #[test]
