@@ -304,7 +304,7 @@ impl Held {
         }
         let chip_time = stepping && matches!(&job.request, Ok(request) if request.chip_time);
         if chip_time {
-            self.live.look_at_chips(chip_time::EVERY_PS);
+            self.live.look_at_chips();
         }
         let played = match command {
             Command::Pause => self.played.as_ref().and_then(PlayClock::pace),

@@ -21,7 +21,7 @@ fn steps(block: &str, looks: bool) -> (Vec<String>, Vec<Places>, Vec<Vec<u8>>) {
     // The second starts and ends inside an engine step.
     for step in ["step 250ms", "step 1100us", "step 50ms"] {
         if looks {
-            live.look_at_chips(10_000_000);
+            live.look_at_chips();
         }
         said.push(run(&mut live, step));
         live.end_looks(|_, places, images| {
@@ -40,8 +40,8 @@ fn looks_change_nothing_of_a_nano() {
     assert_eq!(plain, looked);
     assert!(none.is_empty());
     let looks: Vec<u64> = saw.iter().map(|places| places.values().sum()).collect();
-    // One look each 10 us, from the end of the reset delay on, 66 ms after power-on.
-    assert!(looks[0].abs_diff(18_400) < 100, "{looks:?}");
+    // One look each 10 us, the first in the reset delay after power-on.
+    assert!(looks[0].abs_diff(25_000) < 100, "{looks:?}");
     assert!(looks[1].abs_diff(110) < 3, "{looks:?}");
     assert!(looks[2].abs_diff(5_000) < 3, "{looks:?}");
 }

@@ -8,19 +8,17 @@
 //! Each look counts once, for the innermost function of the sketch it is inside of. So a
 //! function's line holds the library code it calls, and not the sketch's other functions.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use addr2line::gimli::{self, Dwarf, EndianSlice, LittleEndian};
+use addr2line::gimli::{self, AttributeValue, Dwarf, EndianSlice, LittleEndian, UnitOffset};
+use cpp_demangle::{DemangleOptions, Symbol};
 use object::read::elf::ElfFile32;
 use object::{Object, ObjectSection, ObjectSymbol, SectionKind, SymbolKind};
 use orbe_mcu::{Doing, Place};
 use orbe_session::{ChipTime, Files, Live, Places, Share};
-
-/// Ps from one look to the next, about. A second is 100,000 looks, so a share is within 0.3 of a
-/// percent.
-pub(super) const EVERY_PS: u64 = 10_000_000;
 
 /// The most lines a CPU's list prints, and the least share of a line and of a part of one.
 const LINES: usize = 9;
@@ -99,15 +97,18 @@ fn holds(image: &[u8], code: &[u8]) -> bool {
 
 /// A function on the way to where a CPU stands, and the source file it stands in there.
 struct Function {
+    /// As the compiler writes it, such as `_Z8drawBallv`.
     name: String,
     file: String,
+    /// An address in it, and its entry in the debug info there.
+    entry: Option<(u32, UnitOffset)>,
 }
 
 impl Function {
     /// An interrupt's name is a number on an AVR, so its library or its file tells more.
     fn label(self) -> String {
         if !self.name.starts_with("__vector_") {
-            return self.name;
+            return plain(&self.name);
         }
         let library = self.file.split_once("/libraries/").map(|(_, file)| file);
         let label = match library {
@@ -146,11 +147,22 @@ const ROM: &str = "ROM or bootloader";
 /// alone.
 const ROM_LEN: u32 = 1024;
 
+type Bytes<'a> = EndianSlice<'a, LittleEndian>;
+
+/// The line of what is around a function in the source, and the classes it is in, such as
+/// `Ring<16>::`.
+type Around = (Option<u64>, String);
+
+/// The name a line prints, and the one that tells it from another of that name.
+type Line = (String, String);
+
 /// The functions of an ELF, by address.
 struct Names<'a> {
-    lines: addr2line::Context<EndianSlice<'a, LittleEndian>>,
+    lines: addr2line::Context<Bytes<'a>>,
     /// Each function's address and name, by address.
-    symbols: Vec<(u32, String)>,
+    symbols: Vec<(u32, &'a str)>,
+    /// What is around each function of the sketch looked up, by its entry in the debug info.
+    classes: RefCell<BTreeMap<usize, Option<Around>>>,
     /// Its largest section of code.
     code: &'a [u8],
 }
@@ -182,7 +194,10 @@ impl<'a> Names<'a> {
         }
         symbols.sort();
         symbols.dedup_by_key(|symbol| symbol.0);
-        let symbols = (symbols.into_iter().map(|(at, _, name)| (at, plain(name)))).collect();
+        let symbols = (symbols
+            .into_iter()
+            .map(|(at, _, name)| (at, source_name(name))))
+        .collect();
         let largest = code().max_by_key(|s| s.size())?;
         let section = |id: gimli::SectionId| {
             let data = (file.section_by_name(id.name())).and_then(|s| s.data().ok());
@@ -191,15 +206,16 @@ impl<'a> Names<'a> {
         Some(Names {
             lines: addr2line::Context::from_dwarf(Dwarf::load(section).ok()?).ok()?,
             symbols,
+            classes: RefCell::default(),
             code: largest.data().ok().filter(|code| !code.is_empty())?,
         })
     }
 
     /// The addresses of symbol `k`, and its name.
     fn symbol(&self, k: usize) -> (Range<u32>, &str) {
-        let (at, name) = &self.symbols[k];
+        let (at, name) = self.symbols[k];
         let end = self.symbols.get(k + 1).map_or(at + 1, |next| next.0);
-        (*at..end, name)
+        (at..end, name)
     }
 
     /// The index of the symbol whose code holds `pc`.
@@ -215,16 +231,18 @@ impl<'a> Names<'a> {
                 if let Some(name) = frame.function.as_ref().and_then(|f| f.raw_name().ok()) {
                     let file = frame.location.and_then(|at| at.file).unwrap_or_default();
                     found.push(Function {
-                        name: plain(&name),
+                        name: source_name(&name).to_string(),
                         file: file.replace('\\', "/"),
+                        entry: frame.dw_die_offset.map(|entry| (pc, entry)),
                     });
                 }
             }
         }
         if found.is_empty() {
             found.extend(self.symbol_at(pc).map(|k| Function {
-                name: self.symbols[k].1.clone(),
+                name: self.symbols[k].1.to_string(),
                 file: String::new(),
+                entry: None,
             }));
         }
         found
@@ -242,7 +260,7 @@ impl<'a> Names<'a> {
                 .filter(|function| wanted.contains(&&*function.name))
                 .find_map(|function| Some(function.file.rsplit_once('/')?.0.to_string() + "/"))
         };
-        folder(&["setup", "loop"]).or_else(|| folder(&["app_main"]))
+        folder(&["setup", "loop", "_Z5setupv", "_Z4loopv"]).or_else(|| folder(&["app_main"]))
     }
 
     /// The functions `place` is inside of, innermost first, up to an interrupt's own.
@@ -264,14 +282,57 @@ impl<'a> Names<'a> {
         chain
     }
 
+    /// A function of the sketch by the debug info, which every compiler writes alike: its name in
+    /// its classes, and with where it is declared. A lambda has no name, so its place is one.
+    fn own(&self, function: &Function) -> Option<Line> {
+        let (pc, mut entry) = function.entry?;
+        let unit = self.lines.find_dwarf_and_unit(u64::from(pc));
+        let unit = unit.skip_all_loads()?;
+        let (mut line, mut name) = (None, None);
+        // A copy folded into a caller refers to its function, and that to what its class declares.
+        for _ in 0..4 {
+            let read = unit.entry(entry).ok()?;
+            line = line.or(read.attr_value(gimli::DW_AT_decl_line));
+            name = name.or(read.attr_value(gimli::DW_AT_name));
+            let origin = read.attr_value(gimli::DW_AT_abstract_origin);
+            match origin.or(read.attr_value(gimli::DW_AT_specification)) {
+                Some(AttributeValue::UnitRef(origin)) => entry = origin,
+                _ => break,
+            }
+        }
+        let key = entry.to_debug_info_offset(&unit.header)?.0;
+        let mut classes = self.classes.borrow_mut();
+        let around = classes.entry(key).or_insert_with(|| around(&unit, entry));
+        let (class_line, classes) = around.as_ref()?;
+        let name = unit.attr_string(name?).ok()?.to_string_lossy();
+        let (symbol, name) = (name.starts_with("_Z"), plain(source_name(&name)));
+        let line = line.and_then(|line| line.udata_value());
+        let file = function.file.rsplit('/').next()?;
+        let bare = ["operator()", "_FUN"]
+            .iter()
+            .any(|bare| name.starts_with(bare));
+        if line.is_none() && bare || name.contains("{lambda(") {
+            let name = format!("lambda at {file}:{}", (*class_line)?);
+            return Some((name.clone(), name));
+        }
+        let name = if symbol {
+            name
+        } else {
+            format!("{classes}{name}")
+        };
+        let line = line.or(*class_line)?;
+        Some((name.clone(), format!("{name} at {file}:{line}")))
+    }
+
     /// The line `place` counts for, and the part of it.
-    fn line(&self, sketch: &str, place: &Place) -> (String, String) {
+    fn line(&self, sketch: &str, place: &Place) -> (Line, String) {
+        let line = |name: &str| (name.to_string(), name.to_string());
         if place.doing == Doing::StartsUp {
-            return ("starting up".to_string(), "itself".to_string());
+            return (line("starting up"), "itself".to_string());
         }
         let mut chain = self.chain(place);
         let own = chain.iter().position(|f| f.is_of(sketch));
-        let (line, within) = if place.doing == Doing::Sleeps {
+        let (name, within) = if place.doing == Doing::Sleeps {
             ("waiting", Some("asleep".to_string()))
         } else if let Some(k) = chain[..own.unwrap_or(chain.len())]
             .iter()
@@ -281,7 +342,8 @@ impl<'a> Names<'a> {
         } else if let Some(k) = own {
             let own = chain.remove(k);
             let called = k.checked_sub(1).map(|k| chain.swap_remove(k).label());
-            return (own.name, called.unwrap_or_else(|| "itself".to_string()));
+            let name = self.own(&own).unwrap_or_else(|| line(&plain(&own.name)));
+            return (name, called.unwrap_or_else(|| "itself".to_string()));
         } else if chain.last().is_some_and(Function::is_interrupt) {
             ("interrupts", chain.pop().map(Function::label))
         } else {
@@ -289,39 +351,54 @@ impl<'a> Names<'a> {
             let root = chain.into_iter().rfind(|f| f.name != ROM);
             ("the rest", root.map(Function::label))
         };
-        (line.to_string(), within.unwrap_or_else(|| ROM.to_string()))
+        (line(name), within.unwrap_or_else(|| ROM.to_string()))
     }
 }
 
-/// A C++ symbol as the source writes it, such as `Adafruit_GFX::fillCircle`, with no arguments.
-/// Any other name stays, without the `.part.3` a compiler adds.
-fn plain(name: &str) -> String {
-    let name = name.split('.').next().unwrap_or(name);
-    let Some(rest) = name.strip_prefix("_Z") else {
-        return name.to_string();
-    };
-    let mut rest = rest.trim_start_matches(['Z', 'N', 'K', 'L', 'S', 't']);
-    let mut words: Vec<&str> = Vec::new();
-    loop {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let Some((word, after)) = (rest[..digits].parse::<usize>().ok())
-            .and_then(|len| rest[digits..].split_at_checked(len))
-        else {
-            break;
+/// What is around `entry` of `unit`.
+fn around(unit: &gimli::UnitRef<Bytes>, entry: UnitOffset) -> Option<Around> {
+    let mut around: Vec<Around> = Vec::new();
+    let mut entries = unit.entries();
+    while let Ok(Some(read)) = entries.next_dfs() {
+        around.truncate(usize::try_from(read.depth()).ok()?);
+        if read.offset() == entry {
+            let line = around.last()?.0;
+            return Some((line, around.into_iter().map(|(_, class)| class).collect()));
+        }
+        let class = match read.tag() {
+            gimli::DW_TAG_class_type | gimli::DW_TAG_structure_type | gimli::DW_TAG_namespace => {
+                let name = read.attr_value(gimli::DW_AT_name);
+                let name = name.and_then(|name| unit.attr_string(name).ok());
+                name.map(|name| name.to_string_lossy().into_owned() + "::")
+            }
+            _ => None,
         };
-        words.push(word);
-        rest = after;
+        let line = read.attr_value(gimli::DW_AT_decl_line);
+        let line = line.and_then(|line| line.udata_value());
+        around.push((line, class.unwrap_or_default()));
     }
-    if words.is_empty() {
-        return name.to_string();
-    }
-    words.join("::")
+    None
+}
+
+/// A C++ symbol as the source writes it, such as `Adafruit_GFX::fillCircle`, with no arguments.
+/// Any other name stays.
+fn plain(name: &str) -> String {
+    let options = DemangleOptions::new().no_return_type().no_params();
+    let symbol = Symbol::new(name).ok();
+    let read = symbol.and_then(|symbol| symbol.demangle_with_options(&options).ok());
+    let read = read.unwrap_or_else(|| name.to_string());
+    read.trim_end_matches(" const").to_string()
+}
+
+/// A name without the `.part.3`, or `$part$3`, a compiler adds.
+fn source_name(name: &str) -> &str {
+    name.split(['.', '$']).next().unwrap_or(name)
 }
 
 /// Where the time of each CPU of `board` went.
 fn time_of(board: &str, names: &Names, sketch: &str, places: &Places) -> Vec<ChipTime> {
     let two = places.keys().any(|place| place.cpu > 0);
-    let mut cpus: BTreeMap<u8, BTreeMap<String, BTreeMap<String, u64>>> = BTreeMap::new();
+    let mut cpus: BTreeMap<u8, BTreeMap<Line, BTreeMap<String, u64>>> = BTreeMap::new();
     for (place, count) in places {
         let (line, within) = names.line(sketch, place);
         let lines = cpus.entry(place.cpu).or_default();
@@ -330,6 +407,11 @@ fn time_of(board: &str, names: &Names, sketch: &str, places: &Places) -> Vec<Chi
     (cpus.into_iter())
         .map(|(cpu, lines)| {
             let all: u64 = lines.values().flat_map(BTreeMap::values).sum();
+            let names: Vec<String> = lines.keys().map(|(name, _)| name.clone()).collect();
+            let lines = lines.into_iter().map(|((name, whole), parts)| {
+                let same = names.iter().filter(|other| **other == name).count();
+                (if same > 1 { whole } else { name }, parts)
+            });
             let share = |name, count: u64, within| Share {
                 name,
                 share: count as f64 / all as f64,
@@ -341,7 +423,7 @@ fn time_of(board: &str, names: &Names, sketch: &str, places: &Places) -> Vec<Chi
                     false => board.to_string(),
                 },
                 unnamed: None,
-                shares: largest_first(lines.into_iter().map(|(name, parts)| {
+                shares: largest_first(lines.map(|(name, parts)| {
                     let count = parts.values().sum();
                     let parts = parts
                         .into_iter()
@@ -377,19 +459,19 @@ pub(super) fn text(times: &[ChipTime]) -> String {
             .count();
         let (lines, more) = time.shares.split_at(shown);
         for line in lines {
-            let parts: Vec<&Share> = (line.within.iter().take(3))
-                .filter(|part| part.share >= LEAST)
+            let parts = line
+                .within
+                .iter()
+                .take(3)
+                .filter(|part| part.share >= LEAST);
+            let parts: Vec<String> = parts
+                .map(|part| format!("{} {}", part.name, percent(part.share)))
                 .collect();
-            let parts = match parts[..] {
+            // A line that is all its own needs no parts.
+            let parts = match &parts[..] {
                 [] => String::new(),
-                [one] if one.name == "itself" || one.name == "asleep" => String::new(),
-                _ => {
-                    let part = |part: &&Share| format!("{} {}", part.name, percent(part.share));
-                    format!(
-                        " ({})",
-                        parts.iter().map(part).collect::<Vec<_>>().join(", ")
-                    )
-                }
+                [one] if one.starts_with("itself ") || one.starts_with("asleep ") => String::new(),
+                _ => format!(" ({})", parts.join(", ")),
             };
             out.push(format!(
                 "    {:>4}  {}{parts}",
@@ -417,14 +499,17 @@ mod tests {
     fn a_symbol_reads_as_the_source_writes_it() {
         for (symbol, name) in [
             ("_Z8drawBallv", "drawBall"),
+            ("_Z7setMode4Mode", "setMode"),
+            ("_ZN4RingILi16EE4pushEi", "Ring<16>::push"),
+            ("_ZNK6String6lengthEv", "String::length"),
             (
                 "_ZN16Adafruit_SSD13069drawPixelEiij.part.9",
                 "Adafruit_SSD1306::drawPixel",
             ),
-            ("_ZZ5setupENKUlvE_clEv", "setup"),
+            ("_ZN4KnobclEi$isra$0", "Knob::operator()"),
             ("__vector_24", "__vector_24"),
         ] {
-            assert_eq!(plain(symbol), name);
+            assert_eq!(plain(source_name(symbol)), name);
         }
     }
 
@@ -441,7 +526,8 @@ mod tests {
         ];
         let names = Names {
             lines: addr2line::Context::from_dwarf(Dwarf::load(none).unwrap()).unwrap(),
-            symbols: symbols.map(|(at, name)| (at, name.to_string())).into(),
+            symbols: symbols.into(),
+            classes: RefCell::default(),
             code: &[],
         };
         let caller = |returns, called| orbe_mcu::Caller { returns, called };

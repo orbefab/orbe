@@ -33,6 +33,7 @@ strsim.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 addr2line.workspace = true
+cpp_demangle.workspace = true
 ctrlc.workspace = true
 object.workspace = true
 orbe-mcu.workspace = true

@@ -1754,9 +1754,9 @@ impl Ahead {
         }
     }
 
-    /// Looks at where a chip's CPUs stand once in every `every` ps from `now` on. A copy that ran
-    /// past its commit runs again to where it had reached, now with the looks.
-    fn look(&mut self, env: Env<'_>, committed: &Core, now: Time, every: u64) {
+    /// Looks at where a chip's CPUs stand from `now` on. A copy that ran past its commit runs
+    /// again to where it had reached, now with the looks.
+    fn look(&mut self, env: Env<'_>, committed: &Core, now: Time) {
         if !matches!(self.core, Core::Mcu(_)) {
             return;
         }
@@ -1764,7 +1764,7 @@ impl Ahead {
             Reach::Done(at) | Reach::Twin(at) => at,
             Reach::Stopped(stop) => stop.at,
         };
-        self.looks = Some(Box::new(Looks::new(now, every)));
+        self.looks = Some(Box::new(Looks::new(now)));
         self.start_again(committed);
         self.run_to(env, reached);
     }
@@ -2252,18 +2252,27 @@ impl Actives {
             .collect()
     }
 
-    /// Looks at where each chip's CPUs stand once in every `every` ps from `now` on.
-    pub(crate) fn look(&mut self, circuit: &Circuit, now: Time, every: u64) {
+    /// Looks at where each chip's CPUs stand from `now` on.
+    pub(crate) fn look(&mut self, circuit: &Circuit, now: Time) {
         for (slot, ahead) in self.ahead.iter_mut().enumerate() {
-            ahead.look(env(circuit, slot), &self.committed[slot], now, every);
+            ahead.look(env(circuit, slot), &self.committed[slot], now);
         }
     }
 
-    /// Ends the looks, and gives each chip's up to `now`, by its part.
-    pub(crate) fn end_looks(&mut self, circuit: &Circuit, now: Time) -> Vec<(Name, Places)> {
-        (self.ahead.iter_mut().zip(&circuit.actives))
-            .filter_map(|(ahead, chip)| Some((name(circuit, chip), ahead.looks.take()?.end(now))))
-            .collect()
+    /// Ends the looks, and gives each chip's part, its looks up to `now` and the images it runs.
+    pub(crate) fn end_looks<'a>(
+        &mut self,
+        circuit: &'a Circuit,
+        now: Time,
+    ) -> Vec<(Name, Places, Vec<&'a [u8]>)> {
+        let mut found = Vec::new();
+        for (ahead, chip) in self.ahead.iter_mut().zip(&circuit.actives) {
+            if let (Some(looks), Some(part)) = (ahead.looks.take(), chip.part) {
+                let images = circuit.netlist.part(part).model.images();
+                found.push((name(circuit, chip), looks.end(now), images));
+            }
+        }
+        found
     }
 
     /// Keeps each I2C bus on its edges through `window`, which lies past the accepted step. A copy

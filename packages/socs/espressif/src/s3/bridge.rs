@@ -1294,10 +1294,15 @@ impl Mcu for Bridge {
         self.chip.pin_read_at(gpio).map(|tick| self.tick_time(tick))
     }
 
-    fn places(&self, saw: impl FnMut(Place)) {
-        if matches!(self.power, Power::On { .. }) {
-            self.chip.places(saw);
+    fn places(&self, mut saw: impl FnMut(Place)) {
+        if !matches!(self.power, Power::On { .. }) {
+            return;
         }
+        let runs = self.runs();
+        self.chip.places(|place| match runs {
+            true => saw(place),
+            false => saw(Place::starting_up(place.cpu)),
+        });
     }
 
     /// Each unmodeled register first touched at or before `through`, then the restart, when

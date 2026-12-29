@@ -379,11 +379,11 @@ impl Live {
         self.reply(data, None)
     }
 
-    /// Looks at where each chip's CPUs stand once in every `every` ps from now on, until
-    /// [`Self::end_looks`]. The run stays the same.
-    pub fn look_at_chips(&mut self, every: u64) {
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run stays
+    /// the same.
+    pub fn look_at_chips(&mut self) {
         if let Some(open) = &mut self.open {
-            open.engine.look_at_chips(every);
+            open.engine.look_at_chips();
         }
     }
 
@@ -393,9 +393,9 @@ impl Live {
         let Some(open) = &mut self.open else {
             return;
         };
-        for (chip, places) in open.engine.end_looks() {
+        for (chip, places, images) in open.engine.end_looks() {
             if let Some(part) = network::scene_part(&open.refs, chip.as_str()) {
-                each(&part, &places, &open.engine.images(&chip));
+                each(&part, &places, &images);
             }
         }
     }

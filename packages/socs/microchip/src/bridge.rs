@@ -810,8 +810,11 @@ impl Mcu for Bridge {
 
     fn places(&self, mut saw: impl FnMut(Place)) {
         let cpu = self.cpu();
-        if cpu.is_held_in_reset() || !cpu.started() {
+        if cpu.is_held_in_reset() {
             return;
+        }
+        if cpu.sketch_from().is_none() {
+            return saw(Place::starting_up(0));
         }
         let caller = |(returns, called)| Caller { returns, called };
         saw(Place {

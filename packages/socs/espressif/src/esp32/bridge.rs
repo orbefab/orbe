@@ -764,10 +764,15 @@ impl Mcu for Bridge {
         self.chip.off_read(gpio).map(|at| self.time(at))
     }
 
-    fn places(&self, saw: impl FnMut(Place)) {
-        if matches!(self.power, Power::On { .. }) {
-            self.chip.places(saw);
+    fn places(&self, mut saw: impl FnMut(Place)) {
+        if !matches!(self.power, Power::On { .. }) {
+            return;
         }
+        let runs = self.chip.program(self.drove.boot).runs;
+        self.chip.places(|place| match runs {
+            true => saw(place),
+            false => saw(Place::starting_up(place.cpu)),
+        });
     }
 
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {

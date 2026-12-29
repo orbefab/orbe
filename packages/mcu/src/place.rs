@@ -17,9 +17,20 @@ pub enum Doing {
     Runs,
     /// Sleeps until an interrupt.
     Sleeps,
-    /// Runs what comes before the maker's program, as [`started`](crate::Mcu::started) says. The
-    /// engine sets this.
+    /// Runs what comes before the maker's program after a reset, such as a bootloader.
     StartsUp,
+}
+
+impl Place {
+    /// CPU `cpu` on the way to the maker's program.
+    pub fn starting_up(cpu: u8) -> Place {
+        Place {
+            cpu,
+            doing: Doing::StartsUp,
+            pc: 0,
+            callers: Vec::new(),
+        }
+    }
 }
 
 /// A call a CPU may be inside of.

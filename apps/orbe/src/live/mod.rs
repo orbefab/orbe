@@ -323,6 +323,8 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             } else {
                 crate::out::line(&done.text_with(&show));
                 if let Some(chip_time) = chip_time {
+                    // A long reply goes to a file, and the list asked for prints whole after it.
+                    crate::out::flush();
                     println!("{}", chip_time::text(chip_time));
                 }
                 if let Some(film) = film {

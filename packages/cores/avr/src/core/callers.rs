@@ -2,9 +2,6 @@
 
 use super::Core;
 
-/// The most stack words [`Core::callers`] gives, more than the calls any sketch nests.
-const DEEPEST: usize = 24;
-
 impl Core {
     /// Each word on the stack up to `end` that follows a call in flash, innermost first, with
     /// the byte address it returns to and the one it called, `None` for a call through `Z`. The
@@ -12,7 +9,7 @@ impl Core {
     pub fn callers(&self, end: u16, peek: impl Fn(u16) -> u8) -> Vec<(u32, Option<u32>)> {
         let mut found = Vec::new();
         let mut at = self.sp().saturating_add(1);
-        while at < end && found.len() < DEEPEST {
+        while at < end {
             // A call pushes its low byte first, so the high byte is at the lower address.
             let returns = u16::from_be_bytes([peek(at), peek(at + 1)]);
             match self.call_before(returns) {

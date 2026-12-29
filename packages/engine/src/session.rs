@@ -1039,23 +1039,18 @@ impl Session {
         }
     }
 
-    /// Looks at where each chip's CPUs stand once in every `every` ps from now on, until
-    /// [`Self::end_looks`]. The run and its readings stay the same.
-    pub fn look_at_chips(&mut self, every: u64) {
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run and
+    /// its readings stay the same.
+    pub fn look_at_chips(&mut self) {
         let now = self.now();
-        self.actives.look(&self.circuit, now, every);
+        self.actives.look(&self.circuit, now);
     }
 
-    /// Ends the looks, and gives how often each chip's CPUs stood at each place, by its part.
-    pub fn end_looks(&mut self) -> Vec<(Name, Places)> {
+    /// Ends the looks, and gives each chip's part, how often its CPUs stood at each place, and the
+    /// images it runs, such as its flash.
+    pub fn end_looks(&mut self) -> Vec<(Name, Places, Vec<&[u8]>)> {
         let now = self.now();
         self.actives.end_looks(&self.circuit, now)
-    }
-
-    /// The images the chip of `part` runs, such as its flash.
-    pub fn images(&self, part: &Name) -> Vec<&[u8]> {
-        let part = self.circuit.netlist.part_id(part);
-        part.map_or_else(Vec::new, |id| self.circuit.netlist.part(id).model.images())
     }
 
     /// The error that ended a faulted session. `None` while it runs and once it stops.
