@@ -101,6 +101,7 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Qmi8658(_)
+            | Chip::Axp2101(_)
             | Chip::PulsesReplay(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)

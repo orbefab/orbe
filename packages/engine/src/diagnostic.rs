@@ -309,6 +309,8 @@ pub enum ValueRule {
     /// A quadrature encoder's `detents_per_turn` does not divide 4 times its `pulses_per_turn`,
     /// so a detent is no whole number of quarter steps.
     Detents,
+    /// A rail of an `axp2101` has no such voltage.
+    Step,
     /// An ESP32-S3's `console` sends bytes to a port with no USB host (`usb_host` false).
     NoHost,
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
@@ -343,6 +345,7 @@ impl ValueRule {
             ValueRule::Distinct => "distinct",
             ValueRule::Serial => "serial",
             ValueRule::Detents => "detents",
+            ValueRule::Step => "step",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
             ValueRule::Typical => "typical",
@@ -737,10 +740,18 @@ pub enum Feature {
     MotionAccess,
     /// A `qmi8658`'s AttitudeEngine.
     AttitudeEngine,
+    /// A rail of an `axp2101` with no pin, or a voltage its regulator does not have.
+    PowerRail,
+    /// A setting of an `axp2101`'s charger or its input limits that the model does not follow.
+    PowerCharger,
+    /// The parameters or a reset of an `axp2101`'s fuel gauge.
+    PowerGauge,
+    /// Another register of an `axp2101`, such as its sleep or its watchdog.
+    PowerAccess,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 19] = [
+    pub(crate) const ALL: [Feature; 23] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -760,6 +771,10 @@ impl Feature {
         Feature::TouchAccess,
         Feature::MotionAccess,
         Feature::AttitudeEngine,
+        Feature::PowerRail,
+        Feature::PowerCharger,
+        Feature::PowerGauge,
+        Feature::PowerAccess,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -825,6 +840,18 @@ impl Feature {
             }
             Feature::AttitudeEngine => {
                 "had its AttitudeEngine turned on, so the registers of its quaternion and its velocity hold no motion. The acceleration, the rotation and the temperature are modelled"
+            }
+            Feature::PowerRail => {
+                "turned on a rail with no pin here, or set DCDC1 or ALDO1 to another voltage than the board starts with, so no voltage changed. DCDC1 and ALDO1 turn on and off"
+            }
+            Feature::PowerCharger => {
+                "took a charger or input setting that changes nothing here, such as an input limit, the JEITA profile or a charge that does not end. The charge current, the target and the on bit are modelled"
+            }
+            Feature::PowerGauge => {
+                "took a reset or parameters for its fuel gauge, so its percentage stays the part's battery_charge"
+            }
+            Feature::PowerAccess => {
+                "was asked for something past its rails, charger, ADC and power key, such as sleep, its watchdog, another power-off voltage or a register its datasheet does not have, so nothing changed"
             }
         }
     }
@@ -932,7 +959,7 @@ pub enum Diagnostic {
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
     /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
-    /// `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A
+    /// `no_host`, `square`, or `step`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
     /// rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position *
     /// resistance` or `(1 - position) * resistance`, that breaks the resistance rules is
@@ -986,7 +1013,8 @@ pub enum Diagnostic {
     /// number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false`
     /// breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs
     /// from its width breaks `square` on `glass.height`, and `value` is that height. A round glass
-    /// is a circle about its centre, so the two are equal. A `detent_knob` `detent_time` at or
+    /// is a circle about its centre, so the two are equal. An `axp2101` rail's `voltage` that the
+    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `detent_knob` `detent_time` at or
     /// under its `low_time` breaks `range`, since the contact must open between two detents, and so
     /// does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref
     /// `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven
@@ -1040,7 +1068,7 @@ pub enum Diagnostic {
     /// An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `null` and
     /// `field` `firmware`.
     ///
-    /// - `region`: a region lies past the end of the 16 MB flash, or on a byte an earlier region
+    /// - `region`: a region lies past the end of the flash, or on a byte an earlier region
     ///   placed.
     /// - `image`: the flash has no app ESP-IDF's bootloader would start. It has no partition table
     ///   at `0x8000`, no factory or `ota_0` app partition, a partition past the flash's end, or
@@ -1481,6 +1509,10 @@ pub enum Diagnostic {
     /// | `touch_access` | A `cst9217` took a command other than `D101h`, `D105h`, `D109h` and `D11Eh`, a read of a register the model does not have, or of the information block outside the information mode, or a write other than `ABh` to `D000h`. The command does nothing, the read gives 0 and the write is dropped. |
     /// | `motion_access` | A `qmi8658` was clocked or addressed with `CS` low, which is SPI, took a write that sets a self-test bit, a full scale or an output rate its sheet does not have, a FIFO mode, a motion engine in `CTRL8`, or the magnetometer in `CTRL7` bit 2, took a `CTRL9` command other than `00h`, `10h`, `11h` and `12h`, took more than one byte in a write of `CTRL1` to `CTRL9`, or had `FIFO_DATA` read. What was asked for does nothing. A `CTRL9` command still says that it is done. |
     /// | `attitude_engine` | A `qmi8658` took a write that sets `CTRL7` bit 3, which turns on the AttitudeEngine of the QMI8658C's sheet. The quaternion and velocity registers, 0x49 to 0x56, hold no motion. |
+    /// | `power_rail` | An `axp2101` took a write that turns on or moves a rail with no pin here, or that gives `DCDC1` or `ALDO1` a voltage other than the one it starts with. The registers hold it. The rail's voltage stays what its regulator gives. |
+    /// | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
+    /// | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
+    /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -2934,6 +2966,9 @@ pub enum Diagnostic {
     /// A `qmi8658` checks its sheet's Table 5 the same way. `VDD` and `VDDIO` warn below -0.3 V or
     /// above 3.6 V over `GND`, and every other pin below -0.3 V or above `VDDIO` + 0.3 V.
     ///
+    /// An `axp2101` checks `VBUS` from `ratings.below_ground` below `GND` to `ratings.vbus_voltage`
+    /// above it, and every other pin up to `ratings.pin_voltage`.
+    ///
     /// An `mpu6050` checks PS-MPU-6000A-00 §6.9 the same way. `VDD` warns below -0.5 V or above 6 V
     /// over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` warn below -0.5 V or above `VDD` + 0.5 V, so a
     /// bus pulled up while the part is unpowered warns. A pin exactly on the edge is inside, and
@@ -4257,6 +4292,9 @@ impl Diagnostic {
                             "{part} {field} is {value}; it must divide 4 times pulses_per_turn, so a detent is a whole number of quarter steps"
                         )
                     }
+                    ValueRule::Step => {
+                        format!("{part} {field} is {value}; the chip has no such step on that rail")
+                    }
                     ValueRule::NoHost => {
                         format!(
                             "{part} {field} has {value} sends, and usb_host is false, so no USB host is there to send them"
@@ -4281,7 +4319,7 @@ impl Diagnostic {
                     FirmwareRule::Empty => "has no data record, so the flash would be erased",
                     FirmwareRule::PastFlash => "puts a byte past the end of the flash",
                     FirmwareRule::Region => {
-                        "places a flash region past the end of the 16 MB flash or onto a byte an earlier region placed"
+                        "places a flash region past the end of the flash or onto a byte an earlier region placed"
                     }
                     FirmwareRule::Image => {
                         "has no app the bootloader would start: a partition table, an app partition, blank otadata, and an ESP32-S3 app image whose checksum and hash hold"
