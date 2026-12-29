@@ -920,6 +920,28 @@ fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer_and
     }
 }
 
+/// `Serial1` restarts and changes its baud with a line still on its way out, and the sketch runs on.
+/// `end()` turns off the clock of the port's FIFO and not the shifter's, so the byte under way goes
+/// out and the rest does not. The core reset of the next `begin()` drops the byte it finds.
+#[test]
+fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
+    let (project, mut live) = open("esp32s3-stock-serial1");
+    let path = project.path();
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.expect("the port sent").text.replace("\r", "")
+    };
+    assert_eq!(sent("UART0"), "ended\ndone");
+    assert_eq!(
+        sent("UART1"),
+        "a linea lia line at 38400\na line ththe last line"
+    );
+}
+
 #[test]
 fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
     let scene = r#"{

@@ -488,7 +488,7 @@ impl Port {
     /// A byte that starts as the previous frame ends, or when the idle gap ends, leaves that
     /// edge queued so the pad is driven at the edge's own tick.
     fn start_tx(&mut self, now: Tick, apb: u64, apply: bool) {
-        if self.tx.is_some() || now < self.idle_until {
+        if !self.runs || self.tx.is_some() || now < self.idle_until {
             return;
         }
         let Some(byte) = self.tx_fifo.front().copied() else {
@@ -878,7 +878,8 @@ impl Port {
             .and_then(|tx| tx.edges.front().map(|&(at, _)| at));
         let end = self.tx.as_ref().map(|tx| tx.bits.end());
         let sample = self.rx.as_ref().map(|rx| rx.sample);
-        let idle = (self.tx.is_none() && !self.tx_fifo.is_empty()).then_some(self.idle_until);
+        let waits = self.runs && self.tx.is_none() && !self.tx_fifo.is_empty();
+        let idle = waits.then_some(self.idle_until);
         [edge, end, sample, self.tout_at, idle]
     }
 
@@ -1116,8 +1117,13 @@ impl Uarts {
         self.ports.iter().filter_map(Port::upcoming).min()
     }
 
-    pub(crate) fn set_runs(&mut self, index: usize, runs: bool) {
-        self.ports[index].runs = runs;
+    /// Whether port `index` runs from `now` on. Its waiting bytes go on once it does.
+    pub(crate) fn set_runs(&mut self, index: usize, now: Tick, runs: bool) {
+        let port = &mut self.ports[index];
+        if runs && !port.runs {
+            port.idle_until = port.idle_until.max(Tick(now.0 + 1));
+        }
+        port.runs = runs;
     }
 
     /// `SYSTEM_UART_MEM_CLK_EN`, one clock for every port's RAM.
@@ -1134,6 +1140,14 @@ impl Uarts {
         port.rx = None;
         port.tout_at = None;
         port.wire = true ^ port.txd_inv();
+    }
+
+    /// Port `index`'s module clock is off. The crystal still clocks its shifter, so a byte under way
+    /// goes out, and no byte leaves the TX FIFO or reaches the RX FIFO.
+    pub(crate) fn unclock(&mut self, index: usize) {
+        let port = &mut self.ports[index];
+        port.rx = None;
+        port.tout_at = None;
     }
 
     /// A byte is in the shifter, or a received frame is still being sampled.
@@ -1245,11 +1259,11 @@ impl Uarts {
         }
     }
 
-    /// Whether any UART is actively transmitting or receiving a frame.
+    /// Whether any UART whose module clock is on is transmitting or receiving a frame.
     pub(crate) fn busy(&self) -> bool {
         self.ports
             .iter()
-            .any(|port| port.tx.is_some() || port.rx.is_some())
+            .any(|port| port.runs && (port.tx.is_some() || port.rx.is_some()))
     }
 
     /// The first end after `after` of a stop bit of a byte, sent or received, not taken yet.
@@ -1570,6 +1584,36 @@ mod tests {
         port.write(Tick(1001), CLK, clk, apb()).unwrap();
         port.settle(Tick(100_000), apb());
         assert!(port.sent.is_empty());
+    }
+
+    /// With the module clock off the byte under way ends and the next one stays in the FIFO. It
+    /// goes out once the clock is back.
+    #[test]
+    fn a_module_clock_off_holds_the_bytes_that_wait() {
+        let mut uarts = Uarts::new();
+        megabaud(&mut uarts.ports[0]);
+        for byte in [0xff, 0xfe] {
+            uarts.ports[0].write(Tick(0), FIFO, byte, apb()).unwrap();
+        }
+        let sent =
+            |uarts: &Uarts| -> Vec<u8> { uarts.ports[0].sent.iter().map(|s| s.byte).collect() };
+        uarts.unclock(0);
+        uarts.set_runs(0, Tick(1000), false);
+        let settle = |uarts: &mut Uarts, at: u64| {
+            for tick in (0..=at).step_by(480) {
+                while uarts.ports[0].next_edge(Tick(tick)).is_some() {
+                    uarts.ports[0].take_edge();
+                }
+                uarts.ports[0].settle(Tick(tick), apb());
+            }
+        };
+        settle(&mut uarts, 48_000);
+        assert_eq!(sent(&uarts), [0xff]);
+        assert_eq!(uarts.upcoming(), None);
+        uarts.set_runs(0, Tick(48_000), true);
+        assert_eq!(uarts.upcoming(), Some(Tick(48_001)));
+        settle(&mut uarts, 96_000);
+        assert_eq!(sent(&uarts), [0xff, 0xfe]);
     }
 
     #[test]

@@ -1916,8 +1916,8 @@ pub enum Diagnostic {
     ///   `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear, changed an inversion or loopback while
     ///   a frame was shifting, or changed the APB rate while an APB-clocked port was shifting. A
     ///   module clock that is off, or a peripheral reset that holds the port, does not end the run.
-    ///   The access completes and the shifter stops, as [esp32s3.md](esp32s3.md#what-it-models)
-    ///   says.
+    ///   The access completes and no further byte is sent, as
+    ///   [esp32s3.md](esp32s3.md#what-it-models) says.
     /// - `fifo_pointers`, with `peripheral` `UART0`, `UART1` or `UART2`: the store wrote the TX
     ///   FIFO, or the load read the RX FIFO, after a peripheral or core reset of that port that
     ///   came after a byte entered that FIFO, with no reset bit for that FIFO since: `txfifo_rst`
