@@ -121,7 +121,7 @@
     "closed": { "of": "contact" }
   },
   "not_simulated": [
-    { "what": "boards that switch on with IN low", "why": "Many 1-channel relay modules do, so your load works the wrong way round. This one turns on with IN high. Buy a KY-019 or check yours.", "look": true },
+    { "what": "boards that switch on with IN low", "why": "Many 1-channel relay modules do, and your load then works the wrong way round. This one turns on with IN high. Buy a KY-019 or check yours.", "look": true },
     {
       "what": "the silkscreen and the screw heads",
       "why": "The real module has silkscreen and screw terminals that turn, and the 3D model draws its outline and parts with fixed screws."
