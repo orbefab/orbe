@@ -55,6 +55,25 @@ fn a_part_that_names_a_replay_is_refused() {
     }
 }
 
+/// A geared motor waits for the parts that use it.
+#[test]
+fn a_gear_ratio_is_refused_until_it_launches() {
+    let motor =
+        r#"{ "kind": "dc_motor", "gear_ratio": { "value": 48.0, "unit": "1", "source": "user" } }"#;
+    let text = panel("x").replace(r#"{ "kind": "x" }"#, motor);
+    let refused: Vec<_> = (findings("panel", &text).iter())
+        .filter(|found| found.code == Code::EngineModel)
+        .map(|found| found.message.clone())
+        .collect();
+    let want = "the engine model `dc_motor` has no key `gear_ratio` in this orbe yet";
+    let want: &[&str] = if cfg!(feature = "preview") {
+        &[]
+    } else {
+        &[want]
+    };
+    assert_eq!(refused, want);
+}
+
 /// A kind this orbe lacks is most often a typing slip, and else one a newer orbe has.
 #[test]
 fn a_kind_this_orbe_lacks_lists_the_kinds_there_are() {

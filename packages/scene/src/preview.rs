@@ -10,9 +10,11 @@
 //!   battery power.
 //! - the screen kinds the engine draws that `SCREEN_KINDS` in `model.rs` does not list yet,
 //!   `ili9341` and `gc9a01`. Milestone "Release 3. The classic ESP32".
+//! - `gear_ratio` of a `dc_motor`, in `UNLAUNCHED_KEYS` in `model.rs`. Milestone "Release 4.
+//!   Motors and battery power".
 //!
-//! A launch PR reads its keys in every build, or takes its kind out of `waits_for_launch` in
-//! `model.rs`, and takes it out of this list.
+//! A launch PR reads its keys in every build, or takes its kind out of `waits_for_launch` or
+//! its key out of `UNLAUNCHED_KEYS` in `model.rs`, and takes it out of this list.
 
 /// Whether this build opens what has not launched.
 pub const OPEN: bool = cfg!(feature = "preview");

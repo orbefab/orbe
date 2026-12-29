@@ -16,6 +16,9 @@
 //! own voltage. With `b` on a 6 V drain, a back-EMF read as the difference of two 6 V nodes
 //! carried millivolts of that slack, and the inertia's millifarads turned it into charge that
 //! drove the step to picoseconds.
+//!
+//! A motor with a gearbox on it is the same circuit. Its shaft here is the rotor's, and
+//! `gear_ratio` only turns the load at the output shaft and the speed read there into the rotor's.
 
 use orbe_model::Time;
 use serde::Deserialize;
@@ -59,8 +62,8 @@ const SOURCE_BRANCH: usize = 2;
 /// winding current flows into it, and from it to ground sit the rotor inertia as
 /// `inertia / K²` farad, held at 0 V at the operating point so the shaft starts at rest,
 /// the viscous friction as `viscous_friction / K²` siemens, and the friction and load
-/// torques as `(friction_torque + load_torque) / K * tanh(ω / KNEE_SPEED)` ampere. Current into
-/// `a` turns the shaft forward.
+/// torques as `(friction_torque + load_torque / gear_ratio) / K * tanh(ω / KNEE_SPEED)` ampere.
+/// Current into `a` turns the shaft forward.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DcMotor {
     /// Nets of pins `a`, `b`.
@@ -81,8 +84,11 @@ pub struct DcMotor {
     pub friction_torque: Value,
     /// N*m*s/rad, at least 0. The torque per unit of speed that opposes the turn.
     pub viscous_friction: Value,
-    /// N*m, at least 0. A load on the shaft that opposes the turn, as friction does.
+    /// N*m, at least 0. A load on the output shaft that opposes the turn, as friction does.
     pub load_torque: Value,
+    /// The turns of the rotor in one turn of the output shaft, greater than 0. 1 with no gearbox.
+    /// `inertia` and both frictions are the rotor's, with what the gearbox adds to them.
+    pub gear_ratio: Value,
     /// Ampere on the winding. `None` when the part states no current rating.
     pub max_current: Option<Rating>,
     /// Volt, greater than 0. `|V(a) - V(b)|` above it warns `rating.voltage`. `None` when the
@@ -105,7 +111,8 @@ impl DcMotor {
 
     /// The current that stands for the friction and load torques at full speed, ampere.
     pub(crate) fn friction_ampere(&self) -> f64 {
-        (self.friction_torque.si.get() + self.load_torque.si.get()) / self.k()
+        let load = self.load_torque.si.get() / self.gear_ratio.si.get();
+        (self.friction_torque.si.get() + load) / self.k()
     }
 
     /// The back-EMF at `KNEE_SPEED`, volt.
@@ -143,6 +150,8 @@ pub(crate) struct WireDcMotor {
     #[serde(default)]
     load_torque: Option<WireValue>,
     #[serde(default)]
+    gear_ratio: Option<WireValue>,
+    #[serde(default)]
     ratings: WireDcMotorRatings,
 }
 
@@ -176,6 +185,10 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
     };
     let motor_constant = positive("motor_constant", "V*s/rad", wire.motor_constant);
     let inertia = positive("inertia", "kg*m^2", wire.inertia);
+    let gear_ratio = match wire.gear_ratio {
+        None => Finite::new(1.0).map(|si| Value { si }),
+        Some(value) => positive("gear_ratio", "1", value),
+    };
     let mut non_negative = |field: &'static str, unit, value: Option<WireValue>| match value {
         None => Some(Value {
             si: Finite::new(0.0).expect("0 is finite"),
@@ -210,6 +223,7 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
         friction_torque: friction_torque?,
         viscous_friction: viscous_friction?,
         load_torque: load_torque?,
+        gear_ratio: gear_ratio?,
         max_current: max_current?,
         max_voltage: max_voltage?,
     })
@@ -327,7 +341,8 @@ impl Kind for DcMotor {
             None,
         )
     }
-    /// The current in at `a`, the terminal voltage, the power taken in, and the shaft speed.
+    /// The current in at `a`, the terminal voltage, the power taken in, and the output shaft's
+    /// speed.
     fn observe(
         &self,
         probe: &Probe<'_>,
@@ -337,7 +352,8 @@ impl Kind for DcMotor {
         let [a, b] = self.pins;
         let i = probe.branch(SOURCE_BRANCH);
         let v = probe.v(a) - probe.v(b);
-        let rpm = probe.internal(SHAFT) / self.k() * RPM_PER_RAD_S;
+        let rotor = probe.internal(SHAFT) / self.k() * RPM_PER_RAD_S;
+        let rpm = rotor / self.gear_ratio.si.get();
         Some(Observed::values([i, v, v * i, rpm], 4))
     }
     /// Its resistance limits the current, as a resistor's does.

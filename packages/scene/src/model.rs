@@ -3945,6 +3945,9 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
 /// one, and no part is one, so a part file cannot name them.
 const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
 
+/// The keys of an engine kind that have not launched, which only a preview build takes.
+const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("dc_motor", "gear_ratio")];
+
 /// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
 fn kinds_near(word: &str) -> Vec<&'static str> {
     let mut kinds: Vec<(f64, &str)> = (engine_kinds().iter())
@@ -4110,6 +4113,16 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
             "a part in this orbe cannot name it".into(),
         );
         return None;
+    }
+    for (_, key) in UNLAUNCHED_KEYS.iter().filter(|(of, _)| *of == kind) {
+        if let Some(value) = node.get(key).filter(|_| !preview::OPEN) {
+            out.push(
+                Code::EngineModel,
+                value.span,
+                format!("the engine model `{kind}` has no key `{key}` in this orbe yet"),
+                format!("remove `{key}`"),
+            );
+        }
     }
     // A `ws2812` passes its bits on through `DOUT` only with a `dout` saying how. A part with no
     // `dout` keeps a pin of that name off the chain.

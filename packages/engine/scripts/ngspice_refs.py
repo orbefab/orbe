@@ -1101,9 +1101,8 @@ def translate_shape(title, netlist):
             saves += [f"i(vx_{name}_i)", f"v(x_{name}_w)"]
             mapping[f"i(vx_{name}_i)"] = ref
             mapping[f"v(x_{name})"] = None
-            mapping[f"v(x_{name}_w)"] = Scaled(
-                f"#{part['name']}.rpm", 60.0 / (2.0 * math.pi) / float(part["motor_constant"]["value"])
-            )
+            k, gear = (float(part[key]["value"]) if key in part else 1.0 for key in ("motor_constant", "gear_ratio"))
+            mapping[f"v(x_{name}_w)"] = Scaled(f"#{part['name']}.rpm", 60.0 / (2.0 * math.pi) / k / gear)
             mapping[f"i(bx_{name}_f)"] = None
         elif kind == "relay":
             if not transient:
@@ -1291,7 +1290,8 @@ def motor_lines(name, part, a, b):
 
     k = value("motor_constant")
     farad = value("inertia") / (k * k)
-    amps = (value("friction_torque") + value("load_torque")) / k
+    gear = value("gear_ratio") if "gear_ratio" in part else 1.0
+    amps = (value("friction_torque") + value("load_torque") / gear) / k
     knee = k * MOTOR_KNEE_SPEED
     shaft = f"x_{name}_w"
     lines = [
