@@ -385,3 +385,33 @@ fn a_dark_screen_shows_no_wrong_settings_until_its_brightness_rises() {
     core.send(4, &[&[WRDISBV, 1]]);
     assert_eq!(core.glass(), (vec![(4, 1, 1)], true));
 }
+
+/// Its glass is a circle that lies inside the frame memory.
+#[test]
+fn a_glass_that_does_not_fit_or_is_not_round_is_refused() {
+    let parse = |glass: &str| {
+        let json = format!(
+            r#"{{ "version": 1, "seed": 0,
+                "analysis": {{ "transient": {{ "stop_ps": 1000000, "max_step_ps": 1000000, "grid_ps": 1000000 }} }},
+                "ground": "gnd", "nets": ["gnd", "v"], "parts": [
+                {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "v", "n": "gnd" }}, "voltage": {{ "value": 3.3, "unit": "V" }} }},
+                {{ "name": "lcd1", "kind": "co5300",
+                  "pins": {{ "VCC": "v", "GND": "gnd", "CS": "v", "SCLK": "gnd", "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd", "RST": "v", "TE": "gnd" }},
+                  "output": {{ "high_drop": {{ "value": 0, "unit": "V" }}, "high_resistance": {{ "value": 25, "unit": "ohm" }}, "low_drop": {{ "value": 0, "unit": "V" }}, "low_resistance": {{ "value": 25, "unit": "ohm" }} }},
+                  "input_threshold": {{ "low": {{ "value": 0.2, "unit": "1" }}, "high": {{ "value": 0.8, "unit": "1" }} }},
+                  "glass": {glass} }}] }}"#
+        );
+        match crate::netlist::parse(json.as_bytes()) {
+            Ok(_) => String::new(),
+            Err(errors) => format!("{errors:?}"),
+        }
+    };
+    assert_eq!(
+        parse(r#"{ "x": 6, "y": 0, "width": 466, "height": 466 }"#),
+        ""
+    );
+    let wide = parse(r#"{ "x": 20, "y": 0, "width": 466, "height": 466 }"#);
+    assert!(wide.contains("glass.width"), "{wide}");
+    let oval = parse(r#"{ "x": 6, "y": 0, "width": 466, "height": 460 }"#);
+    assert!(oval.contains("Square"), "{oval}");
+}
