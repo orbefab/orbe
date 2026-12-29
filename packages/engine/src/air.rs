@@ -256,6 +256,7 @@ pub(crate) fn chip(config: &orbe_net::Config, link: Link) -> Chip {
 }
 
 /// The stations, by slot: each core with a radio in slot order, then the network.
+#[derive(Clone)]
 pub(crate) struct Air {
     stations: Vec<usize>,
     /// Each frame a landing handed on, with its sender's slot, in landing order. A landing run

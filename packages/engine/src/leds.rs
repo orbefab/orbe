@@ -61,7 +61,7 @@ pub struct Latch {
 }
 
 /// A run's chains in part order, and the latches they wrote, ordered by time, then by part name.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Leds {
     parts: Vec<(Name, Chain)>,
     rows: Vec<Latch>,

@@ -1528,6 +1528,11 @@ impl Cpu {
         self.bus.twi_runs_records()
     }
 
+    /// Whether the supply a bus of records waits for is there, and the cycles it takes to settle.
+    pub(crate) fn i2c_supply(&self) -> Option<(bool, u64)> {
+        self.bus.i2c_supply()
+    }
+
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.bus.i2c_record_due()

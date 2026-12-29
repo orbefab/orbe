@@ -21,6 +21,7 @@ pub(crate) const ABSTOL: f64 = 1e-12;
 
 /// A netlist with its rows assigned and its chips' watches declared. Its schedules only grow,
 /// and only past the furthest time a step attempt has reached.
+#[derive(Clone)]
 pub(crate) struct Circuit {
     pub(crate) netlist: Netlist,
     pub(crate) layout: Layout,

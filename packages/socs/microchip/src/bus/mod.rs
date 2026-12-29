@@ -886,6 +886,11 @@ impl Bus {
         records.expect("a TWI armed for records")
     }
 
+    /// See [`crate::Cpu::i2c_supply`].
+    pub(crate) fn i2c_supply(&self) -> Option<(bool, u64)> {
+        self.twi()?.records().map(|rec| (rec.fed, rec.settles))
+    }
+
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.twi()?.record_due()

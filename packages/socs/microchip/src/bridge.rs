@@ -383,6 +383,16 @@ impl Bridge {
         self.timeline.i2c_records_mut().settles = self.cycle(settles);
     }
 
+    /// Whether [`Bridge::settle_i2c_supply`] had it wait for its supply.
+    pub fn waits_for_i2c_rails(&self) -> bool {
+        self.held[1] && self.timeline.cpu().i2c_supply().is_some_and(|(_, settles)| settles > 0)
+    }
+
+    /// Whether the supply [`I2cWatches::fed`] tells of is there.
+    pub fn i2c_fed(&self) -> bool {
+        self.timeline.cpu().i2c_supply().is_none_or(|(fed, _)| fed)
+    }
+
     /// Keeps the bus on its pads through `window` too, around a move a person makes.
     pub fn i2c_supply_moves(&mut self, window: &Range<Time>) {
         let window = self.cycle(window.start)..self.cycle(window.end);

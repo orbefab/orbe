@@ -183,6 +183,7 @@ impl Session {
             self.actives.keep_i2c_on_edges(&window);
         }
         self.landed(at);
+        self.redo_takes(input, at);
         Ok(self.land(Changer::Part(id), at))
     }
 
@@ -216,6 +217,7 @@ impl Session {
             .world()
             .next_change_after(quantity, accepted_at);
         self.breakpoints.retarget(Changer::World(quantity), next);
+        self.redo_sets(change, landing.at);
         let applied = self.resettle(landing.at);
         Ok(WorldApplied {
             at: applied.at,

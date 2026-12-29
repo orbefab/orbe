@@ -43,7 +43,7 @@ use crate::serial::Serial;
 /// two rows, every accepted step between them, and the row of each restart solve from the first
 /// row up to the second, which reads the state just after an edge. A row closes the interval
 /// open since the previous row.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     columns: Vec<Ref>,
     time: Vec<Time>,
@@ -72,7 +72,7 @@ pub struct Trace {
 }
 
 /// Running minimum and maximum of the interval open since the last row, one pair per column.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Open {
     min: Vec<f64>,
     max: Vec<f64>,

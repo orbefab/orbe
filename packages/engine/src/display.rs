@@ -339,7 +339,7 @@ pub struct Observed {
 /// A run's display parts in part order, the rows they wrote, ordered by time, then by part
 /// name, then in the order each part closed them, and each part's state and frame memory at
 /// the run's end.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Displays {
     parts: Vec<(Name, Panel, Vec<u8>)>,
     rows: Vec<Rectangle>,

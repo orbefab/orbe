@@ -40,6 +40,7 @@ use crate::undriven::Undriven;
 use crate::watch::{self, Levels};
 
 mod input;
+mod redo;
 pub(crate) mod predict;
 
 #[cfg(test)]
@@ -174,6 +175,7 @@ pub(crate) struct Accepted {
 
 /// A step from an accepted one that converged, passed its error check, is located at its
 /// first watch flip, and is not yet accepted.
+#[derive(Clone)]
 pub(crate) struct Landing {
     /// The step attempted, before a watch cut it.
     h: u64,
@@ -360,6 +362,7 @@ impl Card {
 /// The step after the last one it accepted is solved and waits. A call never cuts that step
 /// and never accepts it early, so a session advanced in any chunks takes the steps of one
 /// advanced to `stop` at once. A read at `now` changes nothing.
+#[derive(Clone)]
 pub struct Session {
     pub(crate) circuit: Circuit,
     pub(crate) columns: Columns,
@@ -472,8 +475,11 @@ pub struct Session {
     passed: BTreeSet<NetId>,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
+    /// What it goes back to when an I2C bus of whole bytes needs its edges after all.
+    redo: Option<Box<redo::Redo>>,
 }
 
+#[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum State {
     /// `accepted.at <= now <= next.at`. `next` is solved from `accepted` and not accepted. `now`
@@ -502,6 +508,7 @@ impl State {
 }
 
 /// Why a session ended.
+#[derive(Clone)]
 pub(crate) enum End {
     Stop,
     /// The error that ended the run after t = 0, `solver.step_limit` included. A recorded
@@ -823,7 +830,9 @@ impl Session {
             flow: None,
             passed: BTreeSet::new(),
             delivered: Time::ZERO,
+            redo: None,
         };
+        session.redo = (session.actives.waits_for_i2c_rails()).then(Default::default);
         session.passed.extend(session.actives.linked_nets());
         session.state = session.solved(accepted, None);
         Ok(session)
@@ -1070,7 +1079,8 @@ impl Session {
                             && (!self.declared.contains_key(&to)
                                 || self.actives.frame_ends(to)) =>
                 {
-                    self.accept(accepted, next, to)
+                    let state = self.accept(accepted, next, to);
+                    if self.redo.is_some() { self.redo(state) } else { state }
                 }
                 _ => break,
             };

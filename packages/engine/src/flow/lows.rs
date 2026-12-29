@@ -30,6 +30,7 @@ type Holders = [Option<usize>; 3];
 const REST_PS: u64 = 1_000_000_000_000_000_000;
 
 /// A bus as its records tell it.
+#[derive(Clone)]
 struct Bus {
     lines: [NetId; 2],
     master: usize,
@@ -120,7 +121,7 @@ fn target(circuit: &Circuit, lines: [NetId; 2], address: u8, x: &Solution) -> Op
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Lows {
     buses: Vec<Bus>,
     /// Picoseconds each way of holding a master's lines lasted, not yet counted.

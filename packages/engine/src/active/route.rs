@@ -172,7 +172,7 @@ impl Checked {
 }
 
 /// Precomputed net incidence, fixed rails, lines and record-taking pins for fast routing checks.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Routing {
     /// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, and linear
     /// regulator output/ground pins. A fixed rail is one a line's resistors cannot move, not
@@ -1461,6 +1461,7 @@ fn fed(netlist: &Netlist) -> Vec<Option<(f64, f64)>> {
 
 /// A netlist's fixed rails and lines, as [`Routing`] runs a record's line through them, for a
 /// chip that decides before the run whether its records reach their takers.
+#[derive(Clone)]
 pub(crate) struct NetLines {
     fixed_rails: Vec<bool>,
     fed: Vec<Option<(f64, f64)>>,

@@ -17,11 +17,11 @@ use crate::i2c_pull_ups::{
 const FIRST: u64 = 361;
 
 /// SplitMix64.
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
     /// From 0 to 1.
-    fn share(&mut self) -> f64 {
+    pub(crate) fn share(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -29,16 +29,16 @@ impl Random {
         ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.share() * n as f64) as usize
     }
 
-    fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
+    pub(crate) fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
         of[self.below(of.len())]
     }
 
     /// Between `low` and `high`, each decade as often, to three digits.
-    fn value(&mut self, low: f64, high: f64) -> f64 {
+    pub(crate) fn value(&mut self, low: f64, high: f64) -> f64 {
         let value = low * libm::exp(self.share() * libm::log(high / low));
         format!("{value:.2e}").parse().unwrap()
     }
@@ -49,14 +49,14 @@ fn value(value: f64, unit: &str) -> Value {
 }
 
 /// Parts beside the board's, each under a name of its own.
-struct Beside {
-    parts: Vec<Value>,
+pub(crate) struct Beside {
+    pub(crate) parts: Vec<Value>,
     /// Picoseconds, when the sketch begins to use the bus.
-    from: u64,
+    pub(crate) from: u64,
 }
 
 impl Beside {
-    fn add(&mut self, kind: &str, pins: Value, rest: Value) {
+    pub(crate) fn add(&mut self, kind: &str, pins: Value, rest: Value) {
         let mut part =
             json!({ "name": format!("x{}", self.parts.len()), "kind": kind, "pins": pins });
         let fields = rest.as_object().unwrap().clone();
@@ -64,22 +64,22 @@ impl Beside {
         self.parts.push(part);
     }
 
-    fn resistor(&mut self, a: &str, b: &str, ohms: f64) {
+    pub(crate) fn resistor(&mut self, a: &str, b: &str, ohms: f64) {
         let rest = json!({ "resistance": value(ohms, "ohm"), "ratings": { "power": null } });
         self.add("resistor", json!({ "a": a, "b": b }), rest);
     }
 
-    fn capacitor(&mut self, a: &str, farads: f64) {
+    pub(crate) fn capacitor(&mut self, a: &str, farads: f64) {
         let rest = json!({ "capacitance": value(farads, "F"), "initial": null });
         self.add("capacitor", json!({ "a": a, "b": "GND" }), rest);
     }
 
-    fn source(&mut self, p: &str, n: &str, volts: f64, ohms: f64) {
+    pub(crate) fn source(&mut self, p: &str, n: &str, volts: f64, ohms: f64) {
         let rest = json!({ "voltage": value(volts, "V"), "series_resistance": value(ohms, "ohm") });
         self.add("voltage_source", json!({ "p": p, "n": n }), rest);
     }
 
-    fn junction(&mut self, kind: &str, anode: &str, cathode: &str) {
+    pub(crate) fn junction(&mut self, kind: &str, anode: &str, cathode: &str) {
         // A 1N5819's law, or a red LED's.
         let (amps, emission, ohms) = match kind {
             "led" => (6.711e-10, 4.427, 2.115),
@@ -115,7 +115,7 @@ impl Beside {
     }
 
     /// Something a bus past a limit may have beside it and still send whole bytes.
-    fn plain(&mut self, random: &mut Random) {
+    pub(crate) fn plain(&mut self, random: &mut Random) {
         let rail = random.one_of(&["b__3V3", "b__5V"]);
         match random.below(3) {
             0 => {
@@ -138,7 +138,7 @@ impl Beside {
     }
 
     /// Pull-ups of a maker's own, to either rail.
-    fn pull_ups(&mut self, random: &mut Random) {
+    pub(crate) fn pull_ups(&mut self, random: &mut Random) {
         let rail = random.one_of(&["b__3V3", "b__5V"]);
         let ohms = random.value(2.2e3, 1e5);
         for line in ["b__A4", "b__A5"] {
@@ -342,7 +342,7 @@ struct Base {
     /// Its lines, and what an Uno's nets are called on it.
     nets: &'static [[&'static str; 2]],
     /// Picoseconds, when its sketch begins to use the bus, and how long a circuit runs from there.
-    from: u64,
+    pub(crate) from: u64,
     lasts: u64,
 }
 

@@ -34,6 +34,7 @@ pub(crate) struct Unknowns {
 }
 
 /// Where one part's unknowns start.
+#[derive(Clone)]
 struct PartRows {
     internal: usize,
     branch: usize,
@@ -43,6 +44,7 @@ struct PartRows {
     fluxes: usize,
 }
 
+#[derive(Clone)]
 pub(crate) struct Layout {
     net_rows: usize,
     part_rows: Vec<PartRows>,

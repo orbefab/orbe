@@ -168,6 +168,7 @@ impl Watch {
 }
 
 /// Every watch of a circuit, chips in part order and each chip's in its own order.
+#[derive(Clone)]
 pub(crate) struct Watches {
     watches: Vec<Watch>,
     by_chip: Vec<Range<usize>>,

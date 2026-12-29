@@ -199,7 +199,7 @@ impl Serialize for Observations {
 /// DC operating point. Net voltages and part quantities, keyed by `Ref`.
 ///
 /// Serialized flat. There is no `values` object around the map.
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct OpPoint {
     #[serde(flatten)]
     pub values: BTreeMap<Ref, Finite>,

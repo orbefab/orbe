@@ -28,7 +28,7 @@ pub struct I2cRow {
 
 /// A run's TWIs, each as its part's name, and the phases they saw in the order the phases
 /// ended, then in TWI order.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct I2c {
     twis: Vec<Name>,
     rows: Vec<I2cRow>,

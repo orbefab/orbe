@@ -14,6 +14,7 @@ use crate::newton::{Circuit, Side};
 /// Every observed ref in `Ref` order: each net, then each part's `quantities`, then each world
 /// quantity the netlist declares. Fixed by the netlist. The `op` keys, trace columns and rating
 /// watches all index it.
+#[derive(Clone)]
 pub(crate) struct Columns {
     refs: Vec<Ref>,
     /// The nets in the order of their columns.

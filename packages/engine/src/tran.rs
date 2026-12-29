@@ -176,6 +176,7 @@ fn to_stop(
 }
 
 /// Everything an accepted step feeds.
+#[derive(Clone)]
 pub(crate) struct Record {
     trace: Trace,
     transient: Transient,

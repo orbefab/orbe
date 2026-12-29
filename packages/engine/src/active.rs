@@ -1370,6 +1370,7 @@ pub(crate) fn draw_settled(
 
 /// Every active chip's core in the loop. `committed` is in force: every solve stamps its image.
 /// `ahead` is each committed core run on with the same inputs, never behind the accepted time.
+#[derive(Clone)]
 pub(crate) struct Actives {
     committed: Vec<Core>,
     ahead: Vec<Ahead>,
@@ -1427,6 +1428,7 @@ pub(crate) struct Actives {
 const SNAPSHOTS_PER_STEP: u64 = 4;
 
 /// The highs one record a part of the chain passed on puts on a pin that takes it.
+#[derive(Clone)]
 pub(crate) struct PassedHighs {
     pub(crate) pin: Ref,
     /// The volts there while it is high, and its part's supply, both over its part's ground.
@@ -1492,6 +1494,7 @@ const RAIL_MOVE_V: f64 = 0.01;
 /// through a sketch's wait between frames.
 const HELD_LOOK_PS: u64 = 2_000_000_000;
 
+#[derive(Clone)]
 struct Ahead {
     core: Core,
     reach: Reach,
@@ -1516,6 +1519,7 @@ struct Ahead {
 }
 
 /// A delivered byte, the end of its stop bit, and how many bytes its chip staged before it.
+#[derive(Clone)]
 struct Staged {
     end: Time,
     byte: SerialByte,
@@ -1523,11 +1527,13 @@ struct Staged {
 }
 
 /// A delivered TWI phase and its end, which orders it.
+#[derive(Clone)]
 struct StagedPhase {
     end: Time,
     row: I2cRow,
 }
 
+#[derive(Clone)]
 #[derive(Default)]
 struct Staging {
     bytes: Vec<Staged>,
@@ -1586,6 +1592,7 @@ struct Staging {
 /// make a row at a time already delivered; that row is staged from the copy run ahead before
 /// the next delivery, which would drop it. The committed copy keeps its own, so a rewind makes
 /// the row again and that later delivery drops the copy.
+#[derive(Clone)]
 struct Delivered {
     /// `None` until the first delivery. A USART byte still starts from t = 0.
     through: Option<Time>,
@@ -2221,6 +2228,28 @@ impl Actives {
                 ahead.drop_snapshots();
             }
         }
+    }
+
+    fn atmegas(&self) -> impl Iterator<Item = &orbe_microchip::Bridge> {
+        self.committed.iter().filter_map(|core| match core {
+            Core::Mcu(crate::mcu::Mcu::Atmega328p(host)) => Some(&host.mcu),
+            _ => None,
+        })
+    }
+
+    /// Whether an I2C bus sends whole bytes only while regulators hold its rails.
+    pub(crate) fn waits_for_i2c_rails(&self) -> bool {
+        self.atmegas().any(|mcu| mcu.waits_for_i2c_rails())
+    }
+
+    /// Whether each regulator such a bus waits for holds its rail, as the accepted step has it.
+    pub(crate) fn i2c_rails_held(&self) -> bool {
+        self.atmegas().all(|mcu| !mcu.waits_for_i2c_rails() || mcu.i2c_fed())
+    }
+
+    /// Whether such a bus sends whole bytes now.
+    pub(crate) fn runs_i2c_records(&self) -> bool {
+        self.atmegas().any(|mcu| mcu.waits_for_i2c_rails() && mcu.runs_i2c_records())
     }
 
     /// Each display part's committed core, in `displays` order.

@@ -178,7 +178,7 @@ impl Answers {
 
 /// A run's senders, each as its part's name, and the records they sent, ordered by end, then
 /// by sender name, then by sequence.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     senders: Vec<Name>,
     rows: Vec<LinkRow>,

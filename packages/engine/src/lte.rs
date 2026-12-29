@@ -96,6 +96,7 @@ const ANSWER_SHARE: f64 = 0.1;
 /// A capacitor or an inductor. A capacitor's state is the voltage across it, and its slope
 /// times its capacitance is its current. An inductor's state is its current, and its slope times
 /// its inductance is the voltage across it.
+#[derive(Clone)]
 struct Store {
     /// The nodes the state or the slope is the voltage across.
     ends: [Node; 2],
@@ -234,6 +235,7 @@ impl Store {
 }
 
 /// Every capacitor and inductor of a circuit, capacitors first, in part order.
+#[derive(Clone)]
 pub(crate) struct Stores {
     stores: Vec<Store>,
 }

@@ -59,6 +59,7 @@ pub struct Following {
 }
 
 /// A part whose stamp the followed sums read, with the row its nets' currents start at.
+#[derive(Clone)]
 struct Read {
     part: PartId,
     /// The active chip the part is, by slot.
@@ -70,6 +71,7 @@ struct Read {
     start: usize,
 }
 
+#[derive(Clone)]
 pub(crate) struct Flow {
     reads: Vec<Read>,
     /// Each sum, as `(index in values, sign)`.
