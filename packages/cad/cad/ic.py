@@ -98,16 +98,21 @@ def gullwing(body, standoff, span, leads, lead=(0.3, 0.15), dot=True):
     return children, anchors
 
 
-def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None):
+def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None, words=()):
     """A QFN: a square body `size` on edge with `count` terminals, `count` / 4
     an edge, flush with its sides and under it on z = 0. `exposed` is the
-    side of a square exposed pad, the last lead."""
+    side of a square exposed pad, the last lead. `words` are the lines printed
+    on its top, and then the pin 1 mark is the round hollow a printed chip has."""
     per = count // 4
     wide, deep = terminal
     half = size / 2.0
     children = [paint(box(0, 0, thick + (height - thick) / 2.0, size, size, height - thick), "body", BLACK)]
     r = size * 0.08
-    children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
+    if words:
+        children.append(dimple(-half + 1.6 * r, half - 1.6 * r, height, 0.75 * r))
+        children.append(label(words, 0, -0.06 * size, height, 0.86 * size, 0.5 * size))
+    else:
+        children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
     anchors = []
     for n in range(1, count + 1):
         edge, k = divmod(n - 1, per)

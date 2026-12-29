@@ -2,13 +2,13 @@
   "part": "atmega16u2-qfn32",
   "source": {
     "script": "model.py",
-    "sha256": "50c7725e4a6bf996e14decbb2822ff21685540746a26a2e4beac48410ca521e4",
-    "bytes": 1418
+    "sha256": "92a509a803c2f13408535753b059fc49782a1198fa41116825ac9dcdd1e84912",
+    "bytes": 1453
   },
   "files": {
     "atmega16u2-qfn32.glb": {
-      "sha256": "3f36b4afd5b700ea04e26392ab7ea439bdbfb71168266923925a3c67472f020b",
-      "bytes": 24908
+      "sha256": "ffbb4871132ff6bb8f22c8ee56330a0001322513a41fa55705e06cf872c4d809",
+      "bytes": 33396
     },
     "atmega16u2-qfn32.anchors.json": {
       "sha256": "09cb671efeb94741569fdfcc766ee44daae0a3c575adc0201aae89a690da17cb",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-2.5, -2.5, 0],
-    "max": [2.5, 2.5, 0.94]
+    "max": [2.5, 2.5, 0.92]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 35,
-      "primitives_out": 3
+      "primitives_in": 36,
+      "primitives_out": 4
     }
   }
 }
