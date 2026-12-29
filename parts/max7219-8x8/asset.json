@@ -2,12 +2,12 @@
   "part": "max7219-8x8",
   "source": {
     "script": "model.py",
-    "sha256": "d83e93fec8b126df3a7ec2356e88c35833a337386118400f7d50d97fc9f9ea21",
+    "sha256": "05f977052187d33ef8c88cc6de941cbf6d674646e519aae814aad7cdd53025b5",
     "bytes": 2509
   },
   "files": {
     "max7219-8x8.glb": {
-      "sha256": "4ec43bb02da377c4000aeb09fdd7e0788bd92a2dcad76c81156ba7ca69e631ac",
+      "sha256": "2c9f25e3f218ed86a31b8bba3c8c8e161dabe7168a3b274cf3e65fea974bf4aa",
       "bytes": 51636
     },
     "max7219-8x8.anchors.json": {

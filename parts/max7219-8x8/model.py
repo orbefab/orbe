@@ -34,7 +34,7 @@ LEADS = tuple(range(1, 8))
 _HOUSING = plastic("#D8D8D2", roughness=0.55)
 _FACE = plastic("#16171A", roughness=0.45)
 _GLASS = plastic("#242222", roughness=0.35)
-_LENS = plastic("#FFF4F2", 0.34, roughness=0.3)
+_LENS = plastic("#FFD2CC", 0.22, roughness=0.3)
 _COPPER = copper()
 
 
