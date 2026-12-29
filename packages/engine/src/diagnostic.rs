@@ -1215,16 +1215,19 @@ pub enum Diagnostic {
     /// series resistance, because its inductance is a short at DC. A relay joins `coil_a` to
     /// `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on
     /// a contact's open side is not floating. A changeover switch joins `com` to `a` and to `b` in
-    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
-    /// junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net
-    /// reached only through gates and capacitors is `net.floating`. A switch joins its pins open or
-    /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
-    /// DISCH to GND, in either latch state, and joins nothing to TRIG, THRES, or RESET. An
-    /// ATmega328P joins each port pin, `PC6` included, to VCC and to `GND_8`, through the leakage
-    /// it stamps in every drive state. Its `GND_22` is on the net of its `GND_8`. It joins
-    /// `AREF` to `GND_8` too, and nothing to `PB6`, `PB7`, or `AVCC`, as
-    /// [netlist.md](netlist.md#atmega328p) explains. An SPI replay joins `CS`, `SCLK` and `D0` to
-    /// `D3` each to `VCC` and to `GND`, through the stage it drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
+    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a
+    /// `pnp` joins `collector` to `base` and `base` to `emitter`, through its junctions. An `nmos`
+    /// or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net reached only through
+    /// gates and capacitors is `net.floating`. A switch joins its pins open or closed. An NE555
+    /// joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and DISCH to GND, in
+    /// either latch state, and joins nothing to TRIG, THRES, or RESET. An ATmega328P joins each
+    /// port pin, `PC6` included, to VCC and to `GND_8`, through the leakage it stamps in every
+    /// drive state. Its `GND_22` is on the net of its `GND_8`. It joins `AREF` to `GND_8` too, and
+    /// nothing to `PB6`, `PB7`, or `AVCC`, as [netlist.md](netlist.md#atmega328p) explains. An
+    /// `h_bridge` joins `vs` and `sense` to `out1` and to `out2`, and `vs` and `vcc` to `gnd`. It
+    /// joins its inputs to `gnd` only with `open_input` `low`, a chip with pull-downs. An SPI
+    /// replay joins `CS`, `SCLK` and `D0` to `D3` each to `VCC` and to `GND`, through the stage it
+    /// drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
     /// Neither does a current source. A capacitor with an `initial` voltage joins them, because the
     /// operating point holds it. gmin, 1e-12 S from every node to ground, is separate from that
     /// chain.
