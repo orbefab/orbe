@@ -1,6 +1,7 @@
 //! No part file may name an engine kind that only orbe's own tests use.
 //! A part file may name a screen kind only when the part reader lists it, or in a build with
-//! the preview gate open. `ili9341` and `gc9a01` stay in the engine for its own tests.
+//! the preview gate open. `ili9341`, `gc9a01` and `co5300` stay in the engine for its own
+//! tests.
 
 use std::collections::BTreeMap;
 
@@ -90,7 +91,7 @@ fn a_kind_this_orbe_lacks_lists_the_kinds_there_are() {
 }
 
 /// The screen kinds the engine draws that no launched part may name.
-const UNLAUNCHED: [&str; 2] = ["ili9341", "gc9a01"];
+const UNLAUNCHED: [&str; 3] = ["ili9341", "gc9a01", "co5300"];
 
 #[cfg(not(feature = "preview"))]
 #[test]

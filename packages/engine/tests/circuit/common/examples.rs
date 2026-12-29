@@ -84,6 +84,7 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Ili9341(_)
             | Chip::Gc9a01(_)
             | Chip::St77916(_)
+            | Chip::Co5300(_)
             | Chip::SdCard(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)

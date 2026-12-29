@@ -1,74 +1,89 @@
-//! What an `st77916`'s glass shows: its frame memory as visible pixels on a round panel.
+//! What a QSPI panel's glass shows: its frame memory as visible pixels on a round panel.
 
-use crate::display::{Flags, widen};
+use crate::device::glass::{Look, draw};
+use crate::display::{Panel, widen};
 
-use super::{HEIGHT, WIDTH};
+use super::model::co5300::Co5300;
+use super::model::st77916::St77916;
+use super::model::{BGR, Chip, Table};
 
-/// Red, green, blue and alpha, a byte each.
-const RGBA: usize = 4;
-
-/// What the glass shows of `frame`, the frame memory as `traces/display-<part>.rgb565` holds it,
-/// under `flags`: `WIDTH` by `HEIGHT` pixels of red, green, blue and alpha, a byte each, rows top
-/// to bottom and each row left to right.
+/// What the glass shows of `frame`, the frame memory as `traces/display-<part>.<format>` holds
+/// it, under `panel`: `panel.width` by `panel.height` pixels of red, green, blue and alpha, a byte
+/// each, rows top to bottom and each row left to right.
 ///
-/// - A pixel off the round glass, as [`on_glass`] draws it, is `[0, 0, 0, 0]`.
+/// - A pixel off the round glass is `[0, 0, 0, 0]`.
 /// - With the display flag clear, the sleep flag set, or `RST` low, every pixel on the glass is
 ///   opaque black.
-/// - Otherwise each pixel is its two bytes as big-endian RGB565, each channel widened to 8 bits
-///   by bit replication. This panel shows the frame memory as written with the inverted flag
-///   set, and each channel inverted with it clear.
+/// - Otherwise an `st77916` widens each pixel of two bytes to 8 bits a channel by bit replication.
+///   It shows the frame memory as written with the inverted flag set, and each channel inverted
+///   with it clear.
+/// - A `co5300` shows its three bytes a pixel as written with the inverted flag clear, and each
+///   channel inverted with it set. MADCTL's `BGR` bit swaps red and blue. Its glass shows the
+///   window of the frame memory `glass_x` and `glass_y` place.
 ///
-/// The backlight dims nothing here. Its duty stays in the panel state, and
-/// [`light`](crate::display::light) gives the share of full light a viewer applies.
+/// The light dims nothing here. [`light`](crate::display::light) gives the share of full light a
+/// viewer applies.
 ///
-/// Panics when `frame` is not `WIDTH * HEIGHT * 2` bytes.
-pub fn glass(flags: Flags, frame: &[u8]) -> Vec<u8> {
-    let (width, height) = (usize::from(WIDTH), usize::from(HEIGHT));
+/// Panics when `frame` is not its kind's size.
+pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
+    let table = match panel.kind {
+        "st77916" => St77916::TABLE,
+        "co5300" => Co5300::TABLE,
+        kind => panic!("a {kind} is no QSPI panel"),
+    };
+    let Table { width, height, .. } = table;
     assert_eq!(
         frame.len(),
-        width * height * 2,
-        "an st77916 frame memory is two bytes a pixel"
+        usize::from(width) * usize::from(height) * table.format.bytes(),
+        "a frame memory is whole pixels"
     );
-    let lit = flags.display_on && !flags.sleep && !flags.reset;
+    let setting = |name| panel.settings.get(name).unwrap_or(0);
+    let look = Look {
+        memory_width: usize::from(width),
+        x: setting("glass_x") as usize,
+        y: setting("glass_y") as usize,
+        flip_x: false,
+        flip_y: false,
+        round: true,
+        bgr: false,
+        invert: panel.flags.inverted,
+    };
+    if panel.kind == "co5300" {
+        let bgr = setting("madctl") as u8 & BGR != 0;
+        return draw(panel, frame, Look { bgr, ..look }, |rgb: [u8; 3]| rgb);
+    }
     // With the vendor start-up and INVON, a board showed red, green, blue, white and black bands
     // written high byte first as those colours. So INVON shows the frame memory as written.
-    let invert = if flags.inverted { 0 } else { 0xff };
-    let mut pixels = vec![0; width * height * RGBA];
-    let visible = pixels
-        .as_chunks_mut::<RGBA>()
-        .0
-        .iter_mut()
-        .zip(frame.as_chunks::<2>().0);
-    for (k, (out, pixel)) in visible.enumerate() {
-        if !on_glass(k % width, k / width) {
-            continue;
-        }
-        if lit {
-            let rgb = widen(u16::from_be_bytes(*pixel));
-            out[..3].copy_from_slice(&rgb.map(|channel| channel ^ invert));
-        }
-        out[3] = 0xff;
-    }
-    pixels
-}
-
-/// Whether pixel `(x, y)` is on the glass: its centre lies inside the circle of diameter `WIDTH`
-/// about the panel's centre, the corner pixels 179 and 180 share on both axes. Doubled, a pixel's
-/// centre is `(2x + 1, 2y + 1)` and the circle's is `(360, 360)`, so the test is exact in
-/// integers. No pixel's centre lies on the circle, because two odd squares never sum to 360².
-fn on_glass(x: usize, y: usize) -> bool {
-    let diameter = i32::from(WIDTH);
-    let offset = |k: usize| 2 * i32::try_from(k).expect("a column fits") + 1 - diameter;
-    let (dx, dy) = (offset(x), offset(y));
-    dx * dx + dy * dy <= diameter * diameter
+    let invert = !panel.flags.inverted;
+    draw(panel, frame, Look { invert, ..look }, |pixel| {
+        widen(u16::from_be_bytes(pixel))
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use orbe_model::Settings;
 
-    const W: usize = WIDTH as usize;
-    const H: usize = HEIGHT as usize;
+    use super::*;
+    use crate::display::Flags;
+
+    const RGBA: usize = 4;
+    const W: usize = 360;
+    const H: usize = 360;
+
+    fn glass(flags: Flags, frame: &[u8]) -> Vec<u8> {
+        let panel = Panel {
+            kind: "st77916",
+            width: 360,
+            height: 360,
+            format: "rgb565",
+            flags,
+            settings: Settings::new(&[], []),
+            registers: 0,
+            brightness: None,
+        };
+        super::glass(&panel, frame)
+    }
 
     fn flags() -> Flags {
         Flags {

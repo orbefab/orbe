@@ -10,6 +10,7 @@ mod bmp280;
 mod board;
 mod button;
 mod chip_ratings;
+mod co5300;
 mod cst816;
 mod detent_knob;
 mod dht22;

@@ -12,9 +12,9 @@
 //! The relay answers `unknowns` and `dc_paths` as an element.
 
 use crate::device::{
-    Ahct125, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c,
-    Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916,
-    Ws2812,
+    Ahct125, Bmp280, Co5300, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780,
+    Hd44780I2c, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306,
+    St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -108,6 +108,7 @@ pub(crate) enum Active<'n> {
     /// A `gc9a01`, whose part has an `st7789`'s fields.
     Gc9a01(&'n St7789),
     St77916(&'n St77916),
+    Co5300(&'n Co5300),
     SdCard(&'n crate::device::SdCard),
     Ssd1306(&'n Ssd1306),
     /// An `sh1106`, whose part has an `ssd1306`'s fields.
@@ -146,6 +147,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Ili9341(panel) => Kind::Active(Active::Ili9341(panel)),
         Chip::Gc9a01(panel) => Kind::Active(Active::Gc9a01(panel)),
         Chip::St77916(panel) => Kind::Active(Active::St77916(panel)),
+        Chip::Co5300(panel) => Kind::Active(Active::Co5300(panel)),
         Chip::SdCard(card) => Kind::Active(Active::SdCard(card)),
         Chip::Ssd1306(panel) => Kind::Active(Active::Ssd1306(panel)),
         Chip::Sh1106(panel) => Kind::Active(Active::Sh1106(panel)),
@@ -200,6 +202,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::Co5300(_)
         | Chip::SdCard(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
@@ -239,6 +242,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::Co5300(_)
         | Chip::SdCard(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
@@ -339,7 +343,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Atmega328p(_) => &crate::mcu::atmega328p::DC_PATHS,
         Chip::SpiReplay(_) => &crate::device::spi_replay::DC_PATHS,
         Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &crate::device::tft::DC_PATHS,
-        Chip::St77916(_) => &crate::device::st77916::DC_PATHS,
+        Chip::St77916(_) | Chip::Co5300(_) => &crate::device::qspi_panel::DC_PATHS,
         Chip::SdCard(_) => &crate::device::sd_card::DC_PATHS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
@@ -399,6 +403,7 @@ pub(crate) fn temperature_rating(
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::Co5300(_)
         | Chip::SdCard(_)
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
@@ -431,7 +436,8 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             device::tft::input_bands(panel)
         }
-        Chip::St77916(panel) => device::st77916::input_bands(panel),
+        Chip::St77916(panel) => device::qspi_panel::input_bands(panel),
+        Chip::Co5300(panel) => device::qspi_panel::input_bands(panel),
         Chip::SdCard(card) => device::sd_card::input_bands(card),
         Chip::Atmega328p(_)
         | Chip::Esp32(_)
@@ -479,7 +485,8 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             crate::device::tft::pin_ratings(panel)
         }
-        Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
+        Chip::St77916(panel) => crate::device::qspi_panel::pin_ratings(panel),
+        Chip::Co5300(panel) => crate::device::qspi_panel::pin_ratings(panel),
         Chip::SdCard(card) => crate::device::sd_card::pin_ratings(card),
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,

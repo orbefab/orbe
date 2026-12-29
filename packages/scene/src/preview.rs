@@ -9,7 +9,8 @@
 //!   open. Its milestone is the mechanics release, which comes after motors and
 //!   battery power.
 //! - the screen kinds the engine draws that `SCREEN_KINDS` in `model.rs` does not list yet,
-//!   `ili9341` and `gc9a01`. Milestone "Release 3. The classic ESP32".
+//!   `ili9341` and `gc9a01`. Milestone "Release 3. The classic ESP32". And `co5300`, whose
+//!   milestone is the finished round devices.
 //!
 //! A launch PR reads its keys in every build, or takes its kind out of `waits_for_launch` in
 //! `model.rs`, and takes it out of this list.

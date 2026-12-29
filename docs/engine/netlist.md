@@ -1110,6 +1110,27 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 An `st77916` has no `ratings` object and no `i`, `v`, or `p`. Its logic signal is `RST`. It joins `TE` to `VCC` and to `GND` through the stage its drive stamps. `CS`, `SCLK`, `D0` to `D3`, `RST` and `BLK` draw no current, so each needs another DC path.
 
+### CO5300
+
+`kind` is `co5300`, the CO5300 from Chipone, sheet V0.01, 2023, the controller of a round AMOLED panel on a QSPI bus. It is the same part as an [`st77916`](#st77916): the same command words, `CS`, register commands, window, `TE`, `glass_settings` check and electrical fields. It has the same pins but no `BLK`, because its glass makes its own light. What follows is where its sheet differs.
+
+- The frame memory is 480 columns by 480 rows, and a window ends inside it. The chip keeps that memory compressed (p. 9), so a real picture's colours may differ a little from what was sent. The model keeps every pixel as red, green and blue, a byte each.
+- `glass` places the glass in the frame memory: its first column `x`, its first row `y`, and its `width` and `height`, which are the same number, because the glass is a circle. A 466 by 466 glass on column 6 is `{ "x": 6, "y": 0, "width": 466, "height": 466 }`. Without it the glass is the whole frame memory.
+- Opcode 0x02 carries a register command or pixels on one lane. Four more carry `RAMWR` and `RAMWRC` alone: 0x72 the pixels on two lanes, 0x52 the word's low 24 bits and the pixels on two, 0x32 the pixels on four, and 0x12 both on four (p. 20). 0x03 reads a register back, feature `read`. 0x3B, 0x38 and 0xFF switch the whole bus to two or four lanes and back. The model does not take them, rule `command`.
+- `COLMOD` (0x3A) takes 16, 18 and 24 bits a pixel, 5, 6 and 7 in its low three bits, or in bits 4 to 6 while bit 3 is set (7.5.32). A pixel of 18 bits is three bytes with the colour in the top six bits of each. Each channel widens to 8 bits by bit replication, an estimate. Any other format drops the write, feature `pixel_format`.
+- A window starts at an even column and row and is an even number of each (7.5.21 and 7.5.22). The sheet does not say what a real panel does with an odd one. The model draws the pixels where they were sent, rule `odd_window`.
+- Bit 7 of `C4h` opens the frame memory to the SPI bus, and a reset clears it (7.5.57). A pixel write before that draws nothing, rule `memory_closed`.
+- `WRDISBV` (0x51) is the brightness, which a reset sets to 0, dark. Any other value `v` is `(v + 1) / 256` of full light (7.5.38). It is `dbv` in the panel state, and it changes no pixel. A real glass's light at each value is not known, so the straight line is an estimate.
+- `MADCTL` (0x36) has three bits: 0x80 mirrors the row, 0x40 the column, and 0x08 swaps red and blue on the glass (7.5.29). The columns mirror over all 480, so a mirrored picture on a glass at column 6 lands two columns off, as the sheet has it. Any other bit moves no pixel, feature `panel_mode`. Arduino_GFX and M5GFX set such bits to turn the picture.
+- `INVOFF` shows the frame memory as written, and `INVON` each channel inverted.
+- `DSTBON` (0x4F) with bit 0 set is deep standby. The panel loses its picture and takes no command, rule `command`, until `RST` goes low (7.5.37).
+- `PTLON`, `ALLPOFF`, `ALLPON`, `IDMON`, a `53h` that turns brightness control off or dimming on, and a `55h`, `58h`, `66h` or `C2h` other than 0 ask for a mode the model does not show, feature `panel_mode`.
+- `FEh` picks the page every other command lands on. The commands above are on page 0. A command on another page is stored, and that page takes it once page 20h holds 5Ah in `F4h` and 59h in `F5h` (7.1 and 7.3). `glass_settings` checks those pages as an `st77916`'s does. The glass counts as lit while the brightness is above 0.
+- `RST` going low, `SWRESET` and power-on all do the same: they set `MADCTL` to 0, `COLMOD` to 0x77, the window to columns and rows 0 to 453, the brightness and the page to 0, set the sleep flag, clear the display and inverted flags, and turn `TE` off. The frame memory keeps its pixels, an estimate.
+- The sheet gives no pulse length for `TE`, so its pulse is the `st77916`'s. It gives no waits this model checks: the 120 ms after `SLPOUT` and after a reset are not kept.
+
+A break of `glass` is `netlist.value` as an [`st7789`](#st7789)'s is, and rule `square` when its width and height differ. `ratings` is the `st77916`'s, with an optional `supply_min`.
+
 ### ST7789
 
 `kind` is `st7789`, an ST7789V, the controller of a colour TFT panel on 4-wire SPI. It is an active chip with no clock of its own. It takes the `Spi` records whose chip select and clock are on its `CS` and `SCLK` nets, with their data on `DIN`, and the `Duty` records on its `BL` net, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DIN`, `DC`, `RST` and `BL`. Every pin is required.
@@ -1895,7 +1916,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `co5300`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1932,7 +1953,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
 | `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
-| `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
+| `cst816`, `st77916`, `co5300` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `spi_replay`, `pulses_replay` | none | |

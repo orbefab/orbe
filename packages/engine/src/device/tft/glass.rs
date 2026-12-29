@@ -1,11 +1,9 @@
 //! What a TFT controller's glass shows: the window of its frame memory its settings place.
 
+use crate::device::glass::{Look, draw};
 use crate::display::{Panel, widen};
 
 use super::model::{BGR, Gc9a01, Ili9341, Sheet, St7789v, Table, XINV, effective};
-
-/// Red, green, blue and alpha, a byte each.
-const RGBA: usize = 4;
 
 /// The row of the controller a panel of `kind` is.
 fn table(kind: &str) -> Table {
@@ -15,15 +13,6 @@ fn table(kind: &str) -> Table {
         "gc9a01" => Gc9a01::TABLE,
         kind => panic!("a {kind} is no TFT controller"),
     }
-}
-
-/// Whether glass pixel `(x, y)` is on a round panel: its centre lies inside the circle of
-/// diameter `side` about the panel's centre. Doubled, the centre is `(2x + 1, 2y + 1)` and the
-/// circle's is `(side, side)`, so the test is exact in integers.
-fn on_round(x: usize, y: usize, side: i32) -> bool {
-    let offset = |k: usize| 2 * i32::try_from(k).expect("a column fits") + 1 - side;
-    let (dx, dy) = (offset(x), offset(y));
-    dx * dx + dy * dy <= side * side
 }
 
 /// What the glass shows of `frame`, the whole frame memory as `traces/display-<part>.rgb565`
@@ -63,44 +52,27 @@ pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     };
     let built = |name| panel.settings.get(name).unwrap_or(0) != 0;
     let (x, y) = (setting("glass_x") as usize, setting("glass_y") as usize);
-    let (flip_x, flip_y) = (built("glass_flip_x"), built("glass_flip_y"));
     let lcmctrl = setting("lcmctrl") as u8;
     let reset = table.lcmctrl.unwrap_or(lcmctrl);
-    let bgr = effective(setting("madctl") as u8, lcmctrl, reset) & BGR != 0;
-    let inverted =
-        (panel.flags.inverted != ((lcmctrl ^ reset) & XINV != 0)) != built("glass_inverted");
-    let invert = if inverted { 0xff } else { 0 };
-    let flags = panel.flags;
-    let lit = flags.display_on && !flags.sleep && !flags.reset;
-    let (width, height) = (usize::from(panel.width), usize::from(panel.height));
-    let mut pixels = vec![0; width * height * RGBA];
-    for (row, out) in pixels.chunks_exact_mut(width * RGBA).enumerate() {
-        let from = if flip_y { height - 1 - row } else { row };
-        let start = ((y + from) * ram_width + x) * 2;
-        let line = frame[start..start + width * 2].as_chunks::<2>().0;
-        for (column, out) in out.as_chunks_mut::<RGBA>().0.iter_mut().enumerate() {
-            let pixel = &line[if flip_x { width - 1 - column } else { column }];
-            if table.round && !on_round(column, row, i32::try_from(width).expect("a glass fits")) {
-                continue;
-            }
-            if lit {
-                let [red, green, blue] = widen(u16::from_be_bytes(*pixel));
-                let rgb = if bgr {
-                    [blue, green, red]
-                } else {
-                    [red, green, blue]
-                };
-                out[..3].copy_from_slice(&rgb.map(|channel| channel ^ invert));
-            }
-            out[3] = 0xff;
-        }
-    }
-    pixels
+    let look = Look {
+        memory_width: ram_width,
+        x,
+        y,
+        flip_x: built("glass_flip_x"),
+        flip_y: built("glass_flip_y"),
+        round: table.round,
+        bgr: effective(setting("madctl") as u8, lcmctrl, reset) & BGR != 0,
+        invert: (panel.flags.inverted != ((lcmctrl ^ reset) & XINV != 0))
+            != built("glass_inverted"),
+    };
+    draw(panel, frame, look, |pixel| widen(u16::from_be_bytes(pixel)))
 }
 
 #[cfg(test)]
 mod tests {
     use orbe_model::Settings;
+
+    const RGBA: usize = 4;
 
     use super::*;
     use crate::device::tft::model::{BUILT_SETTINGS, SETTINGS};
