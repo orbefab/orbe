@@ -28,6 +28,7 @@ mod replay;
 #[cfg(debug_assertions)]
 mod rounding;
 mod route;
+mod s3_panel;
 mod sar;
 mod serial;
 mod session;

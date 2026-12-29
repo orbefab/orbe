@@ -735,7 +735,7 @@ impl Bridge {
         let output = |pad: Option<u8>| pad.and_then(|pad| self.output(pad));
         let pads = transfer.pads;
         Sent {
-            start: self.tick_time(transfer.start),
+            start: self.tick_time(transfer.first),
             end: self.tick_time(transfer.end),
             peripheral: transfer.peripheral,
             pin: pads.cs.and_then(pin).unwrap_or(transfer.peripheral),
