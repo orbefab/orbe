@@ -613,6 +613,8 @@ impl Gpio {
         let pads: &[(usize, u32)] = match signal {
             12 => &[(44, 0)],
             15 => &[(18, 2)],
+            // `FSPID`, SPI2's D0, which it also reads on one line.
+            103 => &[(11, 4), (35, 2)],
             FSPIQ => &[(13, 4), (37, 2)],
             _ => &[],
         };

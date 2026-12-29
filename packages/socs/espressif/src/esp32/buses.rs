@@ -247,7 +247,7 @@ impl Buses {
         }
         for (index, spi) in self.spi.iter_mut().enumerate() {
             if self.listening >> (2 + index) & 1 != 0 {
-                spi.note(self.at, pins.input_signal(spi::MISO[index]));
+                spi.note(self.at, pins.input_signal(spi.reads()));
             }
         }
         self.gather();
@@ -325,9 +325,13 @@ impl Buses {
         let stored = match Part::at(base) {
             Part::I2c(index) => self.i2c[index].write(now, offset, value),
             Part::Spi(index) => {
+                let input = self.spi[index].reads();
+                if offset == spi::CMD && input != spi::MISO[index] {
+                    self.spi[index].note(now, reach.pins.input_signal(input));
+                }
                 let around = Around {
                     memory: reach.memory,
-                    matrix: reach.pins.through_matrix(spi::MISO[index]),
+                    matrix: reach.pins.through_matrix(input),
                     dma: reach.dma[index],
                 };
                 self.spi[index].write(now, offset, value, &around)

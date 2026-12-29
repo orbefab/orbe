@@ -50,6 +50,7 @@ libraries=(
   "ESP32Encoder.h|ESP32Encoder|5.0.0"
   "ESP32Servo.h|ESP32Servo|3.2.1"
   "FastLED.h|FastLED|3.10.3"
+  "M5GFX.h|M5GFX|0.3.2"
 )
 check_libraries() {
   local entry header name version

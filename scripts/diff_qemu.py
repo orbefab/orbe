@@ -579,6 +579,7 @@ EXCLUDED_S3: dict[str, str] = {
         "QEMU lacks LEDC registers; ledcWriteTone() calls abort()"
     ),
     # External I2C / GP-SPI devices and bus pull-ups
+    "packages/scene/tests/fixtures/esp32s3-stock-lovyangfx": "requires external LCD and OLED (unmodeled in QEMU)",
     "packages/scene/tests/fixtures/esp32s3-stock-oled": "requires external SSD1306 OLED on I2C0 (unmodeled in QEMU)",
     "packages/scene/tests/fixtures/esp32s3-stock-wire1": (
         "requires external BMP280 on I2C0 and SSD1306 on I2C1 (unmodeled in QEMU)"

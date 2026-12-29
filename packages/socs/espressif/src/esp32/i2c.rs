@@ -13,7 +13,9 @@
 //! `I2C_TRANS_START`, which runs the list from `I2C_COMD0` again. SCL that stays at one level for
 //! more than `I2C_TIME_OUT` clocks during a list raises `I2C_TIME_OUT_INT`, and a 1 that reads back
 //! as 0 raises `I2C_ARBITRATION_LOST_INT`. Either ends the list with both lines let go, and IDF
-//! then resets the controller. `I2C_BUS_BUSY` goes by the starts and stops on the lines.
+//! then resets the controller. `I2C_BUS_BUSY` goes by the starts and stops on the lines, and
+//! reads 0 while an END holds SCL. The manual says "the I2C bus is busy transferring data", and
+//! LovyanGFX and M5GFX wait for the bit to clear between an END and their stop.
 //!
 //! No source says these, so they are guesses:
 //!
@@ -53,8 +55,10 @@ const SCL_LOW_PERIOD: u32 = 0x00;
 const CTR: u32 = 0x04;
 const SR: u32 = 0x08;
 const TO: u32 = 0x0c;
-/// Only a slave's code uses it, and Arduino's does so before it turns the clock on.
+/// Only a slave's code sets it, and Arduino's does so before it turns the clock on. LovyanGFX and
+/// M5GFX read it with every register up to `I2C_SDA_FILTER_CFG`, and store them all back.
 pub(crate) const SLAVE_ADDR: u32 = 0x10;
+/// The FIFOs' pointers, which the model does not keep, so it reads 0 only with both empty.
 const RXFIFO_ST: u32 = 0x14;
 const FIFO_CONF: u32 = 0x18;
 pub(crate) const DATA: u32 = 0x1c;
@@ -65,6 +69,8 @@ const INT_ST: u32 = 0x2c;
 const SDA_HOLD: u32 = 0x30;
 const SDA_SAMPLE: u32 = 0x34;
 const SCL_HIGH_PERIOD: u32 = 0x38;
+/// The one word before `I2C_SDA_FILTER_CFG_REG` that holds no register.
+const GAP: u32 = 0x3c;
 const SCL_START_HOLD: u32 = 0x40;
 const SCL_RSTART_SETUP: u32 = 0x44;
 const SCL_STOP_HOLD: u32 = 0x48;
@@ -810,12 +816,13 @@ impl I2c {
         Some(match offset {
             SR => {
                 let counts = (self.rx.len() as u32) << 8 | (self.tx.len() as u32) << 18;
-                counts | u32::from(self.busy) << 4
+                counts | u32::from(self.busy && !self.held) << 4
             }
             DATA => self.rx.pop_front().unwrap_or(0).into(),
             INT_RAW => self.pending(),
             INT_ST => self.pending() & self.reg(INT_ENA),
-            INT_CLR | RXFIFO_ST => 0,
+            RXFIFO_ST if !(self.rx.is_empty() && self.tx.is_empty()) => return None,
+            INT_CLR | RXFIFO_ST | SLAVE_ADDR | GAP => 0,
             DATE => 0x1604_2000,
             _ => {
                 mask(offset)?;
@@ -835,7 +842,8 @@ impl I2c {
             DATA if self.tx.len() == DEPTH => return refused("a store to a full FIFO"),
             DATA => self.tx.push_back(value as u8),
             INT_CLR => self.raw &= !value,
-            SR | RXFIFO_ST | INT_RAW | INT_ST | DATE => {}
+            SLAVE_ADDR if value != 0 => return refused(SLAVE),
+            SR | RXFIFO_ST | INT_RAW | INT_ST | DATE | SLAVE_ADDR | GAP => {}
             INT_ENA if value & (SLAVE_TRAN_COMP | RAM_INTERRUPTS) != 0 => return refused(SLAVE),
             FIFO_CONF if value & (NONFIFO_EN | FIFO_ADDR_CFG_EN) != 0 => {
                 return refused("its RAM without the FIFO");
@@ -864,3 +872,18 @@ impl I2c {
 }
 
 pub(crate) const SLAVE: &str = "a use as a slave";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The model keeps no pointers into the FIFOs, so `I2C_RXFIFO_ST` has a value only with both
+    /// empty.
+    #[test]
+    fn the_fifos_pointers_read_only_while_both_are_empty() {
+        let mut i2c = I2c::new(0, 1);
+        assert_eq!(i2c.read(RXFIFO_ST), Some(0));
+        i2c.write(Tick(0), DATA, 0x55).unwrap().unwrap();
+        assert_eq!(i2c.read(RXFIFO_ST), None);
+    }
+}

@@ -470,6 +470,39 @@ fn a_stock_adafruit_ssd1306_sketch_draws_on_the_oled() {
     );
 }
 
+/// LovyanGFX draws on an ST7789 over SPI2 with DMA and on an SSD1306 over I2C0, with its own
+/// drivers for both. The full sprite is over 64 KB, which goes out as a segmented transfer. The
+/// library scans the SSD1306 the other way round from Adafruit's, so its (x, y) is the glass's
+/// (127 - x, 63 - y).
+#[test]
+fn a_stock_lovyangfx_sketch_draws_on_both_its_screens() {
+    play(
+        "esp32s3-stock-lovyangfx",
+        &[
+            r#"step --until serial contains "drawn" --timeout 2s"#,
+            r#"expect serial contains "lcd 1""#,
+            r#"expect serial contains "sprite 1""#,
+            r#"expect serial contains "oled 1""#,
+            "expect @lcd.display.screen pixel 0 0 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 20 10 rgb(255,0,0)",
+            "expect @lcd.display.screen pixel 80 29 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 100 10 rgb(255,0,0)",
+            "expect @lcd.display.screen pixel 115 25 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 204 14 rgb(0,255,255)",
+            "expect @lcd.display.screen pixel 236 7 rgb(255,255,255)",
+            "expect @lcd.display.screen pixel 235 7 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 9 40 rgb(0,255,0)",
+            "expect @lcd.display.screen pixel 10 40 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 120 177 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 229 239 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 239 239 rgb(255,0,255)",
+            "expect @oled.display.screen pixel 117 53 rgb(255,255,255)",
+            "expect @oled.display.screen pixel 98 34 rgb(255,255,255)",
+            "expect @oled.display.screen pixel 97 33 rgb(0,0,0)",
+        ],
+    );
+}
+
 /// One Wire write of 65 bytes and one read of 40, each one transaction over the 32-byte FIFO.
 /// The write lights GDDRAM page 0's first 64 columns, which the power-on scan puts at the
 /// glass's bottom right. The module answers the read with the released line, 0xFF, and its

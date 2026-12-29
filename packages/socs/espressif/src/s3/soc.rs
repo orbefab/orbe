@@ -145,13 +145,13 @@ pub(crate) struct Edge {
 
 /// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, the
 /// physical PSRAM ranges of its buffers in external RAM, the same in the order sent with each
-/// one's place in the data, and when its link started with its burst size.
+/// one's place in the data, and the channel.
 #[derive(Default)]
 struct Read {
     sram: Vec<Range<u32>>,
     psram: Vec<Range<u32>>,
     segments: Vec<psram::Segment>,
-    link: Option<(Tick, u32)>,
+    channel: Option<usize>,
 }
 
 /// What GDMA reads a buffer in external RAM through: the MMU, the PSRAM array behind it, and the
@@ -307,6 +307,8 @@ pub(crate) struct Soc {
     /// The physical PSRAM ranges of the buffers the last SPI2 or SPI3 transfer read through
     /// GDMA, which a write into PSRAM may not reach while it runs.
     in_flight_psram: [Vec<Range<u32>>; 2],
+    /// The GDMA channel the last SPI2 or SPI3 transfer sent from.
+    sent_from: [Option<usize>; 2],
     /// A store changed a netted pad's drive at this tick, so the next fetch stops the core.
     pub(crate) changed: Option<Tick>,
     /// A store started an ADC conversion that samples its pad at this tick, so the next fetch
@@ -640,6 +642,7 @@ impl Soc {
             pending: None,
             in_flight: [Vec::new(), Vec::new()],
             in_flight_psram: [Vec::new(), Vec::new()],
+            sent_from: [None; 2],
             changed: None,
             sampled: None,
             rearmed: false,
@@ -1413,7 +1416,7 @@ impl Soc {
         gates: &Gates,
         external: &External<'_>,
         peripheral: u32,
-        bytes: usize,
+        bytes: Option<usize>,
         read: &mut Read,
     ) -> Result<Vec<u8>, Setting> {
         if !gates.clocked(Block::Gdma) {
@@ -1424,9 +1427,9 @@ impl Soc {
             sram: offsets,
             psram: ranges,
             segments,
-            link,
+            channel,
         } = read;
-        *link = gdma.out_link(peripheral);
+        *channel = gdma.feeding(peripheral);
         gdma.send(
             peripheral,
             bytes,
@@ -1490,7 +1493,8 @@ impl Soc {
         let transfer = self.spi[port].running(now).last().expect("just started");
         let (start, end, total) = (transfer.start, transfer.end, transfer.data.len() as u32);
         let wire = self.spi[port].wire().expect("just started");
-        let (linked, block) = read.link.expect("a started OUT link");
+        let channel = read.channel.expect("a started OUT channel");
+        let (linked, block) = self.gdma.link(channel);
         let clock = self.clock;
         let plan = psram::StreamPlan {
             port,
@@ -1853,6 +1857,18 @@ impl Soc {
             }
             GDMA => {
                 self.settle_aes(now);
+                if let Some(channel) = Gdma::fifo_status_of(offset) {
+                    let from = Some(channel);
+                    if (0..2).any(|port| self.sent_from[port] == from && self.spi[port].busy(now)) {
+                        return None;
+                    }
+                    let (linked, block) = self.gdma.link(channel);
+                    let [linked, now] = [linked, now].map(|at| self.clock.cycle_after(at).0);
+                    let landed = self.psram.as_deref();
+                    let landed = landed.map_or(0, |psram| psram.landed(linked, block, now));
+                    let byte = |addr| Self::dma_byte(&self.sram, &mut Vec::new(), addr);
+                    return Some(self.gdma.fifo_status(channel, landed, byte));
+                }
                 self.gdma.read(offset)
             }
             SHA => {
@@ -2075,15 +2091,15 @@ impl Soc {
                 let mut read = Read::default();
                 let dma = |bytes| {
                     let external = Self::external_of(flash, psram, plain, spi1, now);
-                    Self::feed(
-                        gdma,
-                        sram,
-                        gates,
-                        &external,
-                        sha::PERIPHERAL,
-                        bytes,
-                        &mut read,
-                    )
+                    let peripheral = sha::PERIPHERAL;
+                    let bytes = Some(bytes);
+                    let sent =
+                        Self::feed(gdma, sram, gates, &external, peripheral, bytes, &mut read)?;
+                    // A list longer than the message is not SHA's to share.
+                    match gdma.feeding(peripheral) {
+                        Some(_) => Err(Setting::DmaLength),
+                        None => Ok(sent),
+                    }
                 };
                 self.sha
                     .write(now, apb, offset, value, dma)
@@ -2482,10 +2498,14 @@ impl Soc {
                 match self.spi[port].write(now, cpu, offset, value, &self.gpio, dma) {
                     Ok(started) => {
                         self.started |= started;
+                        for segment in &mut read.segments {
+                            segment.at = self.spi[port].sent_at(segment.at);
+                        }
                         if started && !read.segments.is_empty() {
                             self.stream_psram(port, now, &mut read);
                         }
                         if started {
+                            self.sent_from[port] = read.channel;
                             self.in_flight[port] = read.sram;
                             if self.in_flight_psram[port] != read.psram {
                                 self.in_flight_psram[port] = read.psram;
@@ -2907,6 +2927,23 @@ impl Soc {
         Some(Refused::Register(block.name(), why))
     }
 
+    /// What `word` reads in a module with its clock off, for the two registers LovyanGFX and M5GFX
+    /// load there: `SPI_CMD`, to wait for a transfer to end before they turn SPI on, and
+    /// `GDMA_OUT_PERI_SEL_CHn`, to look for a channel that serves SPI when they asked for none. No
+    /// manual says what a board reads. The words the model keeps say that nothing sends and which
+    /// peripheral each channel serves, and both libraries go on from there as they do on a board.
+    fn unclocked(&mut self, word: u32) -> Option<u32> {
+        let (base, offset) = (word & !(BLOCK - 1), word & (BLOCK - 1));
+        let now = self.latest;
+        match spi2::index(base) {
+            Some(port) if offset == spi2::CMD && !self.spi[port].busy(now) => {
+                self.spi[port].read(now, offset)
+            }
+            None if base == GDMA && Gdma::selects_out(offset) => self.gdma.read(offset),
+            _ => None,
+        }
+    }
+
     /// An access of an RMT FIFO register, which the model does not run.
     fn rmt_fifo(&self, word: u32) -> bool {
         word & !(BLOCK - 1) == RMT && Rmt::fifo(word & (BLOCK - 1))
@@ -3241,6 +3278,9 @@ impl Soc {
         }
         self.events.touch(word);
         if let Some(refused) = self.gated(word) {
+            if let Some(value) = self.unclocked(word) {
+                return Ok((value >> shift) & mask);
+            }
             self.ending = Some(Ending::Refused(refused));
             return Err(Exit::Stop);
         }
@@ -3795,6 +3835,7 @@ const _: fn(Soc) = |soc| {
         netted_mask: _,
         spi_streamed: _,
         in_flight_psram: _,
+        sent_from: _,
         // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
         // starts while SPI1 keeps the flash busy.
         sram: _,

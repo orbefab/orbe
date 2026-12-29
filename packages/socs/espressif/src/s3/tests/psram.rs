@@ -1287,7 +1287,15 @@ fn gdma_sends_a_psram_buffer_from_the_array_not_the_cache() {
     let mut stale = psram_transfer(true, false, PSRAM_BUFFER, &[]);
     assert_eq!(sent(&mut stale), [vec![0; 8]]);
     let mut written = psram_transfer(true, true, PSRAM_BUFFER, &[]);
+    // `GDMA_OUTFIFO_STATUS_CH0_REG`, whose count the model has no value for while SPI2 sends.
+    let status = |chip: &mut Esp32s3, cycle| {
+        let read = chip.soc.bus().load(Cycle(cycle), GDMA + 0x78, Width::Word);
+        (read, chip.unmodeled().count())
+    };
+    let mut during = written.clone();
+    assert_eq!(status(&mut during, 61), (Err(Exit::Stop), 1));
     assert_eq!(sent(&mut written), [vec![1, 2, 3, 4, 5, 6, 7, 8]]);
+    assert_eq!(status(&mut written, 450), (Ok(0b10_10_10), 0), "empty");
     // The CPU reads its own bytes through the cache either way.
     assert_eq!(
         stale

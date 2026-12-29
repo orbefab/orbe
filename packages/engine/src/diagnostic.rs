@@ -1819,8 +1819,8 @@ pub enum Diagnostic {
     ///
     /// `pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction`
     /// writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of
-    /// these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`,
-    /// `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`,
+    /// these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `segment`,
+    /// `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`,
     /// `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`,
     /// `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`.
     /// `setting` is `interrupt` when the store set an interrupt enable bit of a source the model
@@ -1901,7 +1901,8 @@ pub enum Diagnostic {
     /// - `clock_off` and `held_in_reset`, with `peripheral` `SPI2`, `SPI3`, `LEDC`, `MCPWM0`,
     ///   `MCPWM1`, `GDMA`, `SHA`, `AES`, `RSA`, `I2C0`, `I2C1`, `RMT` or `PCNT`: a load or a store
     ///   reached that peripheral, or `RMTMEM` for `RMT`, while its clock gate was clear, or while a
-    ///   reset bit held it. `pc` is that access's.
+    ///   reset bit held it. `pc` is that access's. The two loads
+    ///   [esp32s3.md](esp32s3.md#what-it-models) names go on.
     /// - `channel`, `dma`, `sync`, `rx`, `stop_while_sending` and `start_while_sending`, with
     ///   `peripheral` `RMT`: a store to `CHnCONF0` for n from 1 to 3 sets `TX_START` or
     ///   `IDLE_OUT_EN`, a store to `CHnCONF0` for n from 0 to 3 sets `DMA_ACCESS_EN`, a store sets

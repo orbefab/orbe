@@ -305,6 +305,40 @@ fn an_st7789_shows_what_the_sketch_draws() {
     ]);
 }
 
+/// M5GFX draws on an ST7789 over VSPI from the controller's buffer, its two halves in turn, and on
+/// an SSD1306 over I2C0, with its own drivers for both. The library's (x, y) on the SSD1306 is the
+/// glass's (127 - x, 63 - y).
+#[test]
+fn m5gfx_draws_on_both_its_screens() {
+    let mut session = Session::open(board(
+        "m5gfx",
+        r#""lcd": { "type": "lcd-st7789-240x240" }, "oled": { "type": "oled-ssd1306-128x64" },"#,
+        r#"["mcu.VCC", "lcd.VCC"], ["mcu.GND", "lcd.GND"], ["mcu.VCC", "lcd.BL"],
+    ["mcu.GPIO23", "lcd.DIN"], ["mcu.GPIO18", "lcd.CLK"], ["mcu.GPIO15", "lcd.CS"],
+    ["mcu.GPIO2", "lcd.DC"], ["mcu.GPIO4", "lcd.RST"],
+    ["mcu.VCC", "oled.VCC"], ["mcu.GND", "oled.GND"],
+    ["mcu.GPIO21", "oled.SDA"], ["mcu.GPIO22", "oled.SCL"],"#,
+        "",
+    ));
+    session.all(&[
+        r#"step --until serial contains "drawn" --timeout 2s"#,
+        r#"expect serial contains "lcd 1""#,
+        r#"expect serial contains "sprite 1""#,
+        r#"expect serial contains "oled 1""#,
+        "expect @lcd.display.screen pixel 0 0 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 79 29 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 100 10 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 115 25 rgb(255,255,0)",
+        "expect @lcd.display.screen pixel 236 7 rgb(255,255,255)",
+        "expect @lcd.display.screen pixel 9 40 rgb(0,255,0)",
+        "expect @lcd.display.screen pixel 120 90 rgb(255,255,0)",
+        "expect @lcd.display.screen pixel 239 139 rgb(255,0,255)",
+        "expect @lcd.display.screen pixel 239 140 rgb(0,0,255)",
+        "expect @oled.display.screen pixel 117 53 rgb(255,255,255)",
+        "expect @oled.display.screen pixel 97 33 rgb(0,0,0)",
+    ]);
+}
+
 fn servos() -> TempDir {
     board(
         "servo",
