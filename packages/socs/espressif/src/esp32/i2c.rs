@@ -58,6 +58,7 @@ const TO: u32 = 0x0c;
 /// Only a slave's code sets it, and Arduino's does so before it turns the clock on. LovyanGFX and
 /// M5GFX read it with every register up to `I2C_SDA_FILTER_CFG`, and store them all back.
 pub(crate) const SLAVE_ADDR: u32 = 0x10;
+/// The FIFOs' pointers, which the model does not keep, so it reads 0 only with both empty.
 const RXFIFO_ST: u32 = 0x14;
 const FIFO_CONF: u32 = 0x18;
 pub(crate) const DATA: u32 = 0x1c;
@@ -820,6 +821,7 @@ impl I2c {
             DATA => self.rx.pop_front().unwrap_or(0).into(),
             INT_RAW => self.pending(),
             INT_ST => self.pending() & self.reg(INT_ENA),
+            RXFIFO_ST if !(self.rx.is_empty() && self.tx.is_empty()) => return None,
             INT_CLR | RXFIFO_ST | SLAVE_ADDR | GAP => 0,
             DATE => 0x1604_2000,
             _ => {
@@ -870,3 +872,18 @@ impl I2c {
 }
 
 pub(crate) const SLAVE: &str = "a use as a slave";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The model keeps no pointers into the FIFOs, so `I2C_RXFIFO_ST` has a value only with both
+    /// empty.
+    #[test]
+    fn the_fifos_pointers_read_only_while_both_are_empty() {
+        let mut i2c = I2c::new(0, 1);
+        assert_eq!(i2c.read(RXFIFO_ST), Some(0));
+        i2c.write(Tick(0), DATA, 0x55).unwrap().unwrap();
+        assert_eq!(i2c.read(RXFIFO_ST), None);
+    }
+}

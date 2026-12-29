@@ -1474,11 +1474,17 @@ fn a_read_past_the_fifo_runs_on_across_an_end() {
         fall = read(&mut wire, fall, k == 7);
     }
     assert_eq!(edges, wire.stop(fall));
+    let pointers = |chip: &mut Esp32s3| {
+        let soc = &mut chip.soc;
+        soc.i2c[0].read(Tick(0), 0x14, &mut soc.gpio)
+    };
+    assert_eq!(pointers(&mut chip), None, "I2C_FIFO_ST with 8 bytes queued");
     for k in 32..40 {
         assert_eq!(word(&mut chip, DATA), u32::from(sent(k)), "byte {k}");
         chip.soc.i2c[0].take();
     }
     assert_eq!(word(&mut chip, SR) >> 8 & 0x3f, 0, "the FIFO is empty");
+    assert_eq!(pointers(&mut chip), Some(0));
     assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, TRANS_COMPLETE);
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
 }

@@ -162,6 +162,7 @@ const SCL_LOW_PERIOD: u32 = 0x00;
 const CTR: u32 = 0x04;
 const SR: u32 = 0x08;
 const TO: u32 = 0x0c;
+const FIFO_ST: u32 = 0x14;
 const FIFO_CONF: u32 = 0x18;
 pub(crate) const DATA: u32 = 0x1c;
 const INT_RAW: u32 = 0x20;
@@ -545,9 +546,9 @@ fn kind(offset: u32) -> Option<Kind> {
     Some(match offset {
         SR | DATA | INT_RAW | INT_STATUS => Kind::Status,
         // `I2C_FIFO_ST_REG` has the FIFOs' pointers, which only the non-FIFO mode needs, and 0x3c
-        // holds no register. LovyanGFX and M5GFX read both as they save every register and store
-        // them back.
-        INT_CLR | 0x14 | 0x3c => Kind::Strobe,
+        // holds no register. LovyanGFX and M5GFX read both as they save every register, with the
+        // FIFOs empty, and store them back.
+        INT_CLR | FIFO_ST | 0x3c => Kind::Strobe,
         SCL_LOW_PERIOD | CTR | TO | 0x10 | FIFO_CONF | INT_ENA => Kind::Kept,
         SDA_HOLD..=SCL_HIGH_PERIOD | SCL_START_HOLD..=SCL_STRETCH_CONF => Kind::Kept,
         _ => return None,
@@ -970,6 +971,7 @@ impl I2c {
             (Kind::Status, DATA) => self.rx.first().map_or(0, u32::from),
             (Kind::Status, INT_RAW) => self.int_raw | self.watermarks(),
             (Kind::Status, _) => self.int_raw & self.reg(INT_ENA),
+            (Kind::Strobe, FIFO_ST) if self.rx.len > 0 || self.tx.len > 0 => return None,
             (Kind::Strobe, _) => 0,
             (Kind::Kept, CTR) => self.reg(CTR) & !CTR_STROBES,
             (Kind::Kept, _) => self.reg(offset),

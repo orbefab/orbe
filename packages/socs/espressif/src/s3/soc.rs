@@ -145,13 +145,13 @@ pub(crate) struct Edge {
 
 /// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, the
 /// physical PSRAM ranges of its buffers in external RAM, the same in the order sent with each
-/// one's place in the data, and when its link started with its burst size.
+/// one's place in the data, and the channel.
 #[derive(Default)]
 struct Read {
     sram: Vec<Range<u32>>,
     psram: Vec<Range<u32>>,
     segments: Vec<psram::Segment>,
-    link: Option<(Tick, u32)>,
+    channel: Option<usize>,
 }
 
 /// What GDMA reads a buffer in external RAM through: the MMU, the PSRAM array behind it, and the
@@ -307,6 +307,8 @@ pub(crate) struct Soc {
     /// The physical PSRAM ranges of the buffers the last SPI2 or SPI3 transfer read through
     /// GDMA, which a write into PSRAM may not reach while it runs.
     in_flight_psram: [Vec<Range<u32>>; 2],
+    /// The GDMA channel the last SPI2 or SPI3 transfer sent from.
+    sent_from: [Option<usize>; 2],
     /// A store changed a netted pad's drive at this tick, so the next fetch stops the core.
     pub(crate) changed: Option<Tick>,
     /// A store started an ADC conversion that samples its pad at this tick, so the next fetch
@@ -640,6 +642,7 @@ impl Soc {
             pending: None,
             in_flight: [Vec::new(), Vec::new()],
             in_flight_psram: [Vec::new(), Vec::new()],
+            sent_from: [None; 2],
             changed: None,
             sampled: None,
             rearmed: false,
@@ -1424,9 +1427,9 @@ impl Soc {
             sram: offsets,
             psram: ranges,
             segments,
-            link,
+            channel,
         } = read;
-        *link = gdma.out_link(peripheral);
+        *channel = gdma.feeding(peripheral);
         gdma.send(
             peripheral,
             bytes,
@@ -1490,7 +1493,8 @@ impl Soc {
         let transfer = self.spi[port].running(now).last().expect("just started");
         let (start, end, total) = (transfer.start, transfer.end, transfer.data.len() as u32);
         let wire = self.spi[port].wire().expect("just started");
-        let (linked, block) = read.link.expect("a started OUT link");
+        let channel = read.channel.expect("a started OUT channel");
+        let (linked, block) = self.gdma.link(channel);
         let clock = self.clock;
         let plan = psram::StreamPlan {
             port,
@@ -1854,6 +1858,10 @@ impl Soc {
             GDMA => {
                 self.settle_aes(now);
                 if let Some(channel) = Gdma::fifo_status_of(offset) {
+                    let from = Some(channel);
+                    if (0..2).any(|port| self.sent_from[port] == from && self.spi[port].busy(now)) {
+                        return None;
+                    }
                     let (linked, block) = self.gdma.link(channel);
                     let [linked, now] = [linked, now].map(|at| self.clock.cycle_after(at).0);
                     let landed = self.psram.as_deref();
@@ -2088,7 +2096,7 @@ impl Soc {
                     let sent =
                         Self::feed(gdma, sram, gates, &external, peripheral, bytes, &mut read)?;
                     // A list longer than the message is not SHA's to share.
-                    match gdma.out_link(peripheral) {
+                    match gdma.feeding(peripheral) {
                         Some(_) => Err(Setting::DmaLength),
                         None => Ok(sent),
                     }
@@ -2497,6 +2505,7 @@ impl Soc {
                             self.stream_psram(port, now, &mut read);
                         }
                         if started {
+                            self.sent_from[port] = read.channel;
                             self.in_flight[port] = read.sram;
                             if self.in_flight_psram[port] != read.psram {
                                 self.in_flight_psram[port] = read.psram;
@@ -3826,6 +3835,7 @@ const _: fn(Soc) = |soc| {
         netted_mask: _,
         spi_streamed: _,
         in_flight_psram: _,
+        sent_from: _,
         // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
         // starts while SPI1 keeps the flash busy.
         sram: _,

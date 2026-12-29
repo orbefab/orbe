@@ -233,21 +233,17 @@ impl Gdma {
         }
     }
 
-    /// The tick the unique OUT channel started for `peripheral` started its link, and the bytes
-    /// of each burst it reads from external RAM, `GDMA_OUT_EXT_MEM_BK_SIZE_CHn`'s 16, 32 or 64
-    /// (TRM v1.8 Table 3.4-4).
-    pub(crate) fn out_link(&self, peripheral: u32) -> Option<(Tick, u32)> {
+    /// The unique OUT channel started for `peripheral`.
+    pub(crate) fn feeding(&self, peripheral: u32) -> Option<usize> {
         let mut feeding = (0..CHANNELS).filter(|&channel| {
             self.started[channel].is_some()
                 && self.regs[channel][((OUT + IN_PERI_SEL) / 4) as usize] & 0x3f == peripheral
         });
-        let (Some(channel), None) = (feeding.next(), feeding.next()) else {
-            return None;
-        };
-        Some(self.link(channel))
+        feeding.next().filter(|_| feeding.next().is_none())
     }
 
-    /// The tick OUT `channel`'s link last started, and the bytes of its bursts from external RAM.
+    /// The tick OUT `channel`'s link last started, and the bytes of each burst it reads from
+    /// external RAM, `GDMA_OUT_EXT_MEM_BK_SIZE_CHn`'s 16, 32 or 64 (TRM v1.8 Table 3.4-4).
     pub(crate) fn link(&self, channel: usize) -> (Tick, u32) {
         let conf1 = self.regs[channel][((OUT + IN_CONF1) / 4) as usize];
         let block = 16 << ((conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3).min(2);
@@ -401,7 +397,8 @@ impl Gdma {
 
     /// `GDMA_OUTFIFO_STATUS_CHn_REG`. From the start of its link a channel fills its FIFOs with
     /// what is left of its list. Bytes from the SRAM take no time here, and `landed` of those from
-    /// external RAM have come.
+    /// external RAM have come. A transfer takes its bytes at its start, so this holds only while
+    /// none runs.
     pub(crate) fn fifo_status(
         &self,
         channel: usize,
@@ -485,13 +482,7 @@ impl Gdma {
         mut byte: impl FnMut(u32) -> u8,
         mut external: impl FnMut(u32, u32, &mut Vec<u8>) -> Result<(), Setting>,
     ) -> Result<(usize, Vec<u8>), Setting> {
-        let mut feeding = (0..CHANNELS).filter(|&channel| {
-            self.started[channel].is_some()
-                && self.regs[channel][((OUT + IN_PERI_SEL) / 4) as usize] & 0x3f == peripheral
-        });
-        let (Some(channel), None) = (feeding.next(), feeding.next()) else {
-            return Err(Setting::DmaLink);
-        };
+        let channel = self.feeding(peripheral).ok_or(Setting::DmaLink)?;
         let conf1 = self.regs[channel][((OUT + IN_CONF1) / 4) as usize];
         let check_owner = conf1 & CHECK_OWNER != 0;
         let block_size = (conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3;
