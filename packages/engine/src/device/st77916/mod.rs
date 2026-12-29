@@ -102,6 +102,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 pins: Some([CS, SCLK, D0, D0 + 1, D0 + 2, D0 + 3]),
                 shifts: None,
                 cs_watch: Some(model::WATCH_CS),
+                reset_watch: Some(model::WATCH_RST),
             }),
             i2c: None,
             duty: Some(pins[BLK]),

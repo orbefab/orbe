@@ -213,6 +213,7 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
                 pins: Some([RCLK, SRCLK, SER, SER, SER, SER]),
                 shifts: Some(0),
                 cs_watch: None,
+                reset_watch: None,
             }),
             levels: Some(InputLevels {
                 vcc: pins[VCC],

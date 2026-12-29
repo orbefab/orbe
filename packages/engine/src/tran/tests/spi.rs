@@ -394,6 +394,7 @@ fn record_target_on(
                 pins: None,
                 shifts: None,
                 cs_watch: None,
+                reset_watch: None,
             }),
             ..Takes::default()
         },

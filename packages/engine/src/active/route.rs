@@ -108,7 +108,15 @@ pub(crate) struct Landed<'a> {
     pub(crate) x: &'a Solution,
     pub(crate) levels: &'a Levels,
     /// When each framed SPI target's `CS` last changed, as [`Routing::note_cs`] keeps it.
-    pub(crate) cs_moved: &'a [Option<Time>],
+    pub(crate) cs_moved: &'a [Option<CsMove>],
+}
+
+/// A change of a framed SPI target's `CS`.
+#[derive(Clone, Copy)]
+pub(crate) struct CsMove {
+    at: Time,
+    /// The target ignored its bus then, as [`Routing::ignores_bus`] says.
+    ignored: bool,
 }
 
 impl Taker {
@@ -117,12 +125,12 @@ impl Taker {
         x.voltage(self.input.vcc) - x.voltage(self.input.gnd)
     }
 
-    /// Whether its supply at `landed` lets it read at all, as its model has it.
-    fn reads(&self, landed: Landed<'_>) -> bool {
+    /// Whether its supply in `x` and `levels` lets it read at all, as its model has it.
+    fn reads(&self, x: &Solution, levels: &Levels) -> bool {
         match self.reads_at {
-            ReadsAt::Watch(k) => landed.levels.of(k..k + 1)[0],
-            ReadsAt::Volts(min) => self.span(landed.x) >= min,
-            ReadsAt::Any => self.span(landed.x) > 0.0,
+            ReadsAt::Watch(k) => levels.of(k..k + 1)[0],
+            ReadsAt::Volts(min) => self.span(x) >= min,
+            ReadsAt::Any => self.span(x) > 0.0,
         }
     }
 }
@@ -183,6 +191,8 @@ pub(crate) struct Routing {
     spi_targets: Vec<(PartId, [usize; 6])>,
     /// The watch on each of `spi_targets`' `CS`, in the circuit's order, `None` for a shifter.
     cs_watches: Vec<Option<usize>>,
+    /// The watch on each of `spi_targets`' reset pin, where it has one.
+    reset_watches: Vec<Option<usize>>,
     /// The SPI targets that shift on every clock whatever their `CS` reads, which no `CS`
     /// frames.
     shifters: Vec<PartId>,
@@ -216,6 +226,7 @@ impl Routing {
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
         let mut cs_watches = Vec::new();
+        let mut reset_watches = Vec::new();
         let mut shifters = Vec::new();
         let mut holders = Vec::new();
         let mut pulses_targets = Vec::new();
@@ -230,7 +241,9 @@ impl Routing {
                 && let Some(pins) = target.pins
             {
                 spi_targets.push((part, pins));
-                cs_watches.push((target.cs_watch).map(|own| circuit.active_watches(k).start + own));
+                let watch = |own: usize| circuit.active_watches(k).start + own;
+                cs_watches.push(target.cs_watch.map(watch));
+                reset_watches.push(target.reset_watch.map(watch));
                 if target.shifts.is_some() {
                     shifters.push(part);
                 }
@@ -267,6 +280,7 @@ impl Routing {
             lines,
             spi_targets,
             cs_watches,
+            reset_watches,
             shifters,
             holders,
             pulses_targets,
@@ -278,25 +292,34 @@ impl Routing {
     }
 
     /// When each framed SPI target's `CS` last changed, before any did.
-    pub(crate) fn cs_still(&self) -> Vec<Option<Time>> {
+    pub(crate) fn cs_still(&self) -> Vec<Option<CsMove>> {
         vec![None; self.cs_watches.len()]
     }
 
     /// Notes in `moved` each framed SPI target whose `CS` changes at `at`.
     pub(crate) fn note_cs(
         &self,
-        moved: &mut [Option<Time>],
+        moved: &mut [Option<CsMove>],
         at: Time,
+        x: &Solution,
         before: &Levels,
         after: &Levels,
     ) {
-        for (moved, watch) in moved.iter_mut().zip(&self.cs_watches) {
+        for (target, (moved, watch)) in moved.iter_mut().zip(&self.cs_watches).enumerate() {
             if let Some(k) = *watch
                 && before.of(k..k + 1) != after.of(k..k + 1)
             {
-                *moved = Some(at);
+                let ignored = self.ignores_bus(target, x, after);
+                *moved = Some(CsMove { at, ignored });
             }
         }
+    }
+
+    /// Whether the `target`th SPI target takes nothing from its bus: its reset pin reads low, as
+    /// an ST7789V's `RESX` does (v1.6, section 9.1.1), or its supply does not let it read.
+    fn ignores_bus(&self, target: usize, x: &Solution, levels: &Levels) -> bool {
+        self.reset_watches[target].is_some_and(|k| !levels.of(k..k + 1)[0])
+            || (self.taker(self.spi_targets[target].0)).is_some_and(|taker| !taker.reads(x, levels))
     }
 
     /// The diagnostic that ends the run if any active net of `record` reaches a pin that will
@@ -355,8 +378,11 @@ impl Routing {
     /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
     /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
     /// selected. A `CS` that changed inside the transfer refuses it too, and warns: the target
-    /// took a part of the clocks, and a record has no part. An SD card part that holds `DO` all the time holds the record's MISO then. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
-    /// register takes the clocks whatever its `CS` reads, so none frames it.
+    /// took a part of the clocks, and a record has no part. One that ignored its bus at that
+    /// change and at the end, as in reset, took none. An SD card part that holds `DO` all the time
+    /// holds the record's MISO then. A `CS` that reads neither low nor high also warns
+    /// `chip.link_levels`. A shift register takes the clocks whatever its `CS` reads, so none
+    /// frames it.
     fn frame_by_cs(
         &self,
         netlist: &Netlist,
@@ -372,14 +398,17 @@ impl Routing {
         else {
             return;
         };
-        // A `CS` that falls within the first clock, as its edge ends, is still set up in time.
+        // A record starts with its first clock, after any time the host holds for `CS`. A `CS`
+        // that falls within that clock, as its edge ends, is still set up in time.
         let first = 1_000_000_000_000 / u64::from(spi.clock_hz.max(1));
         let sampled = record.start.as_ps().saturating_add(first);
         let (Some(sclk), Some(sclk_pin)) = (nets.sclk, pins.sclk) else {
             return;
         };
         let x = landed.x;
-        for (&(part, target), moved) in self.spi_targets.iter().zip(landed.cs_moved) {
+        for (k, (&(part, target), moved)) in
+            (self.spi_targets.iter().zip(landed.cs_moved)).enumerate()
+        {
             let wired = netlist.part(part).model.pins();
             let cs = wired[target[0]];
             if self.line(wired[target[1]]) != self.line(sclk)
@@ -392,11 +421,13 @@ impl Routing {
                 checked.refuse(part);
                 continue;
             };
-            if let Some(moved) = moved.filter(|moved| moved.as_ps() > sampled) {
+            if let Some(moved) = moved.filter(|moved| moved.at.as_ps() > sampled)
+                && !(moved.ignored && self.ignores_bus(k, x, landed.levels))
+            {
                 checked.refuse(part);
                 let cut = Diagnostic::ChipProtocol {
                     part: Ref::Part(netlist.part(part).name.clone()),
-                    at: moved,
+                    at: moved.at,
                     rule: ProtocolRule::CsInTransfer,
                 };
                 let input = (cs, LinkLevel::Low, part, target[0]);
@@ -412,7 +443,7 @@ impl Routing {
             checked.refuse(part);
             if let Model::Chip(crate::netlist::Chip::SdCard(card)) = &netlist.part(part).model
                 && nets.data[1].is_some_and(|miso| sd_card::holds(card, miso))
-                && taker.reads(landed)
+                && taker.reads(landed.x, landed.levels)
             {
                 checked.miso_held = true;
                 if self.holders.contains(&part) {
@@ -727,7 +758,7 @@ impl Routing {
                 let span = taker.span(x);
                 // A taker under the supply it reads at reads nothing, so it takes nothing, and
                 // warns only past its input rating.
-                let reads = taker.reads(landed);
+                let reads = taker.reads(landed.x, landed.levels);
                 if !reads {
                     refuse(checked, part);
                 }

@@ -267,6 +267,8 @@ pub(crate) struct SpiTarget {
     /// The chip's watch on `CS`, for a target its `CS` frames, so a change of it inside a
     /// transfer is seen. `None` for a shift register and a test-only chip.
     pub(crate) cs_watch: Option<usize>,
+    /// The chip's watch on its reset pin, active low, for a target `cs_watch` names that has one.
+    pub(crate) reset_watch: Option<usize>,
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -1409,7 +1411,7 @@ pub(crate) struct Actives {
     /// takers with levels.
     landed: Option<(Solution, Levels)>,
     /// When the `CS` of each of `routing`'s framed SPI targets last changed, `None` before it did.
-    cs_moved: Vec<Option<Time>>,
+    cs_moved: Vec<Option<route::CsMove>>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
     /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
@@ -2456,7 +2458,7 @@ impl Actives {
             cs_moved: &self.cs_moved,
         };
         let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, landed);
-        (self.routing).note_cs(&mut self.cs_moved, at, before, after);
+        (self.routing).note_cs(&mut self.cs_moved, at, x, before, after);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
         }
@@ -3429,7 +3431,7 @@ impl Actives {
         after: &Levels,
         switched: &[(usize, GateSwitch)],
     ) {
-        (self.routing).note_cs(&mut self.cs_moved, at, before, after);
+        (self.routing).note_cs(&mut self.cs_moved, at, x, before, after);
         if self.rails_move(x) | self.supply_flips(before, after) {
             self.hand_on_before_flip(circuit, at);
             self.keep_landed(x, after);

@@ -62,6 +62,7 @@ const FUN_WPU: u32 = 1 << 8;
 pub(crate) const FUN_IE: u32 = 1 << 9;
 const MCU_SEL_SHIFT: u32 = 12;
 pub(crate) const MCU_SEL: u32 = 0x7 << MCU_SEL_SHIFT;
+pub(crate) const FUNCTION_4: u32 = 4 << MCU_SEL_SHIFT;
 /// `FUN_DRV` 2, no pull, input off and function 0, as every pad but GPIO0 reads at power-on
 /// here. The datasheet's power-on pulls and input enables on the other pads are not modeled.
 const IO_MUX_RESET: u32 = 0x800;
@@ -530,14 +531,15 @@ impl Gpio {
     }
 
     /// The pad input `signal` reads, uninverted, through the matrix or, with `SIG_IN_SEL` clear,
-    /// past it.
+    /// past it. A pad with its input off reads nothing.
     pub(crate) fn reads(&self, signal: u16) -> Option<u8> {
         let sel = self.in_sel[usize::from(signal)];
         if sel & SIG_IN_SEL == 0 {
             return self.direct_in(signal).map(|pad| pad as u8);
         }
         let pad = (sel & IN_SEL) as usize;
-        (sel & (SIG_IN_SEL | IN_INV_SEL) == SIG_IN_SEL && pad < PADS).then_some(pad as u8)
+        let read = sel & IN_INV_SEL == 0 && pad < PADS && self.io_mux[pad] & FUN_IE != 0;
+        read.then_some(pad as u8)
     }
 
     /// Whether the pad's `GPIO_PINn` sets `PAD_DRIVER`.
@@ -937,6 +939,8 @@ mod tests {
             assert_eq!(gpio.reads(FSPIQ), Some(pad as u8), "GPIO{pad}");
             gpio.write(0x154 + 4 * u32::from(FSPIQ), SIG_IN_SEL | 5)
                 .unwrap();
+            assert_eq!(gpio.reads(FSPIQ), None, "GPIO5, its input off");
+            gpio.write_io_mux(4 + 4 * 5, GPIO_FUNC | FUN_IE).unwrap();
             assert_eq!(gpio.reads(FSPIQ), Some(5), "the matrix names GPIO5");
         }
     }

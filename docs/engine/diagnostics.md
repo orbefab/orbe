@@ -737,7 +737,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `length`: a command with an invalid phase or byte count, such as a page program with zero bytes or more than 64 bytes in one SPI1 transaction.
 - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
 - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins. `command` is `null`.
+- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins, or one of GPIO33 to GPIO37 from an octal PSRAM that runs on it. `command` is `null`.
 - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it.
 
 The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md](esp32s3.md#what-it-models) says.

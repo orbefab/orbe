@@ -33,6 +33,8 @@ const SEEN: u32 = 1 << 21;
 const WORD: u32 = 1 << 31 | 1 << 30;
 const DATA: u32 = 1 << 27;
 const QUAD: u32 = 1 << 13;
+/// `SPI_CS_SETUP`.
+const CS_SETUP: u32 = 1 << 7;
 
 const TEON: Send = Send::Register(0x35, &[0]);
 
@@ -50,12 +52,15 @@ struct Wiring {
     function: Option<u32>,
     /// CS is SPI2's own, not a plain output.
     own_cs: bool,
+    /// The nets of the panel's `VCC` and `RST`.
+    panel: [&'static str; 2],
 }
 
 const MATRIX: Wiring = Wiring {
     pads: [10, 12, 11, 14, 15, 16],
     function: None,
     own_cs: false,
+    panel: ["vdd", "vdd"],
 };
 
 impl Wiring {
@@ -78,6 +83,8 @@ enum Send {
     CutShort(u8, &'static [u8]),
     /// The command, with CS low only once its transfer runs.
     Late(u8, &'static [u8]),
+    /// As `Late`, in a transfer that holds its first clock back for `SPI_CS_SETUP_TIME`.
+    SetUp(u8, &'static [u8]),
 }
 
 /// Two pixels of 0xabcd at the window's corner, then two of 0x1234 below them.
@@ -101,9 +108,20 @@ fn transfers(send: Send, own_cs: bool) -> Vec<(u32, u32, u32, &'static [u8])> {
     match send {
         Send::Register(command, params)
         | Send::CutShort(command, params)
-        | Send::Late(command, params) => {
+        | Send::Late(command, params)
+        | Send::SetUp(command, params) => {
             let data = if params.is_empty() { 0 } else { DATA };
-            vec![(WORD | data, opcode(0x02), u32::from(command) << 16, params)]
+            let hold = if matches!(send, Send::SetUp(..)) {
+                CS_SETUP
+            } else {
+                0
+            };
+            vec![(
+                WORD | hold | data,
+                opcode(0x02),
+                u32::from(command) << 16,
+                params,
+            )]
         }
         Send::Pixels(bytes) => bytes
             .chunks(4)
@@ -128,7 +146,8 @@ fn program(sends: &[Send], wiring: Wiring) -> Vec<u8> {
         CS,
         SPI2,
         if wiring.own_cs { OWN_CS } else { PLAIN_CS },
-        23 << 27,
+        // 24 address bits, and 32 clocks for a transfer with `SPI_CS_SETUP`.
+        23 << 27 | 31 << 17,
         0x3,
         1 << 23,
         1 << 24,
@@ -184,7 +203,7 @@ fn program(sends: &[Send], wiring: Wiring) -> Vec<u8> {
         .l32r(4, 12);
     let mut literal = first;
     for &send in sends {
-        if !matches!(send, Send::Late(..)) {
+        if !matches!(send, Send::Late(..) | Send::SetUp(..)) {
             code.s32i(9, 8, 0x0c);
         }
         for _ in transfers(send, wiring.own_cs) {
@@ -195,7 +214,7 @@ fn program(sends: &[Send], wiring: Wiring) -> Vec<u8> {
             code.s32i(6, 2, 0x00).s32i(4, 2, 0x00);
             let moves = match send {
                 Send::CutShort(..) => Some(0x08),
-                Send::Late(..) => Some(0x0c),
+                Send::Late(..) | Send::SetUp(..) => Some(0x0c),
                 _ => None,
             };
             if let Some(register) = moves {
@@ -254,8 +273,8 @@ fn board(elf: Vec<u8>, stop: u64, wiring: Wiring) -> Netlist {
               "input_threshold": {{ "low": {{ "value": 0.25, "unit": "1" }},
                                    "high": {{ "value": 0.75, "unit": "1" }} }} }},
             {{ "name": "lcd1", "kind": "st77916",
-              "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "cs", "SCLK": "sclk", "D0": "d0",
-                        "D1": "d1", "D2": "d2", "D3": "d3", "RST": "vdd", "TE": "te",
+              "pins": {{ "VCC": "{supply}", "GND": "gnd", "CS": "cs", "SCLK": "sclk", "D0": "d0",
+                        "D1": "d1", "D2": "d2", "D3": "d3", "RST": "{reset}", "TE": "te",
                         "BLK": "blk" }},
               "output": {panel},
               "input_threshold": {{ "low": {{ "value": 0.3, "unit": "1" }},
@@ -271,6 +290,8 @@ fn board(elf: Vec<u8>, stop: u64, wiring: Wiring) -> Netlist {
             .map(|(pad, net)| format!(r#""GPIO{pad}": "{net}""#))
             .collect::<Vec<_>>()
             .join(", "),
+        supply = wiring.panel[0],
+        reset = wiring.panel[1],
         mcu = stage(17.0),
         panel = stage(660.0),
     );
@@ -334,6 +355,7 @@ fn a_picture_on_spi2s_own_pins_is_the_one_through_the_matrix() {
                 pads,
                 function,
                 own_cs,
+                ..MATRIX
             };
             let case = format!("function {function:?}, own CS {own_cs}");
             let session = sent(&PICTURE, 10 * MS, wiring);
@@ -362,6 +384,28 @@ fn a_chip_select_that_changes_inside_a_transfer_draws_nothing_and_warns() {
         assert_eq!(part.to_string(), "#lcd1", "{case}");
         assert_eq!(*rule, ProtocolRule::CsInTransfer, "{case}");
         assert!(image(&session).iter().all(|&byte| byte == 0), "{case}");
+    }
+}
+
+/// `SPI_CS_SETUP_TIME` holds the first clock back (ESP32-S3 Technical Reference Manual v1.8,
+/// section 26.5.2), so a CS that falls inside it is low for every clock.
+#[test]
+fn a_chip_select_that_falls_before_the_first_clock_takes_the_whole_transfer() {
+    let mut sends = PICTURE.to_vec();
+    sends[2] = Send::SetUp(0x2a, &[0, 5, 0, 6]);
+    let session = sent(&sends, 10 * MS, MATRIX);
+    assert_eq!(session.diagnostics(), []);
+    shows_the_picture(&session, "CS low after SPI_USR");
+}
+
+/// A panel in reset or with no supply takes nothing from its bus, so its CS may move at any time.
+#[test]
+fn a_chip_select_that_changes_on_a_panel_in_reset_or_unpowered_is_no_fault() {
+    for panel in [["vdd", "gnd"], ["gnd", "vdd"]] {
+        for send in [Send::CutShort(0x2c, &[]), Send::Late(0x2c, &[])] {
+            let session = sent(&[send], 10 * MS, Wiring { panel, ..MATRIX });
+            assert_eq!(session.diagnostics(), [], "VCC and RST on {panel:?}");
+        }
     }
 }
 

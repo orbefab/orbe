@@ -2220,7 +2220,8 @@ pub enum Diagnostic {
     /// - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
     /// - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
     /// - `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as
-    ///   `chip.flash_pin` says of the flash's own pins. `command` is `null`.
+    ///   `chip.flash_pin` says of the flash's own pins, or one of GPIO33 to GPIO37 from an octal
+    ///   PSRAM that runs on it. `command` is `null`.
     /// - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The
     ///   register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at
     ///   it.
@@ -5222,7 +5223,8 @@ impl Diagnostic {
                         "which the model does not run",
                     ),
                     FlashRefusal::Pads => (
-                        "took GPIO26, which selects a PSRAM, from SPI0 and SPI1".to_string(),
+                        "took GPIO26, or one of GPIO33 to GPIO37 that a PSRAM uses, from SPI0 and SPI1"
+                            .to_string(),
                         "which the model does not run",
                     ),
                     FlashRefusal::Cs => (

@@ -50,6 +50,7 @@ fn target(netlist: &Netlist) -> active::Chip {
             pins: None,
             shifts: None,
             cs_watch: None,
+            reset_watch: None,
         },
     )
 }

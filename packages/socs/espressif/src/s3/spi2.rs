@@ -265,7 +265,8 @@ pub struct Phase {
 pub struct Pads {
     pub cs: Option<u8>,
     pub sclk: Option<u8>,
-    /// D0 to D3. On a read with no pad driving `FSPIQ`, D1 is the pad its input reads.
+    /// D0 to D3. On a read D1 is the pad `FSPIQ`'s input reads, and on one that also sends on D1
+    /// it is that pad only when the output is on it too.
     pub data: [Option<u8>; 4],
 }
 
@@ -276,6 +277,8 @@ pub struct Transfer {
     pub peripheral: &'static str,
     /// The tick `SPI_USR` was written.
     pub start: Tick,
+    /// The tick its first clock begins, once `SPI_CS_SETUP_TIME` is over.
+    pub first: Tick,
     /// The tick its last clock ends, rounded up to a CPU cycle, from which `SPI_USR` reads 0.
     pub end: Tick,
     /// The command phase, then the address phase, each when enabled.
@@ -612,10 +615,16 @@ impl Spi {
             ticks_per_byte: 8 / u64::from(data_lanes) * clock_ticks,
         };
         let signals = SIGNALS[self.port];
-        let q = signals.lanes[1];
+        let mut data_pads = signals.lanes.map(|signal| gpio.routed(signal));
+        if miso != Miso::None {
+            let sends = data_lanes > 1 || phases.iter().any(|phase| phase.lanes > 1);
+            let out = data_pads[1];
+            data_pads[1] = (gpio.reads(signals.lanes[1])).filter(|&pad| !sends || out == Some(pad));
+        }
         let transfer = Transfer {
             peripheral: NAMES[self.port],
             start: now,
+            first: Tick(now.0 + setup * clock_ticks),
             end: Tick(now.0 + ticks.div_ceil(cpu) * cpu),
             phases,
             lanes: data_lanes,
@@ -630,10 +639,7 @@ impl Spi {
                     None
                 },
                 sclk: gpio.routed(signals.clk),
-                data: signals.lanes.map(|signal| match gpio.routed(signal) {
-                    None if signal == q && miso != Miso::None => gpio.reads(q),
-                    routed => routed,
-                }),
+                data: data_pads,
             },
         };
         Ok((transfer, wire))
@@ -725,6 +731,7 @@ impl Spi {
 
 #[cfg(test)]
 mod tests {
+    use super::super::gpio::FUN_IE;
     use super::*;
 
     /// The tick of crystal cycle `n`.
@@ -834,6 +841,7 @@ mod tests {
             let mut gpio = Gpio::new(&[13]);
             let q = SIGNALS[port].lanes[1];
             gpio.write(0x154 + 4 * u32::from(q), 1 << 7 | 13).unwrap();
+            gpio.write_io_mux(4 + 4 * 13, 1 << 12 | FUN_IE).unwrap();
             set(
                 &mut spi,
                 &gpio,
@@ -855,6 +863,46 @@ mod tests {
             assert_eq!(transfer.end, c(100 + 32 * 4));
             spi.answered(&[0xef, 0x40, 0x18]);
             assert_eq!(spi.read(transfer.end, W0), Some(0xaa18_40ef));
+        }
+    }
+
+    /// ESP32-S3 Technical Reference Manual v1.8, sections 6.4 and 6.14: `SIG_IN_SEL` picks the
+    /// matrix whatever pad has `FSPIQ`'s own function, and a pad with `FUN_IE` clear reads
+    /// nothing. A transfer that also sends on D1 needs both ways on one pad.
+    #[test]
+    fn a_read_takes_miso_from_the_pad_the_input_reads() {
+        let matrix = 1 << 7 | 15;
+        for (sel, input, sends, read) in [
+            (0, FUN_IE, false, Some(13)),
+            (0, FUN_IE, true, Some(13)),
+            (0, 0, false, None),
+            (matrix, FUN_IE, false, Some(15)),
+            (matrix, FUN_IE, true, None),
+        ] {
+            let (mut spi, _) = spi();
+            let mut gpio = Gpio::new(&[13, 15]);
+            for (signal, level) in spi.idle() {
+                gpio.set_signal(signal, level);
+            }
+            gpio.write_io_mux(4 + 4 * 13, 4 << 12 | input).unwrap();
+            gpio.write_io_mux(4 + 4 * 15, 1 << 12 | FUN_IE).unwrap();
+            gpio.write(0x154 + 4 * 102, sel).unwrap();
+            let quad = if sends { FCMD_QUAD } else { 0 };
+            let ctrl = spi.reg(CTRL) | quad;
+            set(
+                &mut spi,
+                &gpio,
+                &[
+                    (CTRL, ctrl),
+                    (USER, USR_COMMAND | USR_MISO),
+                    (USER2, 7 << 28 | 0x9f),
+                    (MS_DLEN, 7),
+                ],
+            );
+            assert_eq!(spi.write(c(100), XTAL, CMD, USR, &gpio, no_dma), Ok(true));
+            let pads = spi.transfers.back().unwrap().pads;
+            let case = format!("select {sel:#x}, input {input:#x}, sends on D1 {sends}");
+            assert_eq!(pads.data[1], read, "{case}");
         }
     }
 

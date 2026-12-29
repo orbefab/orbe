@@ -486,6 +486,8 @@ enum Effect {
     /// The write ends the run when it gives this pad of the flash another IO_MUX function, or turns
     /// its input off, unless the flash runs on without that.
     FlashPad(u8),
+    /// The write ends the run when it takes this pad of a PSRAM off IO_MUX function 4.
+    PsramPad,
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
     /// A write to SYSTEM's gates is listed when it changes a bit the model keeps without
@@ -560,6 +562,9 @@ fn effect(addr: u32) -> Option<Effect> {
         // function, so a write of theirs takes none of these.
         (IO_MUX, 0x6c) => Effect::Refuse(gpio::MCU_SEL, psram_cs),
         (IO_MUX, 0x70..=0x84) => Effect::FlashPad((27 + (offset - 0x70) / 4) as u8),
+        // GPIO33 to GPIO37, `SPIIO4` to `SPIIO7` and `SPIDQS` on function 4 (ESP32-S3 TRM v1.8,
+        // Table 6.12-1), which an octal PSRAM needs once ESP-IDF has started it.
+        (IO_MUX, 0x88..=0x98) => Effect::PsramPad,
         (GPIO, 0x74..=0x134) => Effect::Report(gpio::PIN_UNRUN),
         (I2C0 | I2C1, 0x04) => Effect::Report(i2c::CTR_UNRUN),
         (I2C0 | I2C1, 0x10 | 0x78 | 0x7c | 0x84) => Effect::Report(u32::MAX),
@@ -3439,6 +3444,14 @@ impl Soc {
                 } =>
             {
                 self.ending = Some(ending);
+                return Err(Exit::Stop);
+            }
+            Some(Effect::PsramPad)
+                if self.psram.is_some()
+                    && kept.is_some_and(|kept| kept & gpio::MCU_SEL == gpio::FUNCTION_4)
+                    && value & gpio::MCU_SEL != gpio::FUNCTION_4 =>
+            {
+                self.ending = Some(Ending::FlashCommand(FlashRefusal::Pads));
                 return Err(Exit::Stop);
             }
             Some(Effect::Report(bits))
