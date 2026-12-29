@@ -109,7 +109,7 @@
     },
     {
       "what": "the header order",
-      "why": "Real modules also come with VCC first on the header, and this model has GND first, so check the board in hand.",
+      "why": "Some have VCC first, not GND as here. Wired as here, those get reversed power, which can damage them, so check yours.",
       "look": true
     },
     {

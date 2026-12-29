@@ -94,10 +94,10 @@
   },
   "open": ["DO", "AO"],
   "not_simulated": [
-    { "what": "your own dry and wet values", "why": "Forks and soils differ. Read your sensor in dry soil and in wet soil and use those two numbers in your sketch.", "look": true },
-    { "what": "corrosion", "why": "Current eats the prongs within weeks in wet soil. Feed VCC from a pin and turn it on only while you read.", "look": true },
+    { "what": "your own dry and wet values", "why": "Forks and soils differ. Read yours in dry and wet soil and use those two numbers in your sketch.", "look": true },
+    { "what": "corrosion", "why": "Current eats the prongs within weeks in wet soil. Feed VCC from a pin you turn on only to read.", "look": true },
     { "what": "water content", "why": "A real reading bends with the soil, its salt and how deep the fork sits, and `moisture` here is only the share of the way from dry to wet." },
-    { "what": "the two kinds", "why": "This one has two bare metal prongs and a separate blue board with DO. The capacitive one is one solid black blade with 3 wires.", "look": true },
-    { "what": "a 5 V AO", "why": "On 5 V, AO reaches 5 V in dry soil, too much for a 3.3 V board such as an ESP32. Feed the sensor from 3V3 there.", "look": true },
+    { "what": "the two kinds", "why": "This has two bare metal prongs and a blue board with DO. A solid black blade with 3 wires is the capacitive one, which reads differently.", "look": true },
+    { "what": "a 5 V AO", "why": "On 5 V, AO reaches 5 V in dry soil, which can damage a 3.3 V board such as an ESP32, so feed it from 3V3 there.", "look": true },
   ],
 }
