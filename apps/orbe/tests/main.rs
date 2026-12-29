@@ -22,6 +22,7 @@ mod digit;
 mod esp32;
 mod facts;
 mod fetch;
+mod film;
 mod headed;
 mod hostile_project;
 mod install;

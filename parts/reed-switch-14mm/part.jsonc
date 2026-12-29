@@ -34,8 +34,8 @@
     "bounce_time": { "value": 0.1, "unit": "ms", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 operating characteristics, bounce time 0.1 ms max", "basis": "max" } } },
   },
   "not_simulated": [
-    { "what": "the magnet's distance", "why": "How near a magnet must come depends on its strength and which way it lies. Try yours, often 1 to 2 cm, before you mount it.", "look": true },
-    { "what": "breaking the glass", "why": "Bending a lead right at the glass cracks it. Hold the lead with pliers beside the glass and bend it 3 mm or more away.", "look": true },
+    { "what": "the magnet's distance", "why": "It depends on the magnet's strength and which way it lies. Try yours, often 1 to 2 cm, before you mount it, or it may never close.", "look": true },
+    { "what": "breaking the glass", "why": "Bending a lead at the glass cracks it. Hold it with pliers beside the glass and bend 3 mm or more away.", "look": true },
     { "what": "switched power", "why": "A real one may switch at most 10 W, and the simulation checks its 0.5 A and its 100 V, not the two together." },
   ],
 }

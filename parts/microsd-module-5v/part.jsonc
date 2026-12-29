@@ -75,8 +75,8 @@
   },
   "pins": { "GND": [1], "VCC": [2], "MISO": [3], "MOSI": [4], "SCK": [5], "CS": [6] },
   "not_simulated": [
-    { "what": "which blue module you have", "why": "No photo shows it. If your parts include a second chip that answers on SPI, test the module, or use this one.", "look": true },
-    { "what": "the test", "why": "Feed 5 V to VCC and CS. Join MISO to 5 V and to GND, 1k each, and measure it. About 2.5 V: it lets go. Near 0 or 3.3 V: it holds.", "look": true },
+    { "what": "which blue module you have", "why": "No photo shows it. If a second chip of yours answers on SPI, test the module, or use this one." },
+    { "what": "the test", "why": "Feed 5 V to VCC and CS. Join MISO to 5 V and to GND, 1k each, and measure it. About 2.5 V: it lets go. Near 0 or 3.3 V: it holds." },
     { "what": "the level it holds", "why": "A real one holds MISO at whatever its open buffer input reads, and the simulated one always holds it low." },
     { "what": "the 74LVC125A and its resistors", "why": "The card stands in for them: its pins take 5 V, and MISO comes straight from the card, with no delay." },
     { "what": "write pauses", "why": "A real card pauses now and then, up to 250 ms. The simulated one takes `write_time` each block, so try a logger with 250ms too." },

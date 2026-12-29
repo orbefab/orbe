@@ -63,7 +63,7 @@
   },
   "pins": { "3V3": "j.1", "CS": "j.2", "MOSI": "j.3", "CLK": "j.4", "MISO": "j.5", "GND": "j.6" },
   "not_simulated": [
-    { "what": "the names on the pins", "why": "Some of these modules print no names, and others have another order, so check yours before you wire it.", "look": true },
+    { "what": "the names on the pins", "why": "Some print no names and others have another order, so check yours before you wire it.", "look": true },
     { "what": "its two capacitors", "why": "They smooth the real card's 3.3 V. Nobody gives their size, so the simulated one has none." },
     { "what": "write pauses", "why": "A real card pauses now and then, up to 250 ms. The simulated one takes `write_time` each block, so try a logger with 250ms too." },
     { "what": "other cards", "why": "A real card may be 2 GB or less, or over 32 GB with exFAT. The simulated one is always 8 GB SDHC with FAT32." },
