@@ -14,10 +14,10 @@ use super::{Core, Env};
 /// within 0.3 of a percent.
 const EVERY: u64 = 10_000_000;
 
-/// The most calls a look keeps, so a deep recursion takes little memory. The outer ones name the
-/// function of the sketch that nests so deep, and the inner ones what it called last.
-const OUTER: usize = 24;
-const INNER: usize = 8;
+/// The most calls a look keeps, so a runaway recursion takes little memory. Only that is deeper,
+/// and it is one function, which the outer calls and the inner ones both name.
+const OUTER: usize = 28;
+const INNER: usize = 100;
 
 /// How often each CPU stood at each place.
 pub type Places = BTreeMap<Place, u64>;

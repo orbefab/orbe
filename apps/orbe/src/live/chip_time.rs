@@ -118,9 +118,11 @@ impl Function {
         label.unwrap_or(&self.name).to_string()
     }
 
-    /// Whether its source is in the folder `sketch`, and not in a library kept there.
+    /// Whether its source is in the folder `sketch`, and not in a `libraries` folder there. Code
+    /// elsewhere in it, such as `src/MyLib`, is the sketch's own.
     fn is_of(&self, sketch: &str) -> bool {
-        (self.file.strip_prefix(sketch)).is_some_and(|file| !file.contains("/libraries/"))
+        (self.file.strip_prefix(sketch))
+            .is_some_and(|file| file.split('/').all(|folder| folder != "libraries"))
     }
 
     /// Whether it is the entry of an interrupt: an AVR vector, or FreeRTOS's on Xtensa.
@@ -511,6 +513,21 @@ mod tests {
         ] {
             assert_eq!(plain(source_name(symbol)), name);
         }
+    }
+
+    #[test]
+    fn a_library_in_the_sketch_folder_is_not_the_sketch() {
+        let is_of_sketch = |file: &str| {
+            let function = Function {
+                name: String::new(),
+                file: format!("/sketch/{file}"),
+                entry: None,
+            };
+            function.is_of("/sketch/")
+        };
+        assert!(!is_of_sketch("libraries/TopLib/TopLib.h"));
+        assert!(!is_of_sketch("src/libraries/Deep/Deep.cpp"));
+        assert!(is_of_sketch("src/MyLib/MyLib.cpp"));
     }
 
     /// A return address an older call left on the stack never joins the chain, and an
