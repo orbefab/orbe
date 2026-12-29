@@ -415,6 +415,7 @@ impl Model {
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Qmi8658(_)
+            | Chip::Axp2101(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
             | Chip::HcSr04(_)
@@ -448,6 +449,7 @@ impl Model {
             }
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
             Chip::Qmi8658(dev) => Some((&crate::device::qmi8658::ROW, no_events, &dev.inputs)),
+            Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::Ahct125(_) => Some((&crate::device::ahct125::ROW, no_events, no_inputs)),
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
@@ -508,6 +510,7 @@ impl Model {
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Qmi8658(_)
+            | Chip::Axp2101(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
             | Chip::HcSr04(_)
@@ -541,6 +544,7 @@ impl Model {
             Chip::SdCard(card) => Some((&crate::device::sd_card::ROW, &mut card.inputs)),
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, &mut dev.inputs)),
             Chip::Qmi8658(dev) => Some((&crate::device::qmi8658::ROW, &mut dev.inputs)),
+            Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
@@ -776,6 +780,7 @@ pub enum Chip {
     Bme280(Box<Bmp280>),
     Mpu6050(Box<Mpu6050>),
     Qmi8658(Box<crate::device::Qmi8658>),
+    Axp2101(Box<crate::device::Axp2101>),
     Hc595(Box<crate::device::Hc595>),
     Ahct125(Box<crate::device::Ahct125>),
     HcSr04(Box<HcSr04>),

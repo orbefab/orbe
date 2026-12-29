@@ -546,3 +546,166 @@ fn the_default_build_refuses_a_part_that_names_a_qmi8658() {
     let refusal = "the engine model `qmi8658` is not in this orbe yet";
     assert!(check.stdout.contains(refusal), "{}", check.stdout);
 }
+
+/// An ESP32-S3 board and an AXP2101 on its 5 V, with a battery and a key. `GPIO4` to `GPIO7` ask
+/// the sketch for nothing.
+const POWERED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "board": { "type": "esp32s3-devkitc-1", "app": "build/app.bin", "partitions": "build/partitions.bin" },
+    "usb": { "type": "usb-cable-micro-b" },
+    "power": { "type": "./power" },
+    "cell": { "type": "./supply", "voltage": "3.9" },
+    "key": { "type": "tactile-switch-6mm" },
+    "rsda": { "type": "resistor-axial", "resistance": "2.2k" },
+    "rscl": { "type": "resistor-axial", "resistance": "2.2k" },
+  },
+  "wires": [
+    ["board.5V", "power.VBUS"], ["cell.pos", "power.BAT"], ["cell.neg", "board.GND"],
+    ["board.GND", "power.GND"], ["board.GPIO9", "power.SDA"], ["board.GPIO10", "power.SCK"],
+    ["rsda.a", "board.3V3"], ["rsda.b", "power.SDA"],
+    ["rscl.a", "board.3V3"], ["rscl.b", "power.SCK"],
+    ["key.a", "power.PWRON"], ["key.b", "board.GND"],
+    ["board.GPIO4", "board.GND"], ["board.GPIO5", "board.GND"],
+    ["board.GPIO6", "board.GND"], ["board.GPIO7", "board.GND"],
+  ],
+  "layout": {
+    "board": { "at": [0, 0, 0] },
+    "usb": { "mate": "board.j2" },
+  },
+}"#;
+
+/// An AXP2101 with the values of the engine's `axp2101` tests.
+const POWER: &str = r#"{
+  "format": 13, "part": "power", "version": "0.1.0", "title": "AXP2101", "license": "MIT",
+  "pins": {
+    "VBUS": [1], "BAT": [2], "VSYS": [3], "GND": [4], "DCDC1": [5], "ALDO1": [6], "SCK": [7],
+    "SDA": [8], "IRQ": [9], "PWROK": [10], "PWRON": [11],
+  },
+  "params": {
+    "battery_charge": { "unit": "1", "default": 0.8, "min": 0, "max": 1, "step": 0.01, "sets": "/battery_charge", "live": true },
+  },
+  "model": {
+    "kind": "axp2101",
+    "pins": {
+      "VBUS": "VBUS", "BAT": "BAT", "VSYS": "VSYS", "GND": "GND", "DCDC1": "DCDC1",
+      "ALDO1": "ALDO1", "SCK": "SCK", "SDA": "SDA", "IRQ": "IRQ", "PWROK": "PWROK",
+      "PWRON": "PWRON",
+    },
+    "rails": {
+      "DCDC1": { "voltage": { "value": 3.3, "unit": "V", "source": "user" }, "on": true },
+      "ALDO1": { "voltage": { "value": 3.3, "unit": "V", "source": "user" }, "on": true },
+    },
+    "low_resistance": { "value": 80, "unit": "ohm", "source": "user" },
+    "vbus_resistance": { "value": 0.1, "unit": "ohm", "source": "user" },
+    "battery_resistance": { "value": 0.05, "unit": "ohm", "source": "user" },
+    "ratings": {
+      "vbus_voltage": { "value": 12.0, "unit": "V", "source": "user" },
+      "pin_voltage": { "value": 7.0, "unit": "V", "source": "user" },
+      "below_ground": { "value": 0.3, "unit": "V", "source": "user" },
+    },
+  },
+}"#;
+
+/// A person presses PWR, and the battery sinks.
+const POWERS: &str = r#"open
+step --until serial contains " 80%, USB " --timeout 3s
+expect serial contains "ready, 3.3 V rails 3300 and 3300 mV"
+press @key
+step 200ms
+release @key
+step --until serial contains "PWR short" --timeout 1s
+set @power.battery_charge 0.42
+step --until serial contains " 42%, USB " --timeout 1s
+expect serial contains "constant current"
+expect no diagnostics
+close
+"#;
+
+fn powered() -> TempDir {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures");
+    let app = orbe_scratch::program(&fixtures.join("esp32s3-stock-axp2101/app.bin"));
+    let table = fs::read(fixtures.join("esp32s3-stock-blink/partitions.bin")).unwrap();
+    project(&[
+        ("scene.jsonc", POWERED.as_bytes()),
+        ("power/part.jsonc", POWER.as_bytes()),
+        ("supply/part.jsonc", SUPPLY.as_bytes()),
+        ("build/app.bin", &app),
+        ("build/partitions.bin", &table),
+        ("tests/a.test", POWERS.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_sketch_reads_an_axp2101_and_its_key() {
+    let test = orbe(powered().path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_an_axp2101() {
+    let check = orbe(powered().path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `axp2101` is not in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}
+
+/// An ESP32-S3 on a 3.3 V supply, with the chip's own part file and a 32 MB flash.
+const FLASHED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v3": { "type": "./supply", "voltage": "3.3" },
+    "mcu": { "type": "./chip", "app": "build/app.bin", "partitions": "build/partitions.bin" },
+    "rpu": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "wires": [
+    ["v3.pos", "mcu.VCC"], ["v3.neg", "mcu.GND"],
+    ["v3.pos", "rpu.a"], ["rpu.b", "mcu.CHIP_PU"],
+  ],
+  "ground": "v3.neg",
+}"#;
+
+/// The sketch keeps a text in the flash's last data sector and finds it after a restart.
+const FLASHES: &str = r#"open
+step --until serial contains "id ef4019, 32 MB, 32 MB" --timeout 3s
+step --until serial contains "found at 01fef000: kept past 16 MB" --timeout 3s
+expect no diagnostics
+close
+"#;
+
+fn flashed() -> TempDir {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures/esp32s3-stock-flash32");
+    let app = orbe_scratch::program(&fixtures.join("app.bin"));
+    let table = fs::read(fixtures.join("partitions.bin")).unwrap();
+    let part = common::repo().join("parts/esp32s3-qfn56/part.jsonc");
+    let kind = r#""kind": "esp32s3","#;
+    let chip = fs::read_to_string(part).unwrap();
+    assert!(chip.contains(kind));
+    let chip = chip.replace(kind, &format!(r#"{kind} "flash_size": "32mb","#));
+    project(&[
+        ("scene.jsonc", FLASHED.as_bytes()),
+        ("supply/part.jsonc", SUPPLY.as_bytes()),
+        ("chip/part.jsonc", chip.as_bytes()),
+        ("build/app.bin", &app),
+        ("build/partitions.bin", &table),
+        ("tests/a.test", FLASHES.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_sketch_uses_a_32_mb_flash_past_16_mb() {
+    let test = orbe(flashed().path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+}
+
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_part_that_names_a_flash_size() {
+    let check = orbe(flashed().path(), &["check"]);
+    assert_eq!(check.code, 1, "{}", check.stdout);
+    let refusal = "the engine model `esp32s3` has no key `flash_size` in this orbe yet";
+    assert!(check.stdout.contains(refusal), "{}", check.stdout);
+}
