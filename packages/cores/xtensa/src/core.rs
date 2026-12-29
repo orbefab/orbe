@@ -561,8 +561,8 @@ impl<C: Config> Core<C> {
     /// Runs ahead of the chip's other core on a bus that is [`Bus::ahead`], to `limit`. It
     /// returns [`Stop::Limit`] there, and [`Stop::Yield`] before a step when the bus asks.
     /// Every other stop holds the step at the PC: the bus stopped it, it enters `WAITI`, or the
-    /// core stops before it. Nothing of a held step has happened, so the core stands as it did
-    /// before that step, and [`Core::run_until`] runs it. The core is not in `WAITI`.
+    /// core stops before it. A held step has polled the lines and the timers, and nothing else of
+    /// it has happened, so [`Core::run_until`] runs it. The core is not in `WAITI`.
     pub fn run_ahead<B: Bus>(&mut self, bus: &mut B, limit: Cycle) -> Stop {
         debug_assert!(B::ahead() && self.wait == Wait::No);
         self.forget_spin();

@@ -1,11 +1,13 @@
 //! The random programs of [`crate::ahead::tests`] on the S3.
 
 use super::*;
-use crate::ahead::tests::{Board, OTHER_CORES, PARTS, Part, Random, Rig};
+use crate::ahead::tests::{Board, EDGE, LEVEL, OTHER_CORES, PARTS, Part, Random, Rig};
 use crate::ahead::tests::{
     CoreState, core_state, patched_function, random_program, store_in_parts,
 };
-use crate::ahead::tests::{compare_seeds, compare_stops, handler, lock_let_go};
+use crate::ahead::tests::{
+    compare_seeds, compare_stops, handler, interrupt_for_a_moment, lock_let_go,
+};
 use crate::ahead::{Ahead, Chip};
 use crate::s3::events::Peripheral;
 use crate::s3::soc::{
@@ -29,6 +31,8 @@ const BOARD: Board = Board {
     vectors: VECTORS,
     code: [BASE + 0x100, APP],
     raise: [SYSTEM + 0x30, SYSTEM + 0x34],
+    stall: (SYSTEM, [3, 2]),
+    reset: (SYSTEM, [6, 2]),
     gpio: GPIO,
     patched: [PATCHED_DATA, PATCHED],
     constant: RESET,
@@ -331,8 +335,15 @@ fn board(from: From) -> Board {
     board
 }
 
-/// A chip that runs `programs` from where `from` says, the PRO CPU's first.
-fn chip_of(rom: &Program, from: From, programs: &[Program; 2], handlers: &[Program; 2]) -> Esp32s3 {
+/// A chip that runs `programs` from where `from` says, the PRO CPU's first. Each core's interrupt
+/// from the other comes in at its CPU interrupt in `lines`.
+fn chip_of(
+    rom: &Program,
+    from: From,
+    lines: [u32; 2],
+    programs: &[Program; 2],
+    handlers: &[Program; 2],
+) -> Esp32s3 {
     let [pro, app] = programs;
     let mut patched = Program::at(PATCHED, &[]);
     patched.raw(&patched_function());
@@ -383,8 +394,8 @@ fn chip_of(rom: &Program, from: From, programs: &[Program; 2], handlers: &[Progr
         (SYSTEM + 0x20, 0),
         (SYSTEM + 0x24, 0),
         (SYSTEM + 0x40, 0),
-        (INTERRUPT_CORE0 + 4 * 79, OTHER_CORES),
-        (INTERRUPT_CORE1 + 4 * 80, OTHER_CORES),
+        (INTERRUPT_CORE0 + 4 * 79, lines[0]),
+        (INTERRUPT_CORE1 + 4 * 80, lines[1]),
     ];
     for (at, value) in registers {
         chip.soc.restore(at, value);
@@ -414,7 +425,8 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
     }
     let programs = [0, 1].map(|id| random_program(&board, id, &parts[id], random, calls));
     let handlers = [0, 1].map(|id| handler(&board, id, &parts[id]));
-    let mut chip = chip_of(rom, from, &programs, &handlers);
+    let lines = [0, 1].map(|_| random.of(&OTHER_CORES));
+    let mut chip = chip_of(rom, from, lines, &programs, &handlers);
     for route in routes {
         chip.soc.restore(route, PARTS);
     }
@@ -434,8 +446,9 @@ fn random_programs_on_the_s3_run_ahead_as_in_the_strict_order() {
 }
 
 /// Stops the chips `programs` give for each core and wait, as [`compare_stops`] says. The other
-/// core's handler runs `part` again.
+/// core's handler runs `part` again, and each core interrupts the other at CPU interrupt `line`.
 fn stopped(
+    line: u32,
     starts: impl Iterator<Item = u64> + Clone,
     stops: impl Iterator<Item = u64> + Clone,
     part: Option<(Part, u32)>,
@@ -448,7 +461,7 @@ fn stopped(
         let handlers = [0, 1].map(|id| handler(&BOARD, id, if id == core { &[] } else { &parts }));
         compare_stops(&words, starts.clone(), stops.clone(), |wait| {
             let programs = programs(&BOARD, core, wait, &parts);
-            let mut chip = chip_of(&rom, From::Sram, &programs, &handlers);
+            let mut chip = chip_of(&rom, From::Sram, [line; 2], &programs, &handlers);
             for source in &sources {
                 let map = [INTERRUPT_CORE1, INTERRUPT_CORE0][core];
                 chip.soc.restore(map + 4 * source, PARTS);
@@ -462,8 +475,22 @@ fn stopped(
 /// waiter for one that never saw it.
 #[test]
 fn a_core_that_waits_sees_a_lock_let_go_of_and_taken_again() {
-    stopped(std::iter::once(800), 1..80, None, |board, core, wait, _| {
-        lock_let_go(board, core, wait)
+    stopped(
+        LEVEL,
+        std::iter::once(800),
+        1..80,
+        None,
+        |board, core, wait, _| lock_let_go(board, core, wait),
+    );
+}
+
+/// A core stopped at a register must not have looked at its interrupts before the other core's
+/// last steps, which raise one and take it back.
+#[test]
+fn a_core_that_stops_at_a_register_sees_no_interrupt_taken_back_before() {
+    let (starts, stops) = ((800..900).step_by(7), std::iter::once(60));
+    stopped(EDGE, starts, stops, None, |board, core, wait, _| {
+        interrupt_for_a_moment(board, core, wait)
     });
 }
 
@@ -472,5 +499,5 @@ fn a_core_that_waits_sees_a_lock_let_go_of_and_taken_again() {
 #[test]
 fn a_store_that_stops_between_its_parts_leaves_none() {
     let (starts, stops) = ((800..1200).step_by(16), std::iter::once(32));
-    stopped(starts, stops, Some(spi(true)), store_in_parts);
+    stopped(LEVEL, starts, stops, Some(spi(true)), store_in_parts);
 }

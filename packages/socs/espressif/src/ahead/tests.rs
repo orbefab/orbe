@@ -2,10 +2,10 @@
 //! strict order.
 //!
 //! The two programs of a seed fight over a few words with loads, stores, spinlocks, atomics and
-//! waits. They interrupt each other, patch a function both call, and read constants and slow
-//! memory. A random few of the chip's own parts interrupt them too, and some of those parts
-//! write the words they fight over. Each run stops at random cycles, and at some of them goes
-//! back to an earlier copy.
+//! waits. They interrupt each other, some for a moment only, patch a function both call, and read
+//! constants and slow memory, and the PRO CPU stalls and resets the APP CPU. A random few of the
+//! chip's own parts interrupt them too, and some of those parts write the words they fight over.
+//! Each run stops at random cycles, and at some of them goes back to an earlier copy.
 //!
 //! `ORBE_SEEDS` runs more seeds, and `ORBE_FROM` starts at another one:
 //!
@@ -23,14 +23,19 @@ const RFE: [u8; 3] = [0x00, 0x30, 0x00];
 const MEMW: [u8; 3] = [0xc0, 0x20, 0x00];
 const WAITI: [u8; 3] = [0x00, 0x70, 0x00];
 const SCOMPARE1: u8 = 12;
+const INTERRUPT: u8 = 226;
+const INTCLEAR: u8 = 227;
 const INTENABLE: u8 = 228;
 const PS: u8 = 230;
 const VECBASE: u8 = 231;
 const CCOUNT: u8 = 234;
 const CCOMPARE0: u8 = 240;
 
-/// The CPU interrupts the other core's and the chip's parts' come in at, both of level 1.
-pub(crate) const OTHER_CORES: u32 = 1;
+/// The CPU interrupts the other core's comes in at, one of which follows the line and one its
+/// edge, and the one the chip's parts' come in at. All are of level 1.
+pub(crate) const OTHER_CORES: [u32; 2] = [LEVEL, EDGE];
+pub(crate) const LEVEL: u32 = 1;
+pub(crate) const EDGE: u32 = 10;
 pub(crate) const PARTS: u32 = 2;
 
 /// GPIO4, which has a net on both chips, and GPIO5, which has none.
@@ -71,6 +76,10 @@ pub(crate) struct Board {
     pub(crate) code: [u32; 2],
     /// The register that interrupts each core, by a store of 1.
     pub(crate) raise: [u32; 2],
+    /// The register that stalls the APP CPU, with what stalls it and what lets it go, and the one
+    /// that resets it.
+    pub(crate) stall: (u32, [u8; 2]),
+    pub(crate) reset: (u32, [u8; 2]),
     pub(crate) gpio: u32,
     /// Where both cores store to patch a function, and where they call it.
     pub(crate) patched: [u32; 2],
@@ -142,6 +151,8 @@ pub(crate) fn handler(board: &Board, core: usize, parts: &[Part]) -> Program {
         .l32r(12, 0)
         .movi(13, 0)
         .s32i(13, 12, 0)
+        .rsr(13, INTERRUPT)
+        .wsr(13, INTCLEAR)
         .rsr(13, CCOUNT)
         .addi(13, 13, 113)
         .wsr(13, CCOMPARE0)
@@ -184,7 +195,7 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
     let word = random.below(6) as u8 * 4;
     let byte = random.below(23) as u8;
     let lock = random.of(&LOCKS);
-    match random.below(if calls { 41 } else { 28 }) {
+    match random.below(if calls { 44 } else { 28 }) {
         0..=2 => program.l32i(t, 2, word),
         3 | 4 => program.s32i(t, 2, word),
         5 => program.add(t, s, 3),
@@ -280,9 +291,45 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
             .l32r(t, 14 + random.below(2) as usize)
             .s32i(t, 10, 0),
         39 => program.l32r(10, 5).addi(10, 10, -4).l32i(t, 10, 0),
+        // An interrupt for a moment.
+        40 | 41 => {
+            program.movi(10, 1).movi(t, 0).s32i(10, 11, 0);
+            nops(program, random.below(3)).s32i(t, 11, 0)
+        }
+        // Reads of a register with every interrupt of level 3 and below masked.
+        42 => {
+            program.raw(&[t << 4, 0x63, 0x00]);
+            for _ in 0..4 {
+                nops(program, random.below(3)).l32i(s, 14, 0x04);
+            }
+            program.movi(10, 0).wsr(10, PS).rsync()
+        }
         _ if sends => program.l32r(10, 13).s32i(t, 10, 0),
         _ => program.nop(),
     };
+}
+
+fn nops(program: &mut Program, n: u64) -> &mut Program {
+    (0..n).fold(program, |program, _| program.nop())
+}
+
+/// Has the PRO CPU stall the APP CPU for a while, or with `resets` hold it in reset.
+fn hold(program: &mut Program, random: &mut Random, board: &Board, resets: bool) {
+    let resets = resets && random.below(2) == 0;
+    let (literal, [on, off]) = match resets {
+        false => (16, board.stall.1),
+        true => (17, board.reset.1),
+    };
+    let t = random.reg();
+    program.l32r(10, literal).movi(t, on).s32i(t, 10, 0);
+    if resets {
+        // The locks it may have held.
+        program.movi(t, 0).s32i(t, 2, LOCKS[0]).s32i(t, 2, LOCKS[1]);
+    } else {
+        program.l32i(t, 2, 0).addi(t, t, 1).s32i(t, 2, 0);
+    }
+    program.delay(t, random.below(20) as u8 + 1);
+    program.movi(t, off).s32i(t, 10, 0);
 }
 
 /// One core's program: the setup of its parts, its interrupts, and `body` with the words of
@@ -302,6 +349,8 @@ fn program(board: &Board, core: usize, parts: &[Part], body: impl FnOnce(&mut Pr
     ];
     literals.extend(board.slow);
     literals.extend([board.sent, patch(1) << 16 | 0x1234, patch(1) << 16 | 0x5678]);
+    literals.extend([board.stall.0, board.reset.0]);
+    literals.push(1 << 6 | 1 << PARTS | 1 << OTHER_CORES[0] | 1 << OTHER_CORES[1]);
     let first = literals.len();
     for part in parts {
         literals.extend(part.setup.iter().flat_map(|&(at, value)| [at, value]));
@@ -315,7 +364,7 @@ fn program(board: &Board, core: usize, parts: &[Part], body: impl FnOnce(&mut Pr
         .wsr(2, VECBASE)
         .movi(3, 100)
         .wsr(3, CCOMPARE0)
-        .movi(3, 1 << 6 | 1 << PARTS | 1 << OTHER_CORES)
+        .l32r(3, 18)
         .wsr(3, INTENABLE)
         .movi(3, 0)
         .wsr(3, PS)
@@ -342,8 +391,14 @@ pub(crate) fn random_program(
         program.addi(9, 2, 1 + random.below(3) as i8);
         let top = program.pc();
         let sends = random.below(8) == 0;
+        let holds = core == 0 && calls;
+        let resets = random.below(6) == 0;
         for _ in 0..20 + random.below(60) {
-            op(program, random, calls, sends);
+            if holds && random.below(24) == 0 {
+                hold(program, random, board, resets);
+            } else {
+                op(program, random, calls, sends);
+            }
         }
         program.j(top);
     })
@@ -392,6 +447,26 @@ pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8, parts: &[Part
                 program.s32i(10, 11, 0);
             }
             program.j(top);
+        })
+    })
+}
+
+/// Two programs in which `core` reads a register again and again with its interrupts masked, then
+/// takes them. The other interrupts it for a moment, every so many cycles as `wait` says.
+pub(crate) fn interrupt_for_a_moment(board: &Board, core: usize, wait: u8) -> [Program; 2] {
+    [0, 1].map(|id| {
+        program(board, id, &[], |program| {
+            program.movi(10, 1).movi(8, 0);
+            let top = program.pc();
+            if id == core {
+                program.raw(&[7 << 4, 0x63, 0x00]);
+                // `quou a4, a10, a10`, which takes longer than the other's interrupt.
+                program.raw(&[0xa0, 0x4a, 0xc2]).l32i(4, 14, 0x04);
+                program.wsr(8, PS).rsync().j(top);
+                return;
+            }
+            program.s32i(10, 11, 0).nop().nop().s32i(8, 11, 0);
+            program.delay(7, wait).j(top);
         })
     })
 }

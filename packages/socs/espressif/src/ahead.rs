@@ -8,10 +8,10 @@
 //! core's run at that step.
 //!
 //! The second core can also meet a step that reaches past the memory, which cuts the first
-//! core's run there. A first core that ran past its cut goes back: its writes from there on are
-//! undone, its registers are put back, and it runs again up to the cut, on the values its log
-//! says it read. Both cores then stand where the strict order puts them, and the chip runs the
-//! next step in that order.
+//! core's run there. A first core that ran past its cut, or polled its interrupts there before a
+//! step that did not run, goes back: its writes from there on are undone, its registers are put
+//! back, and it runs again up to the cut, on the values its log says it read. Both cores then
+//! stand where the strict order puts them, and the chip runs the next step in that order.
 //!
 //! What this rests on is [`Chip`], and `docs/engine/README.md#two-busy-cores` says what a new
 //! part of a chip must do for it. A debug build checks each stretch against the chip.
@@ -442,7 +442,7 @@ struct Ran {
     /// The start of the last step that ran, and the cycle of the last store.
     last: Option<Cycle>,
     stored: Option<Cycle>,
-    /// The step that stopped it, which did not run.
+    /// The step that stopped it, which polled and did not run.
     held: Option<Cycle>,
     /// The first core's first step that this core's writes change.
     cut: Option<Cycle>,
@@ -506,8 +506,9 @@ impl Ahead {
         let back = (second.held.map(|at| Cycle(at.0 + ties[0])).into_iter())
             .chain(second.cut)
             .min();
+        // The step that held the first core has polled, so it too may stand past the cut.
         if let Some(back) = back
-            && first.last.is_some_and(|last| last >= back)
+            && first.held.or(first.last).is_some_and(|at| at >= back)
         {
             self.log.undo(chip.ram_mut(), back);
             let decodes = one.take_decodes();

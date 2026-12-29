@@ -44,7 +44,7 @@ So whatever writes RAM or raises an interrupt must not do so inside a stretch. A
 What finds a part that does none of them:
 
 - A new field of either chip's `Soc` does not compile until the list above `impl Chip for Soc` has it. A new `Peripheral`, or a new line in the classic ESP32's `Levels`, does not compile until the random test has a program for it.
-- A debug build looks at the lines and the RAM after each stretch, and fails if anything but the cores moved them.
+- A debug build looks at the lines and the RAM after each stretch, and fails if anything but the cores moved them. It finds a register in the wrong group only once a program uses that register, so a new register also goes into the random test.
 - The random tests run small programs that fight over the same words on both chips, with those parts at work, and compare each chip with the strict order at random cycles. After a change to either chip, run more of them:
 
 ```sh
