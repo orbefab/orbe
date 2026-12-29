@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "barrel-jack-dc21",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "DC barrel jack, 2.1 mm",
   "summary": "2.1 mm DC barrel jack supplying the voltage you set, center positive. Rear leg: center pin. In line with it: sleeve. Side leg: sleeve switch.",
   "tags": ["connector", "power", "dc-jack", "power-supply", "psu", "through-hole", "supply", "adapter", "12v"],
