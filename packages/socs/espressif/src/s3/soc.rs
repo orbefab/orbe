@@ -2549,17 +2549,15 @@ impl Soc {
         kept
     }
 
-    /// The interrupt sources' levels at `now`. The GPIO matrix, I2C, GDMA, the watchdogs and the
+    /// The interrupt sources' levels at `now`. The GPIO matrix, GDMA, the watchdogs and the
     /// cores' own sources read what they hold, and the rest come from [`Self::settle`].
     fn sources(&mut self, now: Tick) -> u128 {
         let settled = self.settle(now);
         settled
             | self.gdma.interrupt_sources()
-            | self.matrix.sources(
-                self.watchdogs.lines(),
-                self.gpio.pending() != 0,
-                [self.i2c[0].line(), self.i2c[1].line()],
-            )
+            | self
+                .matrix
+                .sources(self.watchdogs.lines(), self.gpio.pending() != 0)
     }
 
     /// Settles each peripheral of [`Peripheral`] at `now` and returns the sources they hold high.
@@ -2653,6 +2651,11 @@ impl Soc {
             Peripheral::Rsa => {
                 self.rsa.settle(now);
                 (source(self.rsa.line(), rsa::SOURCE), self.rsa.moves())
+            }
+            // An access to a port settles it, and so does the end of a run. A poll does not.
+            Peripheral::I2c => {
+                let lines = (0..2).map(|port| source(self.i2c[port].line(), matrix::I2C_EXT[port]));
+                (lines.fold(0, |lines, line| lines | line), None)
             }
             Peripheral::Radio => self.radio.as_mut().map_or((0, None), |radio| {
                 let lines = source(radio.line(now), wifi::SOURCE)
@@ -3736,6 +3739,11 @@ impl Soc {
             Peripheral::Pcnt => self.pcnt.next_event(now),
             Peripheral::Sha => self.sha.next_event(),
             Peripheral::Rsa => self.rsa.next_event(),
+            // An event no access has settled yet stays next until the run ends.
+            Peripheral::I2c => {
+                let next = self.i2c.iter().filter_map(I2c::next_event).min();
+                next.map(|at| at.max(Tick(now.0 + 1)))
+            }
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),
         }
     }
@@ -3759,11 +3767,11 @@ const _: fn(Soc) = |soc| {
         pcnt: _,
         rmt: _,
         uart: _,
+        i2c: _,
+        i2c_armed: _,
         radio: _,
         // Acts only between two runs of the cores, at a cycle `Esp32s3::run_until` ends a run at.
         mcpwm: _,
-        i2c: _,
-        i2c_armed: _,
         sleep: _,
         sar: _,
         // Reads RAM while it sends. `plain_store` guards the buffers.

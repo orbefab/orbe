@@ -10,6 +10,7 @@ use crate::ahead::tests::{
 };
 use crate::ahead::{Ahead, Chip};
 use crate::s3::events::Peripheral;
+use crate::s3::i2c::I2C0;
 use crate::s3::soc::{
     AES, GDMA, IO_MUX, LEDC, PCNT, RMT, RSA, SHA, SPI2, SYSTIMER, TIMG1, USB_SERIAL_JTAG,
 };
@@ -34,6 +35,7 @@ const BOARD: Board = Board {
     stall: (SYSTEM, [3, 2]),
     reset: (SYSTEM, [6, 2]),
     gpio: GPIO,
+    read: GPIO + 0x04,
     patched: [PATCHED_DATA, PATCHED],
     constant: RESET,
     slow: [DATA + 0x400; 3],
@@ -85,6 +87,45 @@ fn spi(dma: bool) -> (Part, u32) {
         again,
     };
     (part, matrix::SPI[0])
+}
+
+/// I2C0 sending a byte that nothing answers, on GPIO9 and GPIO10, which have no net. `wait` sets
+/// how long its bits are.
+fn i2c(wait: u32) -> (Part, u32) {
+    let start = [
+        (I2C0 + 0x1c, wait),
+        (I2C0 + 0x04, 0x3 | 1 << 4 | 1 << 5 | 1 << 11),
+    ];
+    let mut setup = Vec::new();
+    for (pad, signal) in [(9, 90), (10, 89)] {
+        setup.extend([
+            (IO_MUX + 4 + 4 * pad, 1 << 12 | 1 << 9 | 1 << 8),
+            (GPIO + 0x74 + 4 * pad, 1 << 2),
+            (GPIO + 0x554 + 4 * pad, signal),
+            (GPIO + 0x154 + 4 * signal, 1 << 7 | pad),
+        ]);
+    }
+    // The clock, a wait far away, then a start, the byte and a stop.
+    setup.extend([
+        (I2C0 + 0x54, 1 << 21),
+        (I2C0 + 0x0c, 1 << 5 | 20),
+        (I2C0 + 0x58, 6 << 11),
+        (I2C0 + 0x5c, 1 << 11 | 1),
+        (I2C0 + 0x60, 2 << 11),
+        (I2C0 + 0x28, 1 << 7),
+    ]);
+    setup.extend([0x00, 0x38, 0x40, 0x44, 0x48, 0x4c].map(|at| (I2C0 + at, wait / 4)));
+    setup.extend([0x30, 0x34].map(|at| (I2C0 + at, wait / 8)));
+    setup.extend(start);
+    let mut again = vec![(I2C0 + 0x24, 1 << 7)];
+    again.extend(start);
+    let part = Part {
+        index: Peripheral::I2c as u32,
+        setup,
+        done: (I2C0 + 0x2c, 1 << 7, 1 << 7),
+        again,
+    };
+    (part, matrix::I2C_EXT[0])
 }
 
 /// How a program has `peripheral` act on its own, with the interrupt source it raises. A new
@@ -270,6 +311,7 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
             },
             rsa::SOURCE,
         ),
+        Peripheral::I2c => return Some(i2c(few)),
         // Its registers take more than a few stores. The Wi-Fi sketches run it.
         Peripheral::Radio => return None,
     };
@@ -411,7 +453,7 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
         From::FlashBesidePsram,
         From::Psram,
     ]);
-    let board = board(from);
+    let mut board = board(from);
     let mut parts: [Vec<Part>; 2] = Default::default();
     let mut routes = Vec::new();
     for peripheral in Peripheral::ALL {
@@ -419,6 +461,7 @@ fn random_chip(rom: &Program, random: &mut Random, calls: bool) -> Esp32s3 {
             && let Some((part, source)) = part(peripheral, random)
         {
             let core = random.below(2) as usize;
+            board.read = part.done.0;
             parts[core].push(part);
             routes.push([INTERRUPT_CORE0, INTERRUPT_CORE1][core] + 4 * source);
         }
@@ -513,5 +556,21 @@ fn a_core_that_waits_sees_what_a_late_access_settles() {
         stops,
         Some(spi(true)),
         |board, core, wait, parts| late_accesses(board, 1 - core, wait, parts),
+    );
+}
+
+/// The same with I2C, whose status register the other core reads as a transfer ends.
+#[test]
+fn a_core_that_waits_sees_a_transfer_that_a_read_of_its_status_ends() {
+    let (starts, stops) = ((800..4000).step_by(48), std::iter::once(32));
+    stopped(
+        LEVEL,
+        starts,
+        stops,
+        Some(i2c(100)),
+        |_, core, wait, parts| {
+            let read = I2C0 + 0x08;
+            late_accesses(&Board { read, ..BOARD }, 1 - core, wait, parts)
+        },
     );
 }

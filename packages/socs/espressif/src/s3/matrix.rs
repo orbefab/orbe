@@ -8,9 +8,9 @@
 //! starts at 16, a core timer, as the hardware resets it. The status registers show each
 //! source's level, the same in both halves. The sources modeled here are the GPIO interrupt,
 //! SPI2's and SPI3's, I2C0's and I2C1's, RMT's, each timer group's watchdog and its two general timers, the three
-//! SYSTIMER alarms and the four `FROM_CPU` registers. The general-timer levels, LEDC, the USB
-//! Serial/JTAG source, UART0, UART1 and UART2, and the Wi-Fi MAC on a chip built with its radio
-//! are added by the caller. Every other source stays low. IDF v5.5.5,
+//! SYSTIMER alarms and the four `FROM_CPU` registers. The general-timer levels, I2C, LEDC, the
+//! USB Serial/JTAG source, UART0, UART1 and UART2, and the Wi-Fi MAC on a chip built with its
+//! radio are added by the caller. Every other source stays low. IDF v5.5.5,
 //! `components/soc/esp32s3/include/soc/interrupts.h`,
 //! `interrupt_core0_reg.h` and `interrupt_core1_reg.h`.
 
@@ -23,7 +23,7 @@ const GPIO: u32 = 16;
 /// `ETS_SPI2_INTR_SOURCE` and `ETS_SPI3_INTR_SOURCE`.
 pub(crate) const SPI: [u32; 2] = [21, 22];
 /// `ETS_I2C_EXT0_INTR_SOURCE` and `ETS_I2C_EXT1_INTR_SOURCE`.
-const I2C_EXT: [u32; 2] = [42, 43];
+pub(crate) const I2C_EXT: [u32; 2] = [42, 43];
 /// `ETS_RMT_INTR_SOURCE`.
 pub(crate) const RMT: u32 = 40;
 /// `ETS_TG0_WDT_LEVEL_INTR_SOURCE` and `ETS_TG1_WDT_LEVEL_INTR_SOURCE`.
@@ -106,11 +106,9 @@ impl Matrix {
     }
 
     /// The levels of the sources no settle moves, bit `n` for source `n`, with `watchdogs` each
-    /// timer group's watchdog line, `gpio` the GPIO line and `i2c` I2C0's and I2C1's.
-    pub(crate) fn sources(&self, watchdogs: [bool; 2], gpio: bool, i2c: [bool; 2]) -> u128 {
+    /// timer group's watchdog line and `gpio` the GPIO line.
+    pub(crate) fn sources(&self, watchdogs: [bool; 2], gpio: bool) -> u128 {
         u128::from(gpio) << GPIO
-            | u128::from(i2c[0]) << I2C_EXT[0]
-            | u128::from(i2c[1]) << I2C_EXT[1]
             | u128::from(watchdogs[0]) << TG_WDT[0]
             | u128::from(watchdogs[1]) << TG_WDT[1]
             | u128::from(self.from_cpu) << FROM_CPU_INTR0
@@ -150,25 +148,19 @@ mod tests {
         matrix.write_from_cpu(FROM_CPU.start() + 4, 1);
         assert_eq!(matrix.read(CORE1 + 4 * from_cpu_1, 0), Some(16));
         assert_eq!(
-            matrix.lines(App, matrix.sources([false; 2], false, [false; 2])),
+            matrix.lines(App, matrix.sources([false; 2], false)),
             1 << 16
         );
         matrix.write(CORE1 + 4 * from_cpu_1, 2);
         assert_eq!(matrix.read(4 * from_cpu_1, 0), Some(0), "the PRO CPU's map");
-        assert_eq!(
-            matrix.lines(App, matrix.sources([false; 2], false, [false; 2])),
-            1 << 2
-        );
-        assert_eq!(
-            matrix.lines(Pro, matrix.sources([false; 2], false, [false; 2])),
-            1 << 0
-        );
+        assert_eq!(matrix.lines(App, matrix.sources([false; 2], false)), 1 << 2);
+        assert_eq!(matrix.lines(Pro, matrix.sources([false; 2], false)), 1 << 0);
         assert!(!matrix.routes_to(Pro, NMI));
         matrix.write(CORE1 + 4 * SPI[0], u32::from(NMI));
         assert!(matrix.routes_to(App, NMI) && !matrix.routes_to(Pro, NMI));
         let status = matrix.read(
             CORE1 + STATUS.start() + 8,
-            matrix.sources([false; 2], false, [false; 2]),
+            matrix.sources([false; 2], false),
         );
         assert_eq!(
             status,

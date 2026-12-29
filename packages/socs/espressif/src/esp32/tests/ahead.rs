@@ -31,6 +31,7 @@ const BOARD: Board = Board {
     stall: (DPORT + 0x34, [1, 0]),
     reset: (DPORT + 0x2c, [1, 0]),
     gpio: pins::GPIO,
+    read: pins::GPIO + 0x04,
     patched: [PATCHED; 2],
     constant: RESET,
     slow: [DATA + 0x400; 3],
@@ -341,6 +342,7 @@ fn random_chip(random: &mut Random, calls: bool) -> Esp32 {
     for (part, source) in parts(random) {
         if random.below(4) == 0 {
             let core = random.below(2) as usize;
+            board.read = part.done.0;
             taken[core].push(part);
             routes.push((DPORT + [0x104, 0x218][core] + 4 * source, PARTS));
         }
