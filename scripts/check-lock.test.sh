@@ -175,8 +175,25 @@ turns() {
   started a4
   stop a4
   stop b4
+  # Two that asked in one second go in the order of their pids, also from 9999 to 10000.
+  asks_first 9999 10000 || fail "pid 10000 goes before 9999, which asked first"
+  ! asks_first 10000 9999 || fail "pid 10000 goes before 9999, which asked first"
   # The line of a job says how long it waited and which worktree it was of.
   wait_for_line $'\tbuild\t'"$a"$'\t[1-9][0-9]*\t[0-9]+\tqueue.sh .*/job a3$'
+}
+
+# asks_first PID OTHER: PID goes before OTHER, a job of the same worktree that asked in the same second.
+# The record is written by hand, since a test cannot choose a pid.
+asks_first() {
+  local ties=$work/ties.$1
+  mkdir -p "$ties.queue"
+  printf '%s\twaiting for build slot\t5\t5\t0\tbuild\there\tjob\n' "$1" >"$ties.queue/$1.1"
+  # shellcheck disable=SC2016 # the inner script expands its own variables
+  bash -uc 'source scripts/check-lock.sh
+    _check_lock_gone() { return 1; }
+    _check_lock_prefix=$0 _check_lock_nslots=1 _check_lock_worktree=here _check_lock_since=5
+    _check_lock_record=$0.queue/$1.1
+    _check_lock_ahead "build slot"' "$ties" "$2"
 }
 
 # wait_for_line REGEX: a line of the log matches soon.
