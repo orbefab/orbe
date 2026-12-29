@@ -23,7 +23,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, mark, paint
 from cad.color import plastic
 from cad.geom import box, cyl_z, fillet_polyline
 
@@ -42,11 +42,16 @@ CONNECTOR = (14.0, 7.9, 2.8)  # long, wide, tall  # verify
 SOCKET = (1.0, 6.0)  # square opening, deep
 PITCH = 2.54
 LEAD_RUN = 18.0  # from the case end to the connector's back
+LABEL = (16.5, 2.2, 15.4)  # the maker's sticker: wide, its bottom and top above the base  # verify
 
 _BLUE = plastic("#2D62C8", alpha=0.82, roughness=0.25)
 _HORN = plastic("#F4F4F2")
 _MOTOR = plastic("#2B2C31")
 _BLACK = plastic("#1A1A1A")
+_STICKER = plastic("#141416")
+_BAND = plastic("#D6D38E")
+_CREAM = plastic("#EFEADA")
+_INK = plastic("#111111")
 _WIRES = (plastic("#6B3A1E"), plastic("#C8231E"), plastic("#F28C1C"))
 
 END_X = -SHAFT_FROM_END
@@ -89,6 +94,27 @@ def _inside():
     """The motor, seen through the case."""
     long, _, _ = CASE
     return cyl_z(FAR_X - 6.0, 0, 2.0, 14.5, 3.0)
+
+
+def _label():
+    """The sticker on the case's -Y side, in layers a print's thickness apart."""
+    wide, low, high = LABEL
+    turn = bd.Pos(MID_X, -CASE[1] / 2.0, 0) * bd.Rot(90, 0, 0)
+
+    def patch(u, v, w, h, deep):
+        corners = [(u - w, v - h), (u + w, v - h), (u + w, v + h), (u - w, v + h)]
+        return turn * bd.Face(bd.Wire.make_polygon([bd.Vector(x, y, deep) for x, y in corners], close=True))
+
+    def words(v, word, size):
+        return [turn * face for face in mark.strokes(0.0, v, 0.04, word, size, fit=wide - 2.0)]
+
+    middle = (low + high) / 2.0
+    return [
+        paint(patch(0.0, middle, wide / 2.0, (high - low) / 2.0, 0.02), "sticker", _STICKER),
+        paint(patch(0.0, middle - 0.4, wide / 2.0 - 1.0, 2.9, 0.04), "band", _BAND),
+        paint(bd.Compound(words(high - 2.0, "Tower Pro", 2.2) + words(low + 2.0, "SG90", 2.4)), "maker", _CREAM),
+        paint(bd.Compound(words(middle + 0.9, "Micro Servo", 1.7) + words(middle - 1.7, "9g", 1.7)), "kind", _INK),
+    ]
 
 
 def _horn():
@@ -146,6 +172,7 @@ def servo_sg90_shape():
         paint(cyl_z(0, 0, CASE[2] + TOWER[1] - 0.01, SPLINE[1], SPLINE[0] / 2.0), "spline", _HORN),
         bd.Compound(children=[paint(_horn(), "arm", _HORN)], label="horn"),
         paint(_connector(), "connector", _BLACK),
+        *_label(),
     ]
     for lead in (1, 2, 3):
         children.append(paint(_wire(lead), f"wire-{lead}", _WIRES[lead - 1]))

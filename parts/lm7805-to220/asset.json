@@ -2,13 +2,13 @@
   "part": "lm7805-to220",
   "source": {
     "script": "model.py",
-    "sha256": "c6d8e6a5095bb40911636fbbd0a94539a1244fb933ee48d822016807d9daf6df",
-    "bytes": 2161
+    "sha256": "ff8151257d8f2f05566443693d29c0b81de70e5b0b44498c378fe1921efaa78e",
+    "bytes": 1942
   },
   "files": {
     "lm7805-to220.glb": {
-      "sha256": "dbabcd457d6788a916407b69792c31d254337781aa244b5c39102968b8f11e37",
-      "bytes": 74804
+      "sha256": "ef1041630927da666aeb02d2ab514aff4925b76356f83b0f300aa9cea1ae0f48",
+      "bytes": 16420
     },
     "lm7805-to220.anchors.json": {
       "sha256": "17d7ad04b6c35af56c36716fa7d68d7da079c3c882e395f2cf63707e9174fa58",
@@ -20,7 +20,7 @@
     "max": [5, 2.25, 15.65]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3"],
-  "draw_calls": 6,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_in": 7,
+      "primitives_out": 7
     }
   }
 }

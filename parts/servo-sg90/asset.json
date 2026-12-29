@@ -2,13 +2,13 @@
   "part": "servo-sg90",
   "source": {
     "script": "model.py",
-    "sha256": "1c1749fcdd866373878c11cff7d7763e2f7f1330462ecbaab6242c8eb512ad71",
-    "bytes": 6053
+    "sha256": "2c007a95d46d8bc13848baf6853f3011db55e4b35d7cda2bcbc0a6d9fc88245a",
+    "bytes": 7292
   },
   "files": {
     "servo-sg90.glb": {
-      "sha256": "ae60a480610982fbaa14f1d840d93b6a06a5491fe40cf7fabb5a5df8062be173",
-      "bytes": 194612
+      "sha256": "69e32f232dbc4d8ab09bdd9bd3b79dc05cd94177282da7593a31d61f6dda0eeb",
+      "bytes": 214312
     },
     "servo-sg90.anchors.json": {
       "sha256": "4e2292e45e2b015ee198603cacaf38984ccf7a8846cf8a999da0e492794aef3e",
@@ -16,11 +16,11 @@
     }
   },
   "box": {
-    "min": [-37.900001, -5.9, 0],
+    "min": [-37.900001, -5.96, 0],
     "max": [21.299999, 16.994407, 30.999999]
   },
   "kept_nodes": ["horn"],
-  "draw_calls": 8,
+  "draw_calls": 12,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["horn"]
     },
     "merge": {
-      "primitives_in": 8,
-      "primitives_out": 8
+      "primitives_in": 12,
+      "primitives_out": 12
     }
   }
 }

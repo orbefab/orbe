@@ -2,13 +2,13 @@
   "part": "nmos-irlz44n-to220",
   "source": {
     "script": "model.py",
-    "sha256": "e824669893498bad66a4722c8009b7f4044608dfcdec38b3be198486eabd2c02",
-    "bytes": 2219
+    "sha256": "7d1046269eb5dc1fa7308bc2b8fba86066a9a093e838d9e6a6d7ae6666aaa4a7",
+    "bytes": 2000
   },
   "files": {
     "nmos-irlz44n-to220.glb": {
-      "sha256": "6f0de4f6d194b09b0e35c06e0eb9cdc666c826638faf8b424ac5645b0ef1d8b3",
-      "bytes": 31960
+      "sha256": "139502c12576b34dd1cb7117f2f015367f83b9c0c713af6f5abdd2c78c386513",
+      "bytes": 14684
     },
     "nmos-irlz44n-to220.anchors.json": {
       "sha256": "0b1de295304fa2331b7c26f5e5ee27026420bcc7c43be1424f1503265974b229",
@@ -20,7 +20,7 @@
     "max": [5, 2.25, 15.65]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3"],
-  "draw_calls": 6,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_in": 7,
+      "primitives_out": 7
     }
   }
 }
