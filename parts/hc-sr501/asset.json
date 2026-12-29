@@ -2,13 +2,13 @@
   "part": "hc-sr501",
   "source": {
     "script": "model.py",
-    "sha256": "3614c4d10d4eb1569fc79fdbdd9d354497f2ca620a3db418a2e104dd60519187",
-    "bytes": 4445
+    "sha256": "725e9999653fb62ed84e4dea9c8522dcaacba9fd43b8c44c1b768be9ae33a7e8",
+    "bytes": 7321
   },
   "files": {
     "hc-sr501.glb": {
-      "sha256": "99fb6d4410b6f596bbc220b7bb9eef0a13e568ab98edf0eeb2c8390f97fc0589",
-      "bytes": 46676
+      "sha256": "59827ef9c518103072e3859308166c7275aa24d9a2e7ad4d92d19d3f5402ee97",
+      "bytes": 139360
     },
     "hc-sr501.anchors.json": {
       "sha256": "84ac8d5d15911f25c0fd2c6a32526972e1f5f960ce8e49d565530c2e3bdbd748",
@@ -20,7 +20,7 @@
     "max": [16.000001, 12, 19.200001]
   },
   "kept_nodes": ["housing-1", "housing-2", "housing-3", "pin-1", "pin-2", "pin-3"],
-  "draw_calls": 11,
+  "draw_calls": 16,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -30,15 +30,15 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "cans",
+      "lowest_node": "can-tops",
       "z_mm": 0
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 11,
-      "primitives_out": 11
+      "primitives_in": 18,
+      "primitives_out": 16
     }
   }
 }
