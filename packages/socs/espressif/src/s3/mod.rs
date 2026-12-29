@@ -810,7 +810,9 @@ impl Esp32s3 {
             .code
             .same(&source.soc.code)
             .then(|| self.cores.take_decodes());
+        let ahead = std::mem::take(&mut self.cores.ahead);
         self.clone_from(source);
+        self.cores.ahead = ahead;
         if let Some(decodes) = decodes {
             self.cores.put_decodes(decodes);
         }

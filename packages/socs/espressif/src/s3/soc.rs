@@ -3776,8 +3776,7 @@ impl Chip for Soc {
         Soc::on_instruction_bus(addr)
     }
 
-    /// The stretch ends where a line can move and where a settle changes a peripheral, which AES
-    /// does to RAM. A store beside a transfer that reads RAM stamps its own cycle, which can be
+    /// The stretch ends where a line can move, which is also where AES writes RAM. A store beside a transfer that reads RAM stamps its own cycle, which can be
     /// the one after its step's start, so the stretch ends a cycle before the transfer does. The
     /// next store then lets go of the transfer's buffers, in the strict order.
     fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
@@ -3791,9 +3790,6 @@ impl Chip for Soc {
         let lines = self.lines(start);
         let next = self.next_event(start);
         let mut limit = until.min(next.unwrap_or(until));
-        if let Some(due) = self.events.all_due() {
-            limit = limit.min(self.clock.cycle_after(due));
-        }
         for (spi, reads) in self.spi.iter().zip(&self.in_flight) {
             if !reads.is_empty() {
                 let end = spi.busy_through().filter(|&end| now < end)?;

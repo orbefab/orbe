@@ -174,7 +174,7 @@ impl Log {
 }
 
 /// What the stretches keep from one to the next. None of it changes a result, so a copy starts
-/// empty and prints the same.
+/// empty and prints the same, and a chip made a copy of another keeps its own.
 pub(crate) struct Ahead {
     log: Log,
     /// The core to run first, the last one that was held.

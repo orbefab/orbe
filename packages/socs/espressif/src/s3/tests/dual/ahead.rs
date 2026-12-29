@@ -17,6 +17,8 @@ const PATCHED: u32 = 0x4037_9000;
 const PATCHED_DATA: u32 = PATCHED - 0x006f_0000;
 const IROM: u32 = 0x4200_0000;
 const DROM: u32 = 0x3c00_0000;
+/// Page 1 of PSRAM at the instruction bus.
+const PSRAM_CODE: u32 = IROM + 0x2_0000;
 const UART0: u32 = 0x6000_0000;
 const EXTMEM: u32 = 0x600c_4000;
 
@@ -89,7 +91,7 @@ fn part(peripheral: Peripheral, random: &mut Random) -> Option<(Part, u32)> {
         }
         Peripheral::Spi => {
             // From its own words without DMA, and else from the list.
-            let dma = random.below(2) as u32 * (1 << 28);
+            let dma = random.below(4).min(1) as u32 * (1 << 28);
             let start = [link(0, true, 0), (SPI2, 1 << 23), (SPI2, 1 << 24)];
             let mut setup = list(0, SENT, 8).to_vec();
             setup.extend([
@@ -315,7 +317,7 @@ enum From {
     Flash,
     /// Flash, with slow words in PSRAM.
     FlashBesidePsram,
-    /// PSRAM, through the instruction cache.
+    /// The PRO CPU from PSRAM and the APP CPU from flash, both through the instruction cache.
     Psram,
 }
 
@@ -325,7 +327,7 @@ fn board(from: From) -> Board {
     match from {
         From::Sram => return board,
         From::Flash | From::FlashBesidePsram => board.code = [IROM + 0x8000, IROM + 0xa000],
-        From::Psram => board.code = [IROM + 0x2_0000, IROM + 0x2_2000],
+        From::Psram => board.code = [PSRAM_CODE, IROM + 0xa000],
     }
     board.constant = DROM + 0x100;
     if from != From::Flash {
@@ -351,7 +353,8 @@ fn chip_of(rom: &Program, from: From, programs: &[Program; 2], handlers: &[Progr
     let slow = matches!(from, From::FlashBesidePsram | From::Psram);
     if from != From::Sram {
         let mut flash: Vec<u8> = (0..0x1_0000u32).map(|n| (n * 7) as u8).collect();
-        for program in programs.iter().filter(|_| from != From::Psram) {
+        let flashed = |program: &&Program| program.base < PSRAM_CODE;
+        for program in programs.iter().filter(flashed) {
             let at = (program.base - IROM) as usize;
             let image = program.image();
             flash[at..at + image.len()].copy_from_slice(&image);
@@ -364,7 +367,7 @@ fn chip_of(rom: &Program, from: From, programs: &[Program; 2], handlers: &[Progr
         psram::push_idf_80m_psram_regs(&mut stores);
         // The caches, and not the clock.
         let mut stores = stores.split_off(2);
-        for program in programs.iter().filter(|_| from == From::Psram) {
+        for program in programs.iter().filter(|program| program.base >= PSRAM_CODE) {
             let words = program.image();
             let words = words.chunks(4).map(|bytes| {
                 let mut word = [0; 4];

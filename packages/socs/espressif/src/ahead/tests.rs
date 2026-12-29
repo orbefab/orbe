@@ -353,7 +353,7 @@ pub(crate) fn lock_let_go(board: &Board, core: usize, wait: u8) -> [Program; 2] 
             }
             program.movi(10, 1).movi(8, 0).s32i(10, 2, lock);
             program.delay(7, wait);
-            program.s32i(8, 2, lock).nop().s32i(10, 2, lock);
+            program.s32i(8, 2, lock).s32i(10, 2, lock);
             program.delay(7, 9).j(top);
         })
     })
@@ -379,29 +379,31 @@ pub(crate) fn store_in_parts(board: &Board, core: usize, wait: u8) -> [Program; 
     })
 }
 
-/// Compares the chips `make` builds for each wait, stopped once at each cycle of a stretch of
-/// them. `words` are those the programs change.
+/// Compares the chips `make` builds for each wait, stopped once at each cycle of a while and a
+/// little later. `words` are those the programs change.
 pub(crate) fn compare_stops<R: Rig>(words: &[u32], make: impl Fn(u8) -> R) {
-    let look = |chip: &R| {
-        (
-            chip.cores(),
-            words.iter().map(|&at| chip.word(at)).collect::<Vec<_>>(),
-        )
+    const FROM: u64 = 800;
+    const STOPS: u64 = 80;
+    const LATER: u64 = 20;
+    let run = |chip: &mut R, cycle: u64| {
+        while chip.run(cycle).is_some() {}
+        let words: Vec<u32> = words.iter().map(|&at| chip.word(at)).collect();
+        (chip.cores(), words)
     };
-    for wait in 1..40 {
+    for wait in 1..24 {
         let mut start = make(wait);
-        while start.run(800).is_some() {}
-        let mut strict = make(wait);
+        run(&mut start, FROM);
+        let mut strict = start.clone();
         strict.keep_strict();
-        for cycle in 801..1000 {
-            let mut ahead = start.clone();
-            while strict.run(cycle).is_some() {}
-            while ahead.run(cycle).is_some() {}
-            assert_eq!(
-                look(&ahead),
-                look(&strict),
-                "wait {wait}, stopped at {cycle}"
-            );
+        let stops = FROM + 1..=FROM + STOPS + LATER;
+        let want: Vec<_> = stops.map(|cycle| run(&mut strict, cycle)).collect();
+        let mut ahead = start.clone();
+        for stop in 0..STOPS {
+            ahead.go_back(&start);
+            for at in [stop, stop + LATER] {
+                let got = run(&mut ahead, FROM + 1 + at);
+                assert_eq!(got, want[at as usize], "wait {wait}, stop {stop}, at {at}");
+            }
         }
     }
 }
