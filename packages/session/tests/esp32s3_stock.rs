@@ -879,17 +879,18 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_shows_its_colours() {
 }
 
 /// Each start sends `0xA0` and its count to the 74HC595 and a green to the pixels behind the level
-/// shifter. Each sleep cuts a longer SPI transfer, so no pin moves until the wake.
+/// shifter. A deep sleep cuts a longer SPI transfer, so no pin moves until the wake. The second
+/// start ends in a restart, after its transfer, which loads the count anew.
 #[test]
-fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer() {
+fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer_and_after_a_restart() {
     let (project, mut live) = open("esp32s3-stock-sendsleep");
     let path = project.path();
-    for boot in 1..3u8 {
-        run(
-            &mut live,
-            path,
-            &format!(r#"step --until serial contains "sent {boot}" --timeout 200ms"#),
-        );
+    for (boot, until) in [
+        (1u8, r#"--until serial contains "sent 1""#),
+        (2, r#"--until serial contains "sent 2""#),
+        (1, "75ms"),
+    ] {
+        run(&mut live, path, &format!("step {until}"));
         run(&mut live, path, "step 1ms");
         let shown = |live: &mut Live| {
             for (bit, output) in ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"]
@@ -907,6 +908,9 @@ fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer() {
         for pixel in 1..9 {
             let want = format!("expect @stick.px{pixel} rgb(0,{},0)", 16 * boot);
             run(&mut live, path, &want);
+        }
+        if boot == 2 {
+            continue;
         }
         run(&mut live, path, "step 40ms");
         let asleep = Command::parse("step 30ms", path).unwrap().unwrap();

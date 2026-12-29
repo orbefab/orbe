@@ -1,5 +1,5 @@
 // Sends to a 74HC595 and to eight pixels behind a level shifter, sleeps deeply in the middle of a
-// longer SPI transfer, and sends again at each wake.
+// longer SPI transfer or restarts after it, and sends again at each start.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/sendsleep.
 {
   "format": 4,

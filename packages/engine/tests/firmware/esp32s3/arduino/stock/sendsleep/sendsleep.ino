@@ -1,5 +1,6 @@
 // Sends a byte to a 74HC595 and a colour to eight pixels, then both again at once and for longer.
-// It sleeps deeply before the SPI transfer is over, and does all of it again at each wake.
+// It sleeps deeply before the SPI transfer is over, or the second time restarts after it, and does
+// all of it again at each start.
 #include <SPI.h>
 #include <driver/spi_master.h>
 #include <esp_sleep.h>
@@ -23,6 +24,7 @@ void setup() {
   Serial.begin(115200);
   boots++;
   pinMode(LATCH, OUTPUT);
+  digitalWrite(LATCH, LOW);
   SPI.begin(12, -1, 11, -1);
   SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
   SPI.transfer(0xA0 | boots);
@@ -54,6 +56,10 @@ void setup() {
   spi_device_queue_trans(device, &send, portMAX_DELAY);
   rmtWriteAsync(PIXELS, bits, LONG * 24);
   delay(10);
+  if (boots == 2) {
+    delay(30);
+    ESP.restart();
+  }
   esp_sleep_enable_timer_wakeup(100000);
   esp_deep_sleep_start();
 }
