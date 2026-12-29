@@ -146,7 +146,6 @@
     { "what": "the camera connector and the pads underneath", "why": "The real board has a 30-pin connector for the Sense's camera board, and pads for JTAG. The simulated one joins neither." },
     { "what": "download boot", "why": "Holding B while R releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." },
   ],
 }

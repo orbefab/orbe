@@ -124,10 +124,6 @@
       "why": "The simulation leaves out the real ring's DIN resistor and decoupling capacitors, and a scene can add the resistor on DIN.",
     },
     {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns.",
-    },
-    {
       "what": "full-white supply current",
       "why": "All 16 pixels at full white draw about 586 mA, more than a Nano's 500 mA USB supply, so a bright ring needs its own 5 V supply.",
     },

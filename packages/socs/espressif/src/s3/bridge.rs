@@ -1,10 +1,9 @@
 //! The ESP32-S3 on the `orbe-mcu` contract. Each GPIO the host wires becomes an output and a
 //! watch around [`Esp32s3`], its console is the `USB_SERIAL_JTAG` USART and each UART byte is
-//! `UART0`, `UART1` or `UART2`, each SPI2 transfer is a
-//! `Spi` record, each LEDC update is a `Duty` record on each of its wired pads, each RMT
-//! transmission is a `Pulses` record on each of its wired pads, each Wi-Fi frame of a chip built
-//! with its radio goes on the air, and its 480 MHz tick converts between picoseconds and its
-//! timeline.
+//! `UART0`, `UART1` or `UART2`, each SPI2 transfer its lines take whole is a `Spi` record, each
+//! LEDC update is a `Duty` record on each of its wired pads, each RMT transmission its lines take
+//! whole is a `Pulses` record on each of its wired pads, each Wi-Fi frame of a chip built with its
+//! radio goes on the air, and its 480 MHz tick converts between picoseconds and its timeline.
 //!
 //! An LEDC update that moves its pad's drive moves it 1 ps after its record's end, a stop of its
 //! own, so the record and the drive change never land together.
@@ -23,6 +22,7 @@ use orbe_mcu::{self as mcu, Frame, I2cWatches, Mcu, Note, Phase, Sent, SentKind,
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
+use super::gpio::Whole;
 use super::i2c::Out as I2cOut;
 use super::{
     Duty, Esp32s3, Fault, Halt, InFlight, Load, PadDrive, Refused, ResetCause, Tick, Touch, Train,
@@ -582,6 +582,23 @@ impl Bridge {
     /// The output on `pad`, when the host wired it.
     fn output(&self, pad: u8) -> Option<usize> {
         self.gpios.iter().position(|&gpio| gpio == pad)
+    }
+
+    /// Has what SPI and RMT send go whole to the outputs in `takes`, and by its edges to any other.
+    pub fn tell(&mut self, takes: Whole) {
+        let pads = |takes: u64| {
+            let others = self.gpios.iter().enumerate();
+            let others = others.filter(|(output, _)| takes >> output & 1 == 0);
+            others.fold(u64::MAX, |pads, (_, gpio)| pads & !(1 << gpio))
+        };
+        self.chip.soc.gpio.whole = Whole {
+            cs: pads(takes.cs),
+            clock: pads(takes.clock),
+            data: pads(takes.data),
+            miso: pads(takes.miso),
+            pulses: pads(takes.pulses),
+            only: !pads(!takes.only),
+        };
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
