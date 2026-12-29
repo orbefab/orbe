@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "resistor-axial",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Resistor, 1/4 W axial",
   "summary": "Carbon-film resistor with leads bent to 10.16 mm (0.4 inch) for a breadboard. Set its resistance.",
   "tags": ["resistor", "passive", "through-hole", "pull-up", "pull-down", "current limit"],
@@ -31,6 +31,5 @@
   },
   "not_simulated": [
     { "what": "tolerance", "why": "A real resistor strays from its value by its tolerance, and the simulated one is exact, though its fourth band is drawn gold for 5%." },
-    { "what": "temperature coefficient", "why": "A real resistor's value drifts with temperature, and the simulated one keeps its value." },
   ],
 }

@@ -8,7 +8,7 @@
 {
   "format": 7,
   "part": "max7219-8x8",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "MAX7219 8 x 8 red LED matrix tile",
   "summary": "MAX7219 serially interfaced LED display driver paired with a 32 x 32 mm 8 x 8 red dot matrix (1088AS / BL-M12A881D-11 footprint). Internal leaf part for MAX7219 matrix modules.",
   "tags": ["max7219", "led", "matrix", "dot", "8x8", "display", "screen", "spi", "1088as"],
@@ -92,24 +92,12 @@
       "why": "The real MAX7219 leaves registers 0xD and 0xE undefined, so the simulation warns on a write to them and ignores it."
     },
     {
-      "what": "hardware SPI clocks into a chain",
-      "why": "On an ATmega328P's hardware SPI a chain takes bytes as records where edges read the same; a byte in mode 1 or 2, or under a pin-change interrupt, keeps edges."
-    },
-    {
-      "what": "bit-banged clocks into a chain",
-      "why": "On an ATmega328P a chain whose CLK and DIN a sketch toggles, as LedControl does, takes the bits as records where edges read the same."
-    },
-    {
       "what": "CLK changed mid-bit",
-      "why": "On a bit-banged bus that runs as records, pinMode or analogWrite on the CLK pin while it is mid-bit stops the run; return it to its idle level first."
+      "why": "On a bit-banged bus, pinMode or analogWrite on the CLK pin mid-bit can stop the run. Return it to its idle level first."
     },
     {
       "what": "LOAD moved while a byte shifts",
-      "why": "On a bus that runs as records, LOAD moved while an SPI byte shifts stops the run, since the chain would latch part of the byte; wait for SPIF first."
-    },
-    {
-      "what": "segment current and supply draw between writes",
-      "why": "While lit, ISEG takes V+ and RSET at each write and holds until they move it 0.5%, so brightness and module draw stay within 0.5% of the sheet's."
+      "why": "LOAD moved while an SPI byte shifts can stop the run, since the chain would latch part of the byte. Wait for SPIF first."
     },
   ],
 }

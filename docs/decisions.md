@@ -59,6 +59,7 @@ orbe runs what the maker wired.
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
 - A part's card lists every simplification and gap. The site shows them in a section collapsed by default. `orbe part` prints a board's inner notes by title, `--notes` prints them whole, and `--json` carries what the text carries.
+- What holds for every part, such as room temperature, is said once and not on each card.
 - A run shows a note only next to a result a simplification affects, plus at most one line, such as "3 things not checked in this scene", with the command that lists them, `orbe sheet --only bench`.
 - The build sheet carries the full "check these on the bench" list once, before buying.
 

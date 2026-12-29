@@ -1,7 +1,7 @@
 // Two pads on a board that a blob of solder joins. A board places one for each jumper its maker may
 // bridge, and names a param of its own that sets `solder`.
 {
-  "format": 14, "part": "solder-jumper", "version": "0.1.0", "title": "Solder jumper, two pads", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "solder-jumper", "version": "0.1.1", "title": "Solder jumper, two pads", "license": "MIT OR Apache-2.0",
   "summary": "Two solder pads side by side on a board. Open as sold, and joined once `solder` is closed.",
   "tags": ["jumper", "solder", "pads"],
   "docs": {},
@@ -21,7 +21,4 @@
     "resistance": { "value": 0.001, "unit": "ohm", "source": { "closed_form": { "note": "A tin-lead blob, 0.5 mm between the pads, 1 mm wide and 0.1 mm thick: 1.5e-7 ohm m x 0.5e-3 / (1e-3 x 1e-4) = 0.75 milliohm, rounded up" } } },
     "ratings": { "power": null },
   },
-  "not_simulated": [
-    { "what": "the look of the solder", "why": "A real closed jumper shows a blob of solder over both pads, and the drawing shows the bare pads either way." },
-  ],
 }

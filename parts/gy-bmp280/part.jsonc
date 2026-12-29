@@ -35,7 +35,7 @@
     { "seller": "Ampere Electronics", "url": "https://ampere-electronics.com/product/gy-bmp280-3-3-pressure-module/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "bmp280": "0.1.5",
+    "bmp280": "0.1.6",
     "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0"
@@ -92,7 +92,7 @@
   "not_simulated": [
     {
       "what": "the regulator and the level shifters",
-      "why": "Some breakouts add a regulator and level shifters, and this 3.3 V board has neither, so 5 V on its pins warns while the sensor keeps answering."
+      "why": "Some breakouts add a regulator and level shifters. This 3.3 V board has neither, so 5 V on its pins warns while the sensor keeps answering."
     },
     {
       "what": "SPI",
@@ -100,7 +100,7 @@
     },
     {
       "what": "accuracy",
-      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth, and the simulated one reads the scene's exact value, limited only by its resolution."
+      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth. The simulated one reads the scene's exact value, to its resolution."
     }
   ]
 }

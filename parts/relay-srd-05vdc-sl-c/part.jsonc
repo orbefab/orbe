@@ -234,7 +234,7 @@
   "not_simulated": [
     {
       "what": "where a real coil pulls in",
-      "why": "A real relay pulls in somewhere below 75% of its coil voltage and drops out above 10%, and the simulated one switches exactly at those bounds."
+      "why": "A real relay pulls in somewhere below 75% of its coil voltage and drops out above 10%. This one switches exactly at those bounds."
     },
     {
       "what": "armature travel and bounce",
@@ -244,9 +244,5 @@
       "what": "contact arcs",
       "why": "A real contact arcs as it opens on a coil or a motor, and the simulated one opens at once, so the kick there is left out of the 28 V check."
     },
-    {
-      "what": "the ±10% coil resistance and temperature",
-      "why": "A real coil varies by 10% and with temperature, and every simulated coil is the 70 ohm nominal."
-    }
   ]
 }

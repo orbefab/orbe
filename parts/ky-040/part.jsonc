@@ -30,7 +30,7 @@
   ],
   "uses": {
     "ec11-encoder": "0.1.1",
-    "ec11-switch": "0.1.1",
+    "ec11-switch": "0.1.2",
     "resistor-0603": "0.2.0",
   },
   "params": {

@@ -32,7 +32,7 @@
   ],
   "uses": {
     "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",
-    "sh1106-oled-132x64": "0.1.1", "xc6206-sot23": "0.1.4",
+    "sh1106-oled-132x64": "0.1.2", "xc6206-sot23": "0.1.4",
   },
   "parts": {
     "j": { "type": "pin-header-1x4" },
@@ -101,11 +101,7 @@
   "not_simulated": [
     {
       "what": "the panel's own parts",
-      "why": "The real module carries charge-pump, VCOMH and IREF parts, and the simulation leaves them out and lights the glass while the DC-DC converter is on."
-    },
-    {
-      "what": "the reset diode",
-      "why": "The real module's diode empties the reset capacitor at power-off, and without it a quick power cycle gives a shorter reset pulse, though the panel still resets."
+      "why": "The simulation leaves out the real module's charge-pump, VCOMH and IREF parts, and lights the glass while the DC-DC converter is on."
     },
     {
       "what": "the header order",
@@ -114,11 +110,11 @@
     },
     {
       "what": "the rail capacitors",
-      "why": "They let a real module ride through supply breaks shorter than about a millisecond, and the simulated module leaves them out, so it browns out and goes blank."
+      "why": "They carry a real module through supply breaks under about a millisecond. This one leaves them out, so it browns out and goes blank."
     },
     {
       "what": "clamp diodes",
-      "why": "Real input clamp diodes conduct when a 5 V bus pulls SCL or SDA too high, and the simulated pins draw no clamp current while the voltage rating warns."
+      "why": "Real input clamps conduct when a 5 V bus pulls SCL or SDA too high. These pins draw no clamp current while the voltage rating warns."
     },
   ],
 }

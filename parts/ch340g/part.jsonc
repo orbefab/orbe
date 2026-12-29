@@ -84,6 +84,6 @@
   }, {
     "what": "USB suspend",
     "pins": ["V3"],
-    "why": "The simulated chip stays in host-connected working mode, not USB suspend, where a real V3 rail on a hostless charger can rise under back-feed.",
+    "why": "On a charger with no USB host a real V3 rail can rise under back-feed. The simulated chip always works as if a host is connected.",
   }],
 }

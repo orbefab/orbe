@@ -8,7 +8,7 @@
 {
   "format": 14,
   "part": "esp32-d0wd-v3-qfn48",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "ESP32-D0WD-V3, QFN-48",
   "summary": "Espressif ESP32-D0WD-V3, a dual-core Xtensa LX6 microcontroller with Wi-Fi and Bluetooth, in a 5 x 5 mm QFN-48.",
   "tags": ["microcontroller", "esp32", "qfn"],
@@ -104,7 +104,7 @@
   "not_simulated": [
     { "what": "touch, DAC, I2S and Bluetooth", "why": "The real chip has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
     { "what": "temperature and Hall sensors", "why": "The real chip has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
-    { "what": "time to read flash", "why": "The real chip waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
+    { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.strap." },
     { "what": "1.8 V flash supply", "pins": ["GPIO12"], "why": "GPIO12 high as CHIP_PU releases sets the real chip's flash supply to 1.8 V, and the simulation stops with chip.strap." },
     { "what": "GPIO6 to GPIO11", "pins": ["GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO11"], "why": "The real chip reaches its flash through these pins. The simulated chip holds its flash inside, so they do nothing." },
@@ -112,11 +112,10 @@
     { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio works through this pin, and the simulated radio reaches the netlist's network without it, so this pin does nothing." },
     { "what": "crystal and RTC capacitor pins", "pins": ["XTAL_N", "XTAL_P", "CAP1", "CAP2"], "why": "A crystal sets the real chip's clock and CAP1 and CAP2 hold its RTC filter, and the simulated chip runs from a fixed 40 MHz without them." },
     { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
-    { "what": "pull strength", "why": "A real pull-up or pull-down varies from chip to chip, and every simulated one is the sheet's typical 45 kohm." },
     { "what": "running current", "why": "The sheet gives a range for each clock speed, and the simulated chip draws its low end with both cores idle and its high end with both busy." },
     { "what": "transmit current", "why": "A real chip's transmit current follows its power and rate, and the simulated chip draws the sheet's full-power figure for the rate's kind." },
     { "what": "deep-sleep current", "why": "A real chip's deep-sleep current follows what it keeps powered, and the simulated chip draws the sheet's 10 uA figure throughout." },
-    { "what": "supply_current rating", "why": "The sheet's 1.2 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
+    { "what": "supply_current rating", "why": "The sheet's 1.2 A bounds only the IO pins' summed output. The simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "ADC error", "why": "A real ESP32's ADC is off by tens of millivolts and bends near its ends, and every simulated chip reads by one calibration." },
     { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run." },
     { "what": "weak Wi-Fi signal", "why": "A real station loses frames and fails to join as the signal fades, and the simulated one hears every frame at any rssi, down to -100 dBm." }

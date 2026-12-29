@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "battery-9v",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "9 V alkaline battery, PP3 (Energizer 522)",
   "summary": "9 V PP3 alkaline battery (ANSI 1604A / 6LR61) with snap clip and 2-pin lead. Models 9.0 V EMF, 1.7 Ω 1 kHz impedance and 50 mA characterized load.",
   "tags": ["battery", "9v", "9 volt", "pp3", "6lr61", "power", "supply", "cell", "alkaline"],
@@ -67,15 +67,15 @@
     },
     {
       "what": "capacity and depletion",
-      "why": "A real 9 V battery's voltage falls and its resistance rises as it discharges, and the simulated battery holds 9.0 V and 1.7 ohm for the whole run.",
+      "why": "A real 9 V battery sags and gains resistance as it discharges. The simulated one holds 9.0 V and 1.7 ohm for the whole run.",
     },
     {
-      "what": "temperature and polarization",
-      "why": "A real battery's resistance rises in the cold and its voltage recovers slowly after a load pulse, and the simulated battery does neither.",
+      "what": "recovery after a load",
+      "why": "A real battery's voltage recovers slowly after a load pulse, and the simulated one's recovers at once.",
     },
     {
       "what": "self-heating and venting",
-      "why": "A real 9 V battery heats, vents or collapses under a short, and the simulated battery keeps supplying current while its current rating warns.",
+      "why": "Under a short a real one heats, vents or collapses. The simulated one keeps supplying current while its current rating warns.",
     },
   ],
 }

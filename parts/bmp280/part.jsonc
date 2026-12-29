@@ -7,7 +7,7 @@
 {
   "format": 7,
   "part": "bmp280",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "title": "BMP280 temperature and pressure sensor",
   "summary": "Bosch BMP280 barometric pressure and temperature sensor in an 8-pad 2.0 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
@@ -164,20 +164,12 @@
       "why": "The real BMP280 talks SPI when CSB is low, and the simulated one talks only I2C and flags any SPI use."
     },
     {
-      "what": "NVM copy",
-      "why": "A real BMP280 briefly sets im_update while it copies its trimming words, and the simulated copy is instant, so the bit stays 0."
-    },
-    {
-      "what": "the supply current's maximum column, and a separate VDDIO current",
-      "why": "A real BMP280's draw varies from part to part and VDDIO draws its own current, and the simulated sensor draws the typical figures from VDD only."
-    },
-    {
       "what": "damage past Table 3",
       "why": "A real BMP280 may drift or fail past its absolute maximum voltages, and the simulated one keeps answering while its voltage rating warns."
     },
     {
       "what": "accuracy",
-      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth, and the simulated one reads the scene's exact value, limited only by its resolution."
+      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth. The simulated one reads the scene's exact value, to its resolution."
     },
     {
       "what": "temperature past the operating range",

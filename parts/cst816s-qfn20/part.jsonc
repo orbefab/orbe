@@ -7,7 +7,7 @@
 {
   "format": 14,
   "part": "cst816s-qfn20",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "CST816S touch controller, QFN-20",
   "summary": "Hynitron CST816S capacitive touch controller in a 3 x 3 mm QFN-20, an I2C target at 0x15. IRQ pulses low on each touch; RST is active low.",
   "tags": ["touch", "touchscreen", "cst816", "cst816s", "i2c", "qfn"],
@@ -36,7 +36,7 @@
     },
   },
   "not_simulated": [
-    { "what": "the sensing channels", "pins": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11", "S12", "S13", "CMOD0", "CMOD1"], "why": "The real chip senses a finger through the panel's electrodes, and the simulated one reports the touches a session sends, so these pins do nothing." },
+    { "what": "the sensing channels", "pins": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11", "S12", "S13", "CMOD0", "CMOD1"], "why": "The real chip senses a finger through these pins. The simulated one reports the touches a session sends, so they do nothing." },
     { "what": "gestures", "why": "The real chip reports swipes and taps in register 0x01, and the simulated one always reports no gesture there." },
     { "what": "standby and sleep", "why": "The real chip drops to a slow scan 2 s after the last touch and can sleep, and the simulated one answers at once at any time." },
     { "what": "IRQ pulse width", "why": "The sheet gives no width for the real chip's IRQ pulse, and the simulated IRQ stays low for 100 us after each touch." },

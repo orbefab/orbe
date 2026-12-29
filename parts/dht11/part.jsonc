@@ -46,6 +46,5 @@
     { "what": "response time", "why": "A real DHT11 takes up to 10 seconds to follow a change in the air, and the simulated one follows by its next measurement." },
     { "what": "supply", "why": "A real DHT11 is rated to 5.5 V, and the simulated one starts at 3 V, stops below 2.7 V and keeps answering above 5.5 V without warning." },
     { "what": "supply current", "why": "No sheet gives how long a real DHT11 measures, and the simulated one draws 1 mA for 0.25 s from each read." },
-    { "what": "timing spread", "why": "A real DHT11's reply timing varies from part to part, and the simulated one always sends the manual's typical timing." },
   ],
 }

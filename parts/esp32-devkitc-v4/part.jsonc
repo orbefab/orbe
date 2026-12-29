@@ -32,8 +32,8 @@
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3269", "checked": "2026-12-23" }
   ],
   "uses": {
-    "ams1117-3v3-sot223": "0.1.0", "auto-program-hold": "0.1.1", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-bat760-sod323": "0.1.0",
-    "esp32-wroom-32e": "0.1.0", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.6",
+    "ams1117-3v3-sot223": "0.1.1", "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-bat760-sod323": "0.1.1",
+    "esp32-wroom-32e": "0.1.1", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.7",
     "pin-header-1x19": "0.1.0", "resistor-0603": "0.2.0", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.3"
   },
   "params": { "bootloader": {}, "partitions": {}, "app": {} },
@@ -222,17 +222,17 @@
     }
   ],
   "not_simulated": [
-    { "what": "D0 to D3, CMD and CLK", "pins": ["D0", "D1", "D2", "D3", "CMD", "CLK"], "why": "The WROOM-32E keeps its flash pins inside, so on the real board these header pins connect to nothing, and the simulation leaves them unconnected." },
+    { "what": "D0 to D3, CMD and CLK", "pins": ["D0", "D1", "D2", "D3", "CMD", "CLK"], "why": "The WROOM-32E keeps its flash pins inside, so these header pins connect to nothing, on the real board and here." },
     { "what": "GPIO12 high at reset", "pins": ["GPIO12"], "why": "A part that holds GPIO12 high at reset sets the real flash to 1.8 V, so the board does not start, and the simulation stops with chip.strap." },
     { "what": "upload mode", "pins": ["GPIO0"], "why": "GPIO0 low at reset, by the Boot button or a part, starts the real chip's upload mode, and the simulation stops with chip.strap." },
     { "what": "GPIO2 high during an upload", "pins": ["GPIO2"], "why": "A part that holds GPIO2 high can stop an upload to the real board, and the simulated board runs no upload." },
     { "what": "touch, DAC, I2S and Bluetooth", "why": "The real board has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
     { "what": "temperature and Hall sensors", "why": "The real board has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
-    { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
+    { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "Q1's pull on EN and Q2's on GPIO0", "pins": ["EN", "GPIO0"], "why": "One diode with 496 ohm stands in for each, within 0.1% at rest. The real one adds about 25 mA for under 1 us when a contact grounds the pin." },
-    { "what": "GPIO0 while EN is low", "pins": ["GPIO0"], "why": "While EN is low, Q1 loads the bridge's RTS on the real board and an idle GPIO0 drops to about 2.5 V, and in the simulation it stays near 3 V." },
-    { "what": "two supplies at once", "pins": ["5V", "3V3"], "why": "Feed the board from USB, from 5V or from 3V3, only one at a time. Two at once can damage the real board or a supply, and the simulation does not warn." },
+    { "what": "GPIO0 while EN is low", "pins": ["GPIO0"], "why": "On the real board Q1 loads the bridge's RTS while EN is low, and an idle GPIO0 drops to about 2.5 V. Here it stays near 3 V." },
+    { "what": "two supplies at once", "pins": ["5V", "3V3"], "why": "Feed it from USB, 5V or 3V3, only one at a time. Two at once can damage the real board or a supply, and the simulation does not warn." },
     { "what": "a newer regulator", "pins": ["3V3"], "why": "Newer real boards can carry an SGM2212, which keeps 3.3 V down to a lower 5V input, and the simulated board has the schematic's AMS1117-3.3." },
     { "what": "flash current", "why": "The real module's flash draws supply current of its own, and the simulated module draws only the chip's." },
     // Silicon Labs CP2102N Data Sheet Rev. 1.5, normal operation IDD, 115200 baud transmitting.

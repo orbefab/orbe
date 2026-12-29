@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "resistor-sqp15",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "Power resistor, 15 W cement",
   "summary": "15 W cement wirewound power resistor, Yageo SQP15A, for a load such as an LED strip, a lamp or a heater. Set its resistance.",
   "tags": ["resistor", "power resistor", "load", "strip", "lamp", "heater", "wirewound", "cement", "through-hole"],
@@ -23,7 +23,7 @@
   },
   "not_simulated": [
     { "what": "tolerance", "why": "A real SQP15 strays from its value by up to 5%, and the simulated one is exact." },
-    { "what": "temperature coefficient", "why": "A real SQP15's value drifts with temperature and its power limit falls when hot, and the simulated one keeps its value and its 15 W limit." },
+    { "what": "power limit when hot", "why": "A real SQP15's power limit falls when hot, and the simulated one keeps its 15 W limit." },
     { "what": "wirewound inductance", "why": "A real wirewound body has inductance, and the simulated resistor is a pure resistance." },
   ],
 }

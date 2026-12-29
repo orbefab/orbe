@@ -125,15 +125,15 @@
     {
       "what": "the auxiliary bus and the interrupt pin",
       "pins": ["XDA", "XCL", "INT"],
-      "why": "The real module brings out the MPU-6050's second I2C bus and INT, and the simulated chip leaves them undriven and warns when a sketch turns them on."
+      "why": "The real module brings out the MPU-6050's second I2C bus and INT. This one leaves them undriven and warns when a sketch turns them on."
     },
     {
       "what": "noise, offsets and the sample rate",
-      "why": "A real GY-521 reads with noise and offsets and updates at its sample rate, and the simulated one reads the values set on it at each transfer."
+      "why": "A real GY-521 reads with noise and offsets and updates at its sample rate. This one reads the values set on it at each transfer."
     },
     {
       "what": "the rail capacitors",
-      "why": "They let a real module ride through supply breaks shorter than about a millisecond, and the simulated module leaves them out, so it browns out and resets."
+      "why": "They carry a real module through supply breaks under about a millisecond. This one leaves them out, so it browns out and resets."
     },
     {
       "what": "motion of the board",

@@ -1,6 +1,6 @@
 // The values are Microchip's MIC5205 sheet, DS20005785A, table 1-1, at 25 C.
 {
-  "format": 14, "part": "mic5205-sot23-5", "version": "0.1.0", "title": "MIC5205 5 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "mic5205-sot23-5", "version": "0.1.1", "title": "MIC5205 5 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
   "summary": "Microchip MIC5205-5.0, a fixed 5 V low-dropout regulator in SOT-23-5 for loads up to 150 mA.",
   "tags": ["regulator", "ldo", "sot-23", "power", "5v"],
   "docs": { "Microchip DS20005785A": "https://ww1.microchip.com/downloads/en/DeviceDoc/20005785A.pdf" },
@@ -27,6 +27,6 @@
   },
   "not_simulated": [
     { "what": "enable and noise bypass", "pins": ["EN", "BYP"], "why": "The real MIC5205 switches off with EN low and filters its noise at BYP, and the simulated regulator is always on and has neither pin." },
-    { "what": "dropout at a light load", "why": "A real MIC5205 drops about 10 mV under a milliamp, and the simulated one about 80 mV, since its line follows the sheet's 50 mA and 150 mA figures." },
+    { "what": "dropout at a light load", "why": "A real MIC5205 drops about 10 mV under a milliamp and this one about 80 mV, since its line follows the sheet's 50 mA and 150 mA figures." },
   ],
 }

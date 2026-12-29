@@ -26,7 +26,7 @@
     { "seller": "SparkFun", "url": "https://www.sparkfun.com/sparkfun-logic-level-converter-bi-directional.html", "checked": "2026-11-23" },
   ],
   "uses": {
-    "nmos-bss138-sot23": "0.1.7",
+    "nmos-bss138-sot23": "0.1.8",
     "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
   },
@@ -99,10 +99,6 @@
   },
   "not_simulated": [
     { "what": "the headers", "why": "It comes with bare holes, so solder two 1x6 pin headers before it goes in a breadboard.", "look": true },
-    {
-      "what": "the drawing's marks",
-      "why": "The real board carries a logo, fiducials and silkscreen, and the 3D model draws only its outline, parts and headers."
-    },
     {
       "what": "bus capacitance beyond the parts",
       "why": "Real wiring and devices add bus capacitance that slows each rise, and the simulated module counts only its own pull-ups and transistors."

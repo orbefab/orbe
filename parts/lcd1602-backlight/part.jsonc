@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "lcd1602-backlight",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "LED backlight, 16 x 2 character LCD",
   "summary": "The LED backlight inside the lcd1602 module, from A to K: 4.2 V typical at 20 mA, 40 mA maximum.",
   "tags": ["lcd", "1602", "backlight", "led"],
@@ -66,8 +66,8 @@
       "why": "A real backlight glows with a brightness, and the simulation gives only its current and counts it lit from about 2 mA.",
     },
     {
-      "what": "temperature and reverse breakdown",
-      "why": "A real backlight shifts with temperature and can break down in reverse, and the simulated one keeps its 25 C curve and never conducts in reverse.",
+      "what": "reverse breakdown",
+      "why": "A real backlight can break down in reverse, and the simulated one never conducts in reverse.",
     },
   ],
 }

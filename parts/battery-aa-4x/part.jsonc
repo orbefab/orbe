@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "battery-aa-4x",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "4xAA 6 V alkaline battery pack (Energizer E91)",
   "summary": "Four AA alkaline cells (LR6) in series in a flat holder with 2-pin lead. Models 6.0 V EMF, 0.9 Ω fresh DC internal resistance and 500 mA characterized load.",
   "tags": ["battery", "aa", "double a", "4xaa", "6v", "6 volt", "pack", "holder", "power", "supply", "cell", "alkaline"],
@@ -63,8 +63,8 @@
       "why": "Real AA cells sag and gain resistance as they discharge, and the simulated pack holds 6.0 V and 0.9 ohm for the whole run.",
     },
     {
-      "what": "temperature and holder spring contact resistance",
-      "why": "Real cells gain resistance in the cold and a holder's springs add contact resistance, and the simulated pack keeps a fixed 0.9 ohm.",
+      "what": "holder spring contact resistance",
+      "why": "A real holder's springs add contact resistance, and the simulated pack keeps a fixed 0.9 ohm.",
     },
     {
       "what": "self-heating and venting",

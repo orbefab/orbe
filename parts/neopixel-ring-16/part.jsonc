@@ -117,15 +117,15 @@
   "not_simulated": [
     {
       "what": "the board's solder pads",
-      "why": "The real ring has six solder pads around its edge, and this model groups them on a 4-pin header so jumper wires reach a breadboard.",
+      "why": "The real ring has six solder pads around its edge and no header. This model's 4-pin header lets jumper wires reach a breadboard.",
     },
     {
       "what": "the series resistor and decoupling capacitors",
-      "why": "The real ring has a DIN resistor and decoupling capacitors this model omits, and a scene can add the resistor on DIN.",
+      "why": "The simulation leaves out the real ring's DIN resistor and decoupling capacitors, and a scene can add the resistor on DIN.",
     },
     {
       "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns.",
     },
     {
       "what": "full-white supply current",

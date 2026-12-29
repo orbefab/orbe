@@ -69,7 +69,4 @@
   "facts": {
     "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "Neither the Joy-IT nor the RKJXV sheet gives a bounce time for the push switch. 2 ms is orbe's figure for a switch whose sheet gives none." } } },
   },
-  "not_simulated": [
-    { "what": "operating force", "why": "A real switch needs a push of some force, and the simulated press is only a contact change." },
-  ],
 }

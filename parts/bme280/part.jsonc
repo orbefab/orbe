@@ -6,7 +6,7 @@
 {
   "format": 13,
   "part": "bme280",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "BME280 humidity, pressure and temperature sensor",
   "summary": "Bosch BME280 humidity, barometric pressure and temperature sensor in an 8-pad 2.5 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
@@ -163,16 +163,8 @@
       "why": "The real BME280 talks SPI when CSB is low, and the simulated one talks only I2C and flags any SPI use."
     },
     {
-      "what": "NVM copy",
-      "why": "A real BME280 briefly sets im_update while it copies its trimming words, and the simulated copy is instant, so the bit stays 0."
-    },
-    {
       "what": "data register shadowing",
       "why": "A real BME280 holds a burst read's registers until its stop, and the simulated one may change them mid-burst when a conversion ends."
-    },
-    {
-      "what": "the supply current's maximum column, and a separate VDDIO current",
-      "why": "A real BME280's draw varies from part to part and VDDIO draws its own current, and the simulated sensor draws the typical figures from VDD only."
     },
     {
       "what": "humidity response time",
@@ -184,7 +176,7 @@
     },
     {
       "what": "accuracy",
-      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth, and the simulated one reads the scene's exact value, limited by its resolution."
+      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth. The simulated one reads the scene's exact value, to its resolution."
     },
     {
       "what": "temperature past the operating range",
