@@ -44,7 +44,7 @@ from dataclasses import dataclass
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import board, glb, paint
 from cad.color import gold, nickel, plastic
 from cad.geom import fillet_polyline
 
@@ -206,6 +206,8 @@ PLUGS: dict[str, Plug] = {
 }
 
 CONTACT_T = 0.12  # thickness of a contact's visible strip  # verify
+RIDGES = 5  # across the boot's top, where a thumb grips it  # verify
+RELIEF_RINGS = 3  # round the strain relief  # verify
 
 
 def _plug(kind: str) -> Plug:
@@ -298,6 +300,23 @@ def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
         * bd.Cone(relief_r0, CABLE_D / 2.0 + 0.35, plug.relief)
     )
     children.append(paint(boot + relief, "boot", _BOOT))
+    rings = []
+    for k in range(1, RELIEF_RINGS + 1):
+        along = plug.relief * k / (RELIEF_RINGS + 0.5)
+        r = relief_r0 + (CABLE_D / 2.0 + 0.35 - relief_r0) * along / plug.relief + 0.3
+        turns = (math.tau * i / 16 for i in range(16))
+        rings.append(_prism(tuple((r * math.cos(a), r * math.sin(a)) for a in turns), end - along - 0.4, end - along + 0.4, zc))
+    children.append(paint(bd.Compound(rings), "rings", _BOOT))
+    ridges = [
+        bd.Pos(back - length * 0.45 - 2.0 * k, 0, zc + tall / 2.0 + 0.1) * bd.Box(0.9, wide - 2.0 * plug.boot_round - 1.0, 0.4)
+        for k in range(RIDGES)
+    ]
+    children.append(paint(bd.Compound(ridges), "ridges", _JACKET))
+    if kind != "c":  # the two slots a spring of the socket catches in
+        top = zc + max(z for _, z in plug.outline) + 0.02
+        half = plug.boot[0] * 0.14
+        slots = [board.rect(tip - plug.shell * 0.3, y, top, 1.6, 1.2) for y in (-half, half)]
+        children.append(paint(bd.Compound(slots), "slots", _BOOT))
 
     path = _cable_path(kind, end - plug.relief, zc, stub)
     plane = bd.Plane(origin=path @ 0, z_dir=path % 0)

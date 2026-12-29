@@ -2,13 +2,13 @@
   "part": "screw-terminal-3p-5mm",
   "source": {
     "script": "model.py",
-    "sha256": "80d7a073c39fb2731953bb79d9f022b7fb709ce5412be3920238fc8ee3323974",
-    "bytes": 2932
+    "sha256": "f70f9a576b537c25d298e958fcdd82dcee0c138b1dbf35f24dbab3ebbe79bcee",
+    "bytes": 3541
   },
   "files": {
     "screw-terminal-3p-5mm.glb": {
-      "sha256": "98228f2a4e99bddf135ff94c3c00311d26f288c55feec63233b85406929d5e77",
-      "bytes": 39252
+      "sha256": "f007fbdc1fc6c8b8555e2fa88127ef2c2c5575e3e41346ac68cbafa36e035b2d",
+      "bytes": 68596
     },
     "screw-terminal-3p-5mm.anchors.json": {
       "sha256": "c381d91769bbb8f7279eb8e84921af7aa9318baa2443d361c277999001194ac7",
@@ -20,7 +20,7 @@
     "max": [7.5, 3.8, 10]
   },
   "kept_nodes": ["clamp-1", "clamp-2", "clamp-3"],
-  "draw_calls": 5,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 7,
-      "primitives_out": 5
+      "primitives_in": 8,
+      "primitives_out": 6
     }
   }
 }
