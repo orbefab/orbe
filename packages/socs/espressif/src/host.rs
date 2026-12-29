@@ -253,8 +253,9 @@ pub(crate) fn crashed(crash: &Crash) -> Note {
     }
 }
 
-/// `notes` with the crashes of each kind as one note, at the first of them.
-pub(crate) fn fold_crashes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
+/// `notes` with the crashes of each kind as one note, at the first of them, and so the sleeps that
+/// nothing ends.
+pub(crate) fn fold_notes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
     let mut out: Vec<(Time, Note)> = Vec::with_capacity(notes.len());
     for (at, note) in notes {
         if let Note::Crashed { kind, times, .. } = note {
@@ -268,6 +269,10 @@ pub(crate) fn fold_crashes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
                 *first += times;
                 continue;
             }
+        }
+        let forever = |note: &Note| matches!(note, Note::SleepsForever(_));
+        if forever(&note) && out.iter().any(|(_, seen)| forever(seen)) {
+            continue;
         }
         out.push((at, note));
     }

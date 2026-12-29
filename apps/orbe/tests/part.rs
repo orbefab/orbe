@@ -770,9 +770,7 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
     let stdout = whole(stdout);
     let gaps = not_simulated_of(&stdout);
     assert!(
-        gaps.contains(
-            "\n  mod.u1  esp32s3-qfn56\n    Bluetooth, I2S, CAN, touch pins and deep sleep: "
-        ),
+        gaps.contains("\n  mod.u1  esp32s3-qfn56\n    Bluetooth, I2S, CAN and touch pins: "),
         "{gaps}"
     );
     assert!(gaps.contains("    clamp diodes: "), "{gaps}");

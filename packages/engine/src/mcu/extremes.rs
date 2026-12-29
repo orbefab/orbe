@@ -941,6 +941,7 @@ mod tests {
         "chip.link_miswired",
         "chip.link_unsupported",
         "chip.halted",
+        "chip.sleeps_forever",
         "chip.watchdog",
         "chip.crashed",
         "chip.stack_overflow",

@@ -229,6 +229,8 @@ pub struct Esp32s3Draw {
     /// Unpowered, held by a brown-out, or stopped after its supply came back.
     pub off: Value,
     pub light_sleep: Value,
+    /// The light sleep's where the part leaves it out.
+    pub deep_sleep: Value,
     /// The radio's RF receives and sends nothing.
     pub wifi_rx: Value,
     /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
@@ -243,6 +245,7 @@ impl Esp32s3Draw {
         match load {
             s3::Load::Off => &self.off,
             s3::Load::LightSleep => &self.light_sleep,
+            s3::Load::DeepSleep => &self.deep_sleep,
             s3::Load::Rx => &self.wifi_rx,
             s3::Load::Tx(modulation) => &self.wifi_tx[modulation as usize],
             s3::Load::Cpu { clock, running } => &self.cpu[clock as usize][usize::from(running)],
@@ -358,12 +361,14 @@ pub(crate) struct WireEsp32s3 {
     ratings: Option<WireRatings>,
 }
 
-/// Every key is required.
+/// Every key but `deep_sleep` is required, which a part written before the chip slept deeply lacks.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireDraw {
     off: WireValue,
     light_sleep: WireValue,
+    #[serde(default)]
+    deep_sleep: Option<WireValue>,
     wifi_rx: WireValue,
     wifi_tx: WireTx,
     cpu: WireCpu,
@@ -497,12 +502,17 @@ fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option
     let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
     let off = amp("draw.off", wire.off);
     let light_sleep = amp("draw.light_sleep", wire.light_sleep);
+    let deep_sleep = match wire.deep_sleep {
+        Some(value) => amp("draw.deep_sleep", value),
+        None => light_sleep.clone(),
+    };
     let wifi_rx = amp("draw.wifi_rx", wire.wifi_rx);
     let wifi_tx = resolve_tx_draw(part, wire.wifi_tx, out);
     let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32s3Draw {
         off: off?,
         light_sleep: light_sleep?,
+        deep_sleep: deep_sleep?,
         wifi_rx: wifi_rx?,
         wifi_tx: wifi_tx?,
         cpu: cpu?,

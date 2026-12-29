@@ -130,6 +130,8 @@ pub struct Esp32 {
     /// Each reset of the whole chip, power-on apart.
     resets: Vec<(Tick, ResetCause)>,
     crashes: Vec<Crash>,
+    /// See [`Esp32::never_wakes`].
+    never_wakes: Option<(Tick, crate::s3::Pc)>,
     fault: Option<Fault>,
     /// A frame the radio could not receive, until the run ends for it.
     unheard: Option<(Tick, Fault)>,
@@ -161,6 +163,7 @@ impl Esp32 {
             soc,
             resets: Vec::new(),
             crashes: Vec::new(),
+            never_wakes: None,
             fault: None,
             unheard: None,
             told: None,
@@ -284,6 +287,12 @@ impl Esp32 {
         &self.crashes
     }
 
+    /// The first tick it fell asleep at with no wakeup source on, and the PC after the store that
+    /// asked for the sleep.
+    pub(crate) fn never_wakes(&self) -> Option<(Tick, crate::s3::Pc)> {
+        self.never_wakes
+    }
+
     /// The flash's bytes as the sketch has left them, which a later power-on can start from.
     pub fn flash(&self) -> Vec<u8> {
         self.soc.flash.image()
@@ -304,7 +313,8 @@ impl Esp32 {
     /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
     pub fn input(&mut self, at: Tick, pad: u8, level: bool) {
         if let Some(asleep) = &mut self.sleeping {
-            asleep.look(at, self.soc.input_asleep(at, pad, level));
+            let up = self.soc.input_asleep(at, pad, level);
+            asleep.look(at, up, rtc::runs(asleep, at));
             return;
         }
         self.soc.input(at, pad, level);
@@ -574,6 +584,16 @@ impl Esp32 {
             } else if let Some(deep) = self.soc.sleep_asked.take() {
                 let at = self.cores.reached();
                 self.sleeping = Some(self.soc.fall_asleep(deep, at));
+                if let Some(Early::Asked(core)) = early
+                    && self.soc.rtc.wake_sources() == Ok(0)
+                    && self.never_wakes.is_none()
+                {
+                    let pc = crate::s3::Pc {
+                        core,
+                        pc: self.cores.pc(core),
+                    };
+                    self.never_wakes = Some((now, pc));
+                }
             }
         }
         None
@@ -602,7 +622,7 @@ impl Esp32 {
             }
         } else {
             asleep.reached = at;
-            asleep.look(at, self.soc.wakes(at));
+            asleep.look(at, self.soc.wakes(at), rtc::runs(&asleep, at));
             self.sleeping = Some(asleep);
         }
         true

@@ -14,7 +14,7 @@ use orbe_engine::{SerialCursor, Session, Status};
 const MS: u64 = 1_000_000_000;
 const ROM: &str = "packages/scene/rom/esp32s3_rev0_rom.elf";
 
-fn volt(value: f64) -> Value {
+pub(super) fn volt(value: f64) -> Value {
     json!({ "value": value, "unit": "V" })
 }
 
@@ -24,15 +24,30 @@ fn ohm(value: f64) -> Value {
 
 /// 3.3 V, then each level of `supply` from its time on, in ms.
 fn steps(supply: &[(u64, f64)]) -> Value {
-    let events: Vec<Value> = (supply.iter())
+    steps_from(3.3, supply)
+}
+
+pub(super) fn steps_from(initial: f64, levels: &[(u64, f64)]) -> Value {
+    let events: Vec<Value> = (levels.iter())
         .map(|&(at, level)| json!({ "t_ps": at * MS, "level": volt(level) }))
         .collect();
-    json!({ "kind": "steps", "initial": volt(3.3), "events": events })
+    json!({ "kind": "steps", "initial": volt(initial), "events": events })
 }
 
 /// The stock sketch `sketch` on a chip whose supply takes each level of `supply` at its time, in
 /// ms. GPIO4 and TX each sit on a net of its own name.
 fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
+    let (netlist, blobs) = circuit(sketch, supply);
+    open_netlist(&netlist, &blobs)
+}
+
+pub(super) fn open_netlist(netlist: &Value, blobs: &Blobs) -> Session {
+    let json = serde_json::to_vec(netlist).unwrap();
+    Session::open_json(&json, blobs).unwrap_or_else(|refused| panic!("{refused:?}"))
+}
+
+/// The netlist of [`open`]'s circuit and its blobs.
+pub(super) fn circuit(sketch: &str, supply: &[(u64, f64)]) -> (Value, Blobs) {
     let fixture = repo("packages/scene/tests/fixtures").join(sketch);
     let mut blobs = Blobs::new();
     let mut blob = |bytes: Vec<u8>| {
@@ -64,7 +79,8 @@ fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
                     "high_drop": volt(0.0), "high_resistance": ohm(17.0),
                     "low_drop": volt(0.0), "low_resistance": ohm(17.0),
                 },
-                "pull_up_resistance": ohm(45_000.0), "leakage_resistance": ohm(66e6),
+                "pull_up_resistance": ohm(45_000.0), "pull_down_resistance": ohm(45_000.0),
+                "leakage_resistance": ohm(66e6),
                 "input_threshold": {
                     "low": { "value": 0.25, "unit": "1" }, "high": { "value": 0.75, "unit": "1" },
                 },
@@ -75,8 +91,7 @@ fn open(sketch: &str, supply: &[(u64, f64)]) -> Session {
             "passphrase": "orbe-password", "epoch_s": 1_773_480_360,
         },
     });
-    let json = serde_json::to_vec(&netlist).unwrap();
-    Session::open_json(&json, &blobs).unwrap_or_else(|refused| panic!("{refused:?}"))
+    (netlist, blobs)
 }
 
 /// Runs to `ms`, with no fault and nothing to tell.
@@ -87,7 +102,7 @@ fn run_to(session: &mut Session, ms: u64) {
 }
 
 /// What the chip has printed on the port that printed last, without the first `skip` bytes.
-fn printed(session: &Session, skip: usize) -> String {
+pub(super) fn printed(session: &Session, skip: usize) -> String {
     let (bytes, _) = (session.serial_since(SerialCursor::default())).expect("no byte forgotten");
     let port = bytes.last().map(|byte| byte.usart);
     let sent = bytes.iter().filter(|byte| Some(byte.usart) == port);
@@ -95,7 +110,7 @@ fn printed(session: &Session, skip: usize) -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
-fn volts(session: &Session, net: &str) -> f64 {
+pub(super) fn volts(session: &Session, net: &str) -> f64 {
     let net: Ref = format!("#net.{net}").parse().unwrap();
     session.probe().unwrap().get(&net).unwrap().get()
 }

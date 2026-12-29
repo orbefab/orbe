@@ -541,3 +541,27 @@ fn each_crash_of_a_sketch_is_told_once_by_its_kind() {
     host.run(ms(10_000), ms(10_100), whole);
     assert_eq!(told(&host, ms(10_100)), crashes);
 }
+
+/// The `naps` sketch falls asleep for good on a `z`, 200 ms in.
+#[test]
+fn a_sleep_with_nothing_to_wake_it_is_told_once() {
+    let mut host = Host::new(&ROMS[1], flash("naps"), &[3], true);
+    host.held = vec![Some(true)];
+    host.run(Time::ZERO, ms(200), whole);
+    let mut now = ms(200);
+    let start = Tick(200 * TICK_HZ / 1000);
+    for (at, _, level) in UART0.send(3, start, b"z") {
+        let at = Time::from_ps((u128::from(at.0) * 1_000_000_000_000 / u128::from(TICK_HZ)) as u64);
+        host.run(now, at, whole);
+        host.held = vec![Some(level)];
+        host.settle(at);
+        now = at;
+    }
+    host.run(now, ms(5000), whole);
+    assert_eq!(host.bridge.fault(), None);
+    let notes = host.bridge.notes(ms(5000));
+    assert!(
+        matches!(notes[..], [(at, Note::SleepsForever(_))] if at > now && at < ms(250)),
+        "{notes:?}"
+    );
+}

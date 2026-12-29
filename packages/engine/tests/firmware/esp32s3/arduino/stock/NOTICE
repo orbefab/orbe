@@ -72,7 +72,7 @@ of an Arduino library, and the compile sets CONFIG_ESP_LCD_TOUCH_MAX_POINTS to 5
 CONFIG_ESP_LCD_TOUCH_MAX_BUTTONS to 1, the defaults of its Kconfig. Both compiles map the library's
 path, the sketch's and the core's to /arduino and /arduino15.
 
-The station, setmac, macswap, adc2wifi, lightsleep, tcp, http, https and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
+The station, setmac, macswap, adc2wifi, lightsleep, wifisleep, tcp, http, https and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
 Apache License 2.0, and more of Mbed TLS, under the terms above. The mqtt app also links ESP-IDF's
 esp-mqtt library (libmqtt.a, Apache License 2.0). They link lwIP, Copyright (c)
@@ -206,6 +206,10 @@ https        packages/scene/tests/fixtures/esp32s3-stock-https
              app 983600 80e066ade29d742e0f378990b10b6e0c097b031b8ddb9c107bc91e50244dc6da
 lightsleep   packages/scene/tests/fixtures/esp32s3-stock-lightsleep
              app 886736 19f7faaf4242e0c101fe94c029d7a989eb9aa3abff0aa3d46f17a7259623420c
+deepsleep    packages/scene/tests/fixtures/esp32s3-stock-deepsleep
+             app 313392 2577cfe00cfdaa87d9aa4a1fe9f1163cf40a34c964f08ee5c1dc53edc2d8dc66
+wifisleep    packages/scene/tests/fixtures/esp32s3-stock-wifisleep
+             app 857776 3541224a83d8fa46c0f3b7be2ef6508d2aca166dbb23fd201634f2c8adc02f5c
 log          packages/scene/tests/fixtures/esp32s3-stock-log
              app 273488 161ac75045995bbc6dacc21e8552127057497197c9a80e8c6ff3714401ea9d58
 crash        packages/scene/tests/fixtures/esp32s3-stock-crash

@@ -211,6 +211,13 @@ pub(crate) fn note(
             app: app(pc),
             symbol: symbol(pc.pc),
         },
+        Note::SleepsForever(pc) => Diagnostic::ChipSleepsForever {
+            part,
+            at,
+            pc: pc.pc,
+            app: app(pc),
+            symbol: symbol(pc.pc),
+        },
         Note::Crashed {
             kind,
             core,

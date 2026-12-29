@@ -615,8 +615,9 @@ A chip's firmware started a `peripheral` transfer from the store at `pc` with `s
 
 Refs are the chip. `t_ps` is the time of the store that started the transfer or set the setting. It ends the run.
 
-`pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction` writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`, `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`, `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`. `setting` is `interrupt` when the store set an interrupt enable bit of a source the model never raises, with `peripheral` `SPI2`, `SPI3`, `GDMA`, `TIMG0`, `TIMG1`, `USB_SERIAL_JTAG`, `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`, or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`, `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
+`pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction` writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`, `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`, `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`. `setting` is `interrupt` when the store set an interrupt enable bit of a source the model never raises, with `peripheral` `SPI2`, `SPI3`, `GDMA`, `TIMG0`, `TIMG1`, `USB_SERIAL_JTAG`, `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`, or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`, `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of `RTC_CNTL_INT_ENA_RTC_REG`. These register settings end the run too:
 
+- `modem_pd`, `cpu_pd`, `dig_peri_pd`, `rtc_peri_pd`, `vddsdio_pd`, `rtc_mem_pd`, `slow_clock`, `timer_not_armed`, `ext0_unpowered`, `deep_sleep` and a name that starts with `wakeup_`, with `peripheral` `RTC_CNTL`: the store set `RTC_CNTL_SLEEP_EN` for a light sleep that powers part of the chip down, a sleep that takes RTC memory's power, on another slow clock than `RC_SLOW_CLK`, with the timer on and no alarm or `ext0` on and the RTC pins' power off, a deep sleep of a chip not booted from flash, or with that wakeup source on.
 - `auto_wait_idle`, `auto_suspend`, `suspend` and `interrupt`, with `peripheral` `SPI1`: the store set `SPI_MEM_WAITI_EN` in `SPI_MEM_FLASH_WAITI_CTRL_REG`, `SPI_MEM_FLASH_PES_EN` in `SPI_MEM_FLASH_SUS_CTRL_REG`, a suspend or resume bit in `SPI_MEM_FLASH_SUS_CMD_REG`, or any bit in `SPI_MEM_INT_ENA_REG`.
 - `memory_copy`, `write_back` and `restart`, with `peripheral` `GDMA`: the store set `GDMA_MEM_TRANS_EN`, `GDMA_OUT_AUTO_WRBACK`, `GDMA_INLINK_RESTART` or `GDMA_OUTLINK_RESTART`.
 - `link_peripheral`, with `peripheral` `GDMA`: the store started an OUT link whose `GDMA_PERI_OUT_SEL` names none of SPI2, SPI3, AES or SHA, or an IN link at a descriptor in SRAM whose `GDMA_PERI_IN_SEL` is none of SPI2, SPI3 or AES.
@@ -762,6 +763,16 @@ A chip's firmware reset the chip from the store at `pc`, in a way the model does
 Refs are the chip. `t_ps` is the time of the store.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is neither.
+
+## chip.sleeps_forever
+
+Severity `warning`. Group `build_problem`. `data` holds `pc` and `symbol`.
+
+A chip's firmware put the chip to sleep from the store at `pc` with no wakeup source on. The chip sleeps on until its supply or its reset pin starts it again, and the run goes on.
+
+Refs are the chip. `t_ps` is the time it first fell asleep that way.
+
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them.
 
 ## chip.crashed
 
@@ -1265,6 +1276,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.flash_command` | `orbe_limit` |
 | `chip.unsupported_clock` | `orbe_limit` |
 | `chip.restart` | `build_problem` |
+| `chip.sleeps_forever` | `build_problem` |
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
 | `chip.data_overwritten` | `margin` |

@@ -1377,7 +1377,7 @@ A command that breaks a rule is the warning `chip.protocol`, and a feature named
 | `draw.holds_above` | `V` | greater than 0, else rule `positive` |
 | `ratings.rail_margin`, `ratings.supply_voltage` | `V` | optional `ratings` object; each greater than 0 or `null` |
 | `ratings.pin_current`, `ratings.supply_current` | `A` | optional, each a rating as [Ratings](#ratings) says; absent or `null` leaves it unrated |
-| `draw.off`, `draw.light_sleep`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
+| `draw.off`, `draw.light_sleep`, `draw.deep_sleep`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key but `deep_sleep`, which is `light_sleep` where a part leaves it out; each greater than 0 |
 
 A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
 

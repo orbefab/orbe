@@ -15,7 +15,7 @@ use orbe_xtensa::{Core, Esp32s3, Sr};
 
 use super::clock::Tick;
 use super::flash;
-use super::soc::Soc;
+use super::soc::{RTC_FAST, Soc};
 
 /// The captured state: the core registers, the peripheral registers, and words of RAM.
 const STATE: &str = include_str!("boot/state.txt");
@@ -135,19 +135,24 @@ fn special(name: &str) -> Option<Sr> {
     })
 }
 
+/// What the chip boots after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Start {
+    PowerOn,
+    /// A deep sleep, with the RTC domain as [`Soc::take_rtc`] left it.
+    DeepSleep,
+    /// A reset of both CPUs, which booted them again at this tick.
+    Cpus(Tick),
+}
+
 /// Applies the state to the core and the SoC. `WindowBase` goes first, so a0 to a15 land in
 /// its window, and `INTERRUPT` last, since writing a `CCOMPAREn` clears its pending bit.
 ///
 /// `WindowStart` keeps only the current frame. The frames below it are the bootloader's, whose
 /// registers outside the window the state lacks, and the app's entry never returns to them.
 ///
-/// `restart` is the tick a CPU reset boots the chip again at, or `None` at its first boot.
-pub(crate) fn apply(
-    state: &[Value],
-    core: &mut Core<Esp32s3>,
-    soc: &mut Soc,
-    restart: Option<Tick>,
-) {
+/// `start` says what the boot follows, and so which registers it finds as the program left them.
+pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc, start: Start) {
     let windowbase = state.iter().find_map(|value| match *value {
         Value::Core("windowbase", word) => Some(word),
         _ => None,
@@ -171,14 +176,20 @@ pub(crate) fn apply(
                     assert_eq!(word, 0, "{name} has no model and must be 0");
                 }
             }
-            Value::Register(addr, _) if restart.is_some() && kept(addr) => {}
+            Value::Register(addr, _) if start != Start::PowerOn && kept(addr) => {}
+            Value::Register(addr, _) if start == Start::DeepSleep && soc.sleeps_with(addr) => {}
             Value::Register(addr, word) => {
-                let word = match restart {
-                    Some(_) if CLOCK_GATES.contains(&addr) => word | soc.clock_gates(addr),
-                    _ => word,
+                let (at, word) = match start {
+                    Start::PowerOn => (Tick(0), word),
+                    Start::DeepSleep => (Tick(0), soc.holding(addr, word)),
+                    Start::Cpus(at) if CLOCK_GATES.contains(&addr) => {
+                        (at, word | soc.clock_gates(addr))
+                    }
+                    Start::Cpus(at) => (at, soc.holding(addr, word)),
                 };
-                soc.restore_at(restart.unwrap_or_default(), addr, word);
+                soc.restore_at(at, addr, word);
             }
+            Value::Word(addr, _) if start == Start::DeepSleep && RTC_FAST.contains(&addr) => {}
             Value::Word(addr, word) => soc.poke(addr, &word.to_le_bytes()),
         }
     }
@@ -191,13 +202,40 @@ pub(crate) fn apply(
 const CLOCK_GATES: [u32; 2] = [0x600c_0018, 0x600c_001c];
 
 /// Whether a CPU reset and the boot after it leave the register at `addr` as the program did: the
-/// RTC timer's count, and the `RTC_CNTL_STOREn_REG` words, where IDF keeps its reset reason, the
-/// slow clock's calibration and the time.
+/// RTC timer's count, and the words of [`STORES`].
 fn kept(addr: u32) -> bool {
-    matches!(
-        addr,
-        0x6000_8010 | 0x6000_8014 | 0x6000_8050..=0x6000_805c | 0x6000_80c0..=0x6000_80cc
-    )
+    matches!(addr, 0x6000_8010 | 0x6000_8014) || STORES.contains(&addr)
+}
+
+/// The `RTC_CNTL_STOREn_REG` words, where IDF keeps its reset reason, the slow clock's calibration,
+/// the time and the wake stub. A deep sleep leaves them too.
+pub(crate) const STORES: [u32; 8] = [
+    0x6000_8050,
+    0x6000_8054,
+    0x6000_8058,
+    0x6000_805c,
+    0x6000_80c0,
+    0x6000_80c4,
+    WAKE_STUB,
+    0x6000_80cc,
+];
+/// `RTC_ENTRY_ADDR_REG`, which `RTC_CNTL_STORE6_REG` is.
+const WAKE_STUB: u32 = 0x6000_80c8;
+
+/// Has the core run the wake stub that `esp_rom_set_rtc_wake_addr` left in RTC fast memory, if any,
+/// before the app's `entry`, as the ROM calls it after a deep sleep. The stub was called with a
+/// `call4`, and returns to `entry`.
+pub(crate) fn call_wake_stub(core: &mut Core<Esp32s3>, soc: &Soc, entry: u32) {
+    let stub = soc.word_kept(WAKE_STUB);
+    if !RTC_FAST.contains(&stub) {
+        return;
+    }
+    const CALL4: u32 = 1 << 30;
+    const CALLINC: u32 = 0x3 << 16;
+    core.set_a(4, entry & (CALL4 - 1) | CALL4);
+    let ps = core.special(Sr::Ps);
+    core.set_special(Sr::Ps, ps & !CALLINC | 1 << 16);
+    core.set_pc(stub);
 }
 
 /// `UartDev.baut_rate` in the captured SRAM. ROM `Uart_Init` reads it for UART0.

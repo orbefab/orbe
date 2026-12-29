@@ -286,6 +286,13 @@ impl UsbSerialJtag {
         self.refresh();
     }
 
+    /// Drops every byte queued to arrive before `at`.
+    pub(crate) fn drop_received(&mut self, at: Tick) {
+        self.received.retain(|&(arrives, _)| arrives >= at);
+        self.arm_rise();
+        self.refresh();
+    }
+
     /// Drops every byte queued to arrive.
     pub(crate) fn clear_received(&mut self) {
         self.received.clear();

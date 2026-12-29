@@ -105,6 +105,12 @@ impl Rng {
         self.apb = apb;
     }
 
+    /// Goes on from `old` as it stood at `at`, with that as tick 0.
+    pub(crate) fn follow(&mut self, mut old: Rng, at: Tick) {
+        old.settle(at);
+        (self.word, self.cycles) = (old.word, old.cycles);
+    }
+
     /// Freezes the APB clock across a light sleep from `from` to `to`.
     pub(crate) fn shift(&mut self, from: Tick, to: Tick) {
         self.settle(from);

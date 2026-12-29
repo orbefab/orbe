@@ -404,6 +404,13 @@ fn other_samples() -> Vec<Diagnostic> {
             app: false,
             symbol: None,
         },
+        Diagnostic::ChipSleepsForever {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
         Diagnostic::ChipCrashed {
             part: u1(),
             at,
@@ -1134,18 +1141,6 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 put the chip to sleep at 0x00000010, which the model does not run, at 5 ps"
     );
     assert_eq!(data["peripheral"], "RTC_CNTL");
-    let (message, data) = chip_json(setting(Setting::Register("pin_hold"), "RTC_CNTL"));
-    assert_eq!(
-        message,
-        "#u1 enabled pin hold (gpio_hold_en) at 0x00000010, which the model does not run, at 5 ps"
-    );
-    assert_eq!(
-        (&data["peripheral"], &data["setting"]),
-        (
-            &serde_json::json!("RTC_CNTL"),
-            &serde_json::json!("pin_hold")
-        )
-    );
     let (message, data) = chip_json(setting(Setting::Register("flash_quad_pin"), "GPIO9"));
     assert_eq!(
         message,

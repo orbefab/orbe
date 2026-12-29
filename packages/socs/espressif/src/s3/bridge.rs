@@ -29,7 +29,7 @@ use super::{
     Transfer, adc_pad,
 };
 use crate::host::{
-    Drove, Program, crashed, driven, flash_refused, fold_crashes, pad_drive, pc, tick,
+    Drove, Program, crashed, driven, flash_refused, fold_notes, pad_drive, pc, tick,
     tick_at_or_after, time, unsupported,
 };
 
@@ -423,7 +423,13 @@ impl Bridge {
             .iter()
             .map(|crash| (self.tick_time(crash.at), crashed(crash)))
             .filter(|&(at, _)| at <= bound);
-        unmodeled.chain(restart).chain(crashes).collect()
+        let never_wakes = self
+            .chip
+            .never_wakes()
+            .map(|(at, at_pc)| (self.tick_time(at), Note::SleepsForever(pc(at_pc))))
+            .filter(|&(at, _)| at <= bound);
+        let notes = unmodeled.chain(restart).chain(crashes);
+        notes.chain(never_wakes).collect()
     }
 
     /// Saves completed serial frames and notes up to `at` before `self.chip` turns off.
@@ -552,6 +558,10 @@ impl Bridge {
                 self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
                 return self.take_held(limit);
             }
+            Halt::Asleep(_) => {
+                self.fall_asleep(at);
+                return self.take_held(limit);
+            }
             Halt::Fault(_, fault) => {
                 // A Moved landing of this tick is already 1 ps later, and the input there can
                 // refuse a pulse. The refusal stays on the tick, so its stop is the next
@@ -674,7 +684,7 @@ impl Bridge {
             let after = match halt {
                 Halt::Change { .. } => false,
                 Halt::Moved(tick) => self.tick_time(tick) == at,
-                Halt::Fault(..) => true,
+                Halt::Asleep(_) | Halt::Fault(..) => true,
             };
             assert!(after, "a cut at {at:?} meets {halt:?}, a stop by then");
         }
@@ -857,6 +867,25 @@ impl Bridge {
         self.strap_pending = false;
     }
 
+    /// The chip falls into a deep sleep at `at`, its tick 0 from there on. Its digital core goes off
+    /// as [`Bridge::turn_off`] has it, and 1 ps later the pads do what they do in the sleep.
+    fn fall_asleep(&mut self, at: Time) {
+        self.ran = self.started();
+        self.drove = Drove {
+            since_reset: 0,
+            boot: Tick(0),
+            ..self.drove_by_now()
+        };
+        self.archive_before_reset(at);
+        self.cut_i2c(at);
+        self.chip.fall_asleep();
+        self.queue_console(at);
+        self.rebase_i2c_moves(at);
+        self.power = Power::On { origin: at };
+        self.served = Some(at);
+        self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+    }
+
     /// Puts the chip back to the one that starts at a power-on, off from `at` on.
     fn reset(&mut self, at: Time) {
         let origin = self.origin();
@@ -878,7 +907,9 @@ impl Bridge {
             let booted = self.tick_time(self.chip.booted());
             at.as_ps().saturating_sub(booted.as_ps()) >= START_UP
         });
-        matches!(self.power, Power::On { .. }) && (up || self.chip.os_ticks())
+        matches!(self.power, Power::On { .. })
+            && !self.chip.sleeps_deep()
+            && (up || self.chip.os_ticks())
     }
 }
 
@@ -1059,9 +1090,9 @@ impl Mcu for Bridge {
         for (port, scl, sda, out) in self.chip.take_i2c() {
             sent(self.i2c(port, [scl, sda], out));
         }
-        if !matches!(self.held, Some((_, Held::PowerDown))) {
-            self.cut_i2c.drain(..).for_each(&mut sent);
-        }
+        let served = self.served.unwrap_or(Time::ZERO);
+        let cut = self.cut_i2c.extract_if(.., |cut| cut.end <= served);
+        cut.for_each(&mut sent);
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {
             sent(self.duty(duty));
@@ -1230,7 +1261,7 @@ impl Mcu for Bridge {
         if matches!(self.power, Power::On { .. }) {
             out.extend(self.collect_chip_notes(through));
         }
-        fold_crashes(out)
+        fold_notes(out)
     }
 }
 

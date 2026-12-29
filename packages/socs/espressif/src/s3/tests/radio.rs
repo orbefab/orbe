@@ -1,9 +1,8 @@
 //! Whole-chip tests for a chip built with its Wi-Fi radio: the radio's words are kept and read
-//! back, a chip without it refuses them as before, the PHY's write of `SENS_IOMUX_CLK_EN` is not
-//! listed, a frame the MAC sends ends in a record halt, an armed TBTT raises the power interrupt
-//! the core takes, even at the store that armed it, or not at all once a store disarms it, and
-//! with its RF powered down for modem sleep the radio sends nothing until it wakes, however the
-//! run is split.
+//! back, a chip without it refuses them as before, a frame the MAC sends ends in a record halt, an
+//! armed TBTT raises the power interrupt the core takes, even at the store that armed it, or not at
+//! all once a store disarms it, and with its RF powered down for modem sleep the radio sends nothing
+//! until it wakes, however the run is split.
 use super::*;
 
 const FE_IQ_EST_CTRL: u32 = 0x6000_6144;
@@ -11,9 +10,6 @@ const FE_IQ_EST: u32 = 0x6000_6174;
 const DIG_PWC: u32 = RTC_CNTL + 0x90;
 const DIG_ISO: u32 = RTC_CNTL + 0x94;
 const MAC: u32 = 0x6003_3000;
-const CLK_GATE: u32 = RTC_CNTL + 0x800 + 0x104;
-const IOMUX_CLK_EN: u32 = 1 << 31;
-const SARADC_CLK_EN: u32 = 1 << 30;
 
 /// Stores `value` at `address`, then loads it back into `a5`.
 fn store_and_load(address: u32, value: u32) -> Program {
@@ -127,28 +123,6 @@ fn a_word_past_the_radio_words_is_refused_on_a_chip_with_its_radio() {
             )
         ))
     );
-}
-
-/// Setting `SENS_IOMUX_CLK_EN` is listed on a chip without its radio, as before, and not on one
-/// with it. Clearing it again is listed on both.
-#[test]
-fn only_a_chip_with_its_radio_sets_the_rtc_io_clock_unlisted() {
-    for radio in [false, true] {
-        let mut program = Program::new(&[CLK_GATE, IOMUX_CLK_EN | SARADC_CLK_EN, SARADC_CLK_EN]);
-        program.l32r(2, 0).l32r(3, 1).l32r(4, 2);
-        let set = program.pc();
-        program.rri8(6, 3, 2, 0);
-        let clear = program.pc();
-        program.rri8(6, 4, 2, 0).raw(&LOOP);
-        let mut chip = program.chip();
-        if radio {
-            chip.use_radio();
-        }
-        assert_eq!(chip.run_until(c(1000)), None);
-        let listed: Vec<u32> = chip.unmodeled().map(|(_, touch)| touch.pc.pc).collect();
-        let want = if radio { vec![clear] } else { vec![set, clear] };
-        assert_eq!(listed, want, "radio {radio}");
-    }
 }
 
 /// The RF PLL's word, the start pulse on channel 1, and queue 0's PLCP1 and PLCP0 words.

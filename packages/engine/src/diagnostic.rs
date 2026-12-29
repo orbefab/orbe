@@ -130,6 +130,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.flash_command", Group::OrbeLimit),
     ("chip.unsupported_clock", Group::OrbeLimit),
     ("chip.restart", Group::BuildProblem),
+    ("chip.sleeps_forever", Group::BuildProblem),
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.data_overwritten", Group::Margin),
@@ -225,6 +226,7 @@ impl Subject {
             | "chip.halted"
             | "chip.watchdog"
             | "chip.restart"
+            | "chip.sleeps_forever"
             | "chip.stack_overflow"
             | "chip.data_overwritten"
             | "chip.crashed"
@@ -1828,9 +1830,14 @@ pub enum Diagnostic {
     /// `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`,
     /// or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`,
     /// `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of
-    /// `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set
-    /// `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
+    /// `RTC_CNTL_INT_ENA_RTC_REG`. These register settings end the run too:
     ///
+    /// - `modem_pd`, `cpu_pd`, `dig_peri_pd`, `rtc_peri_pd`, `vddsdio_pd`, `rtc_mem_pd`,
+    ///   `slow_clock`, `timer_not_armed`, `ext0_unpowered`, `deep_sleep` and a name that starts with
+    ///   `wakeup_`, with `peripheral` `RTC_CNTL`: the store set `RTC_CNTL_SLEEP_EN` for a light sleep
+    ///   that powers part of the chip down, a sleep that takes RTC memory's power, on another slow
+    ///   clock than `RC_SLOW_CLK`, with the timer on and no alarm or `ext0` on and the RTC pins' power
+    ///   off, a deep sleep of a chip not booted from flash, or with that wakeup source on.
     /// - `auto_wait_idle`, `auto_suspend`, `suspend` and `interrupt`, with `peripheral` `SPI1`: the
     ///   store set `SPI_MEM_WAITI_EN` in `SPI_MEM_FLASH_WAITI_CTRL_REG`, `SPI_MEM_FLASH_PES_EN` in
     ///   `SPI_MEM_FLASH_SUS_CTRL_REG`, a suspend or resume bit in `SPI_MEM_FLASH_SUS_CMD_REG`, or
@@ -2278,6 +2285,20 @@ pub enum Diagnostic {
     /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
     /// neither.
     ChipRestart {
+        part: Ref,
+        at: Time,
+        pc: u32,
+        /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+    },
+    /// A chip's firmware put the chip to sleep from the store at `pc` with no wakeup source on.
+    /// The chip sleeps on until its supply or its reset pin starts it again, and the run goes on.
+    ///
+    /// Refs are the chip. `t_ps` is the time it first fell asleep that way.
+    ///
+    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them.
+    ChipSleepsForever {
         part: Ref,
         at: Time,
         pc: u32,
@@ -3707,6 +3728,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipSleepsForever { .. } => "chip.sleeps_forever",
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipDataOverwritten { .. } => "chip.data_overwritten",
@@ -3777,6 +3799,7 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipSleepsForever { .. }
             | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::ChipDataOverwritten { .. }
@@ -3861,6 +3884,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipSleepsForever { at, .. }
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipDataOverwritten { at, .. }
@@ -3962,6 +3986,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipSleepsForever { part, .. }
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipDataOverwritten { part, .. }
@@ -5051,9 +5076,6 @@ impl Diagnostic {
                     ("CPU", Setting::Sleep) => {
                         "put the chip to sleep in a reserved sleep mode".to_string()
                     }
-                    ("RTC_CNTL", Setting::Register("pin_hold")) => {
-                        "enabled pin hold (gpio_hold_en)".to_string()
-                    }
                     ("CHIP_PU", Setting::Register("download_boot")) => {
                         "came out of CHIP_PU reset with GPIO0 low, the strap for download boot,"
                             .to_string()
@@ -5260,6 +5282,21 @@ impl Diagnostic {
                 let part = namer(part);
                 format!(
                     "{part} picked a CPU clock the model does not run, the RC fast clock or a reserved setting, at {pc:#010x}{}{} at {}",
+                    symbol_text(symbol),
+                    core_text(*app),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipSleepsForever {
+                part,
+                at,
+                pc,
+                app,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} went to sleep at {pc:#010x}{}{} at {} with nothing to wake it; turn on a wakeup source before it sleeps",
                     symbol_text(symbol),
                     core_text(*app),
                     time(at.as_ps())
@@ -5547,6 +5584,7 @@ impl Diagnostic {
                 | Diagnostic::ChipFlashPin { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
+                | Diagnostic::ChipSleepsForever { app: true, .. }
                 | Diagnostic::ChipCrashed { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
@@ -5751,7 +5789,8 @@ impl Diagnostic {
             }
             Diagnostic::ChipEfuseProgram { pc, symbol, .. }
             | Diagnostic::ChipUnsupportedClock { pc, symbol, .. }
-            | Diagnostic::ChipRestart { pc, symbol, .. } => {
+            | Diagnostic::ChipRestart { pc, symbol, .. }
+            | Diagnostic::ChipSleepsForever { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
             Diagnostic::ChipCrashed {
