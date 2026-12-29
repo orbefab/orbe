@@ -4,7 +4,7 @@
 A length is a parameter, so a 1×6 and a 1×15 are one shape. Every part
 sits with its plastic underside on z = 0, centred on the origin, contacts
 along X and lead 1 at -X, except the 2×3 block, whose pins stand up from
-the top of one housing.
+the top of one housing, and `angled`, a row at a module's edge.
 """
 
 import math
@@ -22,6 +22,7 @@ PLASTIC = 2.54  # verify
 PIN_BELOW = 8.0  # verify, tip below the plastic's underside
 PIN_ABOVE = 3.0  # verify, the tail above the plastic, through a 1.6 board
 ICSP_PIN_ABOVE = 3.2  # verify
+BEND = 1.4  # how far above its plastic a bent pin turns  # verify
 
 STRIP_HEIGHT = 8.5
 STRIP_SOCKET = (1.0, 6.0)  # square opening, deep  # verify
@@ -59,6 +60,30 @@ def row_anchors(count):
         glb.Anchor(lead, f"pin-{lead}", (_x(lead, count), 0.0, -PIN_BELOW), also=(f"housing-{lead}",))
         for lead in range(1, count + 1)
     ]
+
+
+def angled(count, x, tip, z, y=0.0, first=1, behind=None):
+    """A right-angle row at a module's +X edge, its pins along Y and pointing +X, on a board whose
+    top is at `z`: (children, anchors). The plastic is centred on `x` and the pins end at `tip`.
+    With `behind` the plastic lies down and each leg enters the board that far behind it, its solder
+    in sight. Without, the plastic stands on the board and the pins bend over above it. Lead 1 is
+    at +Y, or at -Y with `first` -1."""
+    children, anchors, joints = [], [], []
+    axis = z + (PITCH + BEND if behind is None else PITCH / 2.0)
+    start = x - (behind or 0.0)
+    for lead in range(1, count + 1):
+        at = y + first * ((count + 1) / 2.0 - lead) * PITCH
+        run = box((start + tip) / 2.0, at, axis, tip - start + PIN, PIN, PIN)
+        leg = box(start, at, (axis + z) / 2.0, PIN, PIN, axis - z)
+        children.append(paint(box(x, at, z + PITCH / 2.0, PITCH, PITCH, PITCH), f"housing-{lead}", _BLACK))
+        children.append(paint((run + leg).clean(), f"pin-{lead}", _TIN))
+        end = (tip + PIN / 2.0, at, axis)
+        anchors.append(glb.Anchor(lead, f"pin-{lead}", end, axis=(1.0, 0.0, 0.0), also=(f"housing-{lead}",)))
+        if behind is not None:
+            joints += solder(start, at, z)
+    if joints:
+        children.append(paint(bd.Compound(joints), "header-solder", SOLDER))
+    return children, anchors
 
 
 def solder(x, y, z):

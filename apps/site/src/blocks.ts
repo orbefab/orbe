@@ -72,6 +72,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "n16r8-rgb-thermometer": note("sensors", "Bath light", "a light that turns green when the bath water is right", "ds18b20"),
   "nano-thermistor": note("sensors", "Cabinet fan", "a fan that starts when my cabinet gets warm", "dc-motor-rf300fa"),
   "nano-plant-monitor": note("sensors", "Self-watering pot", "a plant pot that waters itself with a small pump", "relay-module-1ch"),
+  "nano-water-alarm": note("sensors", "Tank filler", "a water tank that fills itself with a small pump", "relay-module-1ch"),
   "nano-light-comparator": note("sensors", "Night light", "a night light that turns on in the dark", "led-5mm-white"),
   "esp32-ldr-led": note("sensors", "Stair light", "a stair light that turns on in the dark when I walk by", "hc-sr501"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),

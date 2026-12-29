@@ -1,0 +1,102 @@
+// The red KY-026 with its four pins, A0, G, + and D0. It is the KY-038 board with an infrared
+// receiver in the microphone's place, so jrv's schematic of that board gives the circuit. AO is VCC
+// in the dark and falls as light comes in. Below half of VCC, DO goes high and L2 lights, as Joy-IT
+// says of its board.
+{
+  "format": 14,
+  "part": "flame-sensor-ky026",
+  "version": "0.1.0",
+  "title": "Flame sensor (KY-026)",
+  "summary": "Infrared flame board, 3.3 to 5 V. AO falls from VCC as the flame gets stronger, DO goes high past the trimmer. Set @<id>.flame from 0 to 1.",
+  "tags": ["flame", "fire", "flame sensor", "fire sensor", "infrared", "candle", "ky-026", "lm393", "analog", "digital", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Joy-IT KY-026 flame sensor": "https://sensorkit.joy-it.net/en/sensors/ky-026",
+    "KY-038 schematic by jrv": "https://github.com/jrv/KY-038",
+  },
+  "real": { "generic": true, "maker": null, "number": "KY-026", "datasheet": "Joy-IT KY-026 flame sensor" },
+  "buy": [
+    { "seller": "techiesms", "url": "https://techiesms.com/product/4pin-ky-026-flame-sensor-module-red/", "checked": "2026-12-29" },
+  ],
+  "uses": {
+    "flame-sensor-ky026-eye": "0.1.0",
+    "led-0603": "0.2.4",
+    "lm393-soic8": "0.1.0",
+    "resistor-0603": "0.2.0",
+    "trimmer-3296w": "0.1.0",
+  },
+  "pins": { "AO": [1], "GND": [2], "VCC": [3], "DO": [4] },
+  "marks": [
+    { "what": "pin printed A0", "pin": "AO" },
+    { "what": "pin printed G", "pin": "GND" },
+    { "what": "pin printed +", "pin": "VCC" },
+    { "what": "pin printed D0", "pin": "DO" },
+  ],
+  "params": {
+    // How much infrared light of a flame falls on the receiver, from none to a lot.
+    "flame": { "default": 0 },
+    // The trimmer. Higher, DO goes high on a weaker flame.
+    "trim": { "default": 0.5 },
+  },
+  "parts": {
+    "eye": { "type": "flame-sensor-ky026-eye", "position": { "param": "flame" } },
+    "vr1": { "type": "trimmer-3296w", "resistance": 100000, "position": { "param": "trim" } },
+    "u1": { "type": "lm393-soic8" },
+    "r1": { "type": "resistor-0603", "resistance": 10000 },
+    "r2": { "type": "resistor-0603", "resistance": 100000 },
+    "r3": { "type": "resistor-0603", "resistance": 150 },
+    "r4": { "type": "resistor-0603", "resistance": 1000 },
+    "r5": { "type": "resistor-0603", "resistance": 1000 },
+    "r6": { "type": "resistor-0603", "resistance": 100000 },
+    "l1": { "type": "led-0603", "color": "red" },
+    "l2": { "type": "led-0603", "color": "red" },
+  },
+  "wires": [
+    ["VCC", "vr1.a", { "kind": "trace" }],
+    ["vr1.wiper", "AO", { "kind": "trace" }],
+    ["vr1.b", "AO", { "kind": "trace" }],
+    ["AO", "r3.a", { "kind": "trace" }],
+    ["r3.b", "eye.SIG", { "kind": "trace" }],
+    ["eye.GND", "GND", { "kind": "trace" }],
+    // Half of VCC, which both comparators compare with.
+    ["VCC", "r6.a", { "kind": "trace" }],
+    ["r6.b", "r2.a", { "kind": "trace" }],
+    ["r2.b", "GND", { "kind": "trace" }],
+    ["r6.b", "u1.IN1_P", { "kind": "trace" }],
+    ["r6.b", "u1.IN2_P", { "kind": "trace" }],
+    ["AO", "u1.IN1_N", { "kind": "trace" }],
+    ["VCC", "u1.VCC", { "kind": "trace" }],
+    ["GND", "u1.GND", { "kind": "trace" }],
+    ["u1.OUT1", "DO", { "kind": "trace" }],
+    ["VCC", "r1.a", { "kind": "trace" }],
+    ["r1.b", "DO", { "kind": "trace" }],
+    // L2 is on while DO is high, L1 while there is power.
+    ["DO", "u1.IN2_N", { "kind": "trace" }],
+    ["VCC", "l2.anode", { "kind": "trace" }],
+    ["l2.cathode", "r4.a", { "kind": "trace" }],
+    ["r4.b", "u1.OUT2", { "kind": "trace" }],
+    ["VCC", "l1.anode", { "kind": "trace" }],
+    ["l1.cathode", "r5.a", { "kind": "trace" }],
+    ["r5.b", "GND", { "kind": "trace" }],
+  ],
+  "layout": {
+    "eye": { "at": [-11.3, 0.2, 0] },
+    "vr1": { "at": [-0.05, -4.0, 1.6], "rotate": [0, 0, 180] },
+    "u1": { "at": [-0.6, 4.2, 1.6], "rotate": [0, 0, -90] },
+    "r1": { "at": [-7.8, 6.5, 1.6] },
+    "r2": { "at": [-7.8, 4.2, 1.6] },
+    "r3": { "at": [-7.6, -3.5, 1.6] },
+    "r4": { "at": [-7.9, -6.3, 1.6] },
+    "r5": { "at": [12.2, 6.5, 1.6] },
+    "r6": { "at": [12.2, -6.3, 1.6] },
+    "l1": { "at": [6.9, 6.5, 1.6] },
+    "l2": { "at": [6.9, -6.3, 1.6] },
+  },
+  "open": ["AO", "DO"],
+  "not_simulated": [
+    { "what": "your own readings", "why": "How far AO falls depends on the flame, its distance and the trimmer. Read yours with a candle before you pick a level.", "look": true },
+    { "what": "other light", "why": "Sunlight, a heater and a filament bulb look like fire to a real one. Test it in the room where it will work.", "look": true },
+    { "what": "the blue boards", "why": "Boards with the pins VCC, GND, DO and AO work the other way round, and DO goes low on a flame there. Check your own.", "look": true },
+    { "what": "a fire alarm", "why": "It sees a flame only in front of it and nearby, so never let it guard people or a home.", "look": true },
+  ],
+}

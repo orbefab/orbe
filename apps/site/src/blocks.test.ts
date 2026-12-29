@@ -93,7 +93,7 @@ describe("the search over every Block", () => {
     ["espressif", "devkitc-button-led"],
     ["uno", "uno-button-led"],
     // A part, by its maker and its number.
-    ["p2n2222a", "nano-buzzer"],
+    ["p2n2222a", "nano-water-alarm"],
     ["irlz44n", "nano-dc-motor-mosfet"],
     ["GL5528", "nano-light-comparator"],
     ["B3F-1000", "nano-button-led"],

@@ -1,0 +1,46 @@
+// Unlisted: the MQ-2 itself. A heater warms a layer of tin dioxide, whose resistance falls in gas.
+//
+// `heater` is the hot wire. `air` and `gas_part` together are the warm layer between A and B: `air` is its
+// resistance in clean air, and `gas_part` carries more current the more gas there is.
+{
+  "format": 14,
+  "part": "gas-sensor-mq2-element",
+  "version": "0.1.0",
+  "title": "MQ-2 gas sensor element (internal)",
+  "summary": "Unlisted sensor inside gas-sensor-mq2, warm from the start. The more gas, the better it carries current from A to B.",
+  "tags": ["gas", "smoke", "mq-2", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Universal Solder MQ-2, SKU 26170": "https://www.universal-solder.ca/datasheets/26170_MQ-2_Smoke_and_Combustible_Gas_Sensor.pdf",
+    "Blue Grays, MQ-2 gas sensor with Arduino": "https://bluegrays.com/en/blog/mq-2-gas-smoke-sensor-arduino",
+  },
+  "real": { "generic": true, "maker": "Winsen", "number": "MQ-2", "datasheet": "Universal Solder MQ-2, SKU 26170" },
+  "pins": { "HP": [1], "HN": [2], "A": [3], "B": [4] },
+  "params": {
+    "position": { "unit": "1", "default": 0, "min": 0, "max": 1, "sets": "/gas_part/position", "live": true },
+  },
+  "model": {
+    "heater": {
+      "kind": "resistor",
+      "resistance": { "value": 29, "unit": "ohm", "source": { "datasheet": { "doc": "Universal Solder MQ-2, SKU 26170", "at": "Key specifications, heater resistance RH 29 ohm +/- 3 ohm at room temperature", "basis": "typical" } } },
+      "ratings": { "power": { "value": 0.95, "unit": "W", "source": { "datasheet": { "doc": "Universal Solder MQ-2, SKU 26170", "at": "Key specifications, heater consumption PH 950 mW at most", "basis": "max" } } } },
+      "pins": { "a": "HP", "b": "HN" },
+    },
+    "air": {
+      "kind": "resistor",
+      "resistance": { "value": 4000, "unit": "ohm", "source": { "estimate": { "note": "With the board's 1 kohm it puts AO at a fifth of VCC in clean air, 205 of 1023 counts, the middle of the 100 to 300 Blue Grays read on common boards." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "A", "b": "B" },
+    },
+    "gas_part": {
+      "kind": "potentiometer",
+      "resistance": { "value": 11.11, "unit": "ohm", "source": { "estimate": { "note": "267 ohm at position 1, over 1/span - 1. Beside air it puts AO at four fifths of VCC, 4 V on 5 V, the top of the 2.5 to 4 V Universal Solder's sheet gives for 2000 ppm of propane." } } },
+      "span": { "value": 0.04, "unit": "1", "source": { "estimate": { "note": "Small, so that the current rises in proportion to the position, within 4 %. With a smaller one `resistance` falls under 10 ohm, and orbe would take the layer for a wire that feeds VCC." } } },
+      "ratings": { "voltage": null },
+      "pins": { "a": "A", "wiper": "A", "b": "B" },
+    },
+  },
+  "not_simulated": [
+    { "what": "the heater's warmth", "why": "The simulated layer senses even with a cold heater, and the heater never burns out." },
+  ],
+}

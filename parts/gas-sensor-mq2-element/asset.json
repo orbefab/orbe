@@ -1,0 +1,44 @@
+{
+  "part": "gas-sensor-mq2-element",
+  "source": {
+    "script": "model.py",
+    "sha256": "86ddb1052644907cb00f210e6540969dff060219a9f4576fc908a80297c5d67a",
+    "bytes": 4353
+  },
+  "files": {
+    "gas-sensor-mq2-element.glb": {
+      "sha256": "1285c3cf5a0c1523374ea2599d6ce52aa2e614cdb08e8716da7d0670f78aa10d",
+      "bytes": 95084
+    },
+    "gas-sensor-mq2-element.anchors.json": {
+      "sha256": "d2740fb4dc094086ee390c5dee9efb63edf060bdd40b0f70cf326ff892081313",
+      "bytes": 539
+    }
+  },
+  "box": {
+    "min": [-9.9, -9.872317, -3.4],
+    "max": [9.9, 9.872317, 14.62]
+  },
+  "kept_nodes": ["pin-1", "pin-2", "pin-3", "pin-3b", "pin-4", "pin-4b"],
+  "draw_calls": 10,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0.005882
+    },
+    "seating": {
+      "lowest_node": "ring",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 10,
+      "primitives_out": 10
+    }
+  }
+}

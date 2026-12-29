@@ -1,0 +1,44 @@
+{
+  "part": "trimmer-3296w",
+  "source": {
+    "script": "model.py",
+    "sha256": "3ef2760821935064ff9d8c5893855019ab207f6bb690248a44f2a3928a5a37c3",
+    "bytes": 2077
+  },
+  "files": {
+    "trimmer-3296w.glb": {
+      "sha256": "d08c3d3b116084664551b901715682037b1722aec912652343be4835d50728bb",
+      "bytes": 20772
+    },
+    "trimmer-3296w.anchors.json": {
+      "sha256": "725cafcbcb8f444420b8fa0c90b343686bff1096b39de129059609d6d0f133ad",
+      "bytes": 402
+    }
+  },
+  "box": {
+    "min": [-4.765, -2.415, -3.2],
+    "max": [4.765, 2.415, 11.55]
+  },
+  "kept_nodes": ["pin-1", "pin-2", "pin-3"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0.003
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 6
+    }
+  }
+}

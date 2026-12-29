@@ -1,0 +1,24 @@
+// Unlisted: the blue multi-turn trimmer on the KY-026 and KY-038 boards.
+{
+  "format": 14,
+  "part": "trimmer-3296w",
+  "version": "0.1.0",
+  "title": "Trimmer potentiometer, multi-turn (3296W)",
+  "summary": "Unlisted 25-turn trimmer with a brass screw on top, on the KY-026 and KY-038 boards. Set its resistance.",
+  "tags": ["potentiometer", "trimmer", "multi-turn", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Bourns 3296": "https://www.bourns.com/docs/Product-Datasheets/3296.pdf" },
+  "real": { "generic": true, "maker": "Bourns", "number": "3296W", "datasheet": "Bourns 3296" },
+  "pins": { "a": [1], "wiper": [2], "b": [3] },
+  "params": {
+    "resistance": { "unit": "ohm", "required": true, "example": 100000, "min_exclusive": 0, "sets": "/resistance" },
+    "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },
+  },
+  "model": {
+    "kind": "potentiometer",
+    "ratings": { "voltage": { "value": 300.0, "unit": "V", "source": { "datasheet": { "doc": "Bourns 3296", "at": "Environmental Characteristics, Power Rating (300 volts max.)", "basis": "max" } } } },
+  },
+  "not_simulated": [
+    { "what": "tolerance", "why": "A real one strays up to 10% from its value, and the simulated one is exact." },
+  ],
+}

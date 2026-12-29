@@ -1,0 +1,44 @@
+{
+  "part": "flame-sensor-ky026-eye",
+  "source": {
+    "script": "model.py",
+    "sha256": "24e01b7a1849f1253aa3442a58fdfb339041775b10cad87415b3172a384d706f",
+    "bytes": 1477
+  },
+  "files": {
+    "flame-sensor-ky026-eye.glb": {
+      "sha256": "2e887e65cfdb2a68b82fb9c714aab6ae30a9c72a84c06552dde80bd64bb2751a",
+      "bytes": 22076
+    },
+    "flame-sensor-ky026-eye.anchors.json": {
+      "sha256": "63221109f58f9ab573543ad16a999248f79c4d2f33ad183bbb9caa029478cae4",
+      "bytes": 300
+    }
+  },
+  "box": {
+    "min": [-11, -2.891891, 0],
+    "max": [0.25, 2.891891, 5.8]
+  },
+  "kept_nodes": ["lead-1", "lead-2"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 3
+    }
+  }
+}

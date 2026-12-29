@@ -1,0 +1,44 @@
+// Unlisted: the ten bare traces inside water-level-sensor, with the water between them.
+//
+// Water joins the traces by a resistance that falls as more of them are under it, and it takes a
+// voltage of its own before it carries current, as water does at any metal. `wet` is that
+// resistance, 2370 ohm at the top of the traces and in proportion to the depth below that, and
+// `drop` is the voltage. The two follow Circuit Digest's measured curve on 5 V: 488, 564, 615 and
+// 640 of 1023 counts with 25, 50, 75 and 100 % of the traces under water, within 16 counts.
+{
+  "format": 14,
+  "part": "water-level-sensor-comb",
+  "version": "0.1.0",
+  "title": "Traces of the water level sensor (internal)",
+  "summary": "Unlisted traces inside water-level-sensor. The deeper the water, the better they carry current from FEED to SENSE.",
+  "tags": ["water", "probe", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Circuit Digest, water level sensor with Arduino": "https://circuitdigest.com/microcontroller-projects/interfacing-water-level-sensor-with-arduino",
+  },
+  "real": { "generic": true, "maker": null, "number": "HW-038", "datasheet": "Circuit Digest, water level sensor with Arduino" },
+  "pins": { "FEED": [1], "SENSE": [2], "WATER": [3] },
+  "params": {
+    "position": { "unit": "1", "default": 0, "min": 0, "max": 1, "sets": "/wet/position", "live": true },
+  },
+  "model": {
+    "wet": {
+      "kind": "potentiometer",
+      "resistance": { "value": 23.94, "unit": "ohm", "source": { "closed_form": { "note": "2370 ohm at position 1, over 1/span - 1. The 2370 ohm fits the Circuit Digest curve named above." } } },
+      "span": { "value": 0.01, "unit": "1", "source": { "estimate": { "note": "Small, so that the current through the water rises in proportion to its depth." } } },
+      "pins": { "a": "FEED", "wiper": "FEED", "b": "WATER" },
+      "ratings": { "voltage": null },
+    },
+    "drop": {
+      "kind": "diode",
+      "saturation_current": { "value": 2.4e-18, "unit": "A", "source": { "estimate": { "note": "0.82 V at 0.15 mA, the voltage that is left over in the Circuit Digest curve once the transistor's 0.69 V is taken off." } } },
+      "emission_coefficient": { "value": 1.0, "unit": "1", "source": { "estimate": { "note": "Keeps the voltage nearly the same at every depth." } } },
+      "series_resistance": { "value": 1.0, "unit": "ohm", "source": { "estimate": { "note": "Small beside the water's own resistance." } } },
+      "pins": { "anode": "WATER", "cathode": "SENSE" },
+      "ratings": { "current": null, "power": null },
+    },
+  },
+  "not_simulated": [
+    { "what": "the water", "why": "Real water differs in how well it carries current, and the simulated one is the tap water of one published measurement." },
+  ],
+}

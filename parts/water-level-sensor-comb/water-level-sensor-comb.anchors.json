@@ -1,0 +1,9 @@
+{
+  "part": "water-level-sensor-comb",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "feed", "also": [], "at": [11.4, -0.945, 0.07], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 2, "node": "sense", "also": [], "at": [-9.5, 0.945, 0.05], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 3, "node": "water", "also": [], "at": [0.0, 0.0, -0.5], "axis": [0.0, 0.0, 1.0], "kind": "pad"}
+  ]
+}

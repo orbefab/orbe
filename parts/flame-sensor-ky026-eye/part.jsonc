@@ -1,0 +1,27 @@
+// Unlisted: the black 5 mm infrared receiver of the KY-026. The more infrared light it sees, the more
+// current it carries. `position` is that light, 0 for none and 1 for the most this model shows.
+{
+  "format": 14,
+  "part": "flame-sensor-ky026-eye",
+  "version": "0.1.0",
+  "title": "Infrared receiver of the KY-026 (internal)",
+  "summary": "Unlisted black receiver inside flame-sensor-ky026. More infrared light pulls SIG lower.",
+  "tags": ["infrared", "flame", "phototransistor", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Joy-IT KY-026 flame sensor": "https://sensorkit.joy-it.net/en/sensors/ky-026" },
+  "real": { "generic": true, "maker": null, "number": "YG1006", "datasheet": "Joy-IT KY-026 flame sensor" },
+  "pins": { "SIG": [1], "GND": [2] },
+  "params": {
+    "position": { "unit": "1", "default": 0, "min": 0, "max": 1, "sets": "/position", "live": true },
+  },
+  "model": {
+    "kind": "potentiometer",
+    "resistance": { "value": 101.01, "unit": "ohm", "source": { "closed_form": { "note": "10 kohm at position 1, over 1/span - 1. No sheet gives the 10 kohm, an estimate that lets AO run from VCC down to about a sixth of it with the trimmer in the middle." } } },
+    "span": { "value": 0.01, "unit": "1", "source": { "estimate": { "note": "Small, so that the current rises in proportion to the light." } } },
+    "ratings": { "voltage": null },
+    "pins": { "a": "SIG", "wiper": "SIG", "b": "GND" },
+  },
+  "not_simulated": [
+    { "what": "the light", "why": "A real one answers to infrared near 940 nm from any source, and to how far and at what angle the flame is." },
+  ],
+}

@@ -1,0 +1,10 @@
+{
+  "part": "gas-sensor-mq2-element",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pin-1", "also": [], "at": [0.0, -4.9, -3.4], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "pin-2", "also": [], "at": [0.0, 4.9, -3.4], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 3, "node": "pin-3", "also": ["pin-3b"], "at": [-3.3, -3.4, -3.4], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 4, "node": "pin-4", "also": ["pin-4b"], "at": [-3.3, 3.4, -3.4], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

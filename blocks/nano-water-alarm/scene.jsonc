@@ -1,0 +1,42 @@
+// A water level sensor on A0 of an Arduino Nano, and a passive buzzer that beeps while it is wet.
+// The Nano straddles columns 1 to 15: A0 is a4, 5V is a12, GND is a14 and D8 is j5. The buzzer
+// takes 3 V to 5 V, so a 2N2222 switches it from 5 V through 10 ohm and D8 drives only the base.
+// The 1N4007 across the buzzer carries its current when the transistor turns off.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/water.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "sensor": { "type": "water-level-sensor", "water": 0 }, // 0 is dry, 1 is water to the top of its traces
+    "rs": { "type": "resistor-axial", "resistance": "10" },
+    "rb": { "type": "resistor-axial", "resistance": "1k" },
+    "q1": { "type": "npn-2n2222-to92" },
+    "bz1": { "type": "buzzer-12mm" },
+    "d1": { "type": "diode-1n4007" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "sensor": { "at": [-78, -62, 0] },
+    "rs": { "on": { "a": "bb.e18" } }, // b in e22, the buzzer's + strip
+    "bz1": { "on": { "+": "bb.a22" } }, // - in column 25
+    "d1": { "on": { "anode": "bb.d26" }, "rotate": [0, 0, 180] }, // cathode in d22, the buzzer's + strip
+    "q1": { "on": { "collector": "bb.c26" } }, // base in c27, emitter in c28
+    "rb": { "on": { "a": "bb.g23" } }, // b in g27, across the channel from the base
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W13", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["sensor.VCC", "bb.W2", { "color": "#d12b2b" }], // the sensor's + to the + rail
+    ["sensor.GND", "bb.X2", { "color": "#161616" }], // the sensor's - to the - rail
+    ["sensor.S", "bb.a4", { "color": "#d9b310" }], // S to A0
+    ["bb.W19", "bb.a18", { "color": "#d12b2b" }], // the + rail to rs.a
+    ["bb.j5", "bb.j23", { "color": "#2b6cd1" }], // D8 to rb.a
+    ["bb.f27", "bb.e27", { "color": "#2b6cd1" }], // rb.b to q1.base
+    ["bb.e25", "bb.e26", { "color": "#7a3fb0" }], // the buzzer's - to q1.collector
+    ["bb.a28", "bb.X28", { "color": "#161616" }], // q1.emitter to the - rail
+  ],
+}

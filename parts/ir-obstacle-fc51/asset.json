@@ -1,0 +1,50 @@
+{
+  "part": "ir-obstacle-fc51",
+  "source": {
+    "script": "model.py",
+    "sha256": "3b18c8971d5216e79d077b6705e0a31c3f8a78f2267f1249fd53001face955c8",
+    "bytes": 4125
+  },
+  "files": {
+    "ir-obstacle-fc51.glb": {
+      "sha256": "a1612c2a8c7f1532e7f9c46d7ff4dbfe5c7a899a4dff54db44a9c7da9bab6792",
+      "bytes": 33484
+    },
+    "ir-obstacle-fc51.anchors.json": {
+      "sha256": "cd51b646698b1bd38c27d319a53a1dbe3586ef36753cf7661467118ac78fadac",
+      "bytes": 441
+    }
+  },
+  "box": {
+    "min": [-16.000001, -7, 0],
+    "max": [22.52, 7, 5.86]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "pin-1", "pin-2", "pin-3"],
+  "draw_calls": 10,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 10,
+      "primitives_out": 10
+    },
+    "composition": {
+      "children": 12,
+      "lowest_node": "pcb",
+      "z_mm": 0,
+      "draw_calls": 47
+    }
+  }
+}

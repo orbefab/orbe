@@ -1,0 +1,50 @@
+{
+  "part": "water-level-sensor",
+  "source": {
+    "script": "model.py",
+    "sha256": "a27c6724a4cdaf757c1a403cf9a56a2785212074ed646132f12493b6a89bf5f8",
+    "bytes": 3724
+  },
+  "files": {
+    "water-level-sensor.glb": {
+      "sha256": "a7daa7dd19197c826c1bdce308413caec8ea1743c19c14a6fc9a0c3296ab4f25",
+      "bytes": 38932
+    },
+    "water-level-sensor.anchors.json": {
+      "sha256": "4b6c3eb1e50d39cef61df0dff3bce186e52513eab43a439a24c67da124250325",
+      "bytes": 443
+    }
+  },
+  "box": {
+    "min": [-30.999999, -10, 0],
+    "max": [37.82, 10, 4.14]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "pin-1", "pin-2", "pin-3"],
+  "draw_calls": 10,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 10
+    },
+    "composition": {
+      "children": 6,
+      "lowest_node": "pcb",
+      "z_mm": 0,
+      "draw_calls": 25
+    }
+  }
+}

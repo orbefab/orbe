@@ -1,0 +1,44 @@
+{
+  "part": "water-level-sensor-comb",
+  "source": {
+    "script": "model.py",
+    "sha256": "138283a1db7e118c1dc3825ee560101b744802527dfe16e19879a83f564401c4",
+    "bytes": 2398
+  },
+  "files": {
+    "water-level-sensor-comb.glb": {
+      "sha256": "9b3bba1dcd02765d8f2c4005f3c1f05a506e4d117991105d531b7fd25d264f4a",
+      "bytes": 10444
+    },
+    "water-level-sensor-comb.anchors.json": {
+      "sha256": "837dba65e93a8a64c3abf2c2eb60102066fbc6e61f14250057a6d2533623d620",
+      "bytes": 412
+    }
+  },
+  "box": {
+    "min": [-30.400001, -9.255, -0.7],
+    "max": [12.113293, 8.93, 0.07]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": null,
+      "z_mm": null
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}
