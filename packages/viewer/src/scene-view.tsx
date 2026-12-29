@@ -323,6 +323,7 @@ export function SceneView({
   on,
   selected,
   probing,
+  answers,
   outlines,
   seeThrough,
   onPick,
@@ -350,6 +351,8 @@ export function SceneView({
   selected: Ref | null;
   /** A press picks a probe instead of pressing, dragging or touching. */
   probing: boolean;
+  /** The parts answer a pointer. Without it every press and drag is the camera's. */
+  answers: boolean;
   outlines: boolean;
   /** Printed parts, such as a case, draw see-through, else solid. */
   seeThrough: boolean;
@@ -851,6 +854,12 @@ export function SceneView({
     else hover.set({ ref: found.tag.ref, ...(presses && found.tag.instance !== undefined ? { does: `Press ${found.tag.ref.slice(1)}` } : {}), why: found.tag.why, error: found.tag.error, ...at });
   };
 
+  const leave = () => {
+    if (hand.gesture?.kind === "drag") return;
+    hover.set(null);
+    canvas.style.cursor = probing ? "crosshair" : "";
+  };
+
   // The fingers down on the canvas. A second one makes the pair a camera move: whatever the first
   // was about to do to a part within its grace never goes, and a pending tap never picks. A glass
   // touch or a drag already under way ends, and a button already pressed stays held. This
@@ -915,13 +924,7 @@ export function SceneView({
       <StageLights built={built} on={on} shade={shade} />
       <primitive
         object={built.root}
-        onPointerDown={press}
-        onPointerMove={move}
-        onPointerOut={() => {
-          if (hand.gesture?.kind === "drag") return;
-          hover.set(null);
-          canvas.style.cursor = probing ? "crosshair" : "";
-        }}
+        {...(answers ? { onPointerDown: press, onPointerMove: move, onPointerOut: leave } : {})}
       />
       {built.diffused.map(({ sheet }) => (
         <primitive key={sheet.uuid} object={sheet} />

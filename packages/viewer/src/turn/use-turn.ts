@@ -248,7 +248,7 @@ export function useTurn({
     if (framed.current !== null) controls.maxDistance = (framed.current.stand.distance / stretch(framed.current.stand.polar)) * 4 * longer;
     if (turn === undefined) return;
     camera.updateMatrixWorld();
-    const home = framed.current?.place === "home" && swing.current === null && still();
+    const home = framed.current === null || (framed.current.place === "home" && swing.current === null && still());
     turn.tell({ rotation: rotation.extractRotation(camera.matrixWorldInverse), polar: now.polar, azimuth: now.azimuth }, { side: sideAt(now.polar, now.azimuth), home });
   });
 

@@ -27,6 +27,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { Background, Print } from "./backgrounds";
 import { floorOf, heightOver, roomTurn } from "./below";
 import { type Box, union } from "./camera-frame";
+import { drawnByCard } from "./card";
 import type { DrawnScene } from "./draw";
 import { SHADE_LAYER, Shade, shaded } from "./shade";
 
@@ -48,10 +49,7 @@ const chips = new WeakMap<WebGLRenderer, boolean>();
 export function hasCard(gl: WebGLRenderer): boolean {
   let card = chips.get(gl);
   if (card === undefined) {
-    const context = gl.getContext();
-    const info = context.getExtension("WEBGL_debug_renderer_info");
-    const name = String(context.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
-    card = !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+    card = drawnByCard(gl.getContext());
     chips.set(gl, card);
   }
   return card;

@@ -1,5 +1,6 @@
 import { cn } from "@orbe/brand/classes";
-import { Component, type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Guard } from "./guard";
 import type { BlockView } from "./live";
 import { GROUND, hasWebgl, type Scene, ScenePicture, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
@@ -8,20 +9,6 @@ import { useHidden } from "./use-hidden";
  * piece of the simulator and each message of the session starts it again, so a slow line that
  * still brings something never reaches it. */
 const QUIET_MS = 30_000;
-
-/** Keeps a player that fails while it draws from taking the page down with it. */
-class Guard extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override componentDidCatch() {
-    this.props.onFail();
-  }
-  override render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
 
 export interface LiveCircuitProps {
   readonly name: string;
@@ -72,9 +59,12 @@ function StartButton({ busy, onStart }: { busy: boolean; onStart: () => void }) 
 
 /** A Block's circuit, filling the box it is in. The page's HTML holds its picture, so a browser with
  * no script or no WebGL still shows the circuit. The picture covers the 3D view and its controls until
- * the Block runs, and comes back when it does not load, so nothing on the page moves. */
+ * the Block is drawn, which its pack lets it be before the simulator is in, and comes back when it does
+ * not load, so nothing on the page moves. */
 export function LiveCircuit({ name, picture, scene, alt, registry, pack, wasm, onPress = false }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
+  /** The Block is drawn, so the picture is gone. It may not run yet. */
+  const [drawn, setDrawn] = useState(false);
   const [View, setView] = useState<typeof BlockView | null>(null);
   const hidden = useHidden();
   const arrived = useRef(() => {});
@@ -82,7 +72,10 @@ export function LiveCircuit({ name, picture, scene, alt, registry, pack, wasm, o
   useEffect(() => {
     if (!onPress || window.orbePressed === true) start();
   }, [onPress]);
-  const fail = () => setStep("failed");
+  const fail = () => {
+    setStep("failed");
+    setDrawn(false);
+  };
   const loading = step === "loading";
   useEffect(() => {
     if (!loading) return;
@@ -122,23 +115,24 @@ export function LiveCircuit({ name, picture, scene, alt, registry, pack, wasm, o
       <div className="relative min-h-0 flex-1" data-testid="block-stage">
         {(loading || live) && View !== null ? (
           // `isolate` keeps the view's own layers under the picture, and `inert` keeps the mouse,
-          // the keyboard and a screen reader out of it, until the Block runs.
-          <div className="absolute inset-0 isolate" inert={!live}>
+          // the keyboard and a screen reader out of it, until the Block is drawn.
+          <div className="absolute inset-0 isolate" inert={!drawn}>
             <Guard onFail={fail}>
               <View
-                covered={!live}
                 id={name}
                 onArrived={() => arrived.current()}
                 onClosed={fail}
+                onDrawn={() => setDrawn(true)}
                 onLive={() => setStep("live")}
                 pack={pack}
                 registry={registry}
+                starting={!live}
                 wasm={wasm}
               />
             </Guard>
           </div>
         ) : null}
-        {live ? null : (
+        {drawn ? null : (
           <div className={cn("absolute inset-0", GROUND)}>
             {scene !== null ? <ScenePicture alt={alt} of={scene} /> : picture === null ? null : <StagePicture alt={alt} src={picture} />}
             {onPress && (step === "start" || loading) ? <StartButton busy={loading} onStart={start} /> : null}

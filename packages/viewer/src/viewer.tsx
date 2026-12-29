@@ -32,7 +32,7 @@ import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import { CameraRig, createFramingStore } from "./camera-rig";
 import { Card, NetworkBody, PartBody, SerialBody, useProbeRead, streamPx } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, deskReducer, EMPTY_DESK, readDesk, type Side, type Surface, without } from "./desk";
-import { Bar, ChipRow, MoreMenu, Rule, type ViewProps } from "./desk-view";
+import { Bar, ChipRow, MoreMenu, Rule, Starting, type ViewProps } from "./desk-view";
 import { Figures } from "./figures";
 import { FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
@@ -432,12 +432,14 @@ interface DeskProps {
   flows: Flows | null;
   turn: ReactNode;
   toast: ReactNode;
+  /** A person chose their view before the session began. */
+  stays: boolean;
   onFree: (free: readonly Rect[] | null) => void;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part card and
  * the probes, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, shown, inputs, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, networked, tested, pointed, setPointed, waiting, view, flows, turn, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, shown, inputs, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, networked, tested, pointed, setPointed, waiting, view, flows, turn, toast, stays, onFree }: DeskProps) {
   const cube = useCube();
   const part = desk.selected;
   const partOpen = part !== null && shown.has("part");
@@ -574,6 +576,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
         inputs={hide || !shown.has("inputs") ? null : card("inputs")}
         onFree={onFree}
         phone={phone}
+        stays={stays}
         side={desk.side}
         stream={shown.has("serial") || shown.has("network") ? streamPx(lines) : undefined}
         size={size}
@@ -598,14 +601,17 @@ export interface ViewerProps {
   /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
    * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
   readonly page?: string;
-  /** The page's picture still covers the view. Until it goes the board stays where the camera frames
-   * it, as the picture shows it, and then it eases into the room the bar and the cards leave. */
-  readonly covered?: boolean;
+  /** The session has not begun, and the page may show its scene already. The view turns, and nothing on
+   * the board or the keyboard acts. The board stays where the camera frames it, as the page's picture
+   * shows it, and then it eases into the room the bar and the cards leave, unless a person has moved
+   * the view. */
+  readonly starting?: boolean;
 }
 
 const HINT_MS = 1600;
 /** With no room to move to, the board stays where the camera frames it. */
 const NO_ROOMS: readonly Rect[] = [];
+const ignore = () => {};
 /** A view lower than this, in CSS px, has a small cube. */
 const LOW_PX = 480;
 
@@ -623,7 +629,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `H` shows the scene alone, `P` is the probe and `C` the current. The keys that
  * turn the view are in turn/hands.ts. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, covered = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, starting = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -894,20 +900,20 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       const target = event.target as HTMLElement | null;
       if (target?.closest(TYPES) != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (!KEYS.has(key)) return;
+      if (!KEYS.has(key) || (starting && key !== "escape")) return;
       if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "p") setProbing((on) => !on);
       else if (key === "c") setCurrent((on) => !on);
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
         else if (probing) setProbing(false);
-        else if (deskNow.current.selected !== null) dispatch({ type: "select", part: null });
+        else if (!starting && deskNow.current.selected !== null) dispatch({ type: "select", part: null });
         else if (full?.on === true) full.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, full, preview, probing]);
+  }, [box, full, preview, probing, starting]);
   useTurnKeys(turn, box, scrolls);
   // A part that answers a press keeps its second one, and a tap that chose a part takes that back.
   useCloser(
@@ -1015,6 +1021,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     >
       <ShowError>
         <Picture
+          answers={!starting}
           built={built}
           claim={claim}
           current={layer}
@@ -1022,7 +1029,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           first={first}
           frame={frame}
           framing={framing}
-          free={covered ? NO_ROOMS : free}
+          free={starting ? NO_ROOMS : free}
           hover={hover}
           landed={landed}
           ledPeak={ledPeak}
@@ -1096,15 +1103,18 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           waiting={waiting}
           unread={unread}
           view={view}
+          stays={!turn.seen().home}
         />
       ) : closed === null ? (
         <Overlay
           bar={
-            <Bar>
+            <Bar full={starting && phone}>
+              {/* Not before the board is drawn: a sign turning under the page's picture still costs every frame. */}
+              {starting && built !== null ? <Starting /> : null}
               <MoreMenu live={false} size={size} touch={touch} view={view} />
             </Bar>
           }
-          onFree={setFree}
+          onFree={starting ? ignore : setFree}
           phone={phone}
           size={size}
           toast={toast}

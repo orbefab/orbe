@@ -15,18 +15,22 @@ import { type Group, Mesh } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   BACKS,
+  cameraOf,
   collectLogs,
   compareVersions,
   expect,
   ledGlow,
   menuFits,
+  moved,
   openInputs,
   orbeJson,
+  pointOn,
   registryDir,
   registryIds,
   REPO,
   shot,
   test,
+  twoFrames,
   waitGlow,
   waitState,
 } from "../../../e2e/support";
@@ -37,6 +41,7 @@ import { alsoNeeds, BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlo
 import { embedLine } from "../src/embed";
 import { blockLicenseSummary } from "../src/format";
 import { WHAT_IT_CHECKS } from "../src/llms";
+import { readPack, SCENE } from "../src/pack";
 import { PART_SECTIONS } from "../src/sections";
 
 const INSTALL = /orbe add|cargo install|orbefab\.com\/orbe\/install\.sh/;
@@ -665,6 +670,155 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   await player.getByRole("button", { name: "Try again" }).click();
   await expect(player).toHaveAttribute("data-player", /loading|live/);
   await context.close();
+});
+
+/** Holds the simulator back until the function it gives is called, with whether it comes at all. The
+ * page's limit on a load that brings nothing is ten times as long, since a drawing with no graphics
+ * card is slow. `card` is what the page finds when it asks for a graphics card, before it draws. */
+async function holdSimulator(context: BrowserContext, card = true): Promise<(comes: boolean) => void> {
+  await context.addInitScript((card) => {
+    const read = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (this: WebGL2RenderingContext, name: number) {
+      const asks = name === 0x9246 && !(this.canvas as HTMLCanvasElement).isConnected;
+      return asks ? (card ? "A graphics card" : "SwiftShader") : read.call(this, name);
+    };
+    const plain = window.setTimeout.bind(window);
+    window.setTimeout = ((run: () => void, ms?: number) => plain(run, ms === 30_000 ? 300_000 : ms)) as typeof window.setTimeout;
+  }, card);
+  let answer: (comes: boolean) => void = () => {};
+  const held = new Promise<boolean>((done) => (answer = done));
+  await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", async (route) => ((await held) ? route.continue() : route.abort()));
+  return answer;
+}
+
+/** The board shows in the place of its picture, and the page says that the simulator is to come. */
+async function boardWaits(page: Page): Promise<void> {
+  const player = page.getByTestId("live-circuit");
+  await expect(player.getByRole("img")).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByTestId("starting")).toHaveText("Loading the simulator…");
+  await expect(player).toHaveAttribute("data-player", "loading");
+}
+
+for (const [id, ref] of [["nano-button-led", "@btn1"], ["knob-dial", "@knob"]] as const) {
+  test(`${id} shows before the simulator is in, turns, takes no press, and starts where a person left the view`, async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 416, height: 572 } });
+    const answer = await holdSimulator(context);
+    const page = await context.newPage();
+    const errors = collectLogs(page, "errors");
+    await instrument(page);
+    await page.goto(`${host.base}/orbe/blocks/${id}/embed/`);
+    await page.getByRole("button", { name: "Play the circuit" }).click();
+    const starting = page.getByTestId("starting");
+    await boardWaits(page);
+    for (const gone of ["play", "chips", "probe"]) await expect(page.getByTestId(gone), gone).toHaveCount(0);
+    await twoFrames(page);
+    await shot(page, `starting-${id}`);
+
+    const drawn = () => page.evaluate((ref) => window.orbeViewer?.get().scene.getObjectByName(ref).uuid as string, ref);
+    const marks = () => page.evaluate(() => {
+      let count = 0;
+      window.orbeViewer?.get().scene.traverse((each: { name: string }) => (count += each.name.startsWith("mark:") ? 1 : 0));
+      return count;
+    });
+    const board = await drawn();
+    expect(await marks()).toBe(0);
+    // A hand on the part, still and then dragging, and every key that opens something.
+    const at = await pointOn(page, ref, "", true);
+    const before = await cameraOf(page);
+    // A turn that does not ease out ends with the hand.
+    await page.evaluate(() => (window.orbeViewer.get().controls.enableDamping = false));
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId("hover-label")).toHaveCount(0);
+    await page.mouse.move(at.x + 40, at.y + 10, { steps: 4 });
+    await page.mouse.up();
+    for (const key of ["p", "c", "h", "Escape"]) await page.keyboard.press(key);
+    await twoFrames(page);
+    const left = await cameraOf(page);
+    expect(moved(before, left)).toBeGreaterThan(5);
+    // The page asks the Block to play by itself, as it always does.
+    const sent = () => page.evaluate(() => window.orbeTrack?.sent);
+    expect(await sent()).toEqual(["play"]);
+
+    answer(true);
+    await circuitLive(page);
+    await waitState(page, "playing");
+    await expect(starting).toHaveCount(0);
+    await expect(page.getByTestId("play")).toBeVisible();
+    await expect(page.getByTestId("probing")).toHaveCount(0);
+    await twoFrames(page);
+    // The same board, seen from the same place, and nothing a hand did before counts.
+    expect(await drawn()).toBe(board);
+    expect(moved(left, await cameraOf(page))).toBeLessThan(1e-6);
+    expect(await page.evaluate(() => window.orbeViewer?.get().camera.view?.enabled === true)).toBe(false);
+    expect(await sent()).toEqual(["play"]);
+    await expect.poll(marks).toBeGreaterThan(0);
+    await shot(page, `started-${id}`);
+    const now = await pointOn(page, ref, "", true);
+    await page.mouse.move(now.x, now.y);
+    await page.mouse.down();
+    await expect.poll(sent).toContain("press");
+    await page.mouse.up();
+    expect(errors, JSON.stringify(errors)).toEqual([]);
+    await context.close();
+  });
+}
+
+test("a board whose simulator never comes gives its place back to the picture", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 416, height: 572 } });
+  const answer = await holdSimulator(context);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
+  await page.getByRole("button", { name: "Play the circuit" }).click();
+  await boardWaits(page);
+  answer(false);
+  const player = page.getByTestId("live-circuit");
+  await expect(player).toHaveAttribute("data-player", "failed", { timeout: 60_000 });
+  await expect(player.getByRole("img")).toBeVisible();
+  await expect(player).toContainText("The circuit did not load, so this is a picture.");
+  for (const gone of ["viewer", "starting"]) await expect(page.getByTestId(gone), gone).toHaveCount(0);
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  await player.getByRole("button", { name: "Try again" }).click();
+  await circuitLive(page);
+  await context.close();
+});
+
+test("a Block keeps its picture until it runs with no graphics card, and when its stored scene is missing or broken", async ({ browser, host }) => {
+  const changes: Record<string, (scene: string) => string | null> = {
+    "no card": (scene) => scene,
+    missing: () => null,
+    "nothing built": (scene) => JSON.stringify({ ...JSON.parse(scene), built: undefined }),
+    "no wires": (scene) => JSON.stringify({ ...JSON.parse(scene), built: { ...JSON.parse(scene).built, wires: null } }),
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    const context = await browser.newContext({ viewport: { width: 416, height: 572 } });
+    const answer = await holdSimulator(context, what !== "no card");
+    await context.route("**/assets/nano-button-led-*.txt", async (route) => {
+      const response = await route.fetch();
+      const files = new Map([...readPack(new Uint8Array(await response.body()))].map(([path, bytes]) => [path, Buffer.from(bytes)]));
+      const scene = change((files.get(SCENE) as Buffer).toString("utf8"));
+      if (scene === null) files.delete(SCENE);
+      else files.set(SCENE, Buffer.from(scene));
+      const list = JSON.stringify([...files].map(([path, bytes]) => [path, bytes.length]));
+      await route.fulfill({ contentType: "text/plain", body: Buffer.concat([Buffer.from(`${list}\n`), ...files.values()]) });
+    });
+    const page = await context.newPage();
+    await instrument(page);
+    await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
+    await page.getByRole("button", { name: "Play the circuit" }).click();
+    const player = page.getByTestId("live-circuit");
+    await page.waitForFunction(() => window.orbeViewer !== undefined || (window.orbeTrack?.workers.length ?? 0) > 0);
+    await page.waitForTimeout(1_500);
+    await expect(player.getByRole("img"), what).toBeVisible();
+    await expect(player, what).toContainText("Loading the circuit");
+    answer(true);
+    await circuitLive(page);
+    await expect(player.getByRole("img"), what).toHaveCount(0);
+    await waitState(page, "playing");
+    expect(await page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined), what).toBe(true);
+    await context.close();
+  }
 });
 
 test("a circuit starts where its picture shows it, and the bar on a phone leaves it there", async ({ browser, host }) => {
@@ -2331,7 +2485,7 @@ test("an embed is a picture until a press, then the circuit, and does not overfl
   await page.waitForLoadState("networkidle");
   expect(urls.filter((path) => /wasm|\.txt$/.test(path))).toEqual([]);
   await page.getByRole("button", { name: "Play the circuit" }).click();
-  await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
+  await circuitLive(page);
   await expect(page.getByTestId("chip-inputs")).toBeVisible();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   expect(wide).toBe(false);

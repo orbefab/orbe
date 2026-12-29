@@ -75,11 +75,14 @@ export interface OverlayProps {
   /** What a person arranged, such as the cards they opened. The board is fitted again when one of
    * these or the view's size changes, and never because a card's own text did. */
   readonly arranged?: readonly unknown[];
+  /** A person has already chosen their view as this first shows, so the board is fitted only once one
+   * of those changes. */
+  readonly stays?: boolean;
   /** The rooms the board may sit in, or null for the whole view. */
   readonly onFree: (rooms: readonly Rect[] | null) => void;
 }
 
-export function Overlay({ size, phone, head, inputs = null, card = null, side = "left", stream, turn, toast, bar, arranged = [], onFree }: OverlayProps) {
+export function Overlay({ size, phone, head, inputs = null, card = null, side = "left", stream, turn, toast, bar, arranged = [], stays = false, onFree }: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [barBox, setBarBox] = useState<HTMLElement | null>(null);
@@ -112,8 +115,8 @@ export function Overlay({ size, phone, head, inputs = null, card = null, side = 
   // The room this leaves, measured after each layout and whenever a piece changes size.
   // `data-covers` marks what the board keeps clear of, and `data-corner` what only takes a corner.
   const shown = useRef<readonly Rect[] | null>(null);
-  const settling = useRef({ for: [] as readonly unknown[], timer: 0, on: false });
   const now = [size.width, size.height, phone, ...arranged];
+  const settling = useRef({ for: stays ? now : ([] as readonly unknown[]), timer: 0, on: false });
   const measure = useCallback(() => {
     if (!settling.current.on) return;
     const box = root.current?.parentElement?.getBoundingClientRect();
