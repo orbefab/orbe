@@ -247,11 +247,16 @@ fn told_as_on_the_edges_of(
 /// A sensor in the middle of a byte of zeros holds `SDA` low when the chip lets the bus go, by a
 /// repeated START, a cleared `TWEN` or a watchdog reset, and it holds on until it has its clocks.
 /// The next transfer then loses arbitration, 38, and the sketch reads no chip ID, on a bus past
-/// the sensor's ceiling and on one inside it.
+/// the sensor's ceiling and on one inside it, on a Nano and an Uno.
 #[test]
 fn a_sensor_that_holds_sda_when_the_chip_lets_go_sticks_the_bus() {
-    for wire in [GY_BMP280.1, r#"["b.5V", "m.VCC"]"#] {
-        let (mut json, blobs) = module_json("nano", GY_BMP280.0, wire, "i2c_held");
+    let five_volts = r#"["b.5V", "m.VCC"]"#;
+    for (board, wire) in [
+        ("nano", GY_BMP280.1),
+        ("nano", five_volts),
+        ("uno", five_volts),
+    ] {
+        let (mut json, blobs) = module_json(board, GY_BMP280.0, wire, "i2c_held");
         json["analysis"]["transient"]["stop_ps"] = 160_000_000_000u64.into();
         let printed = told_as_on_edges(json, &blobs);
         let id: Vec<bool> = printed.lines().map(|line| line.ends_with("58")).collect();
