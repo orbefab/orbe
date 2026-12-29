@@ -29,7 +29,7 @@ use super::{
     Transfer, adc_pad,
 };
 use crate::host::{
-    Drove, Program, crashed, driven, flash_refused, fold_notes, pad_drive, pc, tick,
+    Drove, Program, crashed, driven, flash_refused, fold_crashes, pad_drive, pc, tick,
     tick_at_or_after, time, unsupported,
 };
 
@@ -429,13 +429,7 @@ impl Bridge {
             .iter()
             .map(|crash| (self.tick_time(crash.at), crashed(crash)))
             .filter(|&(at, _)| at <= bound);
-        let never_wakes = self
-            .chip
-            .never_wakes()
-            .map(|(at, at_pc)| (self.tick_time(at), Note::SleepsForever(pc(at_pc))))
-            .filter(|&(at, _)| at <= bound);
-        let notes = unmodeled.chain(restart).chain(crashes);
-        notes.chain(never_wakes).collect()
+        unmodeled.chain(restart).chain(crashes).collect()
     }
 
     /// Saves completed serial frames and notes up to `at` before `self.chip` turns off.
@@ -1274,7 +1268,7 @@ impl Mcu for Bridge {
         if matches!(self.power, Power::On { .. }) {
             out.extend(self.collect_chip_notes(through));
         }
-        fold_notes(out)
+        fold_crashes(out)
     }
 }
 

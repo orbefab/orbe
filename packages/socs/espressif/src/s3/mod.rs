@@ -415,9 +415,9 @@ pub struct Esp32s3 {
     usb_host: bool,
     /// The sleep it is in, while its cores stand.
     sleeping: Option<Sleeping>,
-    /// What its program asked for that takes the digital core down, and the PC after that store,
-    /// until the halt that says so and [`Esp32s3::go_down`].
-    down: Option<(Down, Pc)>,
+    /// What its program asked for that takes the digital core down, until the halt that says so and
+    /// [`Esp32s3::go_down`].
+    down: Option<Down>,
     /// When the RTC watchdog resets the chip in the deep sleep it is in.
     dog: Option<Expiry>,
     /// The drive of each netted pad, as the last reported image left it.
@@ -459,8 +459,6 @@ pub struct Esp32s3 {
     /// The tick it last booted at, 0 until its program resets its CPUs or it wakes from a deep
     /// sleep.
     booted: Tick,
-    /// See [`Esp32s3::never_wakes`].
-    never_wakes: Option<(Tick, Pc)>,
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
     /// transfer meets later names.
     i2c_pc: [Pc; 2],
@@ -638,7 +636,7 @@ impl Esp32s3 {
     /// Takes the digital core down as [`Halt::Down`] told. The chip starts over with what the RTC
     /// domain keeps, with tick 0 at the tick of the halt, and in a deep sleep it sleeps there first.
     pub(crate) fn go_down(&mut self) {
-        let (down, pc) = self.down.take().expect("a halt told of it");
+        let down = self.down.take().expect("a halt told of it");
         let was = match down {
             Down::Asleep(was) => was,
             Down::Reset(at) => {
@@ -652,7 +650,6 @@ impl Esp32s3 {
         self.start_over(After::DeepSleep(old, was.entered));
         self.dog = dog;
         self.soc.enter_sleep(Tick(0));
-        self.never_wakes = (self.soc.sleep.sources() == 0).then_some((Tick(0), pc));
         self.sleeping = Some(self.soc.sleep.asleep(Tick(0), true, was.takes));
         self.drawn = self.load_at(Tick(0));
     }
@@ -660,12 +657,6 @@ impl Esp32s3 {
     /// Whether it is in a deep sleep.
     pub(crate) fn sleeps_deep(&self) -> bool {
         self.sleeping.is_some_and(|asleep| asleep.deep)
-    }
-
-    /// The first tick it fell asleep at with no wakeup source on, and the PC after the store that
-    /// asked for the sleep.
-    pub(crate) fn never_wakes(&self) -> Option<(Tick, Pc)> {
-        self.never_wakes
     }
 
     /// Starts the chip over with its flash and what is wired to it.
@@ -923,7 +914,6 @@ impl Esp32s3 {
             sleeping: None,
             down: None,
             dog: None,
-            never_wakes: None,
             changed: None,
             sampled: None,
             reported: [0; 2],
@@ -1152,18 +1142,11 @@ impl Esp32s3 {
                 let entered = self.now();
                 asleep.entered = entered;
                 asleep.reached = entered;
-                let pc = Pc {
-                    core: id,
-                    pc: self.cores.core(id).pc(),
-                };
                 if asleep.deep {
-                    self.down = Some((Down::Asleep(asleep), pc));
+                    self.down = Some(Down::Asleep(asleep));
                 } else {
                     self.soc.enter_sleep(entered);
                     self.sleeping = Some(asleep);
-                    if self.soc.sleep.sources() == 0 {
-                        self.never_wakes = Some((entered, pc));
-                    }
                     self.note_load(entered);
                 }
                 continue;
@@ -1195,7 +1178,7 @@ impl Esp32s3 {
                             }
                             Ending::Restart(Some(cause)) => Fault::FaultRestart(cause, pc),
                             Ending::CoreReset => {
-                                self.down = Some((Down::Reset(now), pc));
+                                self.down = Some(Down::Reset(now));
                                 continue;
                             }
                             Ending::Reboot => {
@@ -1588,9 +1571,7 @@ impl Esp32s3 {
         let fault = self
             .fault
             .map(|(at, fault)| (at, 2, Halt::Fault(at, fault)));
-        let down = self
-            .down
-            .map(|(down, _)| (down.at(), 3, Halt::Down(down.at())));
+        let down = self.down.map(|down| (down.at(), 3, Halt::Down(down.at())));
         [change, moved, fault, down]
             .into_iter()
             .flatten()

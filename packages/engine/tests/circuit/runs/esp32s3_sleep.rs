@@ -2,7 +2,6 @@
 //! meanwhile, and what the program finds as it starts again.
 
 use orbe_engine::blob::Blobs;
-use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::{SerialCursor, Session, Status};
 use orbe_model::Time;
 use serde_json::{Value, json};
@@ -102,7 +101,7 @@ fn an_esp32s3_wakes_from_deep_sleep_by_its_timer_and_its_pins() {
 /// The sketch sleeps for an hour from its tenth start, and from its eleventh with nothing on that
 /// could wake it.
 #[test]
-fn an_hour_of_an_esp32s3s_deep_sleep_passes_at_once_and_one_without_a_wake_is_told() {
+fn an_hour_of_an_esp32s3s_deep_sleep_passes_at_once_and_one_without_a_wake_goes_on() {
     let mut session = open(&[]);
     run_to(&mut session, HOUR + 3000);
     let (lines, _) = starts(&session);
@@ -114,11 +113,7 @@ fn an_hour_of_an_esp32s3s_deep_sleep_passes_at_once_and_one_without_a_wake_is_to
     assert!((HOUR..HOUR + 30).contains(&hour), "{hour} ms");
     run_to(&mut session, 3 * HOUR - 1);
     assert_eq!(starts(&session).0.len(), 11);
-    let told = session.diagnostics();
-    assert!(
-        matches!(told[..], [Diagnostic::ChipSleepsForever { .. }]),
-        "{told:?}"
-    );
+    assert_eq!(session.diagnostics(), []);
 }
 
 /// What the held, the RTC's and the other pins do in the sleeps after the sixth start and on.
@@ -203,24 +198,49 @@ fn an_esp32s3_sleeps_deeply_after_wi_fi_and_joins_again() {
     assert_eq!(session.diagnostics(), []);
 }
 
-/// An ESP-IDF program, on the USB console. It ends in a sleep with nothing to wake it, which is told
-/// once although it falls into it again after a power cycle.
+/// An ESP-IDF program, on the USB console. It ends in a sleep with nothing to wake it, which its
+/// supply ends at 2 s and `CHIP_PU` at 3 s.
 #[test]
-fn an_esp_idf_program_sleeps_deeply_too() {
+fn an_esp_idf_program_sleeps_for_good_until_its_supply_or_chip_pu_starts_it() {
     let supply = [(2000, 0.0), (2100, 3.3)];
     let (mut netlist, blobs) = circuit("esp32s3-idf-deepsleep", &supply);
-    netlist["parts"].as_array_mut().unwrap().push(json!({
-        "name": "v_GPIO4", "kind": "voltage_source", "pins": { "p": "GPIO4", "n": "gnd" },
-        "voltage": steps_from(3.3, &[(1000, 0.0)]), "ratings": { "current": null },
-    }));
+    netlist["nets"].as_array_mut().unwrap().push(json!("EN"));
+    netlist["parts"][1]["pins"]["CHIP_PU"] = json!("EN");
+    let ohm = |value: f64| json!({ "value": value, "unit": "ohm" });
+    netlist["parts"].as_array_mut().unwrap().extend([
+        json!({
+            "name": "v_GPIO4", "kind": "voltage_source", "pins": { "p": "GPIO4", "n": "gnd" },
+            "voltage": steps_from(3.3, &[(1000, 0.0)]), "ratings": { "current": null },
+        }),
+        json!({
+            "name": "r1", "kind": "resistor", "pins": { "a": "vcc", "b": "EN" },
+            "resistance": ohm(1e4), "ratings": { "power": null },
+        }),
+        json!({
+            "name": "sw1", "kind": "switch", "pins": { "a": "EN", "b": "gnd" },
+            "on_resistance": ohm(1.0), "off_resistance": ohm(1e9), "initial": "open",
+            "events": [
+                { "t_ps": 3000 * MS, "state": "closed" },
+                { "t_ps": 3010 * MS, "state": "open" },
+            ],
+            "bounce": null,
+        }),
+    ]);
     let mut session = open_netlist(&netlist, &blobs);
-    run_to(&mut session, 2000);
+    for (end, starts) in [(2000, 3), (3000, 6), (4000, 9)] {
+        run_to(&mut session, end);
+        let text = printed(&session, 0);
+        assert_eq!(text.matches("\nboot ").count(), starts, "{text}");
+    }
+    assert_eq!(session.diagnostics(), []);
     let text = printed(&session, 0);
     let boots: Vec<&str> = text
         .lines()
         .filter(|line| line.starts_with("boot "))
         .collect();
-    assert_eq!(boots.len(), 3, "{text}");
+    for again in [boots[3], boots[6]] {
+        assert_eq!(again, "boot 1, reset 1, cause 0, slept 0 ms");
+    }
     assert_eq!(boots[0], "boot 1, reset 3, cause 0, slept 0 ms");
     assert!(
         boots[1].starts_with("boot 2, reset 8, cause 4, slept 2"),

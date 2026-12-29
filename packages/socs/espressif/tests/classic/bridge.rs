@@ -542,26 +542,44 @@ fn each_crash_of_a_sketch_is_told_once_by_its_kind() {
     assert_eq!(told(&host, ms(10_100)), crashes);
 }
 
-/// The `naps` sketch falls asleep for good on a `z`, 200 ms in.
+/// The `naps` sketch falls asleep for good on a `z`. Its supply starts it again, and so does
+/// `CHIP_PU`.
 #[test]
-fn a_sleep_with_nothing_to_wake_it_is_told_once() {
-    let mut host = Host::new(&ROMS[1], flash("naps"), &[3], true);
-    host.held = vec![Some(true)];
-    host.run(Time::ZERO, ms(200), whole);
-    let mut now = ms(200);
-    let start = Tick(200 * TICK_HZ / 1000);
-    for (at, _, level) in UART0.send(3, start, b"z") {
-        let at = Time::from_ps((u128::from(at.0) * 1_000_000_000_000 / u128::from(TICK_HZ)) as u64);
-        host.run(now, at, whole);
-        host.held = vec![Some(level)];
-        host.settle(at);
-        now = at;
+fn a_sleep_with_nothing_to_wake_it_lasts_until_the_supply_or_chip_pu_starts_it() {
+    for supply in [true, false] {
+        let mut host = Host::new(&ROMS[1], flash("naps"), &[3], true);
+        host.held = vec![Some(true)];
+        host.run(Time::ZERO, ms(200), whole);
+        let mut now = ms(200);
+        let start = Tick(200 * TICK_HZ / 1000);
+        for (at, _, level) in UART0.send(3, start, b"z") {
+            let ps = u128::from(at.0) * 1_000_000_000_000 / u128::from(TICK_HZ);
+            let at = Time::from_ps(ps as u64);
+            host.run(now, at, whole);
+            host.held = vec![Some(level)];
+            host.settle(at);
+            now = at;
+        }
+        host.run(now, ms(300), whole);
+        let asleep = host.told.text();
+        assert_eq!(asleep.matches("boot 1, ").count(), 1, "{asleep}");
+        assert_eq!(host.told.loads.last().unwrap().1, Load::DeepSleep);
+        host.run(ms(300), ms(5000), whole);
+        assert_eq!(host.told.text(), asleep, "still asleep");
+
+        for up in [false, true] {
+            if supply {
+                host.on = up;
+            } else {
+                host.enabled = up;
+            }
+            let at = if up { 5010 } else { 5000 };
+            host.settle(ms(at));
+            host.run(ms(at), ms(if up { 5300 } else { 5010 }), whole);
+        }
+        let text = host.told.text();
+        assert_eq!(text.matches("boot 1, ").count(), 2, "{text}");
+        assert_eq!(host.bridge.fault(), None);
+        assert_eq!(host.bridge.notes(ms(5300)), []);
     }
-    host.run(now, ms(5000), whole);
-    assert_eq!(host.bridge.fault(), None);
-    let notes = host.bridge.notes(ms(5000));
-    assert!(
-        matches!(notes[..], [(at, Note::SleepsForever(_))] if at > now && at < ms(250)),
-        "{notes:?}"
-    );
 }

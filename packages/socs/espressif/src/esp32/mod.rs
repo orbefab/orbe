@@ -130,8 +130,6 @@ pub struct Esp32 {
     /// Each reset of the whole chip, power-on apart.
     resets: Vec<(Tick, ResetCause)>,
     crashes: Vec<Crash>,
-    /// See [`Esp32::never_wakes`].
-    never_wakes: Option<(Tick, crate::s3::Pc)>,
     fault: Option<Fault>,
     /// A frame the radio could not receive, until the run ends for it.
     unheard: Option<(Tick, Fault)>,
@@ -163,7 +161,6 @@ impl Esp32 {
             soc,
             resets: Vec::new(),
             crashes: Vec::new(),
-            never_wakes: None,
             fault: None,
             unheard: None,
             told: None,
@@ -285,12 +282,6 @@ impl Esp32 {
     /// Each crash of the program so far, in order.
     pub fn crashes(&self) -> &[Crash] {
         &self.crashes
-    }
-
-    /// The first tick it fell asleep at with no wakeup source on, and the PC after the store that
-    /// asked for the sleep.
-    pub(crate) fn never_wakes(&self) -> Option<(Tick, crate::s3::Pc)> {
-        self.never_wakes
     }
 
     /// The flash's bytes as the sketch has left them, which a later power-on can start from.
@@ -584,16 +575,6 @@ impl Esp32 {
             } else if let Some(deep) = self.soc.sleep_asked.take() {
                 let at = self.cores.reached();
                 self.sleeping = Some(self.soc.fall_asleep(deep, at));
-                if let Some(Early::Asked(core)) = early
-                    && self.soc.rtc.wake_sources() == Ok(0)
-                    && self.never_wakes.is_none()
-                {
-                    let pc = crate::s3::Pc {
-                        core,
-                        pc: self.cores.pc(core),
-                    };
-                    self.never_wakes = Some((now, pc));
-                }
             }
         }
         None

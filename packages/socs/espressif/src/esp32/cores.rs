@@ -123,7 +123,7 @@ pub(crate) struct Cores {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Early {
     /// A store changed something the run follows. The cores stand after that step.
-    Asked(CoreId),
+    Asked,
     /// This core stopped before the instruction at its PC.
     Stopped(CoreId, Stop),
 }
@@ -346,7 +346,7 @@ impl Cores {
                 _ if asked => {
                     self.lanes[other as usize].rouse(Cycle(start.0 + bias(other)));
                     self.reach(until);
-                    return Some(Early::Asked(pick));
+                    return Some(Early::Asked);
                 }
                 Stop::Spin => self.lanes[pick as usize].run = Run::Halted,
                 Stop::Limit => {

@@ -25,7 +25,7 @@ use orbe_model::{Cs, Drive, Lanes, Miso, Pulses, Readings, Spi, Stop, Time};
 
 use super::{Esp32, Fault, Halt, Load, Record, Refused, TICK_HZ, Why, pins};
 use crate::host::{
-    Drove, crashed, flash_refused, fold_notes, pad_drive, pc, tick, time, unsupported,
+    Drove, crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported,
 };
 use crate::s3::wifi::Heard;
 use crate::s3::{PadDrive, Pc, Tick};
@@ -465,7 +465,7 @@ impl Bridge {
         self.drain(through, |frame| sent.push(frame));
         sent.sort_by_key(|frame| frame.end);
         self.archived.extend(sent);
-        let notes: Vec<_> = self.told(at).collect();
+        let notes: Vec<_> = self.crashes(at).collect();
         self.archived_notes.extend(notes);
         let busy = self.chip.flash_busy_until(through);
         self.flash_free = busy.map(|until| self.time(until));
@@ -474,14 +474,11 @@ impl Bridge {
         self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOff));
     }
 
-    /// Its program's crashes, and its first sleep with nothing to wake it, since it last turned on,
-    /// through `through`.
-    fn told(&self, through: Time) -> impl Iterator<Item = (Time, Note)> + '_ {
+    /// Its program's crashes since it last turned on, through `through`.
+    fn crashes(&self, through: Time) -> impl Iterator<Item = (Time, Note)> + '_ {
         let crashes = self.chip.crashes().iter();
         let notes = crashes.map(|crash| (self.time(crash.at), crashed(crash)));
-        let never = self.chip.never_wakes();
-        let never = never.map(|(at, by)| (self.time(at), Note::SleepsForever(pc(by))));
-        notes.chain(never).filter(move |&(at, _)| at <= through)
+        notes.filter(move |&(at, _)| at <= through)
     }
 
     /// Hands over each frame that ended by `through`.
@@ -768,6 +765,6 @@ impl Mcu for Bridge {
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
         let archived = self.archived_notes.iter().cloned();
         let archived = archived.filter(|&(at, _)| at <= through);
-        fold_notes(archived.chain(self.told(through)).collect())
+        fold_crashes(archived.chain(self.crashes(through)).collect())
     }
 }

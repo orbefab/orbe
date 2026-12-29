@@ -764,16 +764,6 @@ Refs are the chip. `t_ps` is the time of the store.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` in `RTC_CNTL_OPTIONS0_REG` on a chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. A chip booted from flash boots again after either, which is neither.
 
-## chip.sleeps_forever
-
-Severity `warning`. Group `build_problem`. `data` holds `pc` and `symbol`.
-
-A chip's firmware put the chip to sleep from the store at `pc` with no wakeup source on. The chip sleeps on until its supply or its reset pin starts it again, and the run goes on.
-
-Refs are the chip. `t_ps` is the time it first fell asleep that way.
-
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them.
-
 ## chip.crashed
 
 Severity `warning`. Group `build_problem`. `data` holds `core`, `kind`, `pc`, `symbol` and `times`.
@@ -1276,7 +1266,6 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.flash_command` | `orbe_limit` |
 | `chip.unsupported_clock` | `orbe_limit` |
 | `chip.restart` | `build_problem` |
-| `chip.sleeps_forever` | `build_problem` |
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
 | `chip.data_overwritten` | `margin` |

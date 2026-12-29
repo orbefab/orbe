@@ -130,7 +130,6 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.flash_command", Group::OrbeLimit),
     ("chip.unsupported_clock", Group::OrbeLimit),
     ("chip.restart", Group::BuildProblem),
-    ("chip.sleeps_forever", Group::BuildProblem),
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.data_overwritten", Group::Margin),
@@ -226,7 +225,6 @@ impl Subject {
             | "chip.halted"
             | "chip.watchdog"
             | "chip.restart"
-            | "chip.sleeps_forever"
             | "chip.stack_overflow"
             | "chip.data_overwritten"
             | "chip.crashed"
@@ -2291,20 +2289,6 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's firmware put the chip to sleep from the store at `pc` with no wakeup source on.
-    /// The chip sleeps on until its supply or its reset pin starts it again, and the run goes on.
-    ///
-    /// Refs are the chip. `t_ps` is the time it first fell asleep that way.
-    ///
-    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them.
-    ChipSleepsForever {
-        part: Ref,
-        at: Time,
-        pc: u32,
-        /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
-        app: bool,
-        symbol: Option<String>,
-    },
     /// A chip's firmware crashed, `times` times in the way `kind` names, first at `at` and from
     /// `pc`. Its panic handler took each crash, and the run goes on as the chip does.
     ///
@@ -3727,7 +3711,6 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
-            Diagnostic::ChipSleepsForever { .. } => "chip.sleeps_forever",
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipDataOverwritten { .. } => "chip.data_overwritten",
@@ -3798,7 +3781,6 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
-            | Diagnostic::ChipSleepsForever { .. }
             | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::ChipDataOverwritten { .. }
@@ -3883,7 +3865,6 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
-            | Diagnostic::ChipSleepsForever { at, .. }
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipDataOverwritten { at, .. }
@@ -3985,7 +3966,6 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
-            | Diagnostic::ChipSleepsForever { part, .. }
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipDataOverwritten { part, .. }
@@ -5286,21 +5266,6 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipSleepsForever {
-                part,
-                at,
-                pc,
-                app,
-                symbol,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} went to sleep at {pc:#010x}{}{} at {} with nothing to wake it; turn on a wakeup source before it sleeps",
-                    symbol_text(symbol),
-                    core_text(*app),
-                    time(at.as_ps())
-                )
-            }
             Diagnostic::ChipRestart {
                 part,
                 at,
@@ -5583,7 +5548,6 @@ impl Diagnostic {
                 | Diagnostic::ChipFlashPin { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
-                | Diagnostic::ChipSleepsForever { app: true, .. }
                 | Diagnostic::ChipCrashed { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
@@ -5788,8 +5752,7 @@ impl Diagnostic {
             }
             Diagnostic::ChipEfuseProgram { pc, symbol, .. }
             | Diagnostic::ChipUnsupportedClock { pc, symbol, .. }
-            | Diagnostic::ChipRestart { pc, symbol, .. }
-            | Diagnostic::ChipSleepsForever { pc, symbol, .. } => {
+            | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
             Diagnostic::ChipCrashed {

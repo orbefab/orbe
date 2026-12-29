@@ -404,13 +404,6 @@ fn other_samples() -> Vec<Diagnostic> {
             app: false,
             symbol: None,
         },
-        Diagnostic::ChipSleepsForever {
-            part: u1(),
-            at,
-            pc,
-            app: false,
-            symbol: None,
-        },
         Diagnostic::ChipCrashed {
             part: u1(),
             at,
