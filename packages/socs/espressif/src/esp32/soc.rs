@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
+use orbe_xtensa::{Bus, Cause, Cycle, Exit, PagedRam, Unimplemented, Width};
 
 use super::adc::{self, Adc};
 use super::aes::{self, Aes};
@@ -36,6 +36,7 @@ use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
 use super::wifi;
+use crate::ahead::{self, Stretch, part};
 use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
 use crate::s3::i2c::Armed;
@@ -1475,16 +1476,6 @@ fn told(kept: Option<Result<(), Refused>>) -> Option<Result<(), Why>> {
     kept.map(|kept| kept.map_err(Why::Refused))
 }
 
-/// The bytes of `word` that a load of `width` at `addr` reads.
-fn part(word: u32, addr: u32, width: Width) -> u32 {
-    let value = word >> (8 * (addr & 3));
-    match width {
-        Width::Byte => value & 0xff,
-        Width::Half => value & 0xffff,
-        Width::Word => value,
-    }
-}
-
 /// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
 /// the other core reads, so it wakes no parked core.
 fn quiet(register: u32) -> bool {
@@ -1500,6 +1491,99 @@ fn quiet(register: u32) -> bool {
 fn has_watchdog(register: u32) -> bool {
     let block = register & !0xfff;
     matches!(block, rtc::BASE | dport::BASE) || timers::BASES.contains(&block)
+}
+
+impl Soc {
+    /// The stretch from `start`, the next step's start, in which each core may run ahead of the
+    /// other: no line moves in it and no peripheral steps. `None` while something asks for the
+    /// strict order.
+    pub(crate) fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        let now = self.tick(start);
+        if self.steer || self.asks || self.flash.is_busy(now) || self.flash.is_deaf(now) {
+            return None;
+        }
+        self.settle(start);
+        let levels = self.levels(now);
+        let lines = [0, 1].map(|core| self.matrix.lines(core, &levels));
+        let next = self.next_event(start);
+        if self.steer || self.asks {
+            return None;
+        }
+        Some(Stretch {
+            start,
+            limit: until.min(next.unwrap_or(until)),
+            lines,
+            next,
+        })
+    }
+
+    pub(crate) fn sram_holds(&self, word: u32, value: u32) -> bool {
+        matches!(memory::place(word), Some(place @ Place::Sram(_))
+            if self.memory.read(place, Width::Word) == value)
+    }
+}
+
+impl ahead::Memory for Soc {
+    const RAM: usize = memory::SRAM_LEN;
+
+    #[inline]
+    fn ram_offset(addr: u32, _: Width) -> Result<Option<u32>, Exit> {
+        Ok(match memory::place(addr) {
+            Some(Place::Sram(at)) => Some(at),
+            _ => None,
+        })
+    }
+
+    fn ram(&self) -> &PagedRam {
+        self.memory.sram()
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        self.memory.sram_mut()
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, _: Width) -> bool {
+        !self.memory.fetches(at)
+    }
+
+    /// The mask ROM and the flash. No stretch starts while the flash is busy, and only a store to
+    /// a register makes it so or changes what a core reads there.
+    fn constant(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
+        if let Some(value) = self.memory.rom(core, addr, width) {
+            return Some(value);
+        }
+        let flash = flash::DATA.contains(&addr) || flash::CODE.contains(&addr);
+        if !flash || !self.dport.reads_flash(core, addr) {
+            return None;
+        }
+        Some(part(self.flash.word(core, addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(place) = memory::place(addr) {
+            return match place {
+                Place::Sram(at) if self.memory.fetches(at) => {
+                    Some(self.memory.read(place, Width::Word))
+                }
+                _ => None,
+            };
+        }
+        if memory::ROM.contains(&addr) {
+            return self.memory.rom_code(addr);
+        }
+        flash::CODE
+            .contains(&addr)
+            .then(|| self.constant(core, addr, Width::Word))?
+    }
+
+    fn code_version(&self) -> u64 {
+        self.memory.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        memory::on_instruction_bus(addr)
+    }
 }
 
 /// What one core sees of the chip.

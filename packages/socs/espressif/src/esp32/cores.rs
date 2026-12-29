@@ -22,6 +22,7 @@
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
+use crate::ahead::Ahead;
 use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 use crate::s3::{CoreId, Crash, CrashKind, Tick};
@@ -111,6 +112,7 @@ pub(crate) struct Cores {
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
+    ahead: Ahead,
 }
 
 /// Why [`Cores::run_until`] returned before its limit.
@@ -134,6 +136,7 @@ impl Cores {
             crashed: None,
             running: Running::new(1),
             waits: false,
+            ahead: Ahead::default(),
         }
     }
 
@@ -276,6 +279,7 @@ impl Cores {
     /// before anything a core does later.
     pub(crate) fn run_until(&mut self, soc: &mut Soc, mut until: Cycle) -> Option<Early> {
         loop {
+            self.run_ahead(soc, until);
             let keys = self.lanes.each_ref().map(Lane::key);
             let pick = match keys {
                 [Some(pro), Some(app)] if app < pro => CoreId::App,
@@ -346,6 +350,35 @@ impl Cores {
                     }
                 }
                 Stop::Yield | Stop::Wait => {}
+            }
+        }
+    }
+
+    /// Runs two busy cores ahead of each other, as [`crate::ahead`] says, up to a step that must
+    /// run in the strict order. Every other case is left to the slices.
+    fn run_ahead(&mut self, soc: &mut Soc, until: Cycle) {
+        let busy = |lane: &Lane| lane.run == Run::Ready && !lane.held && !lane.core.waiting();
+        if !self.lanes.iter().all(busy) {
+            return;
+        }
+        let [pro, app] = &mut self.lanes;
+        let start = pro.core.cycle().min(app.core.cycle());
+        if start >= until {
+            return;
+        }
+        let Some(stretch) = soc.stretch(start, until.min(self.ahead.reach(start))) else {
+            return;
+        };
+        let cores = [&mut pro.core, &mut app.core];
+        if self.ahead.run(cores, soc, &stretch).is_none() {
+            return;
+        }
+        for lane in [pro, app] {
+            // The other core may have stored to the word since this one read it.
+            if let Some(spin) = lane.core.ram_spin()
+                && soc.sram_holds(spin.word(), spin.value())
+            {
+                lane.run = Run::Spinning(spin);
             }
         }
     }

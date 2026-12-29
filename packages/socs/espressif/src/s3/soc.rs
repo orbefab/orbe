@@ -19,7 +19,7 @@ use super::CoreId;
 
 use super::aes::{self, Aes};
 use super::analog::Analog;
-use crate::ahead::{Memory, Ran, Stretch};
+use crate::ahead::{self, Memory, Ran, Stretch};
 
 use super::app::{self, AppControl, Hold, Move, Steer};
 use super::blocks;
@@ -3809,26 +3809,28 @@ impl Memory for Soc {
     /// The mask ROM, and flash through either cache window, whose accesses take no time in the
     /// model unless PSRAM lies behind the page or the instruction cache runs. No stretch starts
     /// while the flash is busy, and only a store to a register makes it so.
-    fn constant(&self, addr: u32) -> Option<u32> {
-        if let Some(word) = self.rom_word(addr) {
-            return Some(word);
+    fn constant(&self, _: CoreId, addr: u32, width: Width) -> Option<u32> {
+        let word = addr & !3;
+        if let Some(word) = self.rom_word(word) {
+            return Some(ahead::part(word, addr, width));
         }
         if flash::IROM.contains(&addr) || flash::DROM.contains(&addr) {
             let flash = self.flash.as_ref()?;
-            if self.psram.is_some() && (self.fetch_timed(addr) || flash.psram_addr(addr).is_some()) {
+            if self.psram.is_some() && (self.fetch_timed(addr) || flash.psram_addr(addr).is_some())
+            {
                 return None;
             }
-            return flash.word(addr);
+            return Some(ahead::part(flash.word(word)?, addr, width));
         }
         None
     }
 
-    fn code(&self, addr: u32) -> Option<u32> {
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
         if let Some(at) = Self::sram_offset(addr, true) {
             return (self.code.fetches_sram(at)).then(|| self.sram.read(at, Width::Word));
         }
         if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
-            return Memory::constant(self, addr);
+            return self.constant(core, addr, Width::Word);
         }
         None
     }

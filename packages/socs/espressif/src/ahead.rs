@@ -31,10 +31,10 @@ pub(crate) trait Memory {
     /// Whether a store at RAM offset `at` changes that word alone: no core fetched from its line,
     /// and no transfer under way reads it.
     fn plain_store(&self, at: u32, width: Width) -> bool;
-    /// The word at `addr`, outside RAM, when it is constant and reading it takes no time.
-    fn constant(&self, addr: u32) -> Option<u32>;
-    /// The word a fetch at `addr` reads, when the fetch takes no time and changes nothing.
-    fn code(&self, addr: u32) -> Option<u32>;
+    /// What `core` loads at `addr`, outside RAM, when it is constant and reading it takes no time.
+    fn constant(&self, core: CoreId, addr: u32, width: Width) -> Option<u32>;
+    /// The word a fetch by `core` at `addr` reads, when it takes no time and changes nothing.
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32>;
     fn code_version(&self) -> u64;
     fn on_instruction_bus(addr: u32) -> bool;
 }
@@ -103,10 +103,19 @@ impl Log {
 
     #[inline]
     fn note(&mut self, kind: usize, step: Cycle, at: u32, word: u32) {
-        let list = if kind == READ { &mut self.reads } else { &mut self.writes };
+        let list = if kind == READ {
+            &mut self.reads
+        } else {
+            &mut self.writes
+        };
         let mark = &mut self.marks[(at >> 2) as usize][kind];
         let index = self.base + list.len() as u32;
-        list.push(Access { step, at, word, before: *mark });
+        list.push(Access {
+            step,
+            at,
+            word,
+            before: *mark,
+        });
         *mark = index;
     }
 
@@ -118,7 +127,11 @@ impl Log {
 
     #[inline]
     fn linked(&self, kind: usize, mark: u32, from: Cycle) -> Option<&Access> {
-        let list = if kind == READ { &self.reads } else { &self.writes };
+        let list = if kind == READ {
+            &self.reads
+        } else {
+            &self.writes
+        };
         let access = &list[mark.checked_sub(self.base)? as usize];
         (access.step >= from).then_some(access)
     }
@@ -176,6 +189,7 @@ enum Turn {
 }
 
 struct AheadBus<'a, M> {
+    core: CoreId,
     memory: &'a mut M,
     log: &'a mut Log,
     turn: Turn,
@@ -216,7 +230,9 @@ impl<M: Memory> AheadBus<'_, M> {
                 while let Some(&access) = self.log.writes.last()
                     && access.step == step
                 {
-                    self.memory.ram_mut().write(access.at, Width::Word, access.word);
+                    self.memory
+                        .ram_mut()
+                        .write(access.at, Width::Word, access.word);
                     self.log.marks[(access.at >> 2) as usize][WRITE] = access.before;
                     self.log.writes.pop();
                 }
@@ -278,7 +294,8 @@ impl<M: Memory> AheadBus<'_, M> {
     }
 }
 
-fn part(word: u32, addr: u32, width: Width) -> u32 {
+/// The `width` part of `word` at `addr`.
+pub(crate) fn part(word: u32, addr: u32, width: Width) -> u32 {
     let mask = match width {
         Width::Byte => 0xff,
         Width::Half => 0xffff,
@@ -293,7 +310,7 @@ impl<M: Memory> Bus for AheadBus<'_, M> {
     }
 
     fn fetch(&mut self, _: Cycle, addr: u32) -> Result<u32, Exit> {
-        match self.memory.code(addr) {
+        match self.memory.code(self.core, addr) {
             Some(word) => Ok(word),
             None => self.hold(),
         }
@@ -302,8 +319,8 @@ impl<M: Memory> Bus for AheadBus<'_, M> {
     #[inline]
     fn load(&mut self, _: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
         let Some(at) = M::ram_offset(addr, width)? else {
-            return match self.memory.constant(addr & !3) {
-                Some(word) => Ok(part(word, addr, width)),
+            return match self.memory.constant(self.core, addr, width) {
+                Some(value) => Ok(value),
                 None => self.hold(),
             };
         };
@@ -440,11 +457,15 @@ impl Ahead {
             CoreId::Pro => (pro, app, CoreId::App),
             CoreId::App => (app, pro, CoreId::Pro),
         };
-        let ties = [u64::from(first == CoreId::Pro), u64::from(second == CoreId::Pro)];
+        let ties = [
+            u64::from(first == CoreId::Pro),
+            u64::from(second == CoreId::Pro),
+        ];
         let log = &mut self.log;
         let mut run = |core: &mut Core<C>, turn: Turn, limit: Cycle| {
             let id = if turn == Turn::Second { second } else { first };
             let mut bus = AheadBus {
+                core: id,
                 memory: &mut *memory,
                 log: &mut *log,
                 turn,
@@ -470,7 +491,10 @@ impl Ahead {
             };
             let held = (stop != Stop::Limit).then(|| core.cycle());
             let last = if held.is_some() { bus.done } else { bus.step };
-            let ran = Ran { last, stored: bus.stored };
+            let ran = Ran {
+                last,
+                stored: bus.stored,
+            };
             (ran, held, bus.cut)
         };
 

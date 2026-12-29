@@ -107,7 +107,15 @@ fn program(at: u32, core: usize, random: &mut Random, busy: bool) -> Program {
     let vectors = [PRO_VECTORS, APP_VECTORS][core];
     let mut program = Program::at(
         at,
-        &[DATA, SYSTEM, GPIO, vectors, FROM_CPU_LINES[core], APP + 28, GPIO4],
+        &[
+            DATA,
+            SYSTEM,
+            GPIO,
+            vectors,
+            FROM_CPU_LINES[core],
+            APP + 28,
+            GPIO4,
+        ],
     );
     program.l32r(2, 4).movi(3, 2).s32i(3, 2, 0);
     if core == 0 {
@@ -163,7 +171,11 @@ fn compared(make: impl Fn() -> Esp32s3, random: &mut Random, through: u64, seed:
         same.take_bookkeeping(&strict);
         let (want, got) = (text(&strict), text(&same));
         if want != got {
-            let at = want.bytes().zip(got.bytes()).position(|(a, b)| a != b).unwrap_or(0);
+            let at = want
+                .bytes()
+                .zip(got.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
             let near = at.saturating_sub(300)..at + 60;
             panic!(
                 "seed {seed} at cycle {limit}\nstrict {}\nahead  {}",
