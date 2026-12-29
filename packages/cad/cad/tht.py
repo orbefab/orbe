@@ -5,9 +5,11 @@ Every part built from these sits on its seating plane: the board's or
 breadboard's top on z = 0, leads down -Z.
 """
 
+from itertools import pairwise
+
 import build123d as bd
 
-from cad import paint
+from cad import mark, paint
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z, fuse
 
@@ -37,6 +39,52 @@ def axial_leads(body_length, body_d, lead_d, pitch=AXIAL_PITCH, below=8.0, lift=
         leg = cyl_z(x1, 0, -below, zc, r)
         leads.append(fuse([arm, leg]).clean())
     return leads
+
+
+def turned(x0, x1, radius, length, zc, shoulder, neck=None):
+    """The skin of an axial body from x0 to x1: a body `length` long and `radius` round, centred
+    on x = 0 on the axis at z = zc, its two ends rounded over `shoulder`. `neck` is (radius,
+    reach), the waist a resistor has between its caps, which run `reach` in from each end. A band
+    is one slice of it, so bands and body meet without a step."""
+    half = length / 2.0
+    # A shoulder is two flat rings, which reads as round at this size and costs a third of an arc.
+    low, mid, in_ = radius - shoulder, radius - 0.29 * shoulder, 0.29 * shoulder
+    caps = [(-half, low), (-half + in_, mid), (-half + shoulder, radius)]
+    profile = [*caps]
+    if neck is not None:
+        waist, reach = neck
+        waists = [(-half + reach, radius), (-half + reach + 0.35, waist)]
+        profile += [*waists, *((-x, r) for x, r in reversed(waists))]
+    profile += [(-x, r) for x, r in reversed(caps)]
+
+    faces = []
+    for (a, ra), (b, rb) in pairwise(profile):
+        lo, hi = max(a, x0), min(b, x1)
+        if hi - lo < 1e-6:
+            continue
+        ends = [bd.Vector(x, 0.0, zc + ra + (rb - ra) * (x - a) / (b - a)) for x in (lo, hi)]
+        faces.append(bd.Face.revolve(bd.Edge.make_line(*ends), 360.0, bd.Axis((0, 0, zc), (1, 0, 0))))
+    # The flat ends the leads come out of.
+    for x, end in ((-half, -1), (half, 1)):
+        if x0 - 1e-6 <= x <= x1 + 1e-6:
+            faces.append(bd.Face(bd.Wire(bd.Edge.make_circle(low, bd.Plane((x, 0, zc), (0, 1, 0), (end, 0, 0))))))
+    return bd.Compound(faces)
+
+
+def diode(length, dia, lead_d, band, body, band_surface, number, number_size, ink, below):
+    """A lying axial diode with round shoulders, its `number` printed on top and its cathode band,
+    (wide, in from the +X end), toward +X. Lead 1 at -X is the anode and lead 2 the cathode."""
+    half, r = length / 2.0, dia / 2.0
+    shoulder = 0.35
+    b1 = half - band[1]
+    b0 = b1 - band[0]
+    slices = ((-half, b0, "body", body), (b0, b1, "band-cathode", band_surface), (b1, half, "body-end", body))
+    children = [paint(turned(x0, x1, r, length, r, shoulder), name, surface) for x0, x1, name, surface in slices]
+    free = (-half + shoulder, b0 - 0.15)
+    print_ = mark.strokes(sum(free) / 2.0, 0.0, dia, number, number_size, fit=free[1] - free[0])
+    children.append(paint(bd.Compound(print_), "number", ink))
+    anode, cathode = axial_leads(length, dia, lead_d, below=below)
+    return [*children, paint(anode, "lead-1", tin()), paint(cathode, "lead-2", tin())]
 
 
 def socket_liner(x, y, z_mouth, opening, depth, wall):
