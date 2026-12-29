@@ -338,6 +338,11 @@ impl Ways {
                         one(HBridge::SENSE, out, 0.0);
                     }
                 }
+                Model::Chip(Chip::Axp2101(_)) => {
+                    for (out, from) in crate::device::axp2101::FEEDS {
+                        one(out, from, 0.0);
+                    }
+                }
                 Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
             }
         }

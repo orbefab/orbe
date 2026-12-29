@@ -343,6 +343,21 @@ fn an_esp32s3_forgets_its_rtc_memory_and_starts_as_from_power_on() {
     assert!(second.starts_with("start 1, reason 1\n"), "{second}");
 }
 
+/// The supply goes in the middle of the core dump of the sketch's second crash. The next start finds
+/// half a dump, logs that and sets its baud with the line still on its way out.
+#[test]
+fn an_esp32s3_starts_again_after_a_cut_in_the_middle_of_a_core_dump() {
+    let mut session = open("esp32s3-stock-crash", &[(280, 0.0), (281, 3.3)]);
+    session.advance_to(Time::from_ps(280 * MS));
+    let first = printed(&session, 0);
+    session.advance_to(Time::from_ps(320 * MS));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let second = printed(&session, first.len());
+    let (log, start) = second.split_once("start ").expect("starts again");
+    assert!(log.contains("esp_core_dump_flash: Core du"), "{second}");
+    assert!(start.starts_with("1, reason 1\n"), "{second}");
+}
+
 /// A chip with no supply holds none of its pins: each settles where its leakage leaves it.
 #[test]
 fn an_esp32s3_lets_go_of_its_pins_while_its_supply_is_off() {

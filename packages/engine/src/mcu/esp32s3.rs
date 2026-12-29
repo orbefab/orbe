@@ -352,6 +352,9 @@ pub(crate) struct WireEsp32s3 {
     mac: Option<[u8; 6]>,
     #[serde(default)]
     psram: Option<WirePsram>,
+    /// Optional, so a netlist written before the flash had a size keeps the 16 MB one.
+    #[serde(default)]
+    flash_size: WireFlashSize,
     /// Optional, so a netlist written before a board decided its USB host keeps one.
     #[serde(default = "default_usb_host")]
     usb_host: bool,
@@ -388,6 +391,24 @@ impl From<WirePsram> for s3::PsramKind {
     fn from(wire: WirePsram) -> Self {
         match wire {
             WirePsram::Octal8mb => s3::PsramKind::Octal8Mb,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+enum WireFlashSize {
+    #[default]
+    #[serde(rename = "16mb")]
+    Mb16,
+    #[serde(rename = "32mb")]
+    Mb32,
+}
+
+impl From<WireFlashSize> for s3::FlashSize {
+    fn from(wire: WireFlashSize) -> Self {
+        match wire {
+            WireFlashSize::Mb16 => s3::FlashSize::Mb16,
+            WireFlashSize::Mb32 => s3::FlashSize::Mb32,
         }
     }
 }
@@ -456,7 +477,8 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         nets,
         out,
     );
-    let firmware = resolve_firmware(part_ref, wire.rom, wire.firmware, blobs, out);
+    let size = wire.flash_size.into();
+    let firmware = resolve_firmware(part_ref, wire.rom, wire.firmware, size, blobs, out);
     let output = resolve_output_stage(part_ref, wire.output, out);
     let pull_up = ohm("pull_up_resistance", wire.pull_up_resistance, out);
     let pull_down = match wire.pull_down_resistance {
@@ -577,6 +599,7 @@ fn resolve_firmware(
     part: &Ref,
     rom: Option<WireBlob>,
     wire: WireFirmware,
+    size: s3::FlashSize,
     blobs: &Blobs,
     out: &mut Vec<Diagnostic>,
 ) -> Option<Esp32s3Firmware> {
@@ -622,7 +645,7 @@ fn resolve_firmware(
                     (offset, &region.bytes[..])
                 })
                 .collect();
-            let rule = match s3::App::parse(&placed) {
+            let rule = match s3::App::parse(size, &placed) {
                 Ok(app) => return Some(Esp32s3Firmware::Flash { rom, regions, app }),
                 Err(s3::ImageRule::Region) => FirmwareRule::Region,
                 Err(s3::ImageRule::Image) => FirmwareRule::Image,

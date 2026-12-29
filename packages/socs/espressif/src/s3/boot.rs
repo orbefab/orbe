@@ -197,7 +197,15 @@ pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc, st
         }
     }
     core.set_special(Sr::Interrupt, interrupt);
+    if let Some([id, size]) = soc.flash_past_24_bits() {
+        soc.poke(ROM_FLASHCHIP, &id.to_le_bytes());
+        soc.poke(ROM_FLASHCHIP + 4, &size.to_le_bytes());
+    }
 }
+
+/// `g_rom_flashchip` in the captured SRAM: the flash's JEDEC ID, then its size in bytes, as the
+/// bootloader leaves them. The board's flash is the 16 MB one, so a larger one writes its own.
+const ROM_FLASHCHIP: u32 = 0x3fce_f6a4;
 
 /// `SYSTEM_PERIP_CLK_EN0_REG` and `SYSTEM_PERIP_CLK_EN1_REG`. A CPU reset leaves the clocks a
 /// program turned on, as IDF's `esp_perip_clk_init` reads them after one, and the boot ROM and

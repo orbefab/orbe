@@ -422,6 +422,7 @@ impl Engine {
                     sda,
                     low,
                     fell,
+                    ..
                 } => {
                     self.phase = self.on_pins(clocks, bits);
                     let mine = self.rec != Rec::Idle;
@@ -1105,6 +1106,7 @@ mod tests {
                 sda: true,
                 low: held,
                 fell: Some(Time::from_ps(8_000_000)),
+                reset: true,
             };
             let ops = [I2cOp::Start, I2cOp::Write(0x15 << 1 | 1), I2cOp::Read, cut];
             pins.engine.take_ops(at, &ops, &mut pins.dev);

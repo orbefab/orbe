@@ -229,8 +229,11 @@ const NONFIFO_EN: u32 = 1 << 10;
 /// `FIFO_ADDR_CFG_EN`, kept and not run.
 pub(crate) const FIFO_CONF_UNRUN: u32 = 1 << 11;
 const FIFO_PRT_EN: u32 = 1 << 14;
-/// `I2C_RXFIFO_WM_INT_RAW` and `I2C_TXFIFO_WM_INT_RAW`, set while a FIFO is past its threshold
-/// with `FIFO_PRT_EN` set (TRM v1.8, Register 27.14). [`MASTER_EVENTS`] enables neither.
+/// `I2C_RXFIFO_WM_INT_RAW` and `I2C_TXFIFO_WM_INT_RAW`, set where a FIFO goes past its threshold
+/// with `FIFO_PRT_EN` set (TRM v1.8, Register 27.14), until `I2C_INT_CLR` clears them, as their
+/// access type `R/SS/WTC` says (Register 27.22). A clear while the FIFO is still past it sets them
+/// again, which is inferred: IDF's slave driver clears the bit before it refills the FIFO.
+/// [`MASTER_EVENTS`] enables neither.
 const RXFIFO_WM: u32 = 1 << 0;
 const TXFIFO_WM: u32 = 1 << 1;
 const RX_FIFO_RST: u32 = 1 << 12;
@@ -668,6 +671,7 @@ impl I2c {
             sda,
             low: std::mem::take(&mut self.target_low),
             fell,
+            reset: true,
         };
         let start = std::mem::take(&mut self.pending_start).then_some(I2cOp::Start);
         Some(Out {
@@ -947,15 +951,17 @@ impl I2c {
         word(&self.regs, offset)
     }
 
-    fn watermarks(&self) -> u32 {
+    /// Latches the watermark of each FIFO past its threshold. The bytes a transfer moves only take
+    /// a FIFO past it, and a load or a store only back, so once before each access is enough.
+    fn note_watermarks(&mut self) {
         let conf = self.reg(FIFO_CONF);
         let on = |set: bool, bit| if set { bit } else { 0 };
         let full = u32::from(self.rx.len) > conf & 0x1f;
         let empty = u32::from(self.tx.len) < conf >> 5 & 0x1f;
-        on(
+        self.int_raw |= on(
             conf & FIFO_PRT_EN != 0,
             on(full, RXFIFO_WM) | on(empty, TXFIFO_WM),
-        )
+        );
     }
 
     /// The register at `offset` at `now`, or `None` for one not kept. `I2C_DATA_REG` reads the
@@ -963,13 +969,14 @@ impl I2c {
     pub(crate) fn read(&mut self, now: Tick, offset: u32, gpio: &mut Gpio) -> Option<u32> {
         let kind = kind(offset)?;
         self.settle(now, gpio);
+        self.note_watermarks();
         Some(match (kind, offset) {
             (Kind::Status, SR) => {
                 let busy = if self.busy && !self.held { BUS_BUSY } else { 0 };
                 busy | STRETCH_CAUSE | u32::from(self.rx.len) << 8 | u32::from(self.tx.len) << 18
             }
             (Kind::Status, DATA) => self.rx.first().map_or(0, u32::from),
-            (Kind::Status, INT_RAW) => self.int_raw | self.watermarks(),
+            (Kind::Status, INT_RAW) => self.int_raw,
             (Kind::Status, _) => self.int_raw & self.reg(INT_ENA),
             (Kind::Strobe, FIFO_ST) if self.rx.len > 0 || self.tx.len > 0 => return None,
             (Kind::Strobe, _) => 0,
@@ -1003,6 +1010,7 @@ impl I2c {
             return Ok(false);
         };
         self.settle(now, gpio);
+        self.note_watermarks();
         let pulsing = self.pulses();
         let running = self.run.is_some() && !pulsing || self.after_pulses.is_some();
         let nack_stopping = self.run.is_some_and(|run| run.nack);

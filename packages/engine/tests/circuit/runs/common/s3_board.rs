@@ -59,8 +59,14 @@ impl Board {
             named
         };
         let fixtures = repo("packages/scene/tests/fixtures");
+        let own = format!("esp32s3-stock-{sketch}/partitions.bin");
+        let table = if fixtures.join(&own).is_file() {
+            own
+        } else {
+            "esp32s3-stock-blink/partitions.bin".to_string()
+        };
         let flash = [
-            (0x8000, "esp32s3-stock-blink/partitions.bin".to_string()),
+            (0x8000, table),
             (0x1_0000, format!("esp32s3-stock-{sketch}/app.bin")),
         ]
         .map(|(offset, file)| {

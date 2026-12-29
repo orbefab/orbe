@@ -17,7 +17,16 @@
 //! `tx_idle_num` bit times of idle mark. The TRM states the
 //! average bit length and not which bits are the long ones, so the accumulator is this model's
 //! rule. It also omits the APB-to-baud synchronizer, so a start bit is not delayed past the
-//! write. Turning the baud clock off drops a frame that has not finished, and that byte is
+//! write.
+//!
+//! A new divider or baud clock during a byte sets the length of its bits from then on, since the
+//! core takes both registers as they are written while `UART_UPDATE_CTRL` is set (TRM v1.8, 26.5.1
+//! and `UART_ID_REG`). No source says what that does to the bit under way. The model ends it at the
+//! new length, or at the next clock if it is past it, as the ESP32's does. A new frame format counts
+//! from the next byte, and a FIFO reset leaves the byte in the shifter alone, which no source says
+//! either.
+//!
+//! Turning the baud clock off drops a frame that has not finished, and that byte is
 //! not logged. A peripheral reset returns the port to power-on, apart from the FIFO pointers.
 //! Neither it nor a core reset moves them, as a board capture on 2026-11-18 showed for UART0's
 //! TX pointers (RX takes the same resets and is treated the same): only
@@ -120,13 +129,46 @@ pub(crate) struct Edge {
     pub level: bool,
 }
 
+/// Where each bit of a frame begins, from the start bit to the first stop bit, then where that one
+/// ends, and the frame where its stop is longer.
+#[derive(Clone, Debug)]
+struct Bits {
+    at: Vec<u64>,
+    /// `UART_STOP_BIT_NUM` as the frame began.
+    stop: u32,
+}
+
+impl Bits {
+    /// The middle of bit `k`.
+    fn middle(&self, k: usize) -> Tick {
+        Tick(self.at[k] + (self.at[k + 1] - self.at[k]) / 2)
+    }
+
+    fn end(&self) -> Tick {
+        Tick(*self.at.last().expect("a frame's end"))
+    }
+
+    /// Gives the bits from the one under way at `now` on the lengths of `new`. It ends no sooner than
+    /// `soonest`.
+    fn follow(&mut self, now: Tick, soonest: u64, new: &Bits) {
+        let under = self.at.iter().rposition(|&at| at <= now.0).unwrap_or(0);
+        if under + 1 == self.at.len() {
+            return;
+        }
+        let next = (self.at[under] + new.at[under + 1] - new.at[under]).max(soonest);
+        for k in under + 1..self.at.len() {
+            self.at[k] = next + new.at[k] - new.at[under + 1];
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Tx {
     byte: u8,
     start: Tick,
-    end: Tick,
     /// The start bit's falling edge waited for a `Moved` halt.
     start_moved: bool,
+    bits: Bits,
     /// Wire levels that differ from the level already driven, in time order.
     edges: VecDeque<(Tick, bool)>,
 }
@@ -136,17 +178,26 @@ struct Rx {
     start: Tick,
     /// The start bit's falling edge waited for a `Moved` halt.
     start_moved: bool,
-    end: Tick,
+    bits: Bits,
     /// The byte assembled so far, low bit first.
     byte: u8,
-    /// Samples not yet taken, and the bit index of the first. 0 is the start bit.
-    samples: VecDeque<Tick>,
+    /// When the next bit is sampled, and its index. 0 is the start bit.
+    sample: Tick,
     next_bit: u8,
     data_bits: u8,
+    /// `UART_PARITY_EN` and `UART_PARITY` as the frame began.
+    parity: Option<bool>,
     /// The parity sample disagreed with the data bits.
     parity_bad: bool,
     /// Every sample so far was low.
     low: bool,
+}
+
+impl Rx {
+    /// The index of the first stop bit, the last one sampled.
+    fn last_bit(&self) -> u8 {
+        1 + self.data_bits + u8::from(self.parity.is_some())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -281,7 +332,14 @@ impl Port {
             INT_RAW | INT_CLR => self.latched &= !value,
             INT_ENA => self.ena = value & ENA_ALLOWED,
             CONF0 => self.write_conf0(value),
-            CLK => self.write_clk(value),
+            CLK if value != self.words[slot(CLK)] => {
+                self.write_clk(value);
+                self.redivide(now, apb);
+            }
+            CLKDIV if value != self.words[slot(CLKDIV)] => {
+                self.words[slot(CLKDIV)] = value;
+                self.redivide(now, apb);
+            }
             ID => self.words[slot(ID)] = value & !(1 << 31),
             STATUS | INT_ST | MEM_TX | MEM_RX | FSM | 0x28 | 0x2c | 0x30 | 0x70 | 0x74 => {}
             _ => self.words[slot(offset)] = value,
@@ -294,9 +352,7 @@ impl Port {
         let format = |mask: u32, old: u32| shifting && value & mask != old & mask;
         match offset {
             FIFO if self.words[slot(FLOW)] & 0x3f != 0 => Some("sw_flow"),
-            CLKDIV if format(0xfff | 0xf << 20, self.words[slot(CLKDIV)]) => {
-                Some("baud_while_sending")
-            }
+            CLKDIV if shifting && value & 0xfff == 0 => Some("divider"),
             CONF0 if value & 1 << 8 != 0 => Some("break"),
             // Bits 9–13 and 16 are IrDA. Bit 14 is loopback, which the shifter runs.
             CONF0 if value & (0x1f << 9 | 1 << 16) != 0 => Some("irda"),
@@ -305,20 +361,10 @@ impl Port {
             CONF0 if value & 1 << 15 != 0 => Some("hw_flow"),
             CONF0 if value & 1 << 27 != 0 => Some("autobaud"),
             CONF0 if (value >> 4) & 3 == 0 => Some("stop_bits"),
-            CONF0
-                if (self.tx.is_some() || self.rx.is_some()) && value & (1 << 17 | 1 << 18) != 0 =>
-            {
-                Some("reset_while_sending")
-            }
-            CONF0 if format(0x3f | 1 << 14 | 1 << 19 | 1 << 22, self.words[slot(CONF0)]) => {
-                Some("baud_while_sending")
+            CONF0 if format(1 << 14 | 1 << 19 | 1 << 22, self.words[slot(CONF0)]) => {
+                Some("invert_while_sending")
             }
             CONF1 if value & 1 << 22 != 0 => Some("hw_flow"),
-            CONF1
-                if format(((1 << 10) - 1) << 10 | 1 << 23, self.words[slot(CONF1)]) && shifting =>
-            {
-                Some("baud_while_sending")
-            }
             RX_FILT if value & 1 << 8 != 0 => Some("glitch"),
             // `uart_ll_force_xoff` sets `SW_FLOW_CON_EN | FORCE_XOFF` while preparing for light
             // sleep, and `uart_ll_force_xon` clears `FORCE_XOFF`, pulses `FORCE_XON`, then clears
@@ -330,9 +376,6 @@ impl Port {
             ) =>
             {
                 Some("sw_flow")
-            }
-            IDLE if format(0x3ff << 10, self.words[slot(IDLE)]) && shifting => {
-                Some("baud_while_sending")
             }
             RS485 if value & 1 != 0 => Some("rs485"),
             MEM if (value >> 1) & 7 != 1 || (value >> 4) & 7 != 1 => Some("fifo_size"),
@@ -351,9 +394,6 @@ impl Port {
             CLK if shifting && value & (1 << 23 | 1 << 26 | 1 << 27) != 0 => {
                 Some("reset_while_sending")
             }
-            CLK if format(0xff << 12 | 3 << 20, self.words[slot(CLK)]) => {
-                Some("baud_while_sending")
-            }
             _ => None,
         }
     }
@@ -361,7 +401,6 @@ impl Port {
     fn write_conf0(&mut self, value: u32) {
         if value & 1 << 17 != 0 {
             self.rx_fifo.clear();
-            self.rx = None;
             self.tout_at = None;
             self.rx_w = self.rx_base;
             self.rx_r = self.rx_base;
@@ -475,9 +514,53 @@ impl Port {
         self.tx = Some(tx);
     }
 
-    fn schedule(&self, at: Tick, byte: u8, period: u64) -> Tx {
+    /// The bits of a frame from `at` on, `whole` of them before its stop and a stop of
+    /// `UART_STOP_BIT_NUM` `stop`.
+    fn bits(&self, at: Tick, whole: usize, stop: u32, period: u64) -> Bits {
         let mut acc = 0u32;
         let mut t = at.0;
+        let mut bits = vec![t];
+        for _ in 0..=whole {
+            t += bit_len(self.clkdiv(), self.frag(), &mut acc, period);
+            bits.push(t);
+        }
+        match stop {
+            3 => bits.push(t + bit_len(self.clkdiv(), self.frag(), &mut acc, period)),
+            2 => bits.push(t + half_bit(self.clkdiv(), self.frag(), &mut acc, period)),
+            _ => {}
+        }
+        Bits { at: bits, stop }
+    }
+
+    /// Takes the divider and the baud clock as they are now for the bytes under way.
+    fn redivide(&mut self, now: Tick, apb: u64) {
+        let Some(period) = self.period(apb) else {
+            return;
+        };
+        let new = |bits: &Bits| {
+            let whole = bits.at.len() - 2 - usize::from(matches!(bits.stop, 2 | 3));
+            self.bits(Tick(0), whole, bits.stop, period)
+        };
+        let soonest = now.0 + period;
+        let (tx, rx) = (
+            self.tx.as_ref().map(|tx| new(&tx.bits)),
+            self.rx.as_ref().map(|rx| new(&rx.bits)),
+        );
+        if let Some((tx, new)) = self.tx.as_mut().zip(tx) {
+            let before = tx.bits.at.clone();
+            tx.bits.follow(now, soonest, &new);
+            for (at, _) in &mut tx.edges {
+                let bit = before.iter().position(|&bit| bit == at.0);
+                at.0 = tx.bits.at[bit.expect("an edge begins a bit")];
+            }
+        }
+        if let Some((rx, new)) = self.rx.as_mut().zip(rx) {
+            rx.bits.follow(now, soonest, &new);
+            rx.sample = Tick(rx.bits.middle(rx.next_bit.into()).0.max(soonest));
+        }
+    }
+
+    fn schedule(&self, at: Tick, byte: u8, period: u64) -> Tx {
         let mut wire = self.wire;
         let mut edges = VecDeque::new();
         let data_bits = self.data_bits();
@@ -491,25 +574,20 @@ impl Port {
             let ones = (u32::from(byte) & mask).count_ones() % 2 == 1;
             bits.push(if self.odd() { !ones } else { ones });
         }
+        let times = self.bits(at, bits.len(), self.stop(), period);
         bits.push(true);
-        for logical in bits {
+        for (logical, &t) in bits.into_iter().zip(&times.at) {
             let next = logical ^ self.txd_inv();
             if next != wire {
                 edges.push_back((Tick(t), next));
                 wire = next;
             }
-            t += bit_len(self.clkdiv(), self.frag(), &mut acc, period);
-        }
-        match self.stop() {
-            3 => t += bit_len(self.clkdiv(), self.frag(), &mut acc, period),
-            2 => t += half_bit(self.clkdiv(), self.frag(), &mut acc, period),
-            _ => {}
         }
         Tx {
             byte,
             start: at,
-            end: Tick(t),
             start_moved: false,
+            bits: times,
             edges,
         }
     }
@@ -576,7 +654,7 @@ impl Port {
             if tx.edges.front().is_some_and(|&(at, _)| at <= now) {
                 return;
             }
-            if tx.end > now {
+            if tx.bits.end() > now {
                 return;
             }
             let tx = self.tx.take().expect("the frame");
@@ -584,17 +662,17 @@ impl Port {
                 port: 0,
                 byte: tx.byte,
                 start: tx.start,
-                end: tx.end,
+                end: tx.bits.end(),
                 start_moved: tx.start_moved,
             });
             self.wire = true ^ self.txd_inv();
             if self.tx_fifo.is_empty() {
-                self.idle_until = self.idle_end(tx.end, apb);
+                self.idle_until = self.idle_end(tx.bits.end(), apb);
                 self.latched |= TX_DONE;
                 return;
             }
-            self.idle_until = tx.end;
-            self.start_tx(tx.end, apb, false);
+            self.idle_until = tx.bits.end();
+            self.start_tx(tx.bits.end(), apb, false);
         }
     }
 
@@ -645,28 +723,17 @@ impl Port {
         };
         self.tout_at = None;
         let data_bits = self.data_bits();
-        let mut acc = 0u32;
-        let mut t = at.0;
-        let mut samples = VecDeque::new();
-        let n = 1 + data_bits + u8::from(self.parity_en()) + 1;
-        for _ in 0..n {
-            let dur = bit_len(self.clkdiv(), self.frag(), &mut acc, period);
-            samples.push_back(Tick(t + dur / 2));
-            t += dur;
-        }
-        match self.stop() {
-            3 => t += bit_len(self.clkdiv(), self.frag(), &mut acc, period),
-            2 => t += half_bit(self.clkdiv(), self.frag(), &mut acc, period),
-            _ => {}
-        }
+        let whole = 1 + usize::from(data_bits) + usize::from(self.parity_en());
+        let bits = self.bits(at, whole, self.stop(), period);
         self.rx = Some(Rx {
             start: at,
             start_moved: self.moved_starts.contains(&at),
-            end: Tick(t),
+            sample: bits.middle(0),
+            bits,
             byte: 0,
-            samples,
             next_bit: 0,
             data_bits,
+            parity: self.parity_en().then_some(self.odd()),
             parity_bad: false,
             low: true,
         });
@@ -674,28 +741,21 @@ impl Port {
 
     fn sample(&mut self, now: Tick, apb: u64) {
         loop {
-            let Some(rx) = self.rx.as_ref() else {
-                return;
-            };
-            let Some(&at) = rx.samples.front() else {
-                return;
-            };
-            if at > now {
-                return;
-            }
             let logical = self.rx_line;
-            let parity_on = self.parity_en();
-            let odd = self.odd();
             let mask_errors = self.words[slot(CONF0)] & 1 << 26 != 0;
-            let rx = self.rx.as_mut().expect("the frame");
-            rx.samples.pop_front();
+            let Some(rx) = self.rx.as_mut().filter(|rx| rx.sample <= now) else {
+                return;
+            };
             let bit = rx.next_bit;
             rx.next_bit += 1;
+            if bit < rx.last_bit() {
+                rx.sample = rx.bits.middle(rx.next_bit.into());
+            }
             rx.low &= !logical;
             let data_bits = rx.data_bits;
             let start = rx.start;
             let start_moved = rx.start_moved;
-            let end = rx.end;
+            let end = rx.bits.end();
             if bit == 0 {
                 if logical {
                     self.rx = None;
@@ -708,8 +768,7 @@ impl Port {
                 }
                 continue;
             }
-            let parity_bit = parity_on && bit == data_bits + 1;
-            if parity_bit {
+            if let Some(odd) = rx.parity.filter(|_| bit == data_bits + 1) {
                 let ones = rx.byte.count_ones() % 2 == 1;
                 let expect = if odd { !ones } else { ones };
                 if logical != expect {
@@ -748,6 +807,9 @@ impl Port {
     }
 
     fn push_rx(&mut self, byte: u8) {
+        if self.words[slot(CONF0)] & 1 << 17 != 0 {
+            return;
+        }
         let depth = self.rx_depth();
         if depth == 0 || self.rx_fifo.len() >= depth {
             if self.words[slot(CONF1)] & 1 << 20 == 0 {
@@ -814,8 +876,8 @@ impl Port {
             .tx
             .as_ref()
             .and_then(|tx| tx.edges.front().map(|&(at, _)| at));
-        let end = self.tx.as_ref().map(|tx| tx.end);
-        let sample = self.rx.as_ref().and_then(|rx| rx.samples.front().copied());
+        let end = self.tx.as_ref().map(|tx| tx.bits.end());
+        let sample = self.rx.as_ref().map(|rx| rx.sample);
         let idle = (self.tx.is_none() && !self.tx_fifo.is_empty()).then_some(self.idle_until);
         [edge, end, sample, self.tout_at, idle]
     }
@@ -1155,7 +1217,7 @@ impl Uarts {
     pub(crate) fn tx_end_before(&self, before: Tick) -> Option<Tick> {
         self.ports
             .iter()
-            .filter_map(|port| port.tx.as_ref().map(|tx| tx.end))
+            .filter_map(|port| port.tx.as_ref().map(|tx| tx.bits.end()))
             .filter(|&end| end < before)
             .min()
     }
@@ -1314,8 +1376,88 @@ mod tests {
         assert_eq!(port.raw() & PARITY_ERR, 0);
     }
 
+    /// Every start and end of a bit on the wire, from `port`'s edges from `from` on.
+    fn edges(port: &mut Port, from: u64) -> Vec<(u64, bool)> {
+        std::iter::from_fn(|| port.take_edge())
+            .map(|edge| (edge.at.0 - from, edge.level))
+            .collect()
+    }
+
+    /// At 1 Mbaud 0x55 changes the line at each bit. Its start bit has 80 of its 80 clocks at 480.
     #[test]
-    fn hardware_flow_and_a_baud_change_while_shifting_are_refused() {
+    fn a_new_divider_sets_the_length_of_the_bits_from_the_one_under_way() {
+        let send = |at: u64, clkdiv: u32| {
+            let mut port = Port::new(0);
+            megabaud(&mut port);
+            port.write(Tick(0), FIFO, 0x55, apb()).unwrap();
+            while port.next_edge(Tick(at)).is_some() {
+                port.take_edge();
+            }
+            port.write(Tick(at), CLKDIV, clkdiv, apb()).unwrap();
+            let edges = edges(&mut port, 0);
+            port.settle(Tick(1_000_000), apb());
+            (edges, port.sent.pop_front().expect("the byte whole"))
+        };
+        // Twice the length, inside the start bit and inside the third data bit.
+        let (first, sent) = send(100, 160);
+        let twice: Vec<_> = (1..10).map(|k| (k * 960, k % 2 == 1)).collect();
+        assert_eq!(first, twice);
+        assert_eq!((sent.byte, sent.end), (0x55, Tick(9_600)));
+        let (third, sent) = send(3 * 480 + 100, 160);
+        assert_eq!(third[0], (3 * 480 + 960, false));
+        assert_eq!(sent.end, Tick(3 * 480 + 7 * 960));
+        // Half the length, past the end of the shorter bit: it ends at the next clock.
+        let (half, sent) = send(300, 40);
+        assert_eq!(half[..2], [(306, true), (306 + 240, false)]);
+        assert_eq!(sent.end, Tick(306 + 9 * 240));
+    }
+
+    /// The byte under way keeps the frame it began with and the next one takes the new. A FIFO
+    /// reset drops the bytes that wait, and not the one in the shifter.
+    #[test]
+    fn a_byte_under_way_keeps_its_frame_through_a_new_format_and_a_fifo_reset() {
+        let mut port = Port::new(0);
+        megabaud(&mut port);
+        for byte in [0x55, 0x66] {
+            port.write(Tick(0), FIFO, byte, apb()).unwrap();
+        }
+        // Seven data bits, even parity and two stop bits.
+        let format = 1 << 28 | 1 << 1 | 2 << 2 | 3 << 4;
+        port.write(Tick(100), CONF0, format | 1 << 18, apb())
+            .unwrap();
+        port.write(Tick(100), CONF0, format, apb()).unwrap();
+        port.write(Tick(100), FIFO, 0x03, apb()).unwrap();
+        while port.take_edge().is_some() {}
+        port.settle(Tick(4_800), apb());
+        assert_eq!(
+            edges(&mut port, 4_800),
+            [(0, false), (480, true), (3 * 480, false), (9 * 480, true)]
+        );
+        port.settle(Tick(1_000_000), apb());
+        let sent: Vec<_> = port.sent.iter().map(|s| (s.byte, s.end.0)).collect();
+        assert_eq!(sent, [(0x55, 4_800), (0x03, 4_800 + 11 * 480)]);
+    }
+
+    /// A byte the port receives is sampled at the new length too.
+    #[test]
+    fn a_new_divider_moves_the_samples_of_a_byte_on_its_way_in() {
+        let mut port = Port::new(0);
+        megabaud(&mut port);
+        port.note(Tick(0), Some(false), apb());
+        port.write(Tick(100), CLKDIV, 160, apb()).unwrap();
+        // 0xF0 at 500 kbaud.
+        for (at, level) in [(5 * 960, true), (10 * 960, true)] {
+            while let Some(event) = port.next_event(Tick(0)).filter(|event| event.0 <= at) {
+                port.settle(event, apb());
+            }
+            port.note(Tick(at), Some(level), apb());
+        }
+        assert_eq!(port.rx_fifo, [0xF0]);
+        assert_eq!(port.raw() & (FRM_ERR | PARITY_ERR), 0);
+    }
+
+    #[test]
+    fn hardware_flow_and_an_inversion_while_shifting_are_refused() {
         let mut port = Port::new(0);
         megabaud(&mut port);
         port.write(Tick(0), FIFO, 0x11, apb()).unwrap();
@@ -1324,8 +1466,8 @@ mod tests {
             Err("hw_flow")
         );
         assert_eq!(
-            port.write(Tick(10), CLKDIV, 40, apb()),
-            Err("baud_while_sending")
+            port.write(Tick(10), CONF0, CONF0_RESET | 1 << 22, apb()),
+            Err("invert_while_sending")
         );
         assert_eq!(port.write(Tick(10), FLOW, 1, apb()), Err("sw_flow"));
         assert_eq!(
@@ -1554,7 +1696,7 @@ mod tests {
         assert_eq!(average, 241);
         assert_ne!(average, stepped);
         assert_eq!(
-            port.tx.as_ref().map(|tx| tx.end),
+            port.tx.as_ref().map(|tx| tx.bits.end()),
             Some(Tick(1000 + full + average))
         );
 
@@ -1564,7 +1706,7 @@ mod tests {
         rx.write(Tick(0), CLKDIV, 80 | (8 << 20), apb()).unwrap();
         rx.note(Tick(1000), Some(false), apb());
         assert_eq!(
-            rx.rx.as_ref().map(|frame| frame.end),
+            rx.rx.as_ref().map(|frame| frame.bits.end()),
             Some(Tick(1000 + full + average))
         );
     }
@@ -1604,7 +1746,7 @@ mod tests {
                 (4338, true),
             ]
         );
-        assert_eq!(tx.end, Tick(4824));
+        assert_eq!(tx.bits.end(), Tick(4824));
 
         let mut burst = Port::new(0);
         megabaud(&mut burst);

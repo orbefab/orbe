@@ -7,6 +7,7 @@
 //! `mpu6050/qmi8658.rs`.
 
 pub(crate) mod ahct125;
+pub(crate) mod axp2101;
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
 pub(crate) mod cst9217;
@@ -34,6 +35,7 @@ pub mod tft;
 pub(crate) mod ws2812;
 
 pub use ahct125::Ahct125;
+pub use axp2101::Axp2101;
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use detent_knob::DetentKnob;
@@ -77,6 +79,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         "qmi8658" => mpu6050::model::qmi8658::Qmi8658::WORLD,
+        "axp2101" => axp2101::model::Axp2101::WORLD,
         _ => &[],
     }
 }

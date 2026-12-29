@@ -91,7 +91,8 @@ impl I2cSent {
 /// from which the master goes on on its pins. The byte under way has had `clocks` clocks, 9 with its
 /// ACK, and the first 8 carried `bits`. `Cut` ends where the master lets both lines go inside a
 /// transfer, as a reset does, and the bus goes on on its pins too. The master held `sda` until
-/// then, the targets held SDA low if `low`, and SCL had been low since `fell`, or was high.
+/// then, the targets held SDA low if `low`, and SCL had been low since `fell`, or was high. `reset`
+/// says a reset or a lost supply did it, and not the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum I2cOp {
     Start,
@@ -109,6 +110,7 @@ pub enum I2cOp {
         sda: bool,
         low: bool,
         fell: Option<Time>,
+        reset: bool,
     },
 }
 
