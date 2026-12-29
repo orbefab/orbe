@@ -2,16 +2,16 @@
   "part": "ir-obstacle-fc51-eyes",
   "source": {
     "script": "model.py",
-    "sha256": "0a4bc5f8c3faec0406c301a21541c59fdbe26a527dab5265bffcf887d476eecb",
-    "bytes": 1804
+    "sha256": "90ce81c8a06bef6adc5566ef5bae1a0eda28b9788243a66dd6359714435ce126",
+    "bytes": 1816
   },
   "files": {
     "ir-obstacle-fc51-eyes.glb": {
-      "sha256": "81badc6c67b6e68dfb31e990d88d4148feea2c5f01d0408f0eba410010779712",
-      "bytes": 31220
+      "sha256": "a42d8a45615f50d9f70b5ce2d924890bfc603bcd58cf36f3c33df8528c07f1d8",
+      "bytes": 31600
     },
     "ir-obstacle-fc51-eyes.anchors.json": {
-      "sha256": "97df139be1d1d8ebaaff66351fa3134d9a2dffbe682e3ea6a2b6c763ca11b115",
+      "sha256": "805552b5dbf38d2444c2c11c16340a87e2f20ca0df11dac9d85b46c0fe59a5aa",
       "bytes": 524
     }
   },
@@ -19,8 +19,8 @@
     "min": [-11.3, -5.791891, 0],
     "max": [0.25, 6.491891, 5.8]
   },
-  "kept_nodes": ["lead-1", "lead-2", "lead-3", "lead-4"],
-  "draw_calls": 6,
+  "kept_nodes": [],
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -38,7 +38,7 @@
     },
     "merge": {
       "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_out": 3
     }
   }
 }

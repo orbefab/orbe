@@ -126,7 +126,7 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "devkitc-button-led": ["switch"],
   "esp32-button-led": ["switch"],
   "nano-keypad": ["keys"],
-  "nano-buzzer": ["sound", "music", "speaker", "beep", "alarm"],
+  "nano-buzzer": ["sound", "music", "speaker", "beep", "alarm", "npn", "2n2222", "2n2222a", "p2n2222a"],
   "nano-dc-motor-mosfet": ["fan"],
   "nano-servo-sweep": ["robot"],
   "nano-sd-logger": ["data logger", "memory card", "sd"],

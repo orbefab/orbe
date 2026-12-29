@@ -2,16 +2,16 @@
   "part": "flame-sensor-ky026-eye",
   "source": {
     "script": "model.py",
-    "sha256": "24e01b7a1849f1253aa3442a58fdfb339041775b10cad87415b3172a384d706f",
-    "bytes": 1477
+    "sha256": "89b68ddcbe367f5dd078230c0b6a601b7868d89aa7f86df40137ce6cb8a0308c",
+    "bytes": 1513
   },
   "files": {
     "flame-sensor-ky026-eye.glb": {
-      "sha256": "2e887e65cfdb2a68b82fb9c714aab6ae30a9c72a84c06552dde80bd64bb2751a",
-      "bytes": 22076
+      "sha256": "7999dcd25a73cb9810360bf2130c52d8d29033ab18fd4866694ed8fa66dc3e50",
+      "bytes": 22208
     },
     "flame-sensor-ky026-eye.anchors.json": {
-      "sha256": "63221109f58f9ab573543ad16a999248f79c4d2f33ad183bbb9caa029478cae4",
+      "sha256": "4c32964fddc39f56f095e03721ba760aea5071b0a807fbf15facf7986c705ab4",
       "bytes": 300
     }
   },
@@ -19,8 +19,8 @@
     "min": [-11, -2.891891, 0],
     "max": [0.25, 2.891891, 5.8]
   },
-  "kept_nodes": ["lead-1", "lead-2"],
-  "draw_calls": 3,
+  "kept_nodes": [],
+  "draw_calls": 2,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -38,7 +38,7 @@
     },
     "merge": {
       "primitives_in": 3,
-      "primitives_out": 3
+      "primitives_out": 2
     }
   }
 }

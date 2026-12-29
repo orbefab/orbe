@@ -66,6 +66,8 @@ fn start(kind: &str) -> Option<Start> {
         "sh1106" | "ssd1306" => Start::Watches(&[ssd1306::model::WATCH_VDD]),
         "st7789" | "ili9341" | "gc9a01" => Start::Watches(&[tft::model::WATCH_VCC]),
         "ws2812" => Start::Gate(&[ws2812::model::WATCH_SUPPLY]),
+        // Its latch has no supply level: RESET is read over GND, and OUT follows VCC at any volts.
+        "ne555" => Start::Always,
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"
         | "diode" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp"

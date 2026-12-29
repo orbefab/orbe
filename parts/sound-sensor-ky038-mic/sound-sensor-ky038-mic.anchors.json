@@ -2,8 +2,8 @@
   "part": "sound-sensor-ky038-mic",
   "units": "mm",
   "anchors": [
-    {"lead": 1, "node": "lead-1", "also": [], "at": [0.0, -1.27, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
-    {"lead": 2, "node": "lead-2", "also": [], "at": [0.0, 1.27, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 1, "node": "lead-1", "also": [], "at": [0.0, -1.27, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "pad"},
+    {"lead": 2, "node": "lead-2", "also": [], "at": [0.0, 1.27, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "pad"},
     {"lead": 3, "node": "feed", "also": [], "at": [-4.2, -1.6, 2.0], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
     {"lead": 4, "node": "wave", "also": [], "at": [-4.2, -0.8, 2.0], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
     {"lead": 5, "node": "charge", "also": [], "at": [-4.2, 0.0, 2.0], "axis": [0.0, 0.0, 1.0], "kind": "pad"},

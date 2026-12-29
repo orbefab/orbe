@@ -3,7 +3,7 @@
 
 Part frame: z = 0 is the board's underside, and the origin is midway between its two pads. The dome
 points to -X, past the board's end. Lead 1 (SIG) is the pad at -Y and lead 2 (GND) the one at +Y,
-2.54 apart, each anchored at its leg's end in the board. Joy-IT's photo of the KY-026 gives the
+2.54 apart, each anchored at its leg's end, a pad since it is soldered in there. Joy-IT's photo of the KY-026 gives the
 place (`# verify`).
 """
 
@@ -27,7 +27,7 @@ def _y(lead):
 
 
 def flame_sensor_ky026_eye_anchors():
-    return [glb.Anchor(lead, f"lead-{lead}", (0.0, _y(lead), 0.0)) for lead in (1, 2)]
+    return [glb.Anchor(lead, f"lead-{lead}", (0.0, _y(lead), 0.0), kind="pad") for lead in (1, 2)]
 
 
 def flame_sensor_ky026_eye_shape():

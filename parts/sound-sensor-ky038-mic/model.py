@@ -36,7 +36,7 @@ def _inside(y):
 
 
 def sound_sensor_ky038_mic_anchors():
-    legs = [glb.Anchor(lead, f"lead-{lead}", (0.0, _y(lead), 0.0)) for lead in (1, 2)]
+    legs = [glb.Anchor(lead, f"lead-{lead}", (0.0, _y(lead), 0.0), kind="pad") for lead in (1, 2)]
     return legs + [glb.Anchor(n, name, _inside(y), axis=(0.0, 0.0, 1.0), kind="pad") for n, name, y in INSIDE]
 
 

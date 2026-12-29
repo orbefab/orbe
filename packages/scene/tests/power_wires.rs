@@ -75,6 +75,7 @@ const CASES: &[Case] = &[
     case("dht22", 5.0, &["VDD"], GND),
     case("ds18b20", 5.0, &["VDD"], GND),
     case("flame-sensor-ky026", 5.0, VCC, GND),
+    case("gas-sensor-mq2", 5.0, VCC, GND),
     case("gy-521", 5.0, VCC, GND),
     case("gy-bme280", 3.3, VCC, GND),
     case("gy-bmp280", 3.3, VCC, GND),
@@ -136,10 +137,6 @@ const NOT_CASES: &[(&str, &str)] = &[
     ),
     ("cp2102n-qfn28", "its model is its serial outputs, sources"),
     ("eta6003q3q", "its model is a source"),
-    (
-        "gas-sensor-mq2",
-        "in gas its sensor joins AO to VCC under 1 kohm, so an open VCC is a doubt and no certain fault",
-    ),
     ("jc3636k718", "it holds its own charger, a source"),
     ("tlv62569-sot23-5", "its model is a source"),
     ("resonator-cstce", "its IN is a clock pin"),

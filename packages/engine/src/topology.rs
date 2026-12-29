@@ -243,7 +243,7 @@ struct Ways {
 #[derive(Clone)]
 struct Way {
     to: usize,
-    /// The resistance the step crosses, infinite through an LED.
+    /// The resistance the step crosses, infinite through an LED or a sensing element.
     ohm: f64,
     /// It is a resistor, a coil or a diode, which a GPIO feeds or sinks a part through.
     passive: bool,
@@ -308,7 +308,8 @@ impl Ways {
                 Model::Potentiometer(pot) => {
                     let ohm = pot.resistance.si.get();
                     both(0, 1, ohm);
-                    both(1, 2, ohm);
+                    // A sensing element is open at rest, so it never brings a part its supply.
+                    both(1, 2, pot.span.as_ref().map_or(ohm, |_| f64::INFINITY));
                 }
                 Model::Nmos(_) | Model::Pmos(_) => both(0, 2, 0.0),
                 Model::Relay(_) | Model::ChangeoverSwitch(_) => {

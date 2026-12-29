@@ -2,16 +2,16 @@
   "part": "sound-sensor-ky038-mic",
   "source": {
     "script": "model.py",
-    "sha256": "0359dce46e05cd7800128db6841bb5314f26232ac08894c4cadbab9aab591775",
-    "bytes": 2478
+    "sha256": "d896198c19c42f7999396144ea5746450446baf85cbf6dbf720317e4fa7dde94",
+    "bytes": 2490
   },
   "files": {
     "sound-sensor-ky038-mic.glb": {
-      "sha256": "5f6ec38b259ae2619eeaa5a2ab763d53ee8608245f211c361999caa3be6bdf9b",
-      "bytes": 23636
+      "sha256": "7a227f90e4f06d031e29a2beb213d6349da523b7d837688ffce24e8306dc56b7",
+      "bytes": 23124
     },
     "sound-sensor-ky038-mic.anchors.json": {
-      "sha256": "6f5c80e4e0dd0e6f8ba2d64e8f5c033946ceca83918a07dd902fcd93985ceadb",
+      "sha256": "0ee586cbc6e61050689ae99f9e12dace83b9b2486f9ab250439b5b976fecc23d",
       "bytes": 851
     }
   },
@@ -19,8 +19,8 @@
     "min": [-7.2, -2.991611, 0],
     "max": [0.225, 2.991611, 3.7]
   },
-  "kept_nodes": ["lead-1", "lead-2"],
-  "draw_calls": 5,
+  "kept_nodes": [],
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -38,7 +38,7 @@
     },
     "merge": {
       "primitives_in": 9,
-      "primitives_out": 5
+      "primitives_out": 3
     }
   }
 }

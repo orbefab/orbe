@@ -35,7 +35,7 @@
     "gas_part": {
       "kind": "potentiometer",
       "resistance": { "value": 11.11, "unit": "ohm", "source": { "estimate": { "note": "267 ohm at position 1, over 1/span - 1. Beside air it puts AO at four fifths of VCC, 4 V on 5 V, the top of the 2.5 to 4 V Universal Solder's sheet gives for 2000 ppm of propane." } } },
-      "span": { "value": 0.04, "unit": "1", "source": { "estimate": { "note": "Small, so that the current rises in proportion to the position, within 4 %. With a smaller one `resistance` falls under 10 ohm, and orbe would take the layer for a wire that feeds VCC." } } },
+      "span": { "value": 0.04, "unit": "1", "source": { "estimate": { "note": "Small, so that the current rises in proportion to the position, within 4 %." } } },
       "ratings": { "voltage": null },
       "pins": { "a": "A", "wiper": "A", "b": "B" },
     },

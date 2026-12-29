@@ -25,7 +25,7 @@ _TIN = tin()
 
 def ir_obstacle_fc51_eyes_anchors():
     ends = [(y + side * tht.BREADBOARD_PITCH / 2.0) for y in (CLEAR_Y, BLACK_Y) for side in (-1, 1)]
-    return [glb.Anchor(lead, f"lead-{lead}", (0.0, y, 0.0)) for lead, y in enumerate(ends, 1)]
+    return [glb.Anchor(lead, f"lead-{lead}", (0.0, y, 0.0), kind="pad") for lead, y in enumerate(ends, 1)]
 
 
 def ir_obstacle_fc51_eyes_shape():
