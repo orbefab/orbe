@@ -2,13 +2,13 @@
   "part": "trimmer-3362p",
   "source": {
     "script": "model.py",
-    "sha256": "5d76fe120feccf30793a40b0e3ab7add2c6a5c2c57aaa3aa62ebdae2b39c64ed",
-    "bytes": 3698
+    "sha256": "8b75c052b81f5408a03c16c156dc95e37061f2e3030f5c4b01720926634677ef",
+    "bytes": 4035
   },
   "files": {
     "trimmer-3362p.glb": {
-      "sha256": "e398e960c6ef00bfd9646b1cc69a24cb5bc4d3c13a379e2423aadc436dec22d7",
-      "bytes": 32180
+      "sha256": "e1fa623fa5b8c2870927009dbcc4084b99700a98b0625275656cec0ada7fc3fa",
+      "bytes": 37048
     },
     "trimmer-3362p.anchors.json": {
       "sha256": "244a64a7ec4f6723c0ae69df591c6f5a1b8f99c319ad7d27803d4c1ddf5be798",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-3.3, -3.84, -5.46],
-    "max": [3.3, 3.15, 4.88]
+    "max": [3.3, 3.15, 4.9]
   },
   "kept_nodes": ["pin-1", "pin-2", "pin-3", "rotor"],
-  "draw_calls": 5,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["rotor"]
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 5
+      "primitives_in": 6,
+      "primitives_out": 6
     }
   }
 }

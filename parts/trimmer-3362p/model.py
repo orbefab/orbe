@@ -24,7 +24,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint, tht
+from cad import glb, mark, paint, tht
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z
 
@@ -37,7 +37,10 @@ TRIM_SLOT = (2.77, 0.64, 0.89)  # long, wide, deep
 TRIM_PIN = (0.46, 5.46)  # Φ, below z = 0
 TRIM_PINS = ((1, -2.54, 3.53), (2, 0.0, 3.53 + 2.54), (3, 2.54, 3.53))  # lead, x, behind the front edge
 
+PRINT_Y = FRONT + 0.65  # the top's print, between the front edge and the rotor
+
 _BLUE = plastic("#2F63B5")
+_WHITE = plastic("#E6E8EA")
 _ROTOR = plastic("#EFEBE0")
 _TIN = tin()
 
@@ -83,6 +86,10 @@ def trimmer_3362p_shape():
             )
     children = [paint(housing.clean(), "body", _BLUE)]
     children.append(paint(_rotor(top), "rotor", _ROTOR))
+    words = []
+    for x, word, size in ((-2.55, "1", 0.95), (0.0, "3362", 0.8), (2.55, "3", 0.95)):
+        words += mark.lines(x, PRINT_Y, top, word, size)
+    children.append(paint(bd.Compound(words), "print", _WHITE))
     d, below = TRIM_PIN
     for lead, x, back in TRIM_PINS:
         children.append(paint(tht.round_lead(x, FRONT + back, -below, tall, d), f"pin-{lead}", _TIN))
