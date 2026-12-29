@@ -7,7 +7,7 @@
   },
   "files": {
     "hc595-dip16.glb": {
-      "sha256": "f2dc06bfc2f3ea4c285281fec538214d0ed479c0fb7bc63cb7ed0d86a291e775",
+      "sha256": "f914dead64d2300fb1528f7cf945a75f676cbf7eb98b0c788ea0e645e828e148",
       "bytes": 30760
     },
     "hc595-dip16.anchors.json": {
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-9.655, -3.935, -3.3],
-    "max": [9.655, 3.935, 3.741]
+    "max": [9.655, 3.935, 3.701]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-15", "lead-16", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
   "draw_calls": 19,

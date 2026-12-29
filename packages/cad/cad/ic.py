@@ -149,23 +149,25 @@ def dip(
     length, width, height = body
     wide, thick = lead
     top = standoff + height
-    whole = (0, 0, standoff + height / 2.0, length, width, height)
+    # A long top is cut into thin slivers, so a printed one sits two `PRINT_T` lower: its print
+    # stands well clear of it, and the part is no taller.
+    face_z = top - 2 * mark.PRINT_T if words else top
+    whole = (0, 0, (standoff + face_z) / 2.0, length, width, face_z - standoff)
     body_solid = chamfer_box(*whole, 2 * EDGE) if words else box(*whole)
     radius = min(1.1, width * 0.17)
     if notch:
         # A half-round moulded notch in the top of the -X end.
-        body_solid -= bd.Pos(-length / 2.0, 0, top) * bd.Cylinder(radius, 2 * NOTCH_DEEP)
+        body_solid -= bd.Pos(-length / 2.0, 0, face_z) * bd.Cylinder(radius, 2 * NOTCH_DEEP)
     children = [paint(body_solid, "body", face)]
     if notch:
         # Its floor is shaded apart from the top, so it shows from straight above too.
         turns = [math.radians(-90.0 + 15.0 * k) for k in range(13)]
-        floor = top - NOTCH_DEEP + mark.PRINT_T
+        floor = face_z - NOTCH_DEEP + mark.PRINT_T
         rim = [bd.Vector(-length / 2.0 + radius * math.cos(t), radius * math.sin(t), floor) for t in turns]
         children.append(paint(bd.Face(bd.Wire.make_polygon(rim, close=True)), "notch", DIMPLE))
     if words:
-        # A long top is cut into thin slivers, so its print stands further clear of it.
-        children.append(label(words, 0.3, 0, top + 2 * mark.PRINT_T, length * 0.55, width * 0.45))
-        children.append(dimple(-length / 2.0 + 2.1, -width / 2.0 + 1.25, top, 0.55))
+        children.append(label(words, 0.3, 0, top, length * 0.55, width * 0.45))
+        children.append(dimple(-length / 2.0 + 2.1, -width / 2.0 + 1.25, face_z, 0.55))
     mid = standoff + height / 2.0
     anchors = []
     y_leg = row / 2.0

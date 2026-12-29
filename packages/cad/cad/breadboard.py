@@ -154,11 +154,13 @@ def shape(columns, rail_groups, size, label):
     y, wide = SEAM
     seams = [_face(*_square(0, side * y, height + mark.PRINT_T, length, wide)) for side in (-1, 1)]
     print_ = []
-    letter_x = (columns + 1) / 2.0 * PITCH + 0.05
+    # g and j hang below their line, toward +X, so the two ends stand differently off their holes.
+    end_column = (columns - 1) / 2.0 * PITCH
+    ends = ((-1, end_column + 2.62), (1, min(end_column + 2.6, length / 2.0 - 1.8)))
     for r in ROWS:
         _, y = terminal_xy(columns, 1, r)
-        for end in (-1, 1):
-            print_ += mark.lines(end * letter_x, y, height, r, LETTER_SIZE, rotation=90)
+        for end, x in ends:
+            print_ += mark.lines(end * x, y, height, r, LETTER_SIZE, rotation=90)
     for c in [1, *range(5, columns + 1, 5)]:
         for side, r in ((-1, "a"), (1, "j")):
             x, y = terminal_xy(columns, c, r)

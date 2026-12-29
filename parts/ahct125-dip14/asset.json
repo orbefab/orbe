@@ -7,8 +7,8 @@
   },
   "files": {
     "ahct125-dip14.glb": {
-      "sha256": "cf55bb7e24491ba5335fe02e43b8c363499f803f09b06bede2e3674ab5671d67",
-      "bytes": 28364
+      "sha256": "a21638c40e261dbf542ccc0c2d6ca315766ddf79d43b2dc50ede0c7e63d86d67",
+      "bytes": 28368
     },
     "ahct125-dip14.anchors.json": {
       "sha256": "da0c41feb5af98c6c068116ab12f4b41edf8635545e59b8f05053b1199ca484f",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-9.655, -3.935, -3.3],
-    "max": [9.655, 3.935, 3.87]
+    "max": [9.655, 3.935, 3.83]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
   "draw_calls": 17,

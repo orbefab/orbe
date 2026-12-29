@@ -7,7 +7,7 @@
   },
   "files": {
     "atmega328p-dip28.glb": {
-      "sha256": "1a273a58bd4d955ad20533da66d51e846fdf09fc2d09715e9c2c9f8a563c956a",
+      "sha256": "7bf9ed14de41059b52672bdd98b846c0455bc5c6d67e070dc0e3c11d761001e5",
       "bytes": 46796
     },
     "atmega328p-dip28.anchors.json": {
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-17.335, -3.935, -3.3],
-    "max": [17.335, 3.935, 3.868]
+    "max": [17.335, 3.935, 3.828]
   },
   "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-15", "lead-16", "lead-17", "lead-18", "lead-19", "lead-2", "lead-20", "lead-21", "lead-22", "lead-23", "lead-24", "lead-25", "lead-26", "lead-27", "lead-28", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
   "draw_calls": 31,
