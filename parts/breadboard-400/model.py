@@ -27,7 +27,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(f"usage: {Path(__file__).name} <output-folder>")
     glb.write(
-        breadboard.shape(COLUMNS, RAIL_GROUPS, SIZE, "breadboard_400", every=1),
+        breadboard.shape(COLUMNS, RAIL_GROUPS, SIZE, "breadboard_400"),
         "breadboard-400",
         breadboard.anchors(COLUMNS, RAIL_GROUPS, SIZE[2]),
         Path(sys.argv[1]),

@@ -45,7 +45,7 @@ BEVEL = 1.6  # square, the chamfer round the opening  # verify
 GROOVE = (2.6, 1.5)  # centre channel wide, deep  # verify
 SEAM = (18.3, 0.22)  # |y| and width of the line where a rail strip clips onto the middle  # verify
 STRIPE = 0.6  # wide
-NUMBER_SIZE = 1.75  # the column numbers, turned to read along the board's short side
+NUMBER_SIZE = 2.2  # the column numbers, turned to read along the board's short side
 NUMBER_LONG = 3.2  # how long a number may be, between its holes and the seam
 NUMBER_OFF = 2.6  # from row a or j to a number's middle
 LETTER_SIZE = 1.9  # the most that stays on the board and clear of the end holes
@@ -133,9 +133,9 @@ def holes_drawn(columns, rail_groups, height):
     )
 
 
-def shape(columns, rail_groups, size, label, every=5):
+def shape(columns, rail_groups, size, label):
     """The painted breadboard: white body, red and blue rails, grey print. Column 1 and each
-    column that `every` divides are numbered."""
+    fifth column are numbered."""
     length, width, height = size
     shell = body(length, width, height)
     bevels, openings = holes_drawn(columns, rail_groups, height)
@@ -159,7 +159,7 @@ def shape(columns, rail_groups, size, label, every=5):
         _, y = terminal_xy(columns, 1, r)
         for end in (-1, 1):
             print_ += mark.lines(end * letter_x, y, height, r, LETTER_SIZE, rotation=90)
-    for c in sorted({1, *range(every, columns + 1, every)}):
+    for c in [1, *range(5, columns + 1, 5)]:
         for side, r in ((-1, "a"), (1, "j")):
             x, y = terminal_xy(columns, c, r)
             print_ += mark.lines(x, y + side * NUMBER_OFF, height, str(c), NUMBER_SIZE, rotation=90, fit=NUMBER_LONG)
