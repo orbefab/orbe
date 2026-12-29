@@ -101,7 +101,7 @@ fn esp32s3() -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// One wiring: the sketch's function, the parts, with what sets each, and the wires. `want` is what
-/// the sketch prints and the part `m` then shows. `way` is how `line`, a pin of `m`, runs, and is
+/// the sketch prints and the part `m` then shows. A wire takes its length after a `/`. `way` is how `line`, a pin of `m`, runs, and is
 /// empty where no message could carry it. `warns` is each warning every board gives.
 struct Case {
     name: &'static str,
@@ -137,6 +137,8 @@ const CASES: &[Case] = &[
     Case { name: "i2c display", choice: 1, parts: "m=oled-ssd1306-128x64", wires: "b.SDA-m.SDA b.SCL-m.SCL b.5V-m.VCC b.GND-m.GND", line: "m__display.logic.SCL", way: "messages", want: "3C answers, 68 silent, 76 silent, 2 bytes lit", warns: "" },
     Case { name: "spi max7219", choice: 2, parts: "m=max7219-matrix-8x8", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.5V-m.VCC b.GND-m.GND", line: "m__matrix.logic.CLK", way: "messages", want: "34 bytes lit", warns: "" },
     Case { name: "spi max7219 behind a level shifter", choice: 2, parts: "m=max7219-matrix-8x8 s=ahct125-dip14", wires: "b.CK-s.A1 s.Y1-m.CLK b.MO-s.A2 s.Y2-m.DIN b.CS-s.A3 s.Y3-m.CS b.5V-m.VCC b.GND-m.GND b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A4", line: "m__matrix.logic.CLK", way: "edges", want: "34 bytes lit", warns: "" },
+    Case { name: "spi max7219 chain at 8 MHz", choice: 11, parts: "m1=max7219-matrix-8x8 m2=max7219-matrix-8x8", wires: "b.CK-m1.CLK b.MO-m1.DIN b.CS-m1.CS b.5V-m1.VCC b.GND-m1.GND m1.CLK-m2.CLK m1.DOUT-m2.DIN m1.CS-m2.CS b.5V-m2.VCC b.GND-m2.GND", line: "m2__matrix.logic.CLK", way: "messages", want: "34 bytes lit", warns: "" },
+    Case { name: "spi max7219 chain at 8 MHz on a long wire", choice: 11, parts: "m1=max7219-matrix-8x8 m2=max7219-matrix-8x8", wires: "b.CK-m1.CLK b.MO-m1.DIN b.CS-m1.CS b.5V-m1.VCC b.GND-m1.GND m1.CLK-m2.CLK m1.DOUT-m2.DIN/2m m1.CS-m2.CS b.5V-m2.VCC b.GND-m2.GND", line: "", way: "", want: "34 bytes lit", warns: "net.slow_edge@net.m1__DOUT" },
     Case { name: "spi 74hc595", choice: 2, parts: "m=hc595-dip16", wires: "b.CK-m.SRCLK b.MO-m.SER b.CS-m.RCLK b.IO-m.VCC b.IO-m.SRCLR b.GND-m.GND b.GND-m.OE", line: "m.logic.SRCLK", way: "messages", want: "QA to QH 10100101", warns: "" },
     Case { name: "spi display", choice: 9, parts: "m=lcd-st7789-240x240", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "m__display.logic.SCL", way: "messages", want: "2 bytes lit", warns: "" },
     Case { name: "spi display with 22 pF on its clock", choice: 9, parts: "m=lcd-st7789-240x240 c=capacitor-ceramic-disc/capacitance/22p", wires: "b.CK-c.a b.GND-c.b b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "", way: "", want: "2 bytes lit", warns: "" },
@@ -175,6 +177,8 @@ const DIFFERENCES: &[Difference] = &[
     (&["neopixels with a pull-up to 5 V"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO4"], Real("the resistor lifts a 3.3 V pin over its supply")),
     (&["single neopixels in a row", "single neopixels with a resistor between two", "single neopixels with a level shifter between two", "single neopixels on two supplies", "single neopixels, one without its ground"], &[DEVKIT, N16R8], &["warns chip.input_level@m1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
     (&["spi max7219", "shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["spi max7219 chain at 8 MHz", "spi max7219 chain at 8 MHz on a long wire"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m1__matrix.pin.DIN", "warns chip.input_level@m1__matrix.pin.LOAD", "warns chip.input_level@m2__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["spi max7219 chain at 8 MHz", "spi max7219 chain at 8 MHz on a long wire"], &[DEVKIT, N16R8], &["warns chip.input_level@m1__matrix.pin.CLK", "warns chip.input_level@m2__matrix.pin.CLK"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["pulse of an hc-sr04"], &[DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["pulse of an hc-sr04"], &[CLASSIC], &["warns rating.voltage@b__mod__u1.pin.GPIO18"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
@@ -191,7 +195,7 @@ const DIFFERENCES: &[Difference] = &[
     (&["spi 74hc595"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
     (&["spi 74hc595"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
     (&["spi max7219 behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["spi max7219"], &[CLASSIC], &["runs as edges", FALSE_NOTE], Fault("an ESP32's SPI hardware sends a MAX7219 no message, and the note says it does")),
+    (&["spi max7219", "spi max7219 chain at 8 MHz"], &[CLASSIC], &["runs as edges", FALSE_NOTE], Fault("an ESP32's SPI hardware sends a MAX7219 no message, and the note says it does")),
     (&["spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
     (&["spi display with 22 pF on its clock"], &[CLASSIC, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("a display takes messages alone, and the capacitor lets none through")),
     (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
@@ -478,15 +482,19 @@ fn open(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> (Value, Se
     let choice = (0..4)
         .filter(|bit| case.choice >> bit & 1 == 1)
         .map(|bit| (format!("b.C{bit}"), "b.GND"));
-    let wires: Vec<[String; 2]> = (case
-        .wires
-        .split(' ')
-        .map(|wire| wire.split_once('-').unwrap()))
-    .map(|(a, b)| [pin(a), pin(b)])
-    .chain(choice.map(|(a, b)| [pin(&a), pin(b)]))
-    .chain((socket.is_empty()).then(|| ["usb.VBUS".into(), pin("b.5V")]))
-    .chain((socket.is_empty()).then(|| ["usb.GND".into(), "b.GND".into()]))
-    .collect();
+    let wires: Vec<Value> = (case.wires.split(' '))
+        .map(|wire| {
+            let (wire, length) = wire.split_once('/').unwrap_or((wire, ""));
+            let (a, b) = wire.split_once('-').unwrap();
+            match length {
+                "" => json!([pin(a), pin(b)]),
+                length => json!([pin(a), pin(b), { "length": length }]),
+            }
+        })
+        .chain(choice.map(|(a, b)| json!([pin(&a), pin(b)])))
+        .chain((socket.is_empty()).then(|| json!(["usb.VBUS", pin("b.5V")])))
+        .chain((socket.is_empty()).then(|| json!(["usb.GND", "b.GND"])))
+        .collect();
     let place = match *socket {
         "" => json!({ "at": [100, 0, 0] }),
         socket => json!({ "mate": format!("b.{socket}") }),
