@@ -10,9 +10,9 @@ use serde::Deserialize;
 use orbe_espressif::esp32::{self as chip_crate, Boot, Bridge, Revision};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware, WireRatings, WireTx,
-    chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
-    resolve_ratings, resolve_tx_draw,
+    BROWN_OUT_BAND_V, CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware,
+    WireRatings, WireTx, chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings,
+    resolve_cpu_draw, resolve_ratings, resolve_tx_draw,
 };
 use crate::active::Chip;
 use crate::blob::{Blob, Blobs, Role};
@@ -45,11 +45,6 @@ const SUPPLY_OFF_V: f64 = 2.3;
 /// 0.6 V. The sheet gives no hysteresis, so the band between the two is the hysteresis.
 const CHIP_PU_HIGH: f64 = 0.75;
 const CHIP_PU_LOW_V: f64 = 0.6;
-
-/// Volt. How far over a level of its brown-out detector the supply rises before the detector takes
-/// it as back over it. No Espressif document gives a figure, so this is an assumption, a fifth of
-/// the 0.05 V a chip's level may be off by.
-const BROWN_OUT_BAND_V: f64 = 0.01;
 
 /// The pads with no output and no pulls. Datasheet v5.3, Section 2.2.
 const INPUT_ONLY: Range<u8> = 34..40;

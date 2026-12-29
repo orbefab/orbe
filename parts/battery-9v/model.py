@@ -21,7 +21,7 @@ import build123d as bd
 from cad import glb, paint
 from cad.color import gold, nickel, plastic
 from cad.geom import box, fillet_polyline
-from cad.mark import text
+from cad.mark import PRINT_T, print_face
 
 BODY_L = 46.4
 BODY_W = 26.5
@@ -106,7 +106,7 @@ def _wire(lead):
     ]
     path = fillet_polyline(points, radius=0.9)
     plane = bd.Plane(origin=path @ 0, z_dir=path % 0)
-    return bd.sweep(plane * bd.Circle(WIRE_D / 2.0), path)
+    return bd.sweep(plane * bd.RegularPolygon(WIRE_D / 2.0, 8), path)
 
 
 def _connector():
@@ -122,8 +122,9 @@ def battery_9v_shape():
     gold_section = _rounded_x_prism(BODY_X0, GOLD_X1, BODY_W, BODY_H, CORNER_R)
     black_section = _rounded_x_prism(GOLD_X1 - 0.05, BODY_X1, BODY_W, BODY_H, CORNER_R)
     end_plate = box(BODY_X1 - 0.1, 0, BODY_H / 2.0, 0.3, BODY_W - 3.0, BODY_H - 3.0)
-    polarity_marks = text(BODY_X0 + 6.5, -6.5, BODY_H, "+", 4.2) + text(BODY_X0 + 6.5, 6.5, BODY_H, "-", 4.2)
-    label_mark = text(5.0, 0.0, BODY_H, "9V", 6.5)
+    top = BODY_H + PRINT_T
+    polarity_marks = print_face(BODY_X0 + 6.5, -6.5, top, "+", 4.2) + print_face(BODY_X0 + 6.5, 6.5, top, "-", 4.2)
+    label_mark = print_face(5.0, 0.0, top, "9V", 6.5)
     children = [
         paint(gold_section, "gold-band", _GOLD_BAND),
         paint(black_section, "body", _BLACK_WRAP),

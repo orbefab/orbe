@@ -2,13 +2,13 @@
   "part": "battery-9v",
   "source": {
     "script": "model.py",
-    "sha256": "589bc29d0981d59eaf55c967d0df94087f282fbecd29b0ff4e40db59a40922eb",
-    "bytes": 4950
+    "sha256": "e5537be6e9050472817de738723fafb54f916d055eba6be06b692cecaee78b8c",
+    "bytes": 5012
   },
   "files": {
     "battery-9v.glb": {
-      "sha256": "b892b9e3b639b1f33de0a4486b9c95b423038d030ddc32aaabfb0dd4a029a77f",
-      "bytes": 169512
+      "sha256": "a2e0c39c676aceb722f3b3e1d7217be9fb4032eafdf151b326858ff2105ffcb1",
+      "bytes": 81168
     },
     "battery-9v.anchors.json": {
       "sha256": "0e752caecbecc8003c506aec2fe772a90b3d9f736525960f69a25d4f6aae1fed",

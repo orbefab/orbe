@@ -43,7 +43,7 @@ use crate::s3::i2c::Armed;
 use crate::s3::rng::{RNG_EN, Rng};
 use crate::s3::wifi::{Heard, Radio, Received, Store};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
-use crate::sleep::Sleeping;
+use crate::sleep::{self, Sleeping};
 
 /// Why a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1261,10 +1261,10 @@ impl Soc {
         let refused = |what| Err(Refused::Setting("the RTC controller", what));
         let deep = self.kept.read(kept::DIG_PWC).expect("a kept register") >> 31 != 0;
         let sources = self.rtc.wake_sources()?;
-        if deep && sources & rtc::GPIO != 0 {
+        if deep && sources & sleep::GPIO != 0 {
             return refused("a wake from a deep sleep by GPIO");
         }
-        if sources & rtc::EXT0 != 0 && !self.rtc_pins_powered() {
+        if sources & sleep::EXT0 != 0 && !self.rtc_pins_powered() {
             return refused("a wake by ext0 with the power of the RTC pins off");
         }
         if self.rtc.rejects(now, deep, &self.pins)? {
@@ -1337,13 +1337,13 @@ impl Soc {
         self.settle(at);
         let now = self.stamp(at);
         let sources = self.rtc.wake_sources().expect("a sleep that was asked for");
-        let ext1 = if sources & rtc::EXT1 != 0 {
+        let ext1 = if sources & sleep::EXT1 != 0 {
             self.rtc.ext1_pads()
         } else {
             0
         };
         self.pins
-            .watched_asleep(now, sources & rtc::EXT0 != 0, ext1);
+            .watched_asleep(now, sources & sleep::EXT0 != 0, ext1);
         self.redraw(now);
         let asleep = self.rtc.sleep(now, deep);
         if deep {
@@ -1366,7 +1366,7 @@ impl Soc {
     /// The wake sources up at `now`, in a sleep. The pads that `ext1` finds stay in its status.
     pub(crate) fn wakes(&mut self, now: Tick) -> u32 {
         let up = self.rtc.up(now, &self.pins);
-        if up & rtc::EXT1 != 0 {
+        if up & sleep::EXT1 != 0 {
             self.rtc.note_ext1(&self.pins);
         }
         up

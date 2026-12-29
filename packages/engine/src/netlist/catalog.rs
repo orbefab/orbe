@@ -524,7 +524,7 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
         "detent_knob" => {
             <crate::device::detent_knob::model::DetentKnob as orbe_model::Device>::INPUTS
         }
-        "mpu6050" => <crate::device::mpu6050::model::Mpu6050 as orbe_model::Device>::INPUTS,
+        "mpu6050" | "qmi8658" => &crate::device::mpu6050::model::axes::AXES,
         #[cfg(feature = "test-live")]
         "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
@@ -535,8 +535,8 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
         Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219,
-        Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916,
-        Ws2812,
+        Mpu6050, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789,
+        St77916, Ws2812,
     };
 
     match chip {
@@ -555,6 +555,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
         Chip::Bmp280(_) | Chip::Bme280(_) => &Bmp280::PINS,
         Chip::Mpu6050(_) => &Mpu6050::PINS,
+        Chip::Qmi8658(_) => &Qmi8658::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
         Chip::HcSr04(_) => &HcSr04::PINS,
@@ -588,6 +589,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::HcSr501(part) => &part.pins,
         Chip::Bmp280(part) | Chip::Bme280(part) => &part.pins,
         Chip::Mpu6050(part) => &part.pins,
+        Chip::Qmi8658(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::Ahct125(part) => &part.pins,
         Chip::HcSr04(part) => &part.pins,
@@ -752,6 +754,9 @@ define_kinds! {
         Mpu6050, "mpu6050",
             crate::device::mpu6050::WireMpu6050, crate::device::mpu6050::resolve_mpu6050,
             &crate::device::Mpu6050::PINS;
+        Qmi8658, "qmi8658",
+            crate::device::mpu6050::WireMpu6050, crate::device::qmi8658::resolve_qmi8658,
+            &crate::device::Qmi8658::PINS;
         Esp32 required crate::mcu::Esp32::REQUIRED, "esp32",
             crate::mcu::esp32::WireEsp32, crate::mcu::esp32::resolve_esp32,
             &crate::mcu::Esp32::PINS;

@@ -2,13 +2,13 @@
   "part": "pmos-irf9540n-to220",
   "source": {
     "script": "model.py",
-    "sha256": "52d441416fd551790940d72bd69c4ae75a3ac5e74fcf92e3e66af6384f4d4c92",
-    "bytes": 2295
+    "sha256": "ae3bcdb290b8e9542d6e0ada8da7176854cdbc7e98e7d705eb957bdb454afbe0",
+    "bytes": 1981
   },
   "files": {
     "pmos-irf9540n-to220.glb": {
-      "sha256": "cb56b5548353624fd6747d6d16351387305cd8d4f8cba613836e5122cf4657ac",
-      "bytes": 76208
+      "sha256": "eb2b9fe663cdfba52ce4255ec47c421c6159fa5bfbc83bd957d297fcbfcd98c1",
+      "bytes": 16740
     },
     "pmos-irf9540n-to220.anchors.json": {
       "sha256": "33f9a7dd000c18cd494c31447551a94754c22dd120d514c7bc5658ba4a3189a7",
@@ -20,7 +20,7 @@
     "max": [5, 2.25, 15.65]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3"],
-  "draw_calls": 6,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 6,
-      "primitives_out": 6
+      "primitives_in": 7,
+      "primitives_out": 7
     }
   }
 }

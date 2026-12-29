@@ -27,7 +27,7 @@ def _cap():
     with bd.BuildSketch() as sketch:
         bd.RectangleRounded(CAP_W, CAP_H, 1.0)
     solid = bd.extrude(sketch.sketch, amount=CAP_Z)
-    return bd.fillet(solid.edges().filter_by(lambda e: e.center().Z > CAP_Z - 0.1), 0.35)
+    return bd.chamfer(solid.edges().filter_by(lambda e: e.center().Z > CAP_Z - 0.1), 0.3)
 
 
 def keypad_4x4_key_shape():

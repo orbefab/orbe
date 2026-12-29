@@ -114,7 +114,7 @@ fn target(circuit: &Circuit, lines: [NetId; 2], address: u8, x: &Solution) -> Op
         let on = (chip.takes.i2c).is_some_and(|take| [take.scl, take.sda] == lines);
         let own = chip.core.i2c_bus().filter(|_| on).map(|bus| {
             let up = |watch: usize| chip.watches[watch].rise.at(x) > 0.0;
-            bus.address + u8::from(bus.address_high.is_some_and(up))
+            bus.answers(up)
         });
         own == Some(address)
     })

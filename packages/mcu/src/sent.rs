@@ -153,9 +153,9 @@ pub struct I2cWatches {
 /// The watches of one target on an armed bus.
 #[derive(Clone, Debug)]
 pub struct I2cTargetWatches {
-    /// Its address, and the watch of the pin that adds 1 to it while high.
+    /// Its address, and the watch of the pin that picks another while high, with that one.
     pub address: u8,
-    pub address_high: Option<usize>,
+    pub address_high: Option<(usize, u8)>,
     /// Its supplies, all high while it is on.
     pub power: Vec<usize>,
 }
@@ -173,6 +173,9 @@ impl I2cTargetWatches {
     /// The address it answers on `levels`, while it is on.
     fn answers(&self, levels: &[bool]) -> Option<u8> {
         let on = self.power.iter().all(|&watch| levels[watch]);
-        on.then(|| self.address + u8::from(self.address_high.is_some_and(|watch| levels[watch])))
+        on.then(|| match self.address_high {
+            Some((watch, address)) if levels[watch] => address,
+            _ => self.address,
+        })
     }
 }

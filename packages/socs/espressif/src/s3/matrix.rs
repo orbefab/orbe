@@ -24,6 +24,8 @@ const GPIO: u32 = 16;
 pub(crate) const SPI: [u32; 2] = [21, 22];
 /// `ETS_I2C_EXT0_INTR_SOURCE` and `ETS_I2C_EXT1_INTR_SOURCE`.
 pub(crate) const I2C_EXT: [u32; 2] = [42, 43];
+/// `ETS_RTC_CORE_INTR_SOURCE`.
+const RTC_CORE: u32 = 39;
 /// `ETS_RMT_INTR_SOURCE`.
 pub(crate) const RMT: u32 = 40;
 /// `ETS_TG0_WDT_LEVEL_INTR_SOURCE` and `ETS_TG1_WDT_LEVEL_INTR_SOURCE`.
@@ -106,9 +108,10 @@ impl Matrix {
     }
 
     /// The levels of the sources no settle moves, bit `n` for source `n`, with `watchdogs` each
-    /// timer group's watchdog line and `gpio` the GPIO line.
-    pub(crate) fn sources(&self, watchdogs: [bool; 2], gpio: bool) -> u128 {
+    /// timer group's watchdog line, `gpio` the GPIO line and `rtc` `RTC_CNTL`'s.
+    pub(crate) fn sources(&self, watchdogs: [bool; 2], gpio: bool, rtc: bool) -> u128 {
         u128::from(gpio) << GPIO
+            | u128::from(rtc) << RTC_CORE
             | u128::from(watchdogs[0]) << TG_WDT[0]
             | u128::from(watchdogs[1]) << TG_WDT[1]
             | u128::from(self.from_cpu) << FROM_CPU_INTR0
@@ -148,19 +151,25 @@ mod tests {
         matrix.write_from_cpu(FROM_CPU.start() + 4, 1);
         assert_eq!(matrix.read(CORE1 + 4 * from_cpu_1, 0), Some(16));
         assert_eq!(
-            matrix.lines(App, matrix.sources([false; 2], false)),
+            matrix.lines(App, matrix.sources([false; 2], false, false)),
             1 << 16
         );
         matrix.write(CORE1 + 4 * from_cpu_1, 2);
         assert_eq!(matrix.read(4 * from_cpu_1, 0), Some(0), "the PRO CPU's map");
-        assert_eq!(matrix.lines(App, matrix.sources([false; 2], false)), 1 << 2);
-        assert_eq!(matrix.lines(Pro, matrix.sources([false; 2], false)), 1 << 0);
+        assert_eq!(
+            matrix.lines(App, matrix.sources([false; 2], false, false)),
+            1 << 2
+        );
+        assert_eq!(
+            matrix.lines(Pro, matrix.sources([false; 2], false, false)),
+            1 << 0
+        );
         assert!(!matrix.routes_to(Pro, NMI));
         matrix.write(CORE1 + 4 * SPI[0], u32::from(NMI));
         assert!(matrix.routes_to(App, NMI) && !matrix.routes_to(Pro, NMI));
         let status = matrix.read(
             CORE1 + STATUS.start() + 8,
-            matrix.sources([false; 2], false),
+            matrix.sources([false; 2], false, false),
         );
         assert_eq!(
             status,

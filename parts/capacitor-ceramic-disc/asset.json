@@ -2,13 +2,13 @@
   "part": "capacitor-ceramic-disc",
   "source": {
     "script": "model.py",
-    "sha256": "71073aef2327c91a3d189d88bce933bbe51f4a3b07d108878d1225d4de3a78ea",
-    "bytes": 2102
+    "sha256": "3139efc1f87df227e5e2e34bf077c809759a7fabf28db2a2bec21767748b98eb",
+    "bytes": 2900
   },
   "files": {
     "capacitor-ceramic-disc.glb": {
-      "sha256": "efb8996615ff2ae955b01cff398ee759409f6bc9d38bf8a89e30cd00ef5f5383",
-      "bytes": 39548
+      "sha256": "5494b69ad67c517767acb3d34d936fa1a98f5aeb3bf3b591dba3468a9822b90c",
+      "bytes": 45852
     },
     "capacitor-ceramic-disc.anchors.json": {
       "sha256": "f6bb7b823499867fa2f7d433baac921dca67fd0459594945c017fbfeac6bad92",
@@ -16,8 +16,8 @@
     }
   },
   "box": {
-    "min": [-2.75, -1.27, -20],
-    "max": [2.75, 1.25, 7.492311]
+    "min": [-3.148303, -1.27, -20],
+    "max": [3.15, 1.25, 7.49454]
   },
   "kept_nodes": ["lead-1", "lead-2"],
   "draw_calls": 4,
@@ -31,7 +31,7 @@
     },
     "seating": {
       "lowest_node": "disc",
-      "z_mm": 2.007689
+      "z_mm": 2
     },
     "names": {
       "nodes": []

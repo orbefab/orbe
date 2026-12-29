@@ -2,13 +2,13 @@
   "part": "usb-b-socket",
   "source": {
     "script": "model.py",
-    "sha256": "419b9d6a29c8e73889941bb6c72134d236428794e139bc11dece88438a662a87",
-    "bytes": 2483
+    "sha256": "5fbd4a9a262dc1a99e45900f633a033936f3b5f28f5f3a0ea85ba72ee6f75be0",
+    "bytes": 3166
   },
   "files": {
     "usb-b-socket.glb": {
-      "sha256": "41d259fc929416bbff54cc611d782e3b18d34abd20d70f7d68ebf4e63ad1ea71",
-      "bytes": 6056
+      "sha256": "9a4e02af4a05406955d417d23add32519aa7c2bfdf8963e9b1ddca08615dac32",
+      "bytes": 7364
     },
     "usb-b-socket.anchors.json": {
       "sha256": "6baebc5c5719136ae0c4b88a0367f0d5ecd67ea6acc11761d079025bb60c921d",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-8, -6.15, -3],
-    "max": [8, 6.15, 10.9]
+    "max": [8, 6.15, 10.92]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6"],
-  "draw_calls": 8,
+  "draw_calls": 9,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 8,
-      "primitives_out": 8
+      "primitives_in": 9,
+      "primitives_out": 9
     }
   }
 }

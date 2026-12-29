@@ -5,6 +5,7 @@ Every part built from these sits on its seating plane: the board's or
 breadboard's top on z = 0, leads down -Z.
 """
 
+import math
 from itertools import pairwise
 
 import build123d as bd
@@ -284,6 +285,24 @@ def to92(
         x_tip = x_body if formed is None else (k - mid) * formed
         leads[name] = _to92_lead(x_body, x_tip, y_lead, standoff, -below, lead, t)
     return body, leads
+
+
+_MOULD = plastic("#35353A")
+_NUMBER = plastic("#E8E8E8")
+
+
+def to220_face(y, number):
+    """What a TO-220's face at `y` shows toward -Y: the round mould mark near the tab, and the
+    part's number below it, as large as the face takes."""
+    turn = bd.Pos(0, y, 0) * bd.Rot(90, 0, 0)
+    turns = [math.radians(30.0 * k) for k in range(12)]
+    rim = [bd.Vector(0.9 * math.cos(t), 7.4 + 0.9 * math.sin(t), mark.PRINT_T) for t in turns]
+    dimple = bd.Face(bd.Wire.make_polygon(rim, close=True))
+    words = mark.strokes(0.0, 4.4, 0.0, number, 1.8, fit=8.8)
+    return [
+        paint(turn * dimple, "dimple", _MOULD),
+        paint(bd.Compound([turn * face for face in words]), "mark", _NUMBER),
+    ]
 
 
 def to220(

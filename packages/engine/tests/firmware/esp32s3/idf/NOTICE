@@ -10,6 +10,10 @@ screen/dependencies.lock and screen_psram/dependencies.lock pin:
 lvgl/lvgl 9.3.0, espressif/esp_lcd_st77916 2.0.2, and espressif/cmake_utilities 0.5.3, which only
 the build uses.
 
+The deepsleep app is built the same way by hand, with idf.py set-target esp32s3 and idf.py build. It
+is kept in packages/scene/tests/fixtures/esp32s3-idf-deepsleep, as app.bin.delta. The app is
+160736 bytes with SHA-256 9455e2c0c13b26272df99ca4ab2197b7e059811eb4a5f2de88494bc2dba9776c.
+
 The app images link ESP-IDF's components. They are under the Apache License 2.0, whose text is
 LICENSE-APACHE at the root of this repository, apart from the files whose headers name other
 terms. Among those, the FreeRTOS kernel is under the MIT License, reproduced with its notice in
