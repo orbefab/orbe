@@ -1,5 +1,5 @@
 // A CST9217 touch controller through lewisxhe's SensorLib, set up as its example does. It prints
-// each new point of the finger, and "up" once it is off.
+// each new point of the finger, draws for a while after it, and prints "up" once it is off.
 #include <TouchDrv.hpp>
 #include <Wire.h>
 
@@ -8,6 +8,8 @@ const int SDA_PIN = 9, SCL_PIN = 10, INT_PIN = 7, RST_PIN = 8;
 const int BY_INTERRUPT = 4;
 // Low puts the chip to sleep. High wakes it, which resets it.
 const int AWAKE = 5;
+// A frame on the screen. A report then lands while the next read runs.
+const int DRAW_US = 17000;
 
 TouchDrvCST92xx touch;
 volatile bool called;
@@ -36,8 +38,12 @@ void show(int x, int y) {
   if (x == lastX && y == lastY) return;
   lastX = x;
   lastY = y;
-  if (x < 0) Serial.println("up");
-  else Serial.printf("at %d %d\n", x, y);
+  if (x < 0) {
+    Serial.println("up");
+    return;
+  }
+  Serial.printf("at %d %d\n", x, y);
+  delayMicroseconds(DRAW_US);
 }
 
 void loop() {

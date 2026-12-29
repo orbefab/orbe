@@ -2,7 +2,7 @@
 //! `RST`. This file is its netlist struct, its JSON wire type, its row in the device table, and
 //! the electrical side: `SDA` and `INT` are open drain, and `SCL` is an input the part does not
 //! hold. The host's I2C engine runs the bus at address 0x15. The `cst9217` has the same netlist
-//! struct and electrical side.
+//! struct and electrical side, and a pull-up on `RST` beside it.
 
 pub(crate) mod model;
 #[cfg(test)]
@@ -29,12 +29,12 @@ use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resol
 use crate::ratings::{PinRatings, SupplyMin};
 use crate::watch::{Guaranteed, Signal, Watch};
 
-const VCC: usize = 0;
-const GND: usize = 1;
+pub(crate) const VCC: usize = 0;
+pub(crate) const GND: usize = 1;
 const SCL: usize = 2;
-const SDA: usize = 3;
-const INT_PIN: usize = 4;
-const RST: usize = 5;
+pub(crate) const SDA: usize = 3;
+pub(crate) const INT_PIN: usize = 4;
+pub(crate) const RST: usize = 5;
 
 /// 7-bit address. A write byte is 0x2A and a read byte is 0x2B.
 const ADDRESS: u8 = 0x15;

@@ -2,8 +2,11 @@
 //! its public drivers use, its touch report, `INT`, `RST` and sleep. The host's I2C engine runs
 //! `SCL` and `SDA` and hands this device each transfer's bytes.
 //!
-//! No CST9217 datasheet is public, so each fact below names where it comes from.
+//! Each fact below names where it comes from.
 //!
+//! - `Sheet` is Hynitron's CST9217 datasheet V1.0 of 2022-08-11, in Chinese, as `docs/CST9217.pdf`
+//!   of ScripTerasu/cst92xx-touch-driver at 0e4cede38d. It has the supply, the scan rate, the
+//!   start and the ways out of sleep, but no register and no command.
 //! - `SensorLib` is lewisxhe/SensorLib at 93d109d, `TouchDrvCST92xx`.
 //! - `Waveshare` is waveshareteam/Waveshare-ESP32-components at fd97775,
 //!   `esp_lcd_touch_cst9217`, on Espressif's `esp_lcd_touch`.
@@ -22,7 +25,7 @@
 //! of those warns `chip.unmodeled_feature` once and does nothing.
 
 use orbe_model::{
-    Ack, Cx, Device, Dir, Drives, Error, Event, I2cTarget, Levels, Params, State, Stop, Time,
+    Ack, Cx, Device, Dir, Drive, Drives, Error, Event, I2cTarget, Levels, Params, State, Stop, Time,
 };
 
 use super::finger::{IntPulse, Point};
@@ -33,30 +36,43 @@ pub const WATCH_SDA: usize = 1;
 pub const WATCH_RST: usize = 3;
 pub const WATCH_VCC_MIN: usize = 4;
 
-/// It drives one output of its own, `INT`.
-pub const OUTPUTS: usize = 1;
+/// It drives `INT`, and pulls `RST` up.
+pub const OUTPUTS: usize = 2;
 
-/// 7-bit address, the default of every driver above.
+/// Its outputs, in order.
+const OUT_INT: usize = 0;
+const OUT_RST: usize = 1;
+
+/// 7-bit address (Sheet, section 10.4).
 pub const ADDRESS: u8 = 0x5A;
 
 /// The glass its firmware is set up for, in points. Every board with public code for it reads 466
 /// by 466 here.
 pub const GLASS: [u16; 2] = [466, 466];
 
-/// The part runs once `VCC` reaches this. An estimate: the CST328 runs from 2.7 V and the CST3240
-/// from 2.8 V.
-pub const VCC_MIN_V: f64 = 2.7;
-/// The part stops once `VCC` falls below 90 % of that. No sheet gives a falling threshold, so the
-/// band is a guess.
+/// Ohm, from `RST` to `VCC`. The Sheet (section 10.5) says that `RST` has its own pull-up and may
+/// be left open, and gives no value. An estimate: a microcontroller's own pull-up.
+pub const RST_PULL_UP_OHM: f64 = 50_000.0;
+
+/// The part runs once `VCC` reaches this, the least of its range (Sheet, sections 2 and 8).
+pub const VCC_MIN_V: f64 = 2.8;
+/// The part stops once `VCC` falls below 90 % of that. The Sheet (section 10.5) says a low supply
+/// resets it, and gives no threshold, so the band is a guess.
 pub const VCC_RELEASE_V: f64 = 0.9 * VCC_MIN_V;
 
-/// From reset or power-on until it answers on I2C. An estimate: the CST3240 manual's 10 ms of
-/// bootloader and 15 ms of start. `SensorLib` and `ESPHome` wait 30 ms and then need its answer.
+/// From the end of a reset or from power-on until it answers on I2C. This half of the start comes
+/// from the drivers: `SensorLib` and `ESPHome` wait 30 ms and then need its answer. The time is an
+/// estimate, the CST3240 manual's 10 ms of bootloader and 15 ms of start.
 pub const BOOT_PS: u64 = 25_000_000_000;
 
+/// From the same moment until it has started: `INT` falls once, with or without a finger, and it
+/// scans from then on. This half comes from the Sheet (section 10.5), whose two drawings and table
+/// give 100 ms, typical, after power-on and after a reset.
+pub const START_PS: u64 = 100_000_000_000;
+
 /// From one scan of the glass to the next, and so from one report to the next while a finger is
-/// down. An estimate, 100 scans a second. The slower scan a chip falls back to when nothing
-/// touches it is not modelled.
+/// down: 100 a second, typical (Sheet, section 2). The slower scan a chip falls back to when
+/// nothing touches it is not modelled.
 pub const SCAN_PS: u64 = 10_000_000_000;
 
 /// The first bytes of a report, and what they are: finger 0's id and event, X and Y bits 11 to
@@ -105,11 +121,13 @@ const IDS: [u8; 12] = [0x01, 0x00, 0x17, 0x92, 0, 0, 0, 0x01, 0, 0, 0, 0];
 enum Phase {
     /// `RST` low, or no supply.
     Off,
-    /// It answers from this time on.
+    /// On since this time, it does not answer before [`BOOT_PS`].
     Booting(Time),
+    /// On since this time, it answers, and does not scan before [`START_PS`].
+    Starting(Time),
     /// It scans every [`SCAN_PS`] from this time.
     Running(Time),
-    /// Only `RST` or a new supply ends it.
+    /// It takes the wake command alone. `RST` or a new supply ends it too.
     Asleep,
 }
 
@@ -136,6 +154,8 @@ pub struct Cst9217 {
     report: [u8; 7],
     /// The report as it was when the read running now began.
     reading: [u8; 7],
+    /// No read of the report has begun since it landed.
+    unread: bool,
     /// The last mode command, 0 after a reset.
     mode: u8,
     pointer: u16,
@@ -147,6 +167,11 @@ impl State for Cst9217 {}
 
 const NO_REPORT: [u8; 7] = [0, 0, 0, 0, 0, 0, MARK];
 
+/// `ps` after `at`.
+fn after(at: Time, ps: u64) -> Time {
+    Time::from_ps(at.as_ps().saturating_add(ps))
+}
+
 impl Cst9217 {
     const fn off(finger: Point, int: IntPulse) -> Cst9217 {
         Cst9217 {
@@ -156,6 +181,7 @@ impl Cst9217 {
             reported_down: false,
             report: NO_REPORT,
             reading: NO_REPORT,
+            unread: false,
             mode: 0,
             pointer: 0,
             writing: Writing::High,
@@ -163,12 +189,12 @@ impl Cst9217 {
         }
     }
 
-    /// The first scan after `at`, for a finger that is down.
+    /// The first scan after `at`, for a finger that is down or a lift that is unreported.
     fn plan(&mut self, at: Time) {
         let Phase::Running(since) = self.phase else {
             return;
         };
-        if self.finger.down && self.scan.is_none() {
+        if (self.finger.down || self.reported_down) && self.scan.is_none() {
             let past = (at.as_ps() - since.as_ps()) / SCAN_PS;
             self.scan = Some(Time::from_ps(since.as_ps() + (past + 1) * SCAN_PS));
         }
@@ -191,6 +217,7 @@ impl Cst9217 {
             1,
             MARK,
         ];
+        self.unread = true;
         self.reported_down = down;
         self.int.pulse(at);
         self.plan(at);
@@ -207,7 +234,28 @@ impl Cst9217 {
         }
     }
 
+    /// A write's byte while it sleeps. It takes [`NORMAL`] alone, which wakes it, and leaves any
+    /// other byte unacknowledged. The Sheet (section 10.2) says a wake command or a reset ends the
+    /// sleep and does not name the command. `Espressif` sends this one to the CST9220.
+    /// `SensorLib` and `Hynitron` reset the chip.
+    fn write_asleep(&mut self, at: Time, byte: u8) -> Ack {
+        match (self.writing, byte) {
+            (Writing::High, COMMAND) => self.writing = Writing::Low(byte),
+            (Writing::Low(_), NORMAL) => {
+                self.writing = Writing::Ignored;
+                self.mode = NORMAL;
+                self.phase = Phase::Running(at);
+                self.plan(at);
+            }
+            _ => return Ack::No,
+        }
+        Ack::Yes
+    }
+
     fn at_register(&self, register: u16) -> Option<u8> {
+        if self.phase == Phase::Asleep {
+            return None;
+        }
         let from = |first: u16| usize::from(register - first);
         Some(match register {
             REPORT..=REPORT_LAST => self.reading.get(from(REPORT)).copied().unwrap_or(0),
@@ -233,19 +281,25 @@ impl Device for Cst9217 {
     }
 
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
-        let boot = match self.phase {
-            Phase::Booting(until) => Some(until),
+        let start = match self.phase {
+            Phase::Booting(on) => Some(after(on, BOOT_PS)),
+            Phase::Starting(on) => Some(after(on, START_PS)),
             _ => None,
         };
-        let at = [boot, self.scan, self.int.next()]
+        let at = [start, self.scan, self.int.next()]
             .into_iter()
             .flatten()
             .min()
             .filter(|&at| at <= limit)?;
         self.int.run(at);
-        if boot == Some(at) {
-            self.phase = Phase::Running(at);
-            self.plan(at);
+        if start == Some(at) {
+            if let Phase::Booting(on) = self.phase {
+                self.phase = Phase::Starting(on);
+            } else {
+                self.phase = Phase::Running(at);
+                self.int.pulse(at);
+                self.plan(at);
+            }
         }
         if self.scan == Some(at) {
             self.scan(at);
@@ -258,7 +312,10 @@ impl Device for Cst9217 {
     }
 
     fn drive(&self) -> Drives {
-        Drives::new([self.int.drive()])
+        let mut drives = [Drive::Off; OUTPUTS];
+        drives[OUT_INT] = self.int.drive();
+        drives[OUT_RST] = Drive::PullUp;
+        Drives::new(drives)
     }
 
     /// `RST` low or a lost supply clears all but the finger, which is still on the glass, and
@@ -269,7 +326,7 @@ impl Device for Cst9217 {
             self.int.release(at);
             *self = Cst9217::off(self.finger, self.int);
         } else if on && self.phase == Phase::Off {
-            self.phase = Phase::Booting(Time::from_ps(at.as_ps().saturating_add(BOOT_PS)));
+            self.phase = Phase::Booting(at);
         }
     }
 
@@ -293,7 +350,7 @@ impl Device for Cst9217 {
 
 impl I2cTarget for Cst9217 {
     fn awake(&self) -> bool {
-        matches!(self.phase, Phase::Running(_))
+        !matches!(self.phase, Phase::Off | Phase::Booting(_))
     }
 
     /// A report lands in the registers at a scan, and a read that is running then gives the one
@@ -301,13 +358,21 @@ impl I2cTarget for Cst9217 {
     fn start(&mut self, _cx: &mut Cx, _at: Time, dir: Dir) {
         match dir {
             Dir::Write => self.writing = Writing::High,
-            Dir::Read => self.reading = self.report,
+            Dir::Read => {
+                self.reading = self.report;
+                if (REPORT..=REPORT_LAST).contains(&self.pointer) {
+                    self.unread = false;
+                }
+            }
         }
     }
 
     /// Two bytes of register address, high first, then data. A `D1h` address below `D140h` is a
     /// command and needs no data.
     fn write(&mut self, cx: &mut Cx, at: Time, byte: u8) -> Ack {
+        if self.phase == Phase::Asleep {
+            return self.write_asleep(at, byte);
+        }
         match self.writing {
             Writing::High => self.writing = Writing::Low(byte),
             Writing::Low(COMMAND) if byte < 0x40 => {
@@ -321,9 +386,13 @@ impl I2cTarget for Cst9217 {
             Writing::Data => {
                 if self.pointer != REPORT || byte != MARK {
                     cx.unmodeled("touch_access", at);
-                } else if self.reading == self.report {
+                } else if !self.unread {
                     // The host has read this report, and the first byte says so until the next. A
-                    // report that landed since the read stays new, which is an estimate.
+                    // report that landed since the read stays new, also when it has the same
+                    // bytes. All of it is an estimate, since the drivers disagree: `ESPHome` says
+                    // the mark gives invalid reports during a long press and never sends it,
+                    // `Waveshare` does not send it either, and `NuttX` and `Espressif` say that
+                    // reports stop without it.
                     self.report[0] = MARK;
                 }
                 self.pointer = self.pointer.wrapping_add(1);

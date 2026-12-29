@@ -1295,7 +1295,7 @@ A `cst816` has no `ratings` object and no `i`, `v`, or `p`. Its logic signals ar
 
 `kind` is `cst9217`, a Hynitron touch controller for one finger on a round glass of 466 by 466 points. It is an I2C target at address 0x5A. Its pins, its fields, its open-drain `SDA` and `INT` and its logic signals are those of a [`cst816`](#cst816), and so is its `touches` list, except that `x` and `y` run from 0 to 465, else rule `span`.
 
-No CST9217 datasheet is public. The model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst816/cst9217.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
+Hynitron's CST9217 datasheet V1.0, in Chinese, gives the address, the supply, the scan rate, the start and the pull-up on `RST`. It has no register and no command. For those the model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst816/cst9217.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
 
 A transfer starts with a register address of two bytes, high first. Each byte read moves the address on by one.
 
@@ -1303,21 +1303,23 @@ A transfer starts with a register address of two bytes, high first. Each byte re
 - `D1F8h` holds the glass size, X then Y. `D1FCh` holds the check code `CACA4E20h`, `D204h` a project number and the chip type `9217h`, and `D208h` the firmware's version and checksum. Every number is low byte first. They read in the information mode alone.
 - `D000h` holds the report in seven bytes: the event, 6 for a finger that is down and 0 for one that left, X and Y bits 11 to 4, bits 3 to 0 of both, 0, the count 1, and `ABh`. Before the first touch it is zeros and `ABh`. The bytes from there to `D01Dh` read 0.
 - A write of `ABh` to `D000h` says the host has read the report. The first byte reads `ABh` from then until the next report. Drivers that send it take that as no finger, so a sketch that asks more often than the chip scans sees the finger come and go.
-- `D105h` puts it to sleep. It then answers nothing and leaves `INT` released until `RST` goes low or the supply comes back.
+- `D105h` puts it to sleep. It then scans nothing, leaves `INT` released and takes `D109h` alone, with no acknowledge for any other byte. `D109h` wakes it, and it scans from then on. `RST` low or a lost supply ends the sleep too.
 
 The chip scans the glass every 10 ms. Each scan that finds the finger down makes a report and pulls `INT` low 1 ps later, for the `cst816`'s 100 us. The first scan after a lift makes one more, with the last point. A press that comes and goes between two scans is missed.
 
-`RST` low or a lost supply clears everything and releases `INT`. The chip answers 25 ms after `RST` rises or the supply is there, and scans from then on. A finger that stayed on the glass is found again. The part runs once `VCC` is 2.7 V over `GND`, and stops below 2.43 V.
+`RST` low or a lost supply clears everything and releases `INT`. The chip answers on I2C 25 ms after `RST` rises or the supply is there. At 100 ms it pulls `INT` low once, with or without a finger, and scans from then on. So a sketch that reads when `INT` falls learns of a finger that lifted during the reset, and a finger that stayed on the glass is found again. The part runs once `VCC` is 2.8 V over `GND`, and stops below 2.52 V. `RST` has a pull-up of 50 kohm to `VCC` and may be left open.
 
 These are estimates, to check on a real chip:
 
-- The 10 ms between scans, the 25 ms of start and both supply levels. The start is the CST3240 manual's, and SensorLib and ESPHome need an answer 30 ms after a reset. The CST328 runs from 2.7 V and the CST3240 from 2.8 V.
+- The 25 ms until it answers, which is the CST3240 manual's. SensorLib and ESPHome need an answer 30 ms after a reset. The datasheet gives the 100 ms alone.
+- The 2.52 V it stops at, and the 50 kohm on `RST`. The datasheet names both and gives no value.
 - The width of the `INT` pulse, and that `INT` is open drain. Neither driver turns on a pull-up for it, so a scene needs one.
 - The project number, the version and the checksum, which a driver only prints, and `0003h` after a reset.
-- That a report which lands between a read and its `ABh` stays unread, and that a read gives the report it began on.
-- That only a reset ends sleep. The drivers reset it. The CST3240 and CST328 datasheets also name an external interrupt.
+- What `ABh` does, and that reports go on without it. The drivers disagree. NuttX's and Espressif's say reports stop without it, ESPHome's says it gives invalid reports during a long press, and ESPHome's and Waveshare's never send it.
+- That a report which lands between a read and its `ABh` stays unread, also with the same bytes, and that a read gives the report it began on.
+- That `D109h` ends sleep, with no call on `INT`. The datasheet says a wake command or a reset does, and does not name the command. Espressif's driver sends `D109h` to a CST9220. SensorLib's and Hynitron's reset the chip.
 
-A second finger, buttons, gestures, the slower scan of a chip nobody touches, the raw and factory modes and the bootloader are not modelled. A command, a read or a write outside the list above does nothing and reads 0, with one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `touch_access`. The part draws no current from `VCC`. The sister sheets give `RST` a pull-up of its own, which the model leaves out, so `RST` needs a wire or a resistor.
+A second finger, buttons, gestures, the slower scan of a chip nobody touches, the raw and factory modes and the bootloader are not modelled. A command, a read or a write outside the list above does nothing and reads 0, with one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `touch_access`. The part draws no current from `VCC` but what `RST` pulls. The datasheet's `RC` filter on `RST` is left out, so the shortest low resets the chip.
 
 A part file cannot name this kind yet.
 

@@ -172,7 +172,8 @@ impl Board {
 fn drags(sketch: &str, by_interrupt: bool, ready: &str) {
     let mut board = Board::new(sketch, by_interrupt, |_| {});
     assert_eq!(board.said(), [ready]);
-    board.run(50);
+    // The chip starts within this, and calls once.
+    board.run(100);
     assert_eq!(board.said(), [""; 0], "no finger, no line");
     for at in [(233, 233), (0, 0), (465, 0), (465, 465), (0, 465)] {
         board.finger(Some(at), 40);
@@ -209,6 +210,38 @@ fn esp_lcd_touch_reads_a_drag_by_asking() {
     drags(ESP_LCD, false, "ready");
 }
 
+/// The sketch draws for 17 ms after each point, so its next read is running when a report lands,
+/// one with the same point when the finger is still.
+#[test]
+fn a_sketch_that_draws_after_each_point_reads_a_drag_with_no_lift_in_it() {
+    let mut board = Board::new(SENSOR_LIB, true, |_| {});
+    board.run(100);
+    board.said();
+    for step in 0..6 {
+        let at = (20 + 70 * step, 440 - 70 * step);
+        board.finger(Some(at), 53);
+        assert_eq!(board.said(), [format!("at {} {}", at.0, at.1)]);
+    }
+    board.finger(None, 40);
+    assert_eq!(board.said(), ["up"]);
+    board.assert_no_warning();
+}
+
+/// `RST` has a pull-up of its own, so a chip whose `RST` is wired to nothing starts too.
+#[test]
+fn an_open_rst_starts_the_chip() {
+    for (sketch, ready) in [(SENSOR_LIB, "ready CST9217"), (ESP_LCD, "ready")] {
+        let mut board = Board::new(sketch, true, |netlist| {
+            (netlist["nets"].as_array_mut().unwrap()).push(json!("open"));
+            part(netlist, "u2")["pins"]["RST"] = json!("open");
+        });
+        board.run(100);
+        board.finger(Some((233, 100)), 40);
+        assert_eq!(board.said(), [ready, "at 233 100"]);
+        board.assert_no_warning();
+    }
+}
+
 /// A tap of 100 us comes and goes between two scans, wherever it falls.
 #[test]
 fn a_press_shorter_than_a_scan_is_missed() {
@@ -233,13 +266,15 @@ fn a_press_shorter_than_a_scan_is_missed() {
 #[test]
 fn sensorlib_puts_it_to_sleep_and_wakes_it_under_a_finger() {
     let mut board = Board::new(SENSOR_LIB, true, |_| {});
+    board.run(100);
     board.finger(Some((100, 200)), 40);
     board.said();
     board.awake(false, 40);
     board.finger(Some((101, 201)), 60);
     assert_eq!(board.said(), ["asleep"]);
     board.awake(true, 200);
-    assert_eq!(board.said(), ["awake", "at 101 201"]);
+    // The call when it has started comes before its first scan.
+    assert_eq!(board.said(), ["awake", "up", "at 101 201"]);
     board.finger(None, 40);
     assert_eq!(board.said(), ["up"]);
     board.assert_no_warning();
@@ -248,13 +283,28 @@ fn sensorlib_puts_it_to_sleep_and_wakes_it_under_a_finger() {
 #[test]
 fn a_reset_under_a_finger_finds_it_again() {
     let mut board = Board::new(ESP_LCD, false, |_| {});
+    board.run(100);
     board.finger(Some((100, 200)), 40);
     board.said();
     board.awake(false, 40);
     board.finger(Some((101, 201)), 60);
     assert_eq!(board.said(), ["held"]);
-    board.awake(true, 100);
-    assert_eq!(board.said(), ["let go", "at 101 201"]);
+    board.awake(true, 140);
+    assert_eq!(board.said(), ["let go", "up", "at 101 201"]);
+    board.assert_no_warning();
+}
+
+/// The call when the chip has started makes the sketch read, and it finds no finger.
+#[test]
+fn a_finger_that_lifts_during_a_reset_is_read_as_up() {
+    let mut board = Board::new(ESP_LCD, true, |_| {});
+    board.run(100);
+    board.finger(Some((100, 200)), 40);
+    assert_eq!(board.said(), ["ready", "at 100 200"]);
+    board.awake(false, 20);
+    board.finger(None, 20);
+    board.awake(true, 140);
+    assert_eq!(board.said(), ["held", "let go", "up"]);
     board.assert_no_warning();
 }
 
@@ -285,13 +335,13 @@ fn a_bus_with_no_pull_ups_works_only_on_the_pins_own() {
 }
 
 /// A chip alone under a finger that stays down, on a supply that steps to 3.3 V and back through
-/// 1 kohm onto 10 uF: up at 10 ms, down at 100 ms, up at 200 ms.
+/// 1 kohm onto 10 uF: up at 10 ms, down at 160 ms, up at 200 ms.
 fn on_a_slow_supply(max_step_ps: u64) -> Value {
     let volt = |value: f64| json!({ "value": value, "unit": "V" });
     json!({
         "version": 1, "seed": 0,
         "analysis": { "transient": {
-            "stop_ps": 300 * MS, "max_step_ps": max_step_ps, "grid_ps": MS / 20,
+            "stop_ps": 350 * MS, "max_step_ps": max_step_ps, "grid_ps": MS / 20,
         } },
         "ground": "gnd",
         "nets": ["gnd", "vs", "vcc", "int", "scl", "sda"],
@@ -300,7 +350,7 @@ fn on_a_slow_supply(max_step_ps: u64) -> Value {
                 "name": "vs", "kind": "voltage_source", "pins": { "p": "vs", "n": "gnd" },
                 "voltage": {
                     "kind": "pulse", "initial": volt(0.0), "pulsed": volt(3.3),
-                    "delay_ps": 10 * MS, "width_ps": 90 * MS, "period_ps": 190 * MS,
+                    "delay_ps": 10 * MS, "width_ps": 150 * MS, "period_ps": 190 * MS,
                 },
             },
             ohms("rs", "vs", "vcc", 1000.0),
@@ -338,8 +388,8 @@ fn rendered(netlist: &Value) -> RunFolder {
     orbe_engine::run_folder::render(&json, Some(&parsed), &results, at)
 }
 
-/// 3.3 V through 1 kohm and 10 uF passes 2.7 V 17 ms after its step, and falls under 2.43 V 3 ms
-/// after the step down. The chip starts 25 ms after the first and reports every 10 ms until the
+/// 3.3 V through 1 kohm and 10 uF passes 2.8 V 19 ms after its step, and falls under 2.52 V 3 ms
+/// after the step down. The chip calls 100 ms after the first and reports every 10 ms until the
 /// second, once more after the new supply, with no warning.
 #[test]
 fn a_slow_supply_starts_and_stops_it_at_a_fine_and_a_coarse_step() {
@@ -352,7 +402,7 @@ fn a_slow_supply_starts_and_stops_it_at_a_fine_and_a_coarse_step() {
             .collect();
         assert_eq!(
             falls,
-            [61, 71, 81, 91, 101, 251, 261, 271, 281, 291],
+            [128, 138, 148, 158, 318, 328, 338, 348],
             "{max_step_ps}"
         );
     }

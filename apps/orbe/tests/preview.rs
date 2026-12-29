@@ -390,9 +390,10 @@ const TOUCH: &str = r#"{
   },
 }"#;
 
-/// A person presses the glass, drags to its corner and lets go.
+/// A person presses the glass once the chip scans it, drags to its corner and lets go.
 const TOUCHES: &str = r#"open
 step --until serial contains "ready CST9217" --timeout 2s
+step 100ms
 press @tp 233 100
 step 40ms
 expect serial contains "at 233 100"
