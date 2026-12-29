@@ -73,6 +73,7 @@ pub use step::{EDGES, EVENTS, Progress};
 /// The serial lines a snapshot shows of each port, from the end.
 pub const SERIAL_LINES: usize = 10;
 
+pub use bound::narrow;
 pub use bound::shows::Against;
 use serial::Ports;
 
@@ -576,6 +577,7 @@ impl Live {
             error,
             previous_crash: None,
             pace: None,
+            film: None,
         }
     }
 

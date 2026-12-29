@@ -123,8 +123,8 @@
   "open": ["DOUT"],
   "not_simulated": [
     {
-      "what": "board silkscreen and header pin order variants",
-      "why": "Other 8x8 modules have another header order, picture direction or a 50 x 32 mm board, and this is the 32 x 32 mm FC-16, so check the board in hand.",
+      "what": "other 8x8 boards",
+      "why": "Some have another header order or picture direction, or are 50 x 32 mm. This is the 32 x 32 mm FC-16, so check yours.",
       "look": true
     },
   ],

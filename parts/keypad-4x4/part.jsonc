@@ -10,7 +10,7 @@
 {
   "format": 4,
   "part": "keypad-4x4",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "4x4 membrane matrix keypad",
   "summary": "16-key 4x4 membrane keypad (0-9, A-D, *, #) on a 1x8 header (R1..R4, C1..C4). Press keys as @<id>.k1..k9, k0, ka..kd, kstar, khash or click in 3D.",
   "tags": ["keypad", "matrix", "4x4", "keyboard", "membrane", "buttons", "button", "switch", "switches", "input"],
@@ -106,7 +106,7 @@
     { "what": "8th pin from the left, keys up and ribbon down", "pin": "C4" },
   ],
   "not_simulated": [
-    { "what": "hard plastic keypads", "why": "A hard 4x4 keypad may have its columns first, and this flat one has its rows first, so a 2 that reads as 4 means the two pin lists are swapped.", "look": true },
+    { "what": "hard plastic keypads", "why": "They may have columns first, not rows. If a 2 reads as 4, swap the two pin lists.", "look": true },
     {
       "what": "operating force and tactile snap",
       "why": "A real key needs a firm press and snaps, and the simulated press is only a contact change.",

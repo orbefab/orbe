@@ -196,7 +196,8 @@ pub enum FlashRefusal {
     AddressBits,
     /// A command started on SPI0, the controller the cache reads the flash through.
     Spi0,
-    /// A write that would take the pad that selects a PSRAM from SPI0 and SPI1.
+    /// A write that would take the pad that selects a PSRAM, or one its data uses, from SPI0 and
+    /// SPI1.
     Pads,
     /// A user command while `CS0_DIS` is set or `CS1_DIS` is clear.
     Cs,

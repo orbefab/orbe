@@ -138,8 +138,8 @@
   "marks": [{ "what": "USB", "socket": "usb" }],
   "load": { "fqbn": "esp32:esp32:XIAO_ESP32S3", "arduino_ide": "XIAO_ESP32S3", "if_it_fails": "Hold the button marked B while you plug in the USB cable, let go, and upload again. Press R once it is done." },
   "not_simulated": [
-    { "what": "the antenna", "look": true, "why": "The real antenna comes loose in the bag. Press it onto the round connector beside D6, since Wi-Fi is weak without it." },
-    { "what": "a battery", "look": true, "pins": ["VUSB", "3V3"], "why": "The real board runs from a 3.7 V cell on its BAT pads and charges it from USB, and VUSB is dead then. The simulated one has no BAT pads or charge LED." },
+    { "what": "the antenna", "look": true, "why": "It comes loose. Press it onto the round connector beside D6, or Wi-Fi is weak." },
+    { "what": "a battery", "look": true, "pins": ["VUSB", "3V3"], "why": "On a 3.7 V cell at BAT, VUSB is dead, so parts fed from it get no power. USB charges the cell. The simulated board has no BAT pads or charge LED." },
     { "what": "the 3.3 V converter", "pins": ["3V3", "VUSB"], "why": "A linear regulator stands in for the real board's buck and takes more USB current for the same load, so the USB rating warns early. Seeed rates 3V3 at 700 mA." },
     { "what": "the USB diode", "pins": ["VUSB"], "why": "A 500 mA MBR0520 stands in for the board's 1 A LMBR4010, so a load of over 500 mA warns early." },
     { "what": "the yellow LED's brightness", "why": "It runs at about 1 mA through 1.5 kohm, so it reads `dim` while on. The real one is plain to see." },

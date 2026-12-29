@@ -397,7 +397,7 @@ An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command
 
 | `rule` | What broke |
 | --- | --- |
-| `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not the one that command takes, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 writes a register on one lane. Opcode 0x32 writes pixels on four lanes, and only `RAMWR` and `RAMWRC` take it. |
+| `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. |
 | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
 | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
 | `interval` | A `dht22` start came within 2 s of power-on, 1 s for a DHT11, or within 2 s of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
@@ -419,6 +419,7 @@ An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command
 | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
 | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
 | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
+| `cs_in_transfer` | The `CS` of an `st77916`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
 
 ## chip.unmodeled_feature
 
@@ -432,7 +433,7 @@ Refs are the part. `t_ps` is the first time the firmware used that feature. The 
 | --- | --- |
 | `pixel_format` | A TFT controller or an `st77916` started a pixel write while its pixel format is not 16 bits a pixel. It draws none of those pixels. |
 | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
-| `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller took a command that reads it back, which answers nothing. |
+| `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller or an `st77916` took a command that reads it back, which answers nothing. |
 | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
 | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
 | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
@@ -445,6 +446,7 @@ Refs are the part. `t_ps` is the first time the firmware used that feature. The 
 | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
 | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
 | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
+| `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
 
 ## chip.supply_low
 
@@ -735,7 +737,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `length`: a command with an invalid phase or byte count, such as a page program with zero bytes or more than 64 bytes in one SPI1 transaction.
 - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
 - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins. `command` is `null`.
+- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins, or one of GPIO33 to GPIO37 from an octal PSRAM that runs on it. `command` is `null`.
 - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it.
 
 The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md](esp32s3.md#what-it-models) says.

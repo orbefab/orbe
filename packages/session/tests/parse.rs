@@ -59,8 +59,11 @@ fn get_out_on_a_test_line_says_where_it_works() {
         assert!(error.contains("a test writes none"), "{text}: {error}");
         assert!(error.contains("`orbe get @lcd --out lcd.png`"), "{error}");
     }
+    let film = line("step 1s --out ball.gif").unwrap_err();
+    assert!(film.contains("a test writes none"), "{film}");
     // A topic is text, whatever it says.
     assert!(line("get network.mqtt.retained --out").is_ok());
+    assert!(line("step --until serial contains --out").is_ok());
 }
 
 #[test]
