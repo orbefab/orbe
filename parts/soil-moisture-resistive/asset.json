@@ -2,13 +2,13 @@
   "part": "soil-moisture-resistive",
   "source": {
     "script": "model.py",
-    "sha256": "5199d23ebf0f0a58faecf827aec8f01429c289863af9c36be392012591c7bddb",
-    "bytes": 5060
+    "sha256": "4d4e6211f88573f799266d44afef46254be636dc915d4f77bcd6783564da24eb",
+    "bytes": 6379
   },
   "files": {
     "soil-moisture-resistive.glb": {
-      "sha256": "dacab27eaae94a7190d78bbb07e7d9e79f57c2e3893b31fa36e0f48bb23ade0d",
-      "bytes": 52180
+      "sha256": "bd6028d86e28951529a5dd276966b297c0999938346557ba4cf6af27052d929a",
+      "bytes": 79144
     },
     "soil-moisture-resistive.anchors.json": {
       "sha256": "2735faff0d323b4ab9a1038e25386f2a8a1e8cedc71616415e53a2fa2049093d",
@@ -37,7 +37,7 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 18,
+      "primitives_in": 20,
       "primitives_out": 15
     },
     "composition": {
