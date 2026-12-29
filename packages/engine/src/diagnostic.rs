@@ -1543,13 +1543,14 @@ pub enum Diagnostic {
     /// held to its own shortest gap, and a data line a chip clocks, such as that target's `SDI`,
     /// to its clock line's.
     ///
-    /// A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`,
-    /// and a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not
+    /// A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`, and
+    /// a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not
     /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
-    /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives
-    /// a level. When the netlist has a `wiring`, the check judges only the nets it names, which
-    /// the scene reader writes for each net the maker wires, so a line inside one part's design is
-    /// left to that part.
+    /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives a
+    /// level. A line that a reset or a lost supply lets go doesn't count until the chip's program
+    /// drives it again. When the netlist has a `wiring`, the check judges only the nets it names,
+    /// which the scene reader writes for each net the maker wires, so a line inside one part's
+    /// design is left to that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///

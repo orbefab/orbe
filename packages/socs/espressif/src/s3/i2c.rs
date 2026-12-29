@@ -668,6 +668,7 @@ impl I2c {
             sda,
             low: std::mem::take(&mut self.target_low),
             fell,
+            reset: true,
         };
         let start = std::mem::take(&mut self.pending_start).then_some(I2cOp::Start);
         Some(Out {

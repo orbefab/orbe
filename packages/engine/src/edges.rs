@@ -28,7 +28,9 @@
 //! to its sources. It counts the edge only when that network holds the net where the run has
 //! it, so a line a switch or an analog source moves is not judged by a network that does not
 //! move it. A line is judged only from the edge after a chip output on it first drives a level,
-//! so a button's pull-up alone is not a bus, and neither is a pin's pull-up at power-on.
+//! so a button's pull-up alone is not a bus, and neither is a pin's pull-up at power-on. A reset
+//! or a lost supply lets a line go at any moment of its clock, so its edges don't count from there
+//! until the chip's program drives it again.
 //!
 //! Each chip on a line counts its pin's capacitance as the netlist's `pin_capacitance` gives it
 //! from the part's card, the typical value where its sheet gives one, or else [`PIN_FARADS`].
@@ -349,6 +351,8 @@ struct Watched {
     worst: Option<(f64, Time)>,
     /// Whether a chip output on its line has driven a level at one of its edges.
     driven: bool,
+    /// Whether an I2C bus has run on it as records, which move no pad.
+    recorded: bool,
     warned: bool,
 }
 
@@ -356,6 +360,21 @@ impl Watched {
     /// Farad, its pins and `wiring` times its wiring.
     fn farads(&self, wiring: f64) -> f64 {
         self.pins + wiring * self.wiring
+    }
+
+    /// Whether a reset or a lost supply made its line's chips let it go: a program has driven it,
+    /// and none has since its chip's last reset.
+    fn let_go(&self, cores: &[Core]) -> bool {
+        let mut drove = false;
+        for on in &self.outputs {
+            if let Some(Core::Mcu(mcu)) = cores.get(on.chip) {
+                if mcu.drove_since_reset(on.output) {
+                    return false;
+                }
+                drove |= self.recorded || mcu.drove(on.output);
+            }
+        }
+        drove
     }
 }
 
@@ -562,6 +581,7 @@ impl Edges {
             period: None,
             worst: None,
             driven: false,
+            recorded: false,
             warned: false,
         }
     }
@@ -581,6 +601,10 @@ impl Edges {
             let Some(index) = self.of_signal.get(signal).copied().flatten() else {
                 continue;
             };
+            if self.watched[index].let_go(cores) {
+                (self.last[signal], self.last_gap[signal]) = (None, None);
+                continue;
+            }
             let drive = drive_of(&self.watched[index], at, netlist, chips, cores, Some(x));
             self.edge(signal, index, at, drive);
         }
@@ -602,26 +626,23 @@ impl Edges {
     }
 
     /// Notes the edges an I2C bus that runs as records would have made on its lines `scl` and
-    /// `sda`, as each signal on those lines would have changed, with the record that ends at `end`.
-    /// A rise is the line's [`Edges::released`] network, since no pad moves while it runs as
-    /// records: `before` up to that end, and as `cores` hold it from there, since the reset a record
-    /// ends at takes the chip's pull-ups off as it lets the lines go. A
-    /// fall is driven, through the lowest low of a chip output on the line, which is less than a
-    /// rise's resistance, so it never sets the line's slowest edge.
-    pub(crate) fn recorded(
+    /// `sda`, as each signal on those lines would have changed. A rise is the line's
+    /// [`Edges::released`] network, `rises`, since no pad moves while it runs as records. A fall
+    /// is driven, through the lowest low of a chip output on the line, which is less than a rise's
+    /// resistance, so it never sets the line's slowest edge.
+    pub(crate) fn recorded<'a>(
         &mut self,
-        (edges, end): (&[orbe_mcu::I2cEdge], Time),
+        edges: impl Iterator<Item = &'a orbe_mcu::I2cEdge>,
         [scl, sda]: [NetId; 2],
-        before: [Option<f64>; 2],
-        netlist: &Netlist,
+        rises: [Option<f64>; 2],
         chips: &[Chip],
         cores: &[Core],
     ) {
-        let after = self.released([scl, sda], end, netlist, chips, cores);
         let lines = [scl, sda].map(|net| {
             let k = usize::from(net != scl);
             let index = self.watched.iter().position(|w| w.net == net)?;
-            let watched = &self.watched[index];
+            let watched = &mut self.watched[index];
+            watched.recorded = true;
             let low = (watched.outputs.iter())
                 .map(|on| {
                     let ohms = chips[on.chip].outputs[on.output].low.resistance;
@@ -629,10 +650,8 @@ impl Edges {
                     core.map_or(ohms, |core| core.weakened(on.output, ohms))
                 })
                 .fold(f64::INFINITY, f64::min);
-            let drives = [before[k], after[k]].map(|rise| {
-                let fall = rise.map(|ohms| (1.0 / (1.0 / ohms + 1.0 / low), true));
-                [fall, rise.map(|ohms| (ohms, false))]
-            });
+            let fall = rises[k].map(|ohms| (1.0 / (1.0 / ohms + 1.0 / low), true));
+            let drives = [fall, rises[k].map(|ohms| (ohms, false))];
             let signals: Vec<usize> = (0..self.of_signal.len())
                 .filter(|&signal| self.of_signal[signal] == Some(index))
                 .collect();
@@ -643,10 +662,10 @@ impl Edges {
             let Some((index, drives, signals)) = &lines[usize::from(!edge.scl)] else {
                 continue;
             };
-            let drive = drives[usize::from(edge.at >= end)][usize::from(edge.high)];
+            let drive = drives[usize::from(edge.high)];
             changes.extend((signals.iter()).map(|&signal| (edge.at, signal, *index, drive)));
         }
-        // Both lines may move at once, as a reset lets them go. The pins show those by signal too.
+        // Both lines may move at once. The pins show those by signal too.
         changes.sort_by_key(|&(at, signal, ..)| (at, signal));
         for (at, signal, index, drive) in changes {
             self.edge(signal, index, at, drive);
@@ -918,6 +937,7 @@ mod tests {
                 period: Some(10_000_000),
                 worst: Some((4_000.0, Time::ZERO)),
                 driven: true,
+                recorded: false,
                 warned: false,
             }],
             ..Edges::default()
@@ -967,6 +987,7 @@ mod tests {
                 period: Some(2_500_000),
                 worst: Some((4_153.0, Time::ZERO)),
                 driven: true,
+                recorded: false,
                 warned: false,
             }],
             ..Edges::default()
