@@ -28,6 +28,7 @@ SCREW = (4.6, 3.8, 1.6)  # well diameter, head diameter, head below the top  # v
 
 _BLUE = plastic("#1E64C8")
 _METAL = nickel("#B9BEC6")
+_JAW = nickel("#7C818A")
 _SHADOW = plastic("#14161A")
 
 
@@ -74,7 +75,7 @@ def screw_terminal_3p_5mm_shape():
     for n in range(1, COUNT + 1):
         screw = cyl_z(_x(n), -0.6, tall - sink - 0.5, tall - sink, head / 2.0)
         children.append(paint(screw, f"screw-{n}", _METAL))
-        children.append(paint(_clamp(n), f"clamp-{n}", _METAL))
+        children.append(paint(_clamp(n), f"clamp-{n}", _JAW))
         # The screw's slot, and the dark behind the wire's opening.
         dark.append(board.rect(_x(n), -0.6, tall - sink + 0.02, head - 0.3, 0.7))
         dark.append(_along_y(_x(n), deep / 2.0 - DARK - 0.1, deep / 2.0 - DARK, z, across / 2.0 - 0.02))

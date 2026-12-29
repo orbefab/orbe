@@ -2,13 +2,13 @@
   "part": "screw-terminal-3p-5mm",
   "source": {
     "script": "model.py",
-    "sha256": "f70f9a576b537c25d298e958fcdd82dcee0c138b1dbf35f24dbab3ebbe79bcee",
-    "bytes": 3541
+    "sha256": "74da78a634b0ea21c32f52451dda831fb675e8ec47040c14660287122ab7c5a7",
+    "bytes": 3564
   },
   "files": {
     "screw-terminal-3p-5mm.glb": {
-      "sha256": "f007fbdc1fc6c8b8555e2fa88127ef2c2c5575e3e41346ac68cbafa36e035b2d",
-      "bytes": 68596
+      "sha256": "dc8b14394cea06ecb18eb1722d5719c6d9a441a092c1b90c6edc9430d82a2148",
+      "bytes": 68776
     },
     "screw-terminal-3p-5mm.anchors.json": {
       "sha256": "c381d91769bbb8f7279eb8e84921af7aa9318baa2443d361c277999001194ac7",
