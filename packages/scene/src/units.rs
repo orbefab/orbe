@@ -11,6 +11,7 @@ pub(crate) enum Unit {
     Hertz,
     Watt,
     Meter,
+    Kg,
     G,
     DegPerSec,
     One,
@@ -31,6 +32,7 @@ impl Unit {
             "Hz" => Unit::Hertz,
             "W" => Unit::Watt,
             "m" => Unit::Meter,
+            "kg" => Unit::Kg,
             "g" => Unit::G,
             "deg/s" => Unit::DegPerSec,
             "1" => Unit::One,
@@ -50,6 +52,7 @@ impl Unit {
             Unit::Hertz => "Hz",
             Unit::Watt => "W",
             Unit::Meter => "m",
+            Unit::Kg => "kg",
             Unit::G => "g",
             Unit::DegPerSec => "deg/s",
             Unit::One => "1",
@@ -68,6 +71,7 @@ impl Unit {
             Unit::Hertz => &["Hz"],
             Unit::Watt => &["W"],
             Unit::Meter => &["m"],
+            Unit::Kg => &["kg"],
             Unit::G => &["g"],
             Unit::DegPerSec => &["deg/s"],
             Unit::One | Unit::Date => &[],
@@ -86,6 +90,7 @@ impl Unit {
             Unit::Hertz => "\"16M\"",
             Unit::Watt => "\"0.25\"",
             Unit::Meter => "\"0.5\" or \"50cm\"",
+            Unit::Kg => "\"1\" or \"500g\"",
             Unit::G => "\"1\" or \"0.5g\"",
             Unit::DegPerSec => "\"90\" or \"45deg/s\"",
             Unit::One => "3",
@@ -119,6 +124,16 @@ pub(crate) fn parse(text: &str, unit: Unit, shift: i32) -> Result<f64, String> {
     let rest = text[digits.len()..].trim_start();
     let exponent = if rest.is_empty() || unit.written().contains(&rest) {
         0
+    } else if unit == Unit::Kg {
+        if rest == "g" {
+            -3
+        } else {
+            PREFIXES
+                .iter()
+                .find(|(p, _)| rest.strip_prefix(p) == Some("g"))
+                .map(|(_, e)| *e - 3)
+                .ok_or_else(|| format!("`{rest}` is not a prefix or unit of {}", unit.as_str()))?
+        }
     } else {
         PREFIXES
             .iter()
@@ -202,6 +217,15 @@ mod tests {
         assert_eq!(parse("2m", Unit::Meter, 0), Ok(2.0));
         assert_eq!(parse("50cm", Unit::Meter, 0), Ok(0.5));
         assert_eq!(parse("20mm", Unit::Meter, 0), Ok(0.02));
+        assert_eq!(parse("1.5", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("1.5kg", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("1.5 kg", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("500g", Unit::Kg, 0), Ok(0.5));
+        assert_eq!(parse("-250 g", Unit::Kg, 0), Ok(-0.25));
+        assert_eq!(parse("250mg", Unit::Kg, 0), Ok(0.00025));
+        assert_eq!(parse("0g", Unit::Kg, 0), Ok(0.0));
+        assert!(parse("500m", Unit::Kg, 0).is_err());
+        assert!(parse("5k", Unit::Kg, 0).is_err());
         assert_eq!(parse("1g", Unit::G, 0), Ok(1.0));
         assert_eq!(parse("500mg", Unit::G, 0), Ok(0.5));
         assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0), Ok(-45.0));
