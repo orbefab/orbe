@@ -170,6 +170,12 @@ impl Decays {
 /// well under it.
 pub(crate) const DEFAULT_TAU_PS: u64 = 10_200_000_000;
 
+/// The time constant of a `dc_motor`'s operating voltage rating when it names no basis, 250 ms:
+/// five periods of a 20 Hz software PWM (50 ms), and far below a small winding's thermal time
+/// constant. Brief H-bridge flyback spikes (under 1 ms) stay quiet, while sustained overvoltage
+/// or 12 V at half duty on a 6 V motor warns on its RMS heat.
+pub(crate) const MOTOR_VOLTAGE_TAU_PS: u64 = 250_000_000_000;
+
 /// The span a sustained rating also averages over to say whether it is over now, 2.04 ms: one
 /// period of the 490.2 Hz PWM. A PWM load whose RMS is under the rating stays under it, though
 /// each pulse is over, and so does a switching spike of a few hundred nanoseconds. A load held
@@ -729,9 +735,6 @@ struct DiodeLoad {
 enum Role {
     /// A rated maximum, over the chip's ground or across the part.
     Rated,
-    /// The top of a sheet's operating range across the part, not a maximum, so its warning names
-    /// an operating voltage, not a rating.
-    Operating,
     /// An op-amp input past the top of its input range, where the sheet does not define the
     /// output. It is not a maximum.
     InputRange {
@@ -1338,7 +1341,6 @@ fn behind(windows: &[Window]) -> Vec<Behind> {
                             .iter()
                             .any(|net| feeds.contains(net) || *net == reversed.gnd)
                 }
-                Role::Operating => false,
             };
             // A sheet lets a pin sit so far past the rails, and a supply under its ground is the
             // lower rail. A capacitor and a pair of a transistor's pins rate the voltage across
@@ -1394,6 +1396,10 @@ impl Ratings {
                     RatingKind::Power => sustained(Average::Mean),
                     RatingKind::Current if supply => sustained(Average::Rms),
                     RatingKind::Current => Basis::Peak,
+                    RatingKind::Voltage => Basis::Sustained {
+                        tau_ps: MOTOR_VOLTAGE_TAU_PS,
+                        average: Average::Rms,
+                    },
                 };
                 // A diode or zener power rating is never over now; an LED's stays over now.
                 let early = !(kind == RatingKind::Power && surge);
@@ -1909,16 +1915,21 @@ impl Ratings {
                 }
                 Model::DcMotor(motor) => {
                     if let Some(max) = &motor.max_voltage {
-                        let limit = max.si.get();
-                        let ground = columns.net(motor.pins[1]);
-                        windows.push(
-                            Window::new(
-                                Ref::Quantity(part.name.clone(), Quantity::V),
-                                [columns.net(motor.pins[0]), ground, ground],
-                                Some(limit),
-                                Some(Ceiling::Fixed(limit)),
-                            )
-                            .operating(),
+                        let quantity = Ref::Quantity(part.name.clone(), Quantity::V);
+                        let column = columns
+                            .index(&quantity)
+                            .expect("a motor's voltage is a column");
+                        watch(
+                            &mut watches,
+                            RatingKind::Voltage,
+                            quantity,
+                            Read::Column(column),
+                            max,
+                            Basis::Sustained {
+                                tau_ps: MOTOR_VOLTAGE_TAU_PS,
+                                average: Average::Rms,
+                            },
+                            true,
                         );
                     }
                 }
@@ -2381,6 +2392,9 @@ impl Ratings {
             Some(match watch.kind {
                 RatingKind::Current => Diagnostic::RatingCurrent(Box::new(excursion)),
                 RatingKind::Power => Diagnostic::RatingPower(Box::new(excursion)),
+                RatingKind::Voltage => {
+                    Diagnostic::RatingVoltage(Box::new(voltage_excursion(excursion)))
+                }
             })
         });
         let voltages = self
@@ -2503,7 +2517,6 @@ impl Ratings {
                 Role::Rated => !window.own_fault && (harmed || !past),
                 Role::InputRange { .. } => !window.own_fault,
                 Role::Between { .. } => !past,
-                Role::Operating => false,
             }
         })
     }
@@ -2515,6 +2528,7 @@ impl Ratings {
             let limit = match watch.kind {
                 RatingKind::Current => Limit::Current,
                 RatingKind::Power => Limit::Power,
+                RatingKind::Voltage => Limit::OperatingHigh,
             };
             watch.near.near(limit, (&watch.quantity, None))
         });
@@ -2522,7 +2536,7 @@ impl Ratings {
         let mut limits: Vec<(Limit, Reading, &Approach)> = Vec::new();
         for window in &self.windows {
             let (high, over) = match &window.role {
-                Role::Operating | Role::InputRange { .. } => (Limit::OperatingHigh, None),
+                Role::InputRange { .. } => (Limit::OperatingHigh, None),
                 Role::Between { over, .. } => (Limit::VoltageHigh, Some(over)),
                 Role::Rated | Role::Reversed { .. } => (Limit::VoltageHigh, None),
             };
@@ -2573,6 +2587,9 @@ impl Ratings {
             Some(match watch.kind {
                 RatingKind::Current => Diagnostic::RatingCurrent(Box::new(excursion)),
                 RatingKind::Power => Diagnostic::RatingPower(Box::new(excursion)),
+                RatingKind::Voltage => {
+                    Diagnostic::RatingVoltage(Box::new(voltage_excursion(excursion)))
+                }
             })
         })
     }
@@ -2931,6 +2948,7 @@ impl Rated for Watch {
         let code = match self.kind {
             RatingKind::Current => "rating.current",
             RatingKind::Power => "rating.power",
+            RatingKind::Voltage => "rating.voltage",
         };
         (code, self.quantity.clone())
     }
@@ -3142,13 +3160,6 @@ impl Window {
             near: WindowNear::default(),
             line: None,
             waits: false,
-        }
-    }
-
-    fn operating(self) -> Window {
-        Window {
-            role: Role::Operating,
-            ..self
         }
     }
 
@@ -3431,7 +3442,6 @@ impl Rated for Window {
                 .over_ps()
                 .map(|_| step.at.as_ps() - first.as_ps() - low_ps(first, step.at)),
             limit: match &self.role {
-                Role::Operating => VoltageLimit::Operating,
                 Role::InputRange { with, .. } => VoltageLimit::InputRange {
                     with: with.as_ref().map(|(pin, _)| pin.clone()),
                 },
@@ -3944,6 +3954,29 @@ impl Timing {
     }
 }
 
+/// Turns a motor operating-voltage `Watch` excursion into a `rating.voltage` diagnostic payload.
+fn voltage_excursion(excursion: Excursion) -> VoltageExcursion {
+    let limit = match (excursion.basis, excursion.held_ps) {
+        (Basis::Peak, None) => VoltageLimit::Operating,
+        (basis, held_ps) => VoltageLimit::OperatingSustained {
+            basis,
+            sample: excursion.sample,
+            held_ps,
+        },
+    };
+    VoltageExcursion {
+        pin: excursion.quantity,
+        over: None,
+        low: Some(-excursion.limit),
+        high: Some(excursion.limit),
+        peak: excursion.peak,
+        peak_at: excursion.peak_at,
+        first: excursion.first,
+        over_ps: excursion.over_ps,
+        limit,
+    }
+}
+
 /// Pushes `rating`'s watch on `quantity`, with `default` as its basis when it names none, and a
 /// peak watch beside it when it carries a peak limit.
 fn watch(
@@ -4004,7 +4037,13 @@ impl Watch {
                 Basis::Peak => None,
                 Basis::Sustained { tau_ps, average } => Some(Heat {
                     filter: Filter::new(average, tau_ps),
-                    recent: early.then(|| Recent::new(average, RECENT_PS)),
+                    recent: early.then(|| {
+                        let recent_ps = match kind {
+                            RatingKind::Voltage => (tau_ps / 5).max(1),
+                            _ => RECENT_PS,
+                        };
+                        Recent::new(average, recent_ps)
+                    }),
                 }),
             },
             over: false,

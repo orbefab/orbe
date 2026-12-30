@@ -294,9 +294,7 @@ expect @motor.rpm > 3500rpm
 step 300ms
 expect @motor.rpm < -5200rpm
 expect @drv.p < 1W
-# As a drive lets go, the winding's current runs back into the pack through two diodes, which
-# puts the pack and two diode drops across a 6 V motor.
-expect warning rating.voltage @motor
+expect no diagnostics
 close
 ";
 
