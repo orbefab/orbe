@@ -34,6 +34,12 @@ fn ok(live: &mut Live, line: &str) -> String {
 
 /// The module on a Nano's D4, with these further parts, places and wires.
 fn open(parts: &str, layout: &str, wires: &str) -> Live {
+    let wires = format!(r#"["nano.GND", "gps.GND"]{wires}"#);
+    open_with("", parts, layout, &wires)
+}
+
+/// The module on a Nano's 5V and D4, with these further params, and these wires beside the two.
+fn open_with(params: &str, parts: &str, layout: &str, wires: &str) -> Live {
     let scene = format!(
         r#"{{
       "format": 4,
@@ -41,12 +47,12 @@ fn open(parts: &str, layout: &str, wires: &str) -> Live {
       "parts": {{
         "nano": {{ "type": "nano-board", "firmware": "build/a.hex" }},
         "usb": {{ "type": "usb-cable-mini-b" }},
-        "gps": {{ "type": "gy-neo6mv2", "time": "2028-02-28T23:59:59", "first_fix": 1 }}{parts}
+        "gps": {{ "type": "gy-neo6mv2", "time": "2028-02-28T23:59:59", "first_fix": 1{params} }}{parts}
       }},
       "layout": {{
         "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }}, "gps": {{ "at": [90, 0, 0] }}{layout}
       }},
-      "wires": [ ["nano.5V", "gps.VCC"], ["nano.GND", "gps.GND"], ["nano.D4", "gps.TX"]{wires} ]
+      "wires": [ ["nano.5V", "gps.VCC"], ["nano.D4", "gps.TX"], {wires} ]
     }}"#
     );
     let block = r#"{ "format": 1, "block": "test", "version": "0.0.0", "title": "test",
@@ -134,11 +140,58 @@ fn a_5_v_pin_harms_rx_unless_two_resistors_divide_it() {
         said.contains("warning[rating.voltage] gps.RX reaches 4.7"),
         "{said}"
     );
-    let mut live = open(
-        r#", "r1": { "type": "resistor-axial", "resistance": "1k" }, "r2": { "type": "resistor-axial", "resistance": "2k" }"#,
-        r#", "r1": { "at": [0, 60, 0] }, "r2": { "at": [0, 80, 0] }"#,
-        r#", ["nano.D3", "r1.a"], ["r1.b", "gps.RX"], ["gps.RX", "r2.a"], ["r2.b", "nano.GND"]"#,
-    );
+    for (above, below) in [("1k", "2k"), ("10k", "20k")] {
+        let resistor = |ohms| format!(r#"{{ "type": "resistor-axial", "resistance": "{ohms}" }}"#);
+        let mut live = open(
+            &format!(r#", "r1": {}, "r2": {}"#, resistor(above), resistor(below)),
+            r#", "r1": { "at": [0, 60, 0] }, "r2": { "at": [0, 80, 0] }"#,
+            r#", ["nano.D3", "r1.a"], ["r1.b", "gps.RX"], ["gps.RX", "r2.a"], ["r2.b", "nano.GND"]"#,
+        );
+        ok(&mut live, "step 100ms");
+        ok(&mut live, "expect no diagnostics");
+    }
+}
+
+/// Without GND the module floats up to its VCC, and its unwired RX goes with it.
+#[test]
+fn a_module_without_gnd_gets_no_warning_on_the_rx_nobody_wired() {
+    let mut live = open_with("", "", "", "");
     ok(&mut live, "step 100ms");
-    ok(&mut live, "expect no diagnostics");
+    let said = ok(&mut live, "snapshot");
+    assert!(
+        said.contains("`gps` has no wire on GND") && !said.contains("warning[rating"),
+        "{said}"
+    );
+}
+
+/// A map gives six or seven decimals, and the `step` is only the slider's. A switch still has no
+/// place between two.
+#[test]
+fn a_place_goes_in_as_a_map_gives_it() {
+    let mut live = open_with(
+        r#", "latitude": 47.2852331, "longitude": 8.565265"#,
+        r#", "sw": { "type": "slide-switch-ss12d00" }"#,
+        r#", "sw": { "at": [0, 60, 0] }"#,
+        r#"["nano.GND", "gps.GND"]"#,
+    );
+    assert_eq!(
+        ok(&mut live, "get @gps.latitude"),
+        "gps.latitude 47.2852331 deg"
+    );
+    ok(&mut live, "set @gps.longitude -122.419416");
+    ok(&mut live, "step 1ms");
+    assert_eq!(
+        ok(&mut live, "get @gps.longitude"),
+        "gps.longitude -122.419416 deg"
+    );
+    let reply = live.run(
+        &Command::parse("set @sw.position 2", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(
+        reply.text().contains("moves in steps of 2 from 1"),
+        "{}",
+        reply.text()
+    );
 }

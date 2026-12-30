@@ -32,13 +32,19 @@ const TXD: usize = 2;
 const RXD: usize = 3;
 const TIMEPULSE: usize = 4;
 
-/// Each output reaches both rails, and `RXD` has its pull-up.
-pub(crate) const DC_PATHS: [(usize, usize); 5] = [
+/// `RXD`'s leakage to `VCC` and to `GND`. It keeps the pin with the chip when the supply is gone, as
+/// on a module whose `GND` is not wired. The sheet gives none, so this is the ATmega328P's 1 uA at
+/// 5.5 V.
+const LEAKAGE_OHM: f64 = 5.5e6;
+
+/// Each output reaches both rails, and `RXD` has its pull-up and its leakage.
+pub(crate) const DC_PATHS: [(usize, usize); 6] = [
     (TXD, VCC),
     (TXD, GND),
     (TIMEPULSE, VCC),
     (TIMEPULSE, GND),
     (RXD, VCC),
+    (RXD, GND),
 ];
 
 macro_rules! live {
@@ -129,7 +135,7 @@ pub(crate) fn chip(part: PartId, dev: &Neo6m) -> Chip {
         pull_up,
         strong_pull_up: None,
         pull_down: None,
-        leakage: None,
+        leakage: pull_up.map(|_| LEAKAGE_OHM),
     };
     let against = |fraction: f64| Signal {
         terms: vec![
@@ -175,15 +181,21 @@ pub(crate) fn chip(part: PartId, dev: &Neo6m) -> Chip {
     }
 }
 
-/// `RXD`, which the chip reads against `input_threshold`.
+/// `RXD`, which the chip reads against `input_threshold`. A serial port reads the middle of each bit,
+/// so a level shorter than half of one is no bit. A sketch's software port makes one as it opens,
+/// when it turns its pin's pull-up on just before it drives the pin.
 pub(crate) fn input_bands(dev: &Neo6m) -> Vec<crate::inputs::Band> {
-    crate::inputs::Band::of(
+    let mut bands = crate::inputs::Band::of(
         [(Neo6m::PINS[RXD], dev.pins[RXD])],
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
         false,
-    )
+    );
+    for band in &mut bands {
+        band.hold = 500_000_000_000 / u64::from(model::BAUD);
+    }
+    bands
 }
 
 /// `VCC` and `RXD` between `pin_margin` below `GND` and `supply_voltage` above it, the current of

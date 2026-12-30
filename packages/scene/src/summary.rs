@@ -743,7 +743,15 @@ pub fn param_sentence(param: &Param) -> String {
             text.push_str(&format!("{joint} below {}", below.sentence(None)));
         }
         if let Some(step) = &param.step {
-            text.push_str(&format!(", step {}", step.sentence(param.unit.as_deref())));
+            // Only a count is held to its step. A quantity takes any value, and a slider the step.
+            let what = match param.unit.as_deref() {
+                Some("1") | None => "step",
+                Some(_) => "slider step",
+            };
+            text.push_str(&format!(
+                ", {what} {}",
+                step.sentence(param.unit.as_deref())
+            ));
         }
         text
     };

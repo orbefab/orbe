@@ -122,7 +122,7 @@ describe("a live param", () => {
     });
     const gaps = values.slice(1).map((value, k) => value - (values[k] as number));
     expect(Math.max(...gaps)).toBeLessThan(20);
-    expect(sayValue(paramControl(longitude), -122.4194)).toBe("-122.4194°");
+    expect(sayValue(paramControl(longitude), -122.4194155)).toBe("-122.4194155°");
     expect(sayValue(paramControl({ ...longitude, unit: "m" }), -28)).toBe("-28 m");
   });
 

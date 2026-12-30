@@ -1813,7 +1813,7 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 ### NEO-6M
 
-`kind` is `neo6m`, a u-blox NEO-6M GPS receiver, NEO-6 Data Sheet GPS.G6-HW-09005-E and protocol GPS.G6-SW-10018-F. It is an active chip whose clock the netlist never sees. Pins are `VCC`, `GND`, `TXD`, `RXD` and `TIMEPULSE`, and every pin is required. `TXD` and `TIMEPULSE` are push-pull through `output`. `RXD` reads through `input_threshold`, fractions of `VCC`, with `pull_up` to `VCC`.
+`kind` is `neo6m`, a u-blox NEO-6M GPS receiver, NEO-6 Data Sheet GPS.G6-HW-09005-E and protocol GPS.G6-SW-10018-F. It is an active chip whose clock the netlist never sees. Pins are `VCC`, `GND`, `TXD`, `RXD` and `TIMEPULSE`, and every pin is required. `TXD` and `TIMEPULSE` are push-pull through `output`. `RXD` reads through `input_threshold`, fractions of `VCC`, with `pull_up` to `VCC`, and leaks to `VCC` and `GND` through 5.5 Mohm each, powered or not.
 
 - `TXD` sends NMEA sentences at 9600 baud, 8N1, and changes its pin at each edge. Five `TXT` lines follow 100 ms after `VCC` comes up. Each second of UTC then has `RMC`, `VTG`, `GGA`, `GSA`, `GSV` and `GLL`, from 50 ms into it. Neither time is in a source, so both are guesses.
 - The first fix comes at the first whole second after `first_fix` under the sky since power-up. Once the part had one, it takes 1 s. Without a fix the sentences have empty fields, and `RMC`, `GGA` and `GLL` keep the time once it is known.

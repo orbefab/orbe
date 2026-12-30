@@ -32,7 +32,7 @@
   },
   "pins": { "VCC": [1], "RX": [2], "TX": [3], "GND": [4] },
   "params": {
-    // Degrees north of the equator, south below 0. A step of 0.0001 is 11 m.
+    // Degrees north of the equator, south below 0, as a map gives them. 0.0001 is 11 m.
     "latitude": { "default": 47.2852 },
     // Degrees east of Greenwich, west below 0.
     "longitude": { "default": 8.5653 },

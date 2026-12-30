@@ -36,8 +36,8 @@ export function nearest(stops: readonly number[], value: number): number {
 /** `value` as the page prints it, to six significant digits. */
 export const formatValue = (value: number) => String(Number(value.toPrecision(6)));
 
-/** An angle, such as a longitude, to the 0.0001 degrees it is set in. */
-export const formatDegrees = (value: number) => `${Number(value.toFixed(4))}°`;
+/** An angle, such as a longitude, to the seven decimals a map gives. */
+export const formatDegrees = (value: number) => `${Number(value.toFixed(7))}°`;
 
 const SAID: Readonly<Record<string, string>> = { degC: "°C", "%RH": "%" };
 

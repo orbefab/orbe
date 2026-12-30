@@ -21,7 +21,7 @@
     "SDA2": [18], "SCL2": [19], "TXD1": [20], "RXD1": [21], "V_BCKP": [22], "VCC": [23],
   },
   "params": {
-    // Degrees north of the equator, south below 0. A step of 0.0001 is 11 m.
+    // Degrees north of the equator, south below 0, as a map gives them. 0.0001 is 11 m.
     "latitude": { "unit": "deg", "min": -90, "max": 90, "step": 0.0001, "default": 47.2852, "sets": "/latitude", "live": true },
     // Degrees east of Greenwich, west below 0.
     "longitude": { "unit": "deg", "min": -180, "max": 180, "step": 0.0001, "default": 8.5653, "sets": "/longitude", "live": true },
@@ -47,7 +47,7 @@
       "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "Table 10, VOL at most 0.4 V at 4 mA, taken as one resistance to GND." } } },
       "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 10, VOL at most 0.4 V at 4 mA. 0.4 V / 4 mA. The sheet gives no typical, so the output is that limit." } } },
     },
-    "pull_up": { "value": 50000.0, "unit": "ohm", "source": { "estimate": { "note": "The Hardware Integration Manual's pin table says RxD1 has an internal pull-up to VCC and gives no value. 50 kohm is common for one." } } },
+    "pull_up": { "value": 100000.0, "unit": "ohm", "source": { "estimate": { "note": "A guess. The Hardware Integration Manual's pin table says RxD1 has an internal pull-up to VCC and gives no value, and no public u-blox document found does. 100 kohm is an ordinary one, and under it the usual divider of 10 kohm and 20 kohm still rests low." } } },
     "input_threshold": {
       "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, digital IO pin low level input voltage at most 0.2 x VCC", "basis": "max" } }, "typical": { "value": 0.45, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
       "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, digital IO pin high level input voltage at least 0.7 x VCC", "basis": "min" } }, "typical": { "value": 0.45, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },

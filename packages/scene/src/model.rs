@@ -178,6 +178,8 @@ pub(crate) struct Range {
     pub(crate) max: Option<f64>,
     pub(crate) above: Option<f64>,
     pub(crate) below: Option<f64>,
+    /// How far apart the values a count takes are, with unit `1`. With any other unit, how far a
+    /// page's slider moves, and the param takes any value in its range.
     pub(crate) step: Option<f64>,
 }
 

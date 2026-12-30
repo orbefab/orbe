@@ -51,7 +51,8 @@ void showTreasure() {
   if (meters < 10000) {
     snprintf(distance, sizeof distance, "Treasure %d m", (int)(meters + 0.5));
   } else {
-    snprintf(distance, sizeof distance, "Treasure %d km", (int)(meters / 1000 + 0.5));
+    // No space before km, so that the far side of the world still fits on the line.
+    snprintf(distance, sizeof distance, "Treasure %dkm", (int)(meters / 1000 + 0.5));
   }
   char way[17];
   snprintf(way, sizeof way, "Walk %s", TinyGPSPlus::cardinal(course));

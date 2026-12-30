@@ -1558,13 +1558,13 @@ pub enum Diagnostic {
     /// and low at or below its typical falling one, both on its card.
     ///
     /// Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's
-    /// supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it
-    /// within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for
-    /// 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft
-    /// power-up, does not count. `t_ps` is the last sample at the held level, or the sample
-    /// 10 ms into the hold. An
-    /// input that records reach, such as a bus run as records, warns at the record whose level
-    /// sits in the band, by the level the line settles to.
+    /// supply, for at least 100 ns, or half a bit on the serial input of a `neo6m`. It counts when
+    /// an edge of at least 10% of the supply ends it within 100 ns, as a driver's edge does, or
+    /// when it holds within 0.1% of the supply for 10 ms. So an edge passing through the band, or a
+    /// slow one such as a reset's RC on a soft power-up, does not count. `t_ps` is the last sample
+    /// at the held level, or the sample 10 ms into the hold. An input that records reach, such as a
+    /// bus run as records, warns at the record whose level sits in the band, by the level the line
+    /// settles to.
     ///
     /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
     /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
