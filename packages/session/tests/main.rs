@@ -7,6 +7,7 @@
 
 mod buzzer;
 mod catalog_roles;
+mod chip_time;
 mod currents;
 mod declared_inputs;
 mod ds3231;
@@ -16,6 +17,7 @@ mod esp32s3_devkit;
 mod esp32s3_stock;
 mod files;
 mod glass_settings;
+mod gps;
 mod kit_keypad;
 mod kit_rgb_ring_joystick;
 mod kit_tmp36;

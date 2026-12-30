@@ -74,6 +74,7 @@ fn start(kind: &str) -> Option<Start> {
         ]),
         "axp2101" => Start::Watches(&[axp2101::model::WATCH_VSYS]),
         "ds3231" => Start::Watches(&[ds3231::model::WATCH_VCC_MIN]),
+        "neo6m" => Start::Watches(&[neo6m::model::WATCH_SUPPLY]),
         "cst9217" => Start::Watches(&[cst816::model::cst9217::WATCH_VCC_MIN]),
         "cst816" | "st77916" | "co5300" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"

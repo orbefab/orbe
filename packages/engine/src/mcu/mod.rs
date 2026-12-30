@@ -17,7 +17,7 @@ mod report;
 
 use std::sync::Arc;
 
-use orbe_mcu::{Frame, Mcu as _, Note, Phase, Sent, SentKind};
+use orbe_mcu::{Frame, Mcu as _, Note, Phase, Place, Sent, SentKind};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Drive, Readings, Stop, Time};
 
@@ -581,6 +581,10 @@ impl Mcu {
     #[inline]
     pub(crate) fn run_until(&mut self, limit: Time) -> Option<Stop> {
         each!(self, host => host.run_until(limit))
+    }
+
+    pub(crate) fn places(&self, saw: impl FnMut(Place)) {
+        each!(self, host => host.mcu.places(saw))
     }
 
     #[inline]

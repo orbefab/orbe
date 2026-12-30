@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-treasure-finder` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-treasure-finder",
+  "version": "0.1.0",
+  "title": "Treasure finder with GPS",
+  "summary": "An Arduino Nano reads a NEO-6M GPS module and shows on a 16 x 2 LCD how far a hidden place is and which way to walk. An LED lights within 20 m of it.",
+  "board": "nano-board",
+  "tags": ["gps", "neo-6m", "treasure", "geocaching", "distance", "compass", "location", "tracker", "serial", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

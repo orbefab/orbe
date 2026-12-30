@@ -250,7 +250,7 @@ struct WireRatings {
 }
 
 /// `time` in whole seconds of the years 2000 to 2099. A chip with no cell has none to keep.
-fn resolve_time(ctx: &mut ParseCtx<'_>, wire: WireValue, cell: bool) -> Option<i64> {
+pub(super) fn resolve_time(ctx: &mut ParseCtx<'_>, wire: WireValue, cell: bool) -> Option<i64> {
     let number = resolve_value(ctx.part, "time", "s", false, wire, ctx.out)?
         .si
         .get();

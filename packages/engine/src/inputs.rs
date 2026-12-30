@@ -70,6 +70,9 @@ pub(crate) struct Band {
     pub(crate) fall: f64,
     pub(crate) rise: f64,
     pub(crate) volts: bool,
+    /// How long a level stays inside the band before it counts, [`BAND_HOLD_PS`] but on an input
+    /// that cannot notice a level so short.
+    pub(crate) hold: u64,
     /// The shortest high of a 1, on an input that reads a bit by the length of its high.
     pub(crate) one: Option<u64>,
     /// What it is to an SPI bus, and that bus's `CS`, active low, and `SCLK`.
@@ -100,6 +103,7 @@ impl Band {
                 fall: threshold.fall(),
                 rise: threshold.rise(),
                 volts,
+                hold: BAND_HOLD_PS,
                 one: None,
                 bus: None,
             })
@@ -295,6 +299,7 @@ impl Drivers {
                     | Chip::Qmi8658(_)
                     | Chip::Axp2101(_)
                     | Chip::Ds3231(_)
+                    | Chip::Neo6m(_)
                     | Chip::Hc595(_)
                     | Chip::Ahct125(_)
                     | Chip::HcSr04(_)
@@ -880,7 +885,7 @@ impl Inputs {
     ///
     /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
     /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
-    /// supply, for at least [`BAND_HOLD_PS`], warns `chip.input_level` once per pin, when an
+    /// supply, for at least its [`Band::hold`], warns `chip.input_level` once per pin, when an
     /// edge of at least [`BAND_EDGE_SHARE`] of the supply ends the hold within
     /// [`BAND_HOLD_PS`], or the hold lasts [`BAND_LONG_PS`] within [`BAND_LONG_SHARE`]. `rows`
     /// gives the step's rows, which say whether a level one sample sees held there before it,
@@ -990,7 +995,8 @@ impl Inputs {
             }) = self.bands[idx].held
                 && (v - anchor).abs() > flat
             {
-                let held = driven && last.as_ps().saturating_sub(since.as_ps()) >= BAND_HOLD_PS;
+                let held = driven
+                    && last.as_ps().saturating_sub(since.as_ps()) >= self.bands[idx].band.hold;
                 let jump = (v - anchor).abs() >= BAND_EDGE_SHARE * supply;
                 // The edge is fast when the level still held 100 ns before this sample, or had
                 // already moved by the edge's share 100 ns into the step, as a port's edge does
@@ -1065,7 +1071,7 @@ impl Inputs {
                         // A level a driver sets for one long step, such as a clock's high
                         // half, has one sample. The row a hold earlier inside the step says
                         // whether it held there.
-                        let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
+                        let back = Time::from_ps(at.as_ps().saturating_sub(watched.band.hold));
                         let (col, gnd) = (watched.col, watched.gnd);
                         let held_back = back > rows.start()
                             && rows.row(back).is_some_and(|earlier| {

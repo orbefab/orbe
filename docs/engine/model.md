@@ -90,6 +90,10 @@ A `PulseTarget` is a device on a pulsed line. The engine watches the line, times
 
 The WS2812 is a pulse target whose line rests low. It reads `pulse` and `idle`, latches at `idle`, and shows its colours as an LED chain. Its draw follows its latched colours. With `DOUT`, it queues each high past its last LED's bits a delay later and stops at each `DOUT` edge. A `pulse` call that `passes()` hands on that high's rise and fall, each a delay later, instead. The DHT22 is an open-drain pulse target whose line rests high. A low of at least 0.8 ms is a start, and it queues its 40-bit reply 30 us after the line rises. [netlist.md](netlist.md#dht22) gives its timings. [engine.md](engine.md#pulse-targets) gives what the engine keeps, and [engine.md](engine.md#records) gives the WS2812's windows.
 
+## Serial
+
+A serial module's port runs at one speed on two pins. `SerialOut` holds the bytes a device sends, 8N1. The device stops at each `due()`, calls `step()` and drives its pin at `level()`. `send` adds bytes after the ones on their way. `SerialIn` turns the level changes of a pin into bytes. The device calls `read(by)` and then `line(at, level)` at each change in `input`, and `read` at the end of each `run_until`, since a byte whose last bits are high ends with no change. The NEO-6M uses both.
+
 ## SPI targets
 
 An `SpiTarget` is a device on an SPI bus. The engine takes each `Spi` record whose CS and SCLK sit on the device's pins. It drops one while the device's reset pin reads low, and one whose lanes sit on other nets than the device's data pins, which is `chip.link_miswired` at the first time. The device sees each other transaction whole, with its phases, data, lanes and whether CS is held at its end.

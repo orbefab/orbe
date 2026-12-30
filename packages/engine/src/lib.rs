@@ -61,6 +61,7 @@ use crate::timestamp::Timestamp;
 
 use crate::tran::Rows;
 
+pub use crate::active::Places;
 pub use crate::flow::{Entering, Followed, Following};
 pub use crate::mcu::i2c_records::half_wired_i2c;
 pub use crate::ratings::SupplyMark;
