@@ -713,8 +713,6 @@ pub enum Feature {
     Read,
     /// A TFT's partial or idle mode, refresh order bit or flipped gate scan.
     PanelMode,
-    /// A byte clocked into a TFT on its pins with no SPI record.
-    BitBang,
     /// A `ds18b20` saw a bus reset with `VDD` at or below 0.1 V, parasite power.
     ParasitePower,
     /// An `mpu6050`'s FIFO.
@@ -751,14 +749,13 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 23] = [
+    pub(crate) const ALL: [Feature; 22] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
         Feature::Scroll,
         Feature::Read,
         Feature::PanelMode,
-        Feature::BitBang,
         Feature::ParasitePower,
         Feature::Fifo,
         Feature::Dmp,
@@ -801,9 +798,6 @@ impl Feature {
             Feature::Read => "took a read, so what it answers is not its own data",
             Feature::PanelMode => {
                 "took a command for a panel mode, which is partial mode, idle mode, a refresh order or a gate scan, so its picture does not show that mode"
-            }
-            Feature::BitBang => {
-                "was clocked on its pins with no SPI peripheral, so it shows nothing of those bits"
             }
             Feature::ParasitePower => {
                 "saw a 1-Wire reset with VDD at or below 0.1 V, which is parasite power, so it did not answer"
@@ -1495,7 +1489,6 @@ pub enum Diagnostic {
     /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
     /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller or an `st77916` took a command that reads it back, which answers nothing. |
     /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
-    /// | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
     /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
     /// | `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
     /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
@@ -1654,9 +1647,12 @@ pub enum Diagnostic {
     /// rails. The line may hold only the sender's pin, parts that take that record kind on that
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
-    /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
-    /// capacitor, a transistor or another chip's pin, stops the run at the first record. An ESP32
-    /// or an ESP32-S3 sends edges there instead, unless a display or an SD card is on the clock.
+    /// supply or ground, reads nothing and is fine too. So is a capacitor to a rail, where the
+    /// line is through its edges in a quarter of the transfer's shortest gap and the current that
+    /// charges it keeps to the pin's rating. Any other element on it, such as a larger capacitor,
+    /// a transistor or another chip's pin, stops the run at the first record. An ESP32 or an
+    /// ESP32-S3 sends edges there instead, unless an SD card or a QSPI panel is on the clock, or
+    /// a display beside a capacitor.
     /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
     /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
     /// diagnostic.
@@ -1689,8 +1685,8 @@ pub enum Diagnostic {
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
     /// the line's sources settles into the capacitance the edge check counts on the taker's net,
     /// each chip pin's capacitance the record reaches there and the netlist's `wiring`, as
-    /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
-    /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
+    /// [`net.slow_edge`](#netslow_edge) says, and each capacitor on the line. The solver itself
+    /// models no pin, input or wire capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
     /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
     /// takes nothing, as a panel wired that way stays dark on the bench. On a pulse record's line
     /// it is the level the line reaches in the train's shortest whole pulse, so a pixel behind

@@ -51,6 +51,7 @@ fn target(netlist: &Netlist) -> active::Chip {
             shifts: None,
             cs_watch: None,
             reset_watch: None,
+            edges: false,
         },
     )
 }
@@ -353,8 +354,60 @@ fn an_led_on_a_divided_cs_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
+/// The burst at 8 MHz into a 5 V `st7789`, with `farads` on its clock and on its data line. With
+/// `edges` another pin of the chip is on the clock too, which keeps the bus on its edges. How many
+/// edges `SCK` has, and each warning. The burst comes too soon after power-on, in a pixel format
+/// the panel does not take, and it warns of each only when it reads the command and the pixels.
+fn loaded_panel(farads: f64, edges_too: bool) -> (usize, Vec<(&'static str, Vec<Ref>)>) {
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "vcc", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "vcc", "BL": "vcc" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } } }"#;
+    let mut parts = vec![panel.to_string()];
+    if farads > 0.0 {
+        parts.push(capacitor("csck", "pb5", farads));
+        parts.push(capacitor("cmosi", "pb3", farads));
+    }
+    let mut mcu: serde_json::Value = serde_json::from_str(&rated_atmega()).unwrap();
+    if edges_too {
+        mcu["pins"]["PD2"] = "pb5".into();
+    }
+    let netlist = stepped_board(BURST_STOP, US, &[], &parts, mcu.to_string());
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let recorded = results(session);
+    let trace = recorded.trace().unwrap();
+    let warned = (recorded.diagnostics().iter())
+        .map(|d| (d.code(), d.refs()))
+        .collect();
+    (edges(trace, "PB5").len(), warned)
+}
+
+/// Past a capacitor the line settles through, the panel reads from the records what it reads from
+/// its edges. One too large for a record keeps the edges. 10 nF never lets the clock
+/// reach a level, so the panel reads nothing, as on the bench.
+#[test]
+fn a_panel_reads_the_same_past_a_capacitor_from_records_and_edges() {
+    let bare = loaded_panel(0.0, false);
+    assert_eq!(bare.1.len(), 2, "{bare:?}");
+    for farads in [0.0, 22e-12, 100e-12] {
+        let (records, edges) = (loaded_panel(farads, false), loaded_panel(farads, true));
+        assert!(records.0 <= 1, "{farads} F: the bytes went as records");
+        assert_eq!(edges.0, 16 * 12, "{farads} F");
+        assert_eq!((&records.1, &edges.1), (&bare.1, &bare.1), "{farads} F");
+    }
+    for (farads, reads) in [(1e-9, true), (10e-9, false)] {
+        let (sck, warned) = loaded_panel(farads, false);
+        assert!(sck > 1, "{farads} F: the bus keeps its edges");
+        let want = if reads { &bare.1[..] } else { &[] };
+        assert_eq!(warned, want, "{farads} F");
+    }
+}
+
 /// A panel's `CS` on a net that reaches no rail floats, so it is not tied low, and the bus
-/// keeps its edges, which the panel does not read. It once took the bytes as if `CS` were tied
+/// keeps its edges. It once took the bytes as if `CS` were tied
 /// low, and drew the frame.
 #[test]
 fn a_floating_cs_is_not_tied() {
