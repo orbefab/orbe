@@ -97,6 +97,31 @@ pub struct Reply {
     /// The film `step --out` wrote, as the client prints it, also when the step then failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub film: Option<String>,
+    /// `step --chip-time`: where the time of each CPU went, also when the step then failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip_time: Option<Vec<ChipTime>>,
+}
+
+/// Where the time of one CPU went in a step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChipTime {
+    /// The board, such as `nano`, and the core of a chip that has two.
+    pub cpu: String,
+    /// Why it names no function, such as no ELF beside the firmware.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<String>,
+    /// Each function of the sketch with the library calls it makes, then waiting and the rest,
+    /// the largest first. They add up to 1.
+    pub shares: Vec<Share>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Share {
+    pub name: String,
+    pub share: f64,
+    /// The calls it spent its share in, and `itself`, the largest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub within: Vec<Share>,
 }
 
 /// The session's state in a reply. `closed` is a session with no scene open.

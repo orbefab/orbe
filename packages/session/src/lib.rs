@@ -44,12 +44,13 @@ pub use live::{
     TEST_STEP_BUDGET, TOUCH_REPORT, Taken, below_real_time, narrow, not_checked, real_time_text,
     speed_note, test_step_budget,
 };
+pub use orbe_engine::Places;
 pub use orbe_engine::diagnostic::Group;
 pub use orbe_scene::Files;
 pub use reply::{
-    CardFile, CardFiles, Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Glass565,
-    Got, LedRead, Level, Light, Met, NO_ODDS, NearRead, PartState, Place, PortSerial, Reading,
-    Reply, Screen, Show, Snapshot, State, Stepped, current, fix_text, grouped, hinted_once,
-    margin_json, not_checked_line, number, serial_file,
+    CardFile, CardFiles, Change, Check, ChipTime, Code, Colors, Data, Diagnostic, Error, Finding,
+    Glass565, Got, LedRead, Level, Light, Met, NO_ODDS, NearRead, PartState, Place, PortSerial,
+    Reading, Reply, Screen, Share, Show, Snapshot, State, Stepped, current, fix_text, grouped,
+    hinted_once, margin_json, not_checked_line, number, serial_file,
 };
 pub use target::{Reads, Ref, Target, model_reports, read_line, read_refs, reads, resolve};

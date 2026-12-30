@@ -483,21 +483,19 @@ fn in_range(range: Range, unit: Unit, text: &str, si: f64) -> Result<(), (Code, 
             format!("write a value {bounds}"),
         ));
     }
-    if let Some(step) = range.step {
+    // A quantity takes any value in its range, and its `step` is how far a page's slider moves.
+    if unit == Unit::One
+        && let Some(step) = range.step
+    {
         let anchor = range.lower().unwrap_or(0.0);
         if !on_step(si, anchor, step) {
-            let amount = |value: f64| match unit {
-                Unit::One => value.to_string(),
-                unit => format!("{value} {}", unit.as_str()),
-            };
-            let step_text = amount(step);
             let from = match range.lower() {
-                Some(lower) => format!(" from {}", amount(lower)),
+                Some(lower) => format!(" from {lower}"),
                 None => String::new(),
             };
             return Err(fail(
-                format!("{text} is not a step of {step_text}{from}"),
-                format!("write a multiple of {step_text}{from}"),
+                format!("{text} is not a step of {step}{from}"),
+                format!("write a multiple of {step}{from}"),
             ));
         }
     }

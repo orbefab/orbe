@@ -117,6 +117,8 @@ An `axp2101` is at address 0x34 and is powered from a supply it switches itself.
 
 A `ds3231` has the same electrical side at address 0x68 and drives `INT`, as [netlist.md](netlist.md#ds3231) says. With `eeprom` it also hears address 0x57, answers nothing there, and says once that nothing models the EEPROM.
 
+A `neo6m` has no bus of the host's. It stops at each edge of the bytes it sends on `TXD`, so a software serial port reads them off its pin, and it reads the bytes on `RXD` from that pin's level changes, as [netlist.md](netlist.md#neo-6m) says.
+
 A touch is a breakpoint on the part. The drive image is unchanged at the touch's time. `INT` falls 1 ps later and stays low for 100 us, then releases. That width is a guess. A second touch during the pulse extends the one release. A touch while `RST` reads low is consumed and pulses nothing. `RST` going low restores the register file on that edge. `INT` releases 1 ps later. `SDA` releases 300 ns later, whatever `SCL` reads, on the same hold as any other `SDA` change.
 
 ## Pulse targets
