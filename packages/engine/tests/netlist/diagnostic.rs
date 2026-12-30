@@ -176,6 +176,7 @@ fn samples() -> Vec<Diagnostic> {
             pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
             volts: 3.3,
+            peak: false,
             low: 0.8,
             high: 3.5,
             fall: 1.65,

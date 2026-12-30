@@ -815,42 +815,21 @@ fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Into 1 nF the pad falls a nanosecond slower than it rises, which takes the sketch's 400 ns
-/// high past the longest a pixel reads as a 0. So the sketch runs on and each pixel it sends
-/// colours to warns, as on an ESP32.
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_with_a_capacitor_on_its_data_line_runs_on_and_warns() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    run(
-        &mut live,
-        project.path(),
-        r#"step --until serial contains "first""#,
-    );
-    let snapshot = Command::parse("snapshot", project.path()).unwrap().unwrap();
-    let text = live.run(&snapshot).text();
-    assert!(!text.contains("error["), "{text}");
-    assert!(
-        text.contains("warning[chip.protocol] stick.px1") && text.contains("broke rule bit"),
-        "{text}"
-    );
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
+        );
+    }
 }
 
 #[test]
