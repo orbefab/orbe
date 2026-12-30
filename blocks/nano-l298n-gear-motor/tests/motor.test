@@ -1,0 +1,26 @@
+# Wait for the sketch to start and drive the motor forward at full duty.
+open
+step --until @nano.D8 high
+step 240ms
+expect @motor.rpm > 140rpm
+expect @motor.rpm < 200rpm
+# Half-duty 490 Hz PWM on ENA slows the shaft.
+step 250ms
+expect @motor.rpm > 80rpm
+expect @motor.rpm < 155rpm
+# Back to full speed, then 100 ms of active brake slows the shaft sharply.
+step 150ms
+expect @motor.rpm > 140rpm
+step 100ms
+expect @motor.rpm < 60rpm
+# Back to full speed, then 100 ms of coast leaves the shaft spinning faster than brake did.
+step 150ms
+expect @motor.rpm > 140rpm
+step 100ms
+expect @motor.rpm > 80rpm
+# Reverse flips the direction to negative rpm.
+step 250ms
+expect @motor.rpm < -140rpm
+expect @motor.rpm > -200rpm
+expect no diagnostics
+close

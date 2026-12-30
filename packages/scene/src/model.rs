@@ -3948,7 +3948,7 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
 const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
 
 /// The keys of an engine kind that have not launched, which only a preview build takes.
-const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("dc_motor", "gear_ratio"), ("esp32s3", "flash_size")];
+const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("esp32s3", "flash_size")];
 
 /// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
 fn kinds_near(word: &str) -> Vec<&'static str> {
@@ -3962,7 +3962,7 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
 }
 
 /// The engine kinds other than screens that have not launched.
-const UNLAUNCHED_KINDS: &[&str] = &["h_bridge", "cst9217", "qmi8658", "axp2101"];
+const UNLAUNCHED_KINDS: &[&str] = &["cst9217", "qmi8658", "axp2101"];
 
 /// Whether `kind` has not launched, one of [`UNLAUNCHED_KINDS`] or a screen `SCREEN_KINDS`
 /// lacks, which only a preview build takes.
