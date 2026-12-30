@@ -13,8 +13,8 @@
 
 use crate::device::{
     Ahct125, Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04, Hd44780,
-    Hd44780I2c, Hx711, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90,
-    SpiReplay, Ssd1306, St7789, St77916, Ws2812,
+    Hd44780I2c, Hx711, IrReceiver, IrRemote, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658,
+    QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -148,6 +148,8 @@ pub(crate) enum Active<'n> {
     Axp2101(&'n Axp2101),
     Ds3231(&'n Ds3231),
     Hx711(&'n Hx711),
+    IrReceiver(&'n IrReceiver),
+    IrRemote(&'n IrRemote),
     Neo6m(&'n Neo6m),
     Hc595(&'n Hc595),
     Ahct125(&'n Ahct125),
@@ -190,6 +192,8 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Axp2101(dev) => Kind::Active(Active::Axp2101(dev)),
         Chip::Ds3231(dev) => Kind::Active(Active::Ds3231(dev)),
         Chip::Hx711(dev) => Kind::Active(Active::Hx711(dev)),
+        Chip::IrReceiver(dev) => Kind::Active(Active::IrReceiver(dev)),
+        Chip::IrRemote(dev) => Kind::Active(Active::IrRemote(dev)),
         Chip::Neo6m(dev) => Kind::Active(Active::Neo6m(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
         Chip::Ahct125(dev) => Kind::Active(Active::Ahct125(dev)),
@@ -252,6 +256,8 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Axp2101(_)
         | Chip::Ds3231(_)
         | Chip::Hx711(_)
+        | Chip::IrReceiver(_)
+        | Chip::IrRemote(_)
         | Chip::Neo6m(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
@@ -297,6 +303,8 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Axp2101(_)
         | Chip::Ds3231(_)
         | Chip::Hx711(_)
+        | Chip::IrReceiver(_)
+        | Chip::IrRemote(_)
         | Chip::Neo6m(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
@@ -413,6 +421,8 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Axp2101(_) => &crate::device::axp2101::DC_PATHS,
         Chip::Ds3231(_) => &crate::device::ds3231::DC_PATHS,
         Chip::Hx711(_) => &crate::device::hx711::DC_PATHS,
+        Chip::IrReceiver(_) => &crate::device::ir_receiver::DC_PATHS,
+        Chip::IrRemote(_) => &crate::device::ir_remote::DC_PATHS,
         Chip::Neo6m(_) => &crate::device::neo6m::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
         Chip::Ahct125(_) => &crate::device::ahct125::DC_PATHS,
@@ -450,6 +460,8 @@ pub(crate) fn temperature_rating(
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
         | Chip::Hx711(_)
+        | Chip::IrReceiver(_)
+        | Chip::IrRemote(_)
         | Chip::Neo6m(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
@@ -511,6 +523,8 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
+        | Chip::IrReceiver(_)
+        | Chip::IrRemote(_)
         | Chip::Axp2101(_)
         | Chip::QuadratureEncoder(_)
         | Chip::DetentKnob(_)
@@ -540,6 +554,8 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Axp2101(dev) => crate::device::axp2101::pin_ratings(dev),
         Chip::Ds3231(dev) => crate::device::ds3231::pin_ratings(dev),
         Chip::Hx711(dev) => crate::device::hx711::pin_ratings(dev),
+        Chip::IrReceiver(dev) => crate::device::ir_receiver::pin_ratings(dev),
+        Chip::IrRemote(_) => None,
         Chip::Neo6m(dev) => crate::device::neo6m::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
         Chip::Ahct125(dev) => crate::device::ahct125::pin_ratings(dev),

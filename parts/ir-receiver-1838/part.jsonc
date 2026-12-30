@@ -1,0 +1,148 @@
+// Unlisted 38 kHz infrared receiver IC (TL1838 / VS1838B) sitting on the KY-022 board.
+// Supply range, quiescent current and VOL/VOH from TL1838 datasheet (HK Shan Hai Group Limited).
+// Internal pull-up (30 kohm), turn-on delay (260 us), typical pulse stretch (+50 us) and pin
+// ratings estimated from Vishay TSOP382/TSOP384 Rev. 2.1, within TL1838's 600 +/- 100 us window.
+{
+  "format": 14,
+  "part": "ir-receiver-1838",
+  "version": "0.1.0",
+  "title": "38 kHz infrared receiver (TL1838)",
+  "summary": "38 kHz IR demodulator IC (2.7 to 5.5 V, 0.8 mA typ). Active-low open-collector OUT with internal pull-up; 260 us delay, +50 us pulse stretch.",
+  "tags": ["ir", "infrared", "receiver", "1838", "tl1838", "vs1838b", "38khz", "demodulator", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "HK Shan Hai TL1838 Infrared Receiver Datasheet": "https://iot-kmutnb.github.io/blogs/sensors/ir_receiver/TL1838_datasheet.pdf",
+    "Vishay TSOP382/TSOP384, Rev. 2.1": "https://www.vishay.com/docs/82491/tsop382.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "TL1838 / VS1838B",
+    "datasheet": "HK Shan Hai TL1838 Infrared Receiver Datasheet",
+  },
+  // Front view looking at the dome, left to right (TL1838 p. 1): 1 = OUT, 2 = GND, 3 = VCC.
+  "pins": { "OUT": [1], "GND": [2], "VCC": [3] },
+  "model": {
+    "kind": "ir_receiver",
+    "pins": { "OUT": "OUT", "GND": "GND", "VCC": "VCC" },
+    "pull_up_resistance": {
+      "value": 30000.0,
+      "unit": "ohm",
+      "source": {
+        "estimate": {
+          "note": "TL1838 schematic (p. 2) shows an internal pull-up without a value; Vishay TSOP38238 Rev. 2.1 (p. 1) uses 30 kohm.",
+        },
+      },
+    },
+    "output_resistance": {
+      "value": 100.0,
+      "unit": "ohm",
+      "source": {
+        "estimate": {
+          "note": "Gives ~0.3 V at a 3 mA LED load, matching TL1838 Table 5 VOL (0.2 V typ, 0.4 V max).",
+        },
+      },
+    },
+    "quiescent_current": {
+      "value": 0.0008,
+      "unit": "A",
+      "source": {
+        "datasheet": {
+          "doc": "HK Shan Hai TL1838 Infrared Receiver Datasheet",
+          "at": "Table 5, Quiescent Current Icc: 0.8 mA typ (1.5 mA max) at VCC = 5 V",
+          "basis": "typical",
+        },
+      },
+    },
+    "delay": {
+      "value": 0.00026,
+      "unit": "s",
+      "source": {
+        "estimate": {
+          "note": "TL1838 gives no turn-on delay; midpoint 10/f0 (260 us at 38 kHz) of Vishay TSOP38238 Rev. 2.1 Fig. 1 (7/f0 to 13/f0).",
+        },
+      },
+    },
+    "pulse_stretch": {
+      "value": 0.00005,
+      "unit": "s",
+      "source": {
+        "estimate": {
+          "note": "Within TL1838 Table 5 (600 +/- 100 us) and matching Vishay TSOP38238 Rev. 2.1 Fig. 4 typical ton/toff (+50 us).",
+        },
+      },
+    },
+    "ratings": {
+      "supply_min": {
+        "value": 2.7,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "HK Shan Hai TL1838 Infrared Receiver Datasheet",
+            "at": "Table 5 & Table 9, Operating Voltage VCC: 2.7 to 5.5 V",
+            "basis": "min",
+          },
+        },
+        "typical": {
+          "value": 2.7,
+          "unit": "V",
+          "source": {
+            "estimate": {
+              "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum.",
+            },
+          },
+        },
+      },
+      "supply_max": {
+        "value": 5.5,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "HK Shan Hai TL1838 Infrared Receiver Datasheet",
+            "at": "Table 5 & Table 9, Operating Voltage VCC: 2.7 to 5.5 V",
+            "basis": "max",
+          },
+        },
+      },
+      "supply_voltage": {
+        "value": 6.0,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "HK Shan Hai TL1838 Infrared Receiver Datasheet",
+            "at": "Table 7, Limit Parameters, Supply Voltage VCC: 6.0 V",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "pin_margin": {
+        "value": 0.3,
+        "unit": "V",
+        "source": {
+          "estimate": {
+            "note": "TL1838 Table 7 gives no negative limit; Vishay TSOP38238 Rev. 2.1 (p. 2) rates VS down to -0.3 V.",
+          },
+        },
+      },
+      "pin_current": {
+        "value": 0.005,
+        "unit": "A",
+        "source": {
+          "estimate": {
+            "note": "TL1838 gives no output current limit; Vishay TSOP38238 Rev. 2.1 (p. 2) rates IO to 5 mA.",
+          },
+        },
+      },
+    },
+  },
+  "not_simulated": [
+    {
+      "what": "distance, angle and sunlight",
+      "why": "Every infrared remote in the scene reaches this receiver at full strength, with no range, aiming or ambient-light limit.",
+    },
+    {
+      "what": "38 kHz carrier and AGC",
+      "why": "Only the on/off envelope travels in the room; off-frequency carriers and AGC gain shifts are left out.",
+    },
+  ],
+}

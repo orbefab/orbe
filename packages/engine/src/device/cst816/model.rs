@@ -1,8 +1,9 @@
 //! The CST816 touch controller as a device: its register file, `INT` and `RST`. The host's I2C
 //! engine runs `SCL` and `SDA` and hands this device each transfer's bytes.
 //!
-//! A touch is an event. The drives do not change then. `INT` falls 1 ps later and rises after
-//! [`INT_PULSE_PS`](finger::INT_PULSE_PS). That width is a guess.
+//! A touch is an event. The drives do not change then. `INT` falls 1 ps later and stays low for
+//! `IrqPluseWidth` (`0xED`) times 0.1 ms, 1 ms by default (Hynitron "CST816S register
+//! declaration", `IrqPluseWidth @0xED`: unit 0.1 ms, range 1 to 200, default 10).
 //!
 //! [`cst9217`] is the CST9217, which shares [`finger`].
 
@@ -34,6 +35,13 @@ pub const REG_X_LOW: usize = 0x04;
 pub const REG_Y_HIGH: usize = 0x05;
 pub const REG_Y_LOW: usize = 0x06;
 pub const REG_CHIP: usize = 0xA7;
+/// `IrqPluseWidth`: interrupt low-pulse width in 0.1 ms steps, range 1 to 200, default 10 (1 ms)
+/// (Hynitron "CST816S register declaration", `IrqPluseWidth @0xED`).
+pub const REG_IRQ_PULSE_WIDTH: usize = 0xED;
+pub const DEFAULT_IRQ_PULSE_WIDTH: u8 = 10;
+pub const IRQ_PULSE_MIN: u8 = 1;
+pub const IRQ_PULSE_MAX: u8 = 200;
+pub const IRQ_PULSE_UNIT_PS: u64 = 100_000_000;
 
 /// The byte those drivers expect at [`REG_CHIP`] for a CST816S. A guess, with no sheet in hand.
 pub const CHIP_ID: u8 = 0xB4;
@@ -58,6 +66,7 @@ impl Cst816 {
     const fn power_on() -> Cst816 {
         let mut mem = [0; 256];
         mem[REG_CHIP] = CHIP_ID;
+        mem[REG_IRQ_PULSE_WIDTH] = DEFAULT_IRQ_PULSE_WIDTH;
         Cst816 {
             mem,
             pointer: 0,
@@ -65,6 +74,13 @@ impl Cst816 {
             in_reset: false,
             int: IntPulse::released(),
         }
+    }
+
+    /// Pulse width from `IrqPluseWidth` (`0xED`). Values outside the sheet's 1..=200 range clamp
+    /// into it, since the register list does not say what 0 or values over 200 do.
+    fn irq_pulse_ps(&self) -> u64 {
+        u64::from(self.mem[REG_IRQ_PULSE_WIDTH].clamp(IRQ_PULSE_MIN, IRQ_PULSE_MAX))
+            * IRQ_PULSE_UNIT_PS
     }
 
     fn put(&mut self, point: Point) {
@@ -128,7 +144,7 @@ impl Device for Cst816 {
             return;
         }
         self.put(point);
-        self.int.pulse(at);
+        self.int.pulse(at, self.irq_pulse_ps());
     }
 }
 

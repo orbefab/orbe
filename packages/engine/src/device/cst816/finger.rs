@@ -3,9 +3,6 @@
 
 use orbe_model::{Drive, Fields, Time};
 
-/// How long INT stays low after the 1 ps fall. A guess.
-pub const INT_PULSE_PS: u64 = 100_000_000;
-
 /// One point of a touch: the finger is down at `(x, y)`, or up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
@@ -24,7 +21,7 @@ impl Point {
     }
 }
 
-/// `INT`, open drain: low for [`INT_PULSE_PS`] from 1 ps after each report.
+/// `INT`, open drain: low for the chip's pulse width from 1 ps after each report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IntPulse {
     drive: Drive,
@@ -66,10 +63,11 @@ impl IntPulse {
         }
     }
 
-    /// INT falls 1 ps after `at`, or stays low longer when it is already low.
-    pub fn pulse(&mut self, at: Time) {
+    /// INT falls 1 ps after `at` and stays low for `width_ps`, or stays low longer when it is
+    /// already low.
+    pub fn pulse(&mut self, at: Time, width_ps: u64) {
         let fall = Time::from_ps(at.as_ps().saturating_add(1));
-        let rise = Time::from_ps(fall.as_ps().saturating_add(INT_PULSE_PS));
+        let rise = Time::from_ps(fall.as_ps().saturating_add(width_ps));
         let already = self.drive == Drive::Low || self.low.is_some();
         if !already {
             self.low = Some(fall);

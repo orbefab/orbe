@@ -48,6 +48,7 @@ const st7789 = note("screens", "Snake", "a Snake game that I steer with a joysti
 export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-led-fade": note("lights", "Bedside light", "a bedside light that fades out as I fall asleep", "led-5mm-yellow"),
   "nano-rgb-led": note("lights", "Mood light", "a mood light with a knob for the color", "potentiometer-wh148"),
+  "nano-remote-lamp": note("lights", "TV backlight", "a strip light behind my TV that I control with the remote", "neopixel-stick-8"),
   "nano-neopixel-stick": note("lights", "Brushing timer", "a light bar that times two minutes of brushing teeth", "tactile-switch-6mm"),
   "nano-neopixel-ring": note("lights", "Dimmable lamp", "a round lamp that I dim with a knob", "ky-040"),
   "nano-shift-leds": note("lights", "Stop the light", "a game where I stop the running light with a button", "tactile-switch-6mm"),

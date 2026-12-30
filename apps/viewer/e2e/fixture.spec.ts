@@ -894,6 +894,30 @@ test.describe("viewer page", () => {
     }
   });
 
+  test("on a phone, all 21 keys of an infrared remote show at once", async ({ browser, host }) => {
+    for (const width of [416, 360, 430]) {
+      const context = await browser.newContext({ viewport: { width, height: 572 }, hasTouch: true, isMobile: true });
+      try {
+        await startCards(context, ["inputs"]);
+        const page = await context.newPage();
+        await page.goto(`${host.base}/?block=nano-remote-lamp`);
+        await expect(page.getByTestId("play")).toBeVisible({ timeout: 60_000 });
+        const inputs = page.locator("[data-card=inputs]");
+        const keys = inputs.getByRole("button", { name: /^Press remote\./ });
+        await expect(keys).toHaveCount(21);
+        for (const key of await keys.all()) {
+          await expect(key).toBeInViewport({ ratio: 1 });
+          const box = await key.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.height).toBeGreaterThanOrEqual(32);
+        }
+        await expect(page.getByTestId("inputs-more")).toHaveCount(0);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   test("on a busy phone, a tap whose click comes late is one press, and the next key is read", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 416, height: 572 }, hasTouch: true, isMobile: true });
     try {
