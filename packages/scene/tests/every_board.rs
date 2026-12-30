@@ -3,9 +3,9 @@
 //! edges, whichever board drives it. `DIFFERENCES` lists each difference there is, with its reason.
 //! One that is not listed fails, and so does a listed one that is gone.
 //!
-//! A new board is one line in `BOARDS`, and a new part one line in `CASES`. A part that needs
-//! other calls also gets a function in the sketch, and a new chip a build of it. The sketch is
-//! `packages/engine/tests/firmware/sketch/every_board/every_board.ino`.
+//! A new board is one line in `BOARDS` and one in `a_part_works_the_same_on`, and a new part one line
+//! in `CASES`. A part that needs other calls also gets a function in the sketch, and a new chip a
+//! build of it. The sketch is `packages/engine/tests/firmware/sketch/every_board/every_board.ino`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -216,37 +216,59 @@ const DIFFERENCES: &[Difference] = &[
     (&["open input beside the one read"], &[DEVKIT, N16R8], &["warns chip.floating_input@b__mod__u1.pin.GPIO6"], Fault("reading one pin of a port counts as reading them all")),
 ];
 
-#[test]
-fn a_part_works_the_same_with_every_board() {
+/// One test for each board, so they run side by side.
+macro_rules! a_part_works_the_same_on {
+    ($($test:ident: $board:expr,)*) => {
+        mod a_part_works_the_same_on {
+            use super::*;
+            $(#[test]
+            fn $test() {
+                works_the_same_on($board);
+            })*
+        }
+
+        const TESTED: &[&str] = &[$($board),*];
+    };
+}
+
+a_part_works_the_same_on! {
+    nano: NANO,
+    uno: UNO,
+    pro_mini: PRO_MINI,
+    esp32: CLASSIC,
+    esp32s3: DEVKIT,
+    esp32s3_n16r8: N16R8,
+}
+
+fn works_the_same_on(name: &str) {
     let catalog = catalog();
+    let board = BOARDS.iter().find(|board| board.0 == name).unwrap();
     let mut found = BTreeSet::new();
     for case in CASES {
-        for board in BOARDS {
-            let shows = differences(case, board, &catalog);
-            found.extend(shows.into_iter().map(|shows| (case.name, board.0, shows)));
-        }
+        let shows = differences(case, board, &catalog);
+        found.extend(shows.into_iter().map(|shows| (case.name, shows)));
     }
     let mut wrong = Vec::new();
     let mut listed = BTreeSet::new();
     for (cases, boards, shows, why) in DIFFERENCES {
+        if !boards.contains(&name) {
+            continue;
+        }
         let (Real(why) | Fault(why)) = why;
-        for (case, board) in cases
-            .iter()
-            .flat_map(|c| boards.iter().map(move |b| (*c, *b)))
-        {
+        for case in *cases {
             for shows in *shows {
-                let entry = (case, board, shows.to_string());
+                let entry = (*case, shows.to_string());
                 if !found.contains(&entry) {
                     wrong.push(format!(
-                        "gone, so take it out: {case} on {board} {shows}, {why}"
+                        "gone, so take it out: {case} on {name} {shows}, {why}"
                     ));
                 }
                 listed.insert(entry);
             }
         }
     }
-    for (case, board, shows) in found.difference(&listed) {
-        wrong.push(format!("not in DIFFERENCES: {case} on {board} {shows}"));
+    for (case, shows) in found.difference(&listed) {
+        wrong.push(format!("not in DIFFERENCES: {case} on {name} {shows}"));
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
@@ -383,10 +405,9 @@ fn every_board_of_the_catalog_is_here() {
             boards.insert(id);
         }
     }
-    let known = BOARDS
-        .iter()
-        .map(|board| board.0)
-        .chain(LEFT_OUT.iter().map(|out| out.0));
+    let run = BOARDS.iter().map(|board| board.0);
+    assert_eq!(run.clone().collect::<Vec<_>>(), TESTED);
+    let known = run.chain(LEFT_OUT.iter().map(|out| out.0));
     assert_eq!(boards, known.map(str::to_string).collect());
 }
 
