@@ -472,7 +472,7 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             let key = (
                 kind,
                 d.code.clone(),
-                d.about().to_string(),
+                d.about(),
                 d.json["refs"].to_string(),
                 source,
             );

@@ -560,10 +560,10 @@ impl Diagnostic {
         self.json["data"]["now"] == true
     }
 
-    /// What tells one warning from another, however often it lists: its code, the rule or the
-    /// feature it names, the engine refs it is about, and whether it is a rating over now, a
-    /// sustained one or a peak one.
-    pub(crate) fn key(&self) -> (&str, &str, &str, bool, bool) {
+    /// What tells one warning from another, however often it lists: its code, its distinguishing
+    /// detail, the engine refs it is about, and whether it is a rating over now, a sustained one
+    /// or a peak one.
+    pub(crate) fn key(&self) -> (&str, String, &str, bool, bool) {
         let data = &self.json["data"];
         let sustained = data["average"].is_string();
         (
@@ -579,30 +579,21 @@ impl Diagnostic {
     /// a MOSFET that nothing drives starts to carry a real load. A stack that ran over the
     /// sketch's data can have gone on under the RAM, which `chip.stack_overflow` tells.
     pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
-        let (code, _, source, notice, sustained) = self.key();
-        (later.iter().find(|d| d.key() == self.key())).or_else(|| {
+        let mine = self.key();
+        (later.iter().find(|d| d.key() == mine)).or_else(|| {
             later.iter().find(|d| {
-                let (c, _, s, n, u) = d.key();
-                (c, s, n, u) == (code, source, notice, sustained)
-                    || (code == DATA_OVERWRITTEN && (c, s) == ("chip.stack_overflow", source))
+                let theirs = d.key();
+                (theirs.0, theirs.2, theirs.3, theirs.4) == (mine.0, mine.2, mine.3, mine.4)
+                    || (mine.0 == DATA_OVERWRITTEN
+                        && (theirs.0, theirs.2) == ("chip.stack_overflow", mine.2))
             })
         })
     }
 
-    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
-    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or
-    /// `operating_supply` of a supply over its operating maximum, or `pulled_up` of a module's
-    /// supply that only pull-ups lift, or nothing.
-    pub fn about(&self) -> &str {
-        let data = &self.json["data"];
-        let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
-        (data["rule"].as_str())
-            .or(data["feature"].as_str())
-            .or(kind.flatten())
-            .or((data["input_range"] == true).then_some("input_range"))
-            .or((data["operating_supply"] == true).then_some("operating_supply"))
-            .or((data["pulled_up"] == true).then_some("pulled_up"))
-            .unwrap_or_default()
+    /// What distinguishes two warnings of the same code on the same refs, from the engine's own
+    /// key rules.
+    pub fn about(&self) -> String {
+        orbe_engine::diagnostic::json_detail(&self.code, &self.json)
     }
 
     /// Who accepted it and why, as `{"by": "part" | "scene", "name", "why"}`, with the part's

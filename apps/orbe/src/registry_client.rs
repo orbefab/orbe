@@ -1398,7 +1398,7 @@ fn facts_from(
             child_notes: Vec::new(),
         });
     };
-    let child_ratings = ratings_from_children(card, &cards);
+    let child_ratings = orbe_scene::child_ratings(&card.name, folders);
     let child_notes = notes_from_children(card, folders, &cards);
     let files = orbe_registry::place_part(folders, &cards, card)
         .map_err(|problem| did_not_read(&problem))?;
@@ -1428,24 +1428,6 @@ fn facts_from(
         child_ratings,
         child_notes,
     })
-}
-
-/// Ratings with a number on each direct dependency, the part id once, in id order.
-fn ratings_from_children(parent: &Card, cards: &[Card]) -> Vec<(String, Vec<Rating>)> {
-    parent
-        .uses
-        .keys()
-        .filter_map(|id| {
-            let child = cards.iter().find(|card| &card.name == id)?;
-            let ratings: Vec<Rating> = child
-                .ratings
-                .iter()
-                .filter(|rating| rating.value.is_some())
-                .cloned()
-                .collect();
-            (!ratings.is_empty()).then_some((id.clone(), ratings))
-        })
-        .collect()
 }
 
 /// The `not_simulated` notes of each part inside this one at any depth, in id order: the part

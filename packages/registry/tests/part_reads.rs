@@ -38,7 +38,8 @@ fn every_listed_ref_resolves_through_get() {
         let refs = read_refs(&listed);
         let mut shown = refs.clone();
         if listed.pins > 4 {
-            let start = usize::from(listed.bare) + listed.segments.len() - listed.pins;
+            let before = usize::from(listed.bare) + listed.inner.len();
+            let start = before + listed.segments.len() - listed.pins;
             shown.splice(start..start + listed.pins, ["@<name>.<pin>".to_string()]);
         }
         assert_eq!(
