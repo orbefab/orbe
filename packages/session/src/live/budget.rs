@@ -379,6 +379,7 @@ mod tests {
             previous_crash: None,
             pace: None,
             film: None,
+            chip_time: None,
         };
         for (hint, left) in [
             (

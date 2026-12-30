@@ -127,6 +127,6 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Follow it. Exi
 | `orbe skills get esp32` | ESP32 or ESP32-S3 firmware for a board such as `esp32-devkitc-v4`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
-| `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |
+| `orbe skills get testing` | A test file, a slow sketch, when a step or a set lands, a session, the page, or a session error |
 | `orbe skills get wifi` | A board on Wi-Fi, the scene's `network`, its servers and what they saw |
 | `orbe skills get instructions` | Build instructions with pictures, for a person |
