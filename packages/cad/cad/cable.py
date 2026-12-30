@@ -219,8 +219,9 @@ def _plug(kind: str) -> Plug:
 
 def lowest_height(kind: str) -> float:
     """How low a plug can sit: its boot and cable clear the table, and no bend pinches the cable."""
-    # At 45 degrees a bend is 0.9 * fall / (2 tan(22.5) sin(45)), which must reach the cable's radius.
-    fall = CABLE_D / 2.0 * 2.0 * math.tan(math.pi / 8.0) * math.sin(math.pi / 4.0) / 0.9
+    # At 45 degrees a bend is 0.9 * fall / (2 tan(22.5) sin(45)), which must pass the cable's radius.
+    # At exactly that radius the sweep folds the cable's inside to a point and fails.
+    fall = 1.001 * CABLE_D / 2.0 * 2.0 * math.tan(math.pi / 8.0) * math.sin(math.pi / 4.0) / 0.9
     return max(_plug(kind).boot[1] / 2.0, CABLE_D / 2.0 + fall)
 
 

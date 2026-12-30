@@ -43,8 +43,8 @@
     "composition": {
       "children": 12,
       "lowest_node": "rv1/(unnamed)",
-      "z_mm": 0.12,
-      "draw_calls": 53
+      "z_mm": 0.1,
+      "draw_calls": 54
     }
   }
 }
