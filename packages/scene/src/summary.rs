@@ -635,8 +635,9 @@ fn base_unit(value: f64, unit: &str) -> (f64, &str) {
 }
 
 pub fn si_amount(value: f64, unit: &str) -> String {
-    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
-    if unit.contains(['*', '/', '^']) || unit == "1" {
+    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit, and no one says
+    // `mdeg`.
+    if unit.contains(['*', '/', '^']) || matches!(unit, "1" | "deg") {
         let plain = if value == 0.0 || (1e-3..1e4).contains(&value.abs()) {
             let digits = 3 - libm::log10(value.abs()).floor().max(-4.0) as i32;
             let text = format!("{:.*}", digits.max(0) as usize, value);
@@ -703,6 +704,7 @@ pub fn param_sentence(param: &Param) -> String {
     } else {
         let mut text = match param.unit.as_deref() {
             Some("1") | None => "a number".to_string(),
+            Some("date") => "a date and a time of day, such as `2026-03-14T09:26:00`".to_string(),
             Some(unit) => format!("a value in {unit}"),
         };
         match (&param.min, &param.max) {
@@ -741,7 +743,15 @@ pub fn param_sentence(param: &Param) -> String {
             text.push_str(&format!("{joint} below {}", below.sentence(None)));
         }
         if let Some(step) = &param.step {
-            text.push_str(&format!(", step {}", step.sentence(param.unit.as_deref())));
+            // Only a count is held to its step. A quantity takes any value, and a slider the step.
+            let what = match param.unit.as_deref() {
+                Some("1") | None => "step",
+                Some(_) => "slider step",
+            };
+            text.push_str(&format!(
+                ", {what} {}",
+                step.sentence(param.unit.as_deref())
+            ));
         }
         text
     };
@@ -1230,6 +1240,90 @@ fn ratings<'a>(
     found
 }
 
+/// The ratings of `id` when placed by an outer part's `inst` (which may pass params that set
+/// ratings, such as a choice whose `sets` writes `/ratings/...`).
+fn instance_ratings<'a>(
+    id: &str,
+    inst: &Node,
+    parent: &Node,
+    tree_of: &dyn Fn(&str) -> Option<&'a Node>,
+    rated: &mut BTreeMap<String, Vec<Rating>>,
+) -> Vec<Rating> {
+    let Some(tree) = tree_of(id) else {
+        return Vec::new();
+    };
+    if tree.get("model").is_some() {
+        return own_ratings_with(tree, Some((inst, parent)));
+    }
+    ratings(id, tree_of, rated)
+}
+
+/// Ratings with a number on each direct dependency of `id`, with any param overrides that `id`
+/// sets on its placed children applied, the part id once, in id order.
+pub fn child_ratings(id: &str, parts: &BTreeMap<String, Folder>) -> Vec<(String, Vec<Rating>)> {
+    let mut trees: BTreeMap<&str, Node> = BTreeMap::new();
+    for (part_id, files) in parts {
+        let Ok(tree) = catalog::jsonc(part_id, files, "part.jsonc") else {
+            continue;
+        };
+        trees.insert(
+            part_id.as_str(),
+            crate::model::published_accept(&tree).unwrap_or(tree),
+        );
+    }
+    let Some(parent) = trees.get(id) else {
+        return Vec::new();
+    };
+    let tree_of = |want: &str| trees.get(want);
+    let mut rated = BTreeMap::new();
+    let mut uses: Vec<&str> = parent
+        .get("uses")
+        .and_then(Node::props)
+        .unwrap_or_default()
+        .iter()
+        .map(|prop| prop.key.as_str())
+        .collect();
+    uses.sort_unstable();
+    let instances = parent
+        .get("parts")
+        .and_then(Node::props)
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for dep_id in uses {
+        let matching: Vec<&Node> = instances
+            .iter()
+            .filter(|inst| {
+                inst.value.get("not_simulated").is_none()
+                    && inst.value.get("type").and_then(Node::str) == Some(dep_id)
+            })
+            .map(|inst| &inst.value)
+            .collect();
+        let resolved: Vec<Rating> = if let Some(first) = matching.first() {
+            let mut list = instance_ratings(dep_id, first, parent, &tree_of, &mut rated);
+            // If another instance of the same part overrides a rating differently, keep each
+            // distinct rating that has a value.
+            for other in &matching[1..] {
+                for r in instance_ratings(dep_id, other, parent, &tree_of, &mut rated) {
+                    if r.value.is_some() && !list.contains(&r) {
+                        list.push(r);
+                    }
+                }
+            }
+            list
+        } else {
+            ratings(dep_id, &tree_of, &mut rated)
+        };
+        let resolved: Vec<Rating> = resolved
+            .into_iter()
+            .filter(|rating| rating.value.is_some())
+            .collect();
+        if !resolved.is_empty() {
+            out.push((dep_id.to_string(), resolved));
+        }
+    }
+    out
+}
+
 fn shared_ratings<'a>(
     tree: &'a Node,
     tree_of: &dyn Fn(&str) -> Option<&'a Node>,
@@ -1247,7 +1341,7 @@ fn shared_ratings<'a>(
         let Some(ty) = inst.value.get("type").and_then(Node::str) else {
             continue;
         };
-        let child_ratings = ratings(ty, tree_of, rated);
+        let child_ratings = instance_ratings(ty, &inst.value, tree, tree_of, rated);
         if !child_ratings.iter().any(|r| r.value.is_some()) {
             continue;
         }
@@ -1326,34 +1420,111 @@ fn typical_value(node: &Node) -> Option<CardValue> {
 }
 
 fn own_ratings(tree: &Node) -> Vec<Rating> {
+    own_ratings_with(tree, None)
+}
+
+/// `own_ratings`, with any param overrides from `placed` (`(instance, parent)`) applied to
+/// `/ratings/...` (or `/<body>/ratings/...` on a multi-body model) in file order.
+fn own_ratings_with(tree: &Node, placed: Option<(&Node, &Node)>) -> Vec<Rating> {
     let Some(model) = tree.get("model") else {
         return Vec::new();
     };
-    if model.get("kind").is_some() || model.get("ratings").is_some() {
-        return model_ratings(model);
-    }
-    let bodies: Vec<(&str, Vec<Rating>)> = model
-        .props()
-        .unwrap_or_default()
-        .iter()
-        .map(|prop| (prop.key.as_str(), model_ratings(&prop.value)))
-        .filter(|(_, list)| !list.is_empty())
-        .collect();
-    let Some((_, first)) = bodies.first() else {
-        return Vec::new();
+    let single_body = model.get("kind").is_some() || model.get("ratings").is_some();
+    let mut list = if single_body {
+        model_ratings(model)
+    } else {
+        let bodies: Vec<(&str, Vec<Rating>)> = model
+            .props()
+            .unwrap_or_default()
+            .iter()
+            .map(|prop| (prop.key.as_str(), model_ratings(&prop.value)))
+            .filter(|(_, list)| !list.is_empty())
+            .collect();
+        let Some((_, first)) = bodies.first() else {
+            return Vec::new();
+        };
+        if bodies.iter().all(|(_, list)| list == first) {
+            first.clone()
+        } else {
+            bodies
+                .into_iter()
+                .flat_map(|(body, list)| {
+                    list.into_iter().map(move |mut rating| {
+                        rating.name = format!("{body}.{}", rating.name);
+                        rating
+                    })
+                })
+                .collect()
+        }
     };
-    if bodies.iter().all(|(_, list)| list == first) {
-        return first.clone();
+    let Some((inst, parent)) = placed else {
+        return list;
+    };
+    let Some(params) = tree.get("params").and_then(Node::props) else {
+        return list;
+    };
+    for prop in params {
+        let arg = match inst.get(&prop.key) {
+            Some(node) => match passed(node) {
+                Some(outer) => parent
+                    .get("params")
+                    .and_then(|p| p.get(outer))
+                    .and_then(|d| d.get("default"))
+                    .or_else(|| prop.value.get("default")),
+                None => Some(node),
+            },
+            None => prop.value.get("default"),
+        };
+        let Some(arg) = arg else {
+            continue;
+        };
+        if let Some(choices) = prop.value.get("choices")
+            && let Some(chosen) = arg.str()
+            && let Some(sets) = choices
+                .get(chosen)
+                .and_then(|c| c.get("sets"))
+                .and_then(Node::props)
+        {
+            for set in sets {
+                apply_rating_set(&mut list, single_body, &set.key, &set.value);
+            }
+        } else if let Some(pointer) = prop.value.get("sets").and_then(Node::str)
+            && arg.is_null()
+        {
+            apply_rating_set(&mut list, single_body, pointer, arg);
+        }
     }
-    bodies
-        .into_iter()
-        .flat_map(|(body, list)| {
-            list.into_iter().map(move |mut rating| {
-                rating.name = format!("{body}.{}", rating.name);
-                rating
+    list
+}
+
+/// Applies one JSON Pointer write from a param's `sets` to `ratings` when it targets a rating
+/// (`/ratings/<name>` or `/<body>/ratings/<name>`), keeping the rating's place in file order.
+fn apply_rating_set(ratings: &mut Vec<Rating>, single_body: bool, pointer: &str, value: &Node) {
+    let segs: Vec<&str> = pointer.strip_prefix('/').unwrap_or("").split('/').collect();
+    let name = match segs.as_slice() {
+        ["ratings", key] => (*key).to_string(),
+        [body, "ratings", key] if !single_body => format!("{body}.{key}"),
+        _ => return,
+    };
+    let entries: Vec<Rating> = if value.get("min").is_some() || value.get("max").is_some() {
+        ["min", "max"]
+            .into_iter()
+            .filter_map(|end| {
+                value
+                    .get(end)
+                    .and_then(|node| rating_value(format!("{name}.{end}"), node))
             })
-        })
-        .collect()
+            .collect()
+    } else {
+        rating_value(name, value).into_iter().collect()
+    };
+    for entry in entries {
+        if let Some(slot) = ratings.iter_mut().find(|r| r.name == entry.name) {
+            *slot = entry;
+        } else {
+            ratings.push(entry);
+        }
+    }
 }
 
 fn model_ratings(model: &Node) -> Vec<Rating> {

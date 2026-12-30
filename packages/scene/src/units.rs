@@ -11,9 +11,15 @@ pub(crate) enum Unit {
     Hertz,
     Watt,
     Meter,
+    Kg,
+    MeterPerSec,
     G,
+    Deg,
     DegPerSec,
     One,
+    /// A date and a time of day, `2026-03-14T09:26:00`, which the engine takes as seconds from
+    /// 1970-01-01 00:00:00 of the same clock. No other value of this unit is one.
+    Date,
 }
 
 impl Unit {
@@ -28,9 +34,13 @@ impl Unit {
             "Hz" => Unit::Hertz,
             "W" => Unit::Watt,
             "m" => Unit::Meter,
+            "kg" => Unit::Kg,
+            "m/s" => Unit::MeterPerSec,
             "g" => Unit::G,
+            "deg" => Unit::Deg,
             "deg/s" => Unit::DegPerSec,
             "1" => Unit::One,
+            "date" => Unit::Date,
             _ => return None,
         })
     }
@@ -46,9 +56,13 @@ impl Unit {
             Unit::Hertz => "Hz",
             Unit::Watt => "W",
             Unit::Meter => "m",
+            Unit::Kg => "kg",
+            Unit::MeterPerSec => "m/s",
             Unit::G => "g",
+            Unit::Deg => "deg",
             Unit::DegPerSec => "deg/s",
             Unit::One => "1",
+            Unit::Date => "date",
         }
     }
 
@@ -63,9 +77,12 @@ impl Unit {
             Unit::Hertz => &["Hz"],
             Unit::Watt => &["W"],
             Unit::Meter => &["m"],
+            Unit::Kg => &["kg"],
+            Unit::MeterPerSec => &["m/s"],
             Unit::G => &["g"],
+            Unit::Deg => &["deg"],
             Unit::DegPerSec => &["deg/s"],
-            Unit::One => &[],
+            Unit::One | Unit::Date => &[],
         }
     }
 
@@ -81,9 +98,13 @@ impl Unit {
             Unit::Hertz => "\"16M\"",
             Unit::Watt => "\"0.25\"",
             Unit::Meter => "\"0.5\" or \"50cm\"",
+            Unit::Kg => "\"1\" or \"500g\"",
+            Unit::MeterPerSec => "\"1.5\" or \"12m/s\"",
             Unit::G => "\"1\" or \"0.5g\"",
+            Unit::Deg => "\"47.2852\" or \"-8.5deg\"",
             Unit::DegPerSec => "\"90\" or \"45deg/s\"",
             Unit::One => "3",
+            Unit::Date => "\"2026-03-14T09:26:00\"",
         }
     }
 }
@@ -113,6 +134,16 @@ pub(crate) fn parse(text: &str, unit: Unit, shift: i32) -> Result<f64, String> {
     let rest = text[digits.len()..].trim_start();
     let exponent = if rest.is_empty() || unit.written().contains(&rest) {
         0
+    } else if unit == Unit::Kg {
+        if rest == "g" {
+            -3
+        } else {
+            PREFIXES
+                .iter()
+                .find(|(p, _)| rest.strip_prefix(p) == Some("g"))
+                .map(|(_, e)| *e - 3)
+                .ok_or_else(|| format!("`{rest}` is not a prefix or unit of {}", unit.as_str()))?
+        }
     } else {
         PREFIXES
             .iter()
@@ -196,10 +227,24 @@ mod tests {
         assert_eq!(parse("2m", Unit::Meter, 0), Ok(2.0));
         assert_eq!(parse("50cm", Unit::Meter, 0), Ok(0.5));
         assert_eq!(parse("20mm", Unit::Meter, 0), Ok(0.02));
+        assert_eq!(parse("1.5", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("1.5kg", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("1.5 kg", Unit::Kg, 0), Ok(1.5));
+        assert_eq!(parse("500g", Unit::Kg, 0), Ok(0.5));
+        assert_eq!(parse("-250 g", Unit::Kg, 0), Ok(-0.25));
+        assert_eq!(parse("250mg", Unit::Kg, 0), Ok(0.00025));
+        assert_eq!(parse("0g", Unit::Kg, 0), Ok(0.0));
+        assert!(parse("500m", Unit::Kg, 0).is_err());
+        assert!(parse("5k", Unit::Kg, 0).is_err());
         assert_eq!(parse("1g", Unit::G, 0), Ok(1.0));
         assert_eq!(parse("500mg", Unit::G, 0), Ok(0.5));
         assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0), Ok(-45.0));
         assert_eq!(parse("500mdeg/s", Unit::DegPerSec, 0), Ok(0.5));
+        assert_eq!(parse("-8.5652deg", Unit::Deg, 0), Ok(-8.5652));
+        assert_eq!(parse("12 m/s", Unit::MeterPerSec, 0), Ok(12.0));
+        assert_eq!(parse("500mm/s", Unit::MeterPerSec, 0), Ok(0.5));
+        assert_eq!(parse("2m", Unit::MeterPerSec, 0), Ok(0.002));
+        assert!(parse("3deg/s", Unit::Deg, 0).is_err());
         assert_eq!(parse("1000000cohm", Unit::Ohm, 0), Ok(10000.0));
         assert!(parse("10kV", Unit::Ohm, 0).is_err());
         assert!(parse("k10", Unit::Ohm, 0).is_err());

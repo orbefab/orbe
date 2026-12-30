@@ -243,7 +243,7 @@ type Tell = fn(&mut Bridge);
 
 /// Has the strip's second output told whole, or Wire's own bus.
 fn strip(bridge: &mut Bridge) {
-    bridge.tell(&[], &[], &[1]);
+    bridge.tell([&[], &[], &[]], &[1]);
 }
 
 fn wire(bridge: &mut Bridge) {

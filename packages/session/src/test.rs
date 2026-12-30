@@ -168,7 +168,7 @@ impl Report {
                 .as_ref()
                 .is_some_and(|e| e.code == Code::Faulted || e.code == Code::Stopped)
         });
-        let mut shown: Vec<(&str, &str, String, &str)> = Vec::new();
+        let mut shown: Vec<(&str, String, String, &str)> = Vec::new();
         let mut out = Vec::new();
         for d in self.seen.iter().flat_map(|seen| &seen.warnings) {
             if crate::verdict::kind(d) != crate::verdict::Kind::Problem

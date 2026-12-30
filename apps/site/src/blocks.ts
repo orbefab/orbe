@@ -67,6 +67,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-pir": note("sensors", "Hallway light", "a hallway light that turns on when I walk by", "neopixel-stick-8"),
   "promini-cupboard-light": note("sensors", "Stair light", "a stair light on batteries that turns on when I walk by", "ldr-5mm"),
   "nano-mpu6050": note("sensors", "Level", "a level that shows when my shelf is straight", "oled-ssd1306-128x64"),
+  "nano-treasure-finder": note("sensors", "Bike speedometer", "a speedometer for my bike with GPS", "oled-ssd1306-128x64"),
   "nano-ds18b20": ds18b20,
   "devkitc-ds18b20": ds18b20,
   "n16r8-rgb-thermometer": note("sensors", "Bath light", "a light that turns green when the bath water is right", "ds18b20"),
@@ -77,6 +78,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "esp32-ldr-led": note("sensors", "Stair light", "a stair light that turns on in the dark when I walk by", "hc-sr501"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),
   "devkitc-bme280": note("sensors", "Fresh air", "a small screen that tells me when to air the room", "oled-sh1106-128x64"),
+  "nano-kitchen-scale": note("sensors", "Pet feeder", "a pet feeder that weighs out each meal", "servo-sg90"),
 
   "nano-oled": note("screens", "Thermometer", "a room thermometer with this screen", "ds18b20"),
   "esp32-bmp280-oled": note("screens", "Weather display", "a small screen with the temperature indoors and outdoors", "ds18b20"),
@@ -95,6 +97,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-dc-motor-mosfet": note("motors", "Desk fan", "a desk fan with a knob for the speed", "potentiometer-wh148"),
   "nano-buzzer": note("motors", "Music box", "a music box that plays when I open the lid", "ldr-5mm"),
   "nano-relay-led": note("motors", "Bathroom fan", "a bathroom fan that turns itself off after ten minutes", "dc-motor-rf300fa"),
+  "nano-plant-light": note("motors", "Fish feeder", "a feeder that feeds my fish at eight every morning", "servo-sg90"),
   "nano-aa-pack": note("motors", "Hands-free bin", "a bin with a lid that opens when my hand is near", "hc-sr04"),
   "nano-9v-regulator": note("motors", "Lantern", "a small lantern that runs on a battery", "led-5mm-white"),
 
@@ -164,6 +167,7 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "esp32-wifi-bme280-sleep": "four AA cells for the holder, a soldering iron to put on the pins that come with the sensor, and a USB cable with a micro-B plug to load the sketch",
   "n16r8-rgb-thermometer": "a soldering iron, to join the two pads marked RGB unless yours are joined already",
   "xiao-mqtt-room-sensor": "a soldering iron, to put on the pins that come with the XIAO and with the sensor",
+  "nano-kitchen-scale": "a soldering iron, to solder the load cell’s four wires to the HX711 board",
   "knob-dial": "a USB-C cable to load the sketch",
 };
 

@@ -55,6 +55,12 @@ export const MOMENT_OF: Readonly<Record<string, Partial<Moment>>> = {
   // LiquidCrystal_I2C's init keeps the glass dark until about 1.15 s, and both lines are written
   // by 1.19 s.
   "nano-lcd1602-i2c": { atMs: 1200 },
+  // Same LiquidCrystal_I2C init plus the initial HX711 tare; both lines are written by 1.2 s.
+  "nano-kitchen-scale": { atMs: 1300 },
+  // The GPS finds its place at 3 s, and the display shows the distance once the GPS pauses, at 3.7 s.
+  "nano-treasure-finder": { atMs: 4000 },
+  // The clock starts at 06:59:55, and the lamp is on and both lines are written by 5.1 s.
+  "nano-plant-light": { atMs: 5300 },
   // MD_Parola scrolls "ORBE" to the centre of the 32 x 8 display at 666 ms, 600 ms after the
   // sketch starts.
   "nano-max7219-scroll": { atMs: 666 },

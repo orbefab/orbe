@@ -256,10 +256,15 @@ shiftmatrix  packages/engine/tests/pack/s3-max7219-shifter
 oledframes   packages/engine/tests/pack/s3-sh1106-redraw
              app 338304 0335ed3c545bfb653fef8bd1d6183cc524b1f21859ac856ff64962c0d529b876
 every_board  packages/scene/tests/fixtures/every-board
-             app 354688 109c5f187bc487ad5e15b84702b6d321b6240d9636b7ca90b06547ca8a091914
+             app 355104 e8048c2b0c3625995c82226e121e27da28b3782f3e1a6bdda920a988fd45e866
+             esp32 337264 9333f43ca290d907ff997745a2fcdc2a17fe8e44b7da2b4568a46aadfcd9b2eb
 pin48        packages/scene/tests/fixtures/esp32s3-pin48
              app 306368 ea4ebf6c797508bbc8f43ef1dd9bf2c9550c944d24bb08f85fe279029924fb1b
 wiresupply   packages/scene/tests/fixtures/two-buses
              app 300720 34ba6ce5945bc1cb7a0e37be15e83f2fe62bbbfd355062f7b9c050b2992a789e
 serial1      packages/scene/tests/fixtures/esp32s3-stock-serial1
              app 302768 7fe2075e3219ad04ab7a80329f1815dd4210ca7f44ac57a9bad3359cc75ef3c2
+             esp32 272816 5417850197f4098ecfedbe6d4e4d5ba45c45baa629e088a38db73e9c9b2fe6b4
+seriallines  packages/scene/tests/fixtures/esp32s3-stock-seriallines
+             app 306416 e47be58d409422186ad1d41dc69249385ade5a26a11e35d5cb43f3f8b8ae13eb
+             esp32 276272 2201a7bc8983a681f9e8c4accce89ee4774938e271923389880f9e2d7d75c40a

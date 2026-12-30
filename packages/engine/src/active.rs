@@ -15,6 +15,7 @@ use crate::netlist::{NetId, Netlist, PartId};
 
 pub(crate) mod duty;
 pub(crate) mod i2c;
+mod looks;
 pub(crate) mod native;
 pub(crate) mod onewire;
 pub(crate) mod pulse;
@@ -26,11 +27,13 @@ pub(crate) mod spi;
 pub(crate) mod spi_pins;
 
 use crate::device::{
-    ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, hc_sr04, hc595, hd44780,
-    hd44780_i2c, max7219, mpu6050, pulses_replay, qmi8658, sg90, spi_replay, ssd1306, st77916, tft,
-    ws2812,
+    ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, ds3231, hc_sr04, hc595, hd44780,
+    hd44780_i2c, hx711, max7219, mpu6050, neo6m, pulses_replay, qmi8658, sg90, spi_replay, ssd1306,
+    st77916, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
+use looks::Looks;
+pub use looks::Places;
 use native::{Env, Hosted};
 
 use crate::device::Declared;
@@ -270,6 +273,15 @@ pub(crate) struct SpiTarget {
     pub(crate) cs_watch: Option<usize>,
     /// The chip's watch on its reset pin, active low, for a target `cs_watch` names that has one.
     pub(crate) reset_watch: Option<usize>,
+    /// It also reads the edges of its pins, so a line that needs them may keep them.
+    pub(crate) edges: bool,
+}
+
+impl SpiTarget {
+    /// Whether it is framed by its `CS` and reads its pins where no message comes.
+    pub(crate) fn reads_edges(&self) -> bool {
+        self.edges && self.shifts.is_none()
+    }
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -1011,6 +1023,9 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Mpu6050(dev) => mpu6050::chip(part, dev),
         Active::Qmi8658(dev) => qmi8658::chip(part, dev),
         Active::Axp2101(dev) => axp2101::chip(part, dev),
+        Active::Ds3231(dev) => ds3231::chip(part, dev),
+        Active::Hx711(dev) => hx711::chip(part, dev),
+        Active::Neo6m(dev) => neo6m::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),
@@ -1194,18 +1209,18 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     }
 }
 
-/// A chip's supply rails: its draw's, or else its first output's. Every output shares them, or
-/// drives from a level of its own over their ground alone, as a module's regulated output does:
-/// an output whose `vcc` is its `gnd`.
+/// A chip's supply rails: its draw's, or else its first output's. Every output shares that ground;
+/// a chip with a second positive rail (such as an `hx711`'s `VSUP` beside `DVDD`) names its gated
+/// rail in `draw`.
 fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
     let (vcc, gnd) = chip
         .draw
         .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
     debug_assert!(
         chip.outputs.iter().all(|other| {
-            (other.vcc, other.gnd) == (vcc, gnd) || (other.vcc == gnd && other.gnd == gnd)
+            other.gnd == gnd && (chip.draw.is_some() || other.vcc == vcc || other.vcc == gnd)
         }),
-        "a chip's outputs share its rails, or sit over its ground alone"
+        "a chip's outputs share its ground, and its supply unless `draw` names the gated rail"
     );
     Some((vcc, gnd))
 }
@@ -1512,6 +1527,8 @@ struct Ahead {
     /// The core a commit behind the copy runs to the commit on, kept for its buffers and the
     /// instructions it decoded. Snapshots and the committed core never run, so they decode none.
     runner: Option<Core>,
+    /// The looks at where a chip's CPUs stand, while someone asks where its time goes.
+    looks: Option<Box<Looks>>,
     /// How far, in ps, rewinds threw away a run the copy had done: from the commit it runs
     /// again from to where it had reached. A commit behind the copy adds what it runs again:
     /// from the snapshot or commit it starts at to the commit.
@@ -1736,8 +1753,36 @@ impl Ahead {
             self.core.clone_from(committed);
             let early = self.core.run_until(env, at);
             assert_eq!(early, None, "a core stopped where its copy did not");
+            if let Some(looks) = &mut self.looks {
+                looks.again_from(at);
+            }
         }
         self.reach = Reach::Done(at);
+    }
+
+    /// Puts the copy back on the committed core, to run again from there.
+    fn start_again(&mut self, committed: &Core) {
+        self.core.clone_from(committed);
+        self.reach = Reach::Twin(self.kept);
+        self.drop_snapshots();
+        if let Some(looks) = &mut self.looks {
+            looks.again_from(self.kept);
+        }
+    }
+
+    /// Looks at where a chip's CPUs stand from `now` on. A copy that ran past its commit runs
+    /// again to where it had reached, now with the looks.
+    fn look(&mut self, env: Env<'_>, committed: &Core, now: Time) {
+        if !matches!(self.core, Core::Mcu(_)) {
+            return;
+        }
+        let reached = match self.reach {
+            Reach::Done(at) | Reach::Twin(at) => at,
+            Reach::Stopped(stop) => stop.at,
+        };
+        self.looks = Some(Box::new(Looks::new(now)));
+        self.start_again(committed);
+        self.run_to(env, reached);
     }
 
     /// Delivers the copy's bytes, phases and records through its time and commits it, so no
@@ -1920,7 +1965,14 @@ impl Ahead {
         if let Reach::Done(reached) | Reach::Twin(reached) = self.reach
             && reached < limit
         {
-            self.reach = match self.core.run_until(env, limit) {
+            let stop = match &mut self.looks {
+                None => self.core.run_until(env, limit),
+                Some(looks) => {
+                    looks.keep(self.kept);
+                    looks.run_until(&mut self.core, env, reached, limit)
+                }
+            };
+            self.reach = match stop {
                 Some(stop) => {
                     assert!(
                         stop.at > reached,
@@ -2036,6 +2088,7 @@ impl Actives {
                     snapshots: Vec::new(),
                     spares: Vec::new(),
                     runner: None,
+                    looks: None,
                     #[cfg(test)]
                     discarded: 0,
                 }
@@ -2154,13 +2207,16 @@ impl Actives {
         self.ahead[k].core.read(output)
     }
 
-    /// Which of its samples active chip `k`'s firmware reads at `at`, bit `n` for sample `n`,
-    /// asked before the landing there. None for a chip that does not stop there to sample.
+    /// Which of its samples active chip `k` reads at `at`, bit `n` for sample `n`, asked before
+    /// the landing there. None for a chip that does not stop there to sample.
     pub(crate) fn sampling(&self, k: usize, at: Time) -> u32 {
         let ahead = &self.ahead[k];
         match (ahead.reach, &ahead.core) {
             (Reach::Stopped(stop), Core::Mcu(mcu)) if stop.at == at && stop.sample => {
                 mcu.sampling()
+            }
+            (Reach::Stopped(stop), Core::Device(dev)) if stop.at == at && stop.sample => {
+                dev.sampling()
             }
             _ => 0,
         }
@@ -2215,14 +2271,35 @@ impl Actives {
             .collect()
     }
 
+    /// Looks at where each chip's CPUs stand from `now` on.
+    pub(crate) fn look(&mut self, circuit: &Circuit, now: Time) {
+        for (slot, ahead) in self.ahead.iter_mut().enumerate() {
+            ahead.look(env(circuit, slot), &self.committed[slot], now);
+        }
+    }
+
+    /// Ends the looks, and gives each chip's part, its looks up to `now` and the images it runs.
+    pub(crate) fn end_looks<'a>(
+        &mut self,
+        circuit: &'a Circuit,
+        now: Time,
+    ) -> Vec<(Name, Places, Vec<&'a [u8]>)> {
+        let mut found = Vec::new();
+        for (ahead, chip) in self.ahead.iter_mut().zip(&circuit.actives) {
+            if let (Some(looks), Some(part)) = (ahead.looks.take(), chip.part) {
+                let images = circuit.netlist.part(part).model.images();
+                found.push((name(circuit, chip), looks.end(now), images));
+            }
+        }
+        found
+    }
+
     /// Keeps each I2C bus on its edges through `window`, which lies past the accepted step. A copy
     /// that ran ahead runs again from its last commit.
     pub(crate) fn keep_i2c_on_edges(&mut self, window: &Range<Time>) {
         for (committed, ahead) in self.committed.iter_mut().zip(&mut self.ahead) {
             if crate::mcu::i2c_records::keep_on_edges(committed, window) {
-                ahead.core.clone_from(committed);
-                ahead.reach = Reach::Twin(ahead.kept);
-                ahead.drop_snapshots();
+                ahead.start_again(committed);
             }
         }
     }

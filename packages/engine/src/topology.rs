@@ -343,6 +343,17 @@ impl Ways {
                         one(out, from, 0.0);
                     }
                 }
+                Model::Chip(Chip::Hx711(_)) => {
+                    let (out, from) = crate::device::hx711::FEEDS;
+                    one(out, from, 0.0);
+                }
+                // Its arms are far too large to bring a part its supply.
+                Model::LoadCell(cell) => {
+                    let ohm = cell.resistance.si.get();
+                    for &(a, b) in part.model.dc_paths() {
+                        both(a, b, ohm);
+                    }
+                }
                 Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
             }
         }
@@ -546,7 +557,7 @@ pub(crate) fn scene_part(name: &Name) -> &str {
 }
 
 /// The supply pins of a chip that runs firmware, with their nets. `None` for any other chip.
-fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
+pub(crate) fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
     match chip {
         Chip::Atmega328p(mcu) => Some(mcu.supply_pins()),
         Chip::Esp32(mcu) => Some(mcu.supply_pins()),

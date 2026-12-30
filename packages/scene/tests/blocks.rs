@@ -324,7 +324,8 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-servo"
         | "LICENSE-liquidcrystal"
         | "LICENSE-md-max72xx"
-        | "LICENSE-md-parola" => Some("LGPL-2.1-or-later"),
+        | "LICENSE-md-parola"
+        | "LICENSE-tinygpsplus" => Some("LGPL-2.1-or-later"),
         "LICENSE-neopixel" => Some("LGPL-3.0-or-later"),
         "LICENSE-keypad" | "LICENSE-sd" => Some("GPL-3.0-only"),
         "LICENSE-libc"
@@ -340,9 +341,11 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-bezier-easing"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
+        | "LICENSE-rtclib"
         | "LICENSE-cjson"
         | "LICENSE-dallastemperature"
         | "LICENSE-http-parser"
+        | "LICENSE-hx711"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
         | "LICENSE-lvgl"

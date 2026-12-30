@@ -300,6 +300,9 @@ pub(crate) fn number(
     range: Range,
     node: &Node,
 ) -> Result<Value, (Code, String, String)> {
+    if unit == Unit::Date {
+        return date(node);
+    }
     let example = || {
         format!(
             "write a number and an optional prefix, such as {}",
@@ -336,6 +339,32 @@ pub(crate) fn number(
     })?;
     bounded(unit, range, &text, value)
 }
+
+/// The value of a [`Unit::Date`] param. The registers of a clock chip hold the years 2000 to 2099.
+fn date(node: &Node) -> Result<Value, (Code, String, String)> {
+    let seconds = node.str().and_then(crate::network::civil_seconds);
+    match seconds {
+        Some(seconds) if (YEAR_2000_S..YEAR_2100_S).contains(&seconds) => {
+            Ok(json!({ "value": seconds, "unit": "s" }))
+        }
+        _ => {
+            let written = node
+                .str()
+                .map_or_else(|| node.what().to_string(), |text| format!("`{text}`"));
+            Err(fail(
+                format!("{written} is not a date and time from 2000 to 2099"),
+                format!(
+                    "write the date, `T` and the time, such as {}, with no `Z` or zone, since a clock chip knows none",
+                    Unit::Date.example()
+                ),
+            ))
+        }
+    }
+}
+
+/// 2000-01-01 and 2100-01-01, in seconds from 1970-01-01.
+const YEAR_2000_S: u64 = 946_684_800;
+const YEAR_2100_S: u64 = 4_102_444_800;
 
 fn value_object(unit: Unit, range: Range, node: &Node) -> Result<Value, (Code, String, String)> {
     let shape = "a value object is { \"value\", \"unit\", \"source\" }";
@@ -454,21 +483,19 @@ fn in_range(range: Range, unit: Unit, text: &str, si: f64) -> Result<(), (Code, 
             format!("write a value {bounds}"),
         ));
     }
-    if let Some(step) = range.step {
+    // A quantity takes any value in its range, and its `step` is how far a page's slider moves.
+    if unit == Unit::One
+        && let Some(step) = range.step
+    {
         let anchor = range.lower().unwrap_or(0.0);
         if !on_step(si, anchor, step) {
-            let amount = |value: f64| match unit {
-                Unit::One => value.to_string(),
-                unit => format!("{value} {}", unit.as_str()),
-            };
-            let step_text = amount(step);
             let from = match range.lower() {
-                Some(lower) => format!(" from {}", amount(lower)),
+                Some(lower) => format!(" from {lower}"),
                 None => String::new(),
             };
             return Err(fail(
-                format!("{text} is not a step of {step_text}{from}"),
-                format!("write a multiple of {step_text}{from}"),
+                format!("{text} is not a step of {step}{from}"),
+                format!("write a multiple of {step}{from}"),
             ));
         }
     }

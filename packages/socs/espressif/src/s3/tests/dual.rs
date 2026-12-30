@@ -2,6 +2,7 @@
 //! the time axis they share. Each chip has a ROM of a few instructions at the reset vector.
 
 use super::super::rom;
+use super::super::soc::SPI2;
 use super::*;
 
 const APP: u32 = BASE + 0x1000;
@@ -1121,8 +1122,174 @@ fn a_clock_store_that_ends_the_slice_keeps_the_tick() {
     }
 }
 
+/// What the PRO CPU does while the APP CPU sets and clears GPIO4 every cycle.
+#[derive(Clone, Copy, Debug)]
+enum Beside {
+    /// Stores to a watchdog in steps that land a cycle after they start.
+    Late,
+    /// The same with its own pad, GPIO21.
+    LatePad,
+    /// Stores to GPIO21 on the cycles of the APP CPU's stores.
+    Pad,
+    /// Nothing, while SPI2 ends a transfer.
+    Transfer,
+    /// Nothing, while UART0 ends two bytes.
+    Bytes,
+}
+
+/// The APP CPU sets and clears GPIO4 every cycle while something else halts the run on the same
+/// cycles. No two halts share a tick, and every store moves the pad at least a cycle after the one
+/// before, however the run splits.
+#[test]
+fn a_pad_store_lands_after_every_halt_before_it() {
+    const UART0: u32 = 0x6000_0000;
+    let uart_clock = 1 << 20 | 1 << 22 | 1 << 24 | 1 << 25;
+    let cases = [
+        (Beside::Late, vec![]),
+        (Beside::LatePad, vec![]),
+        (Beside::Pad, vec![]),
+        (
+            Beside::Transfer,
+            vec![
+                (0xe8, 3),
+                (0x0c, 15 << 12),
+                (0x00, 1 << 23),
+                (0x00, 1 << 24),
+            ],
+        ),
+        (
+            Beside::Bytes,
+            vec![
+                (0x78, uart_clock),
+                (0x14, 10),
+                (0x48, 256),
+                (0, 0x55),
+                (0, 0x55),
+            ],
+        ),
+    ];
+    for (beside, stores) in cases {
+        let block = if let Beside::Bytes = beside {
+            UART0
+        } else {
+            SPI2
+        };
+        for lead in 0..4 {
+            let mut pro = Program::new(&[SYSTEM, APP + 8, TIMG0, GPIO, GPIO21]);
+            pro.l32r(2, 0)
+                .l32r(4, 1)
+                .release()
+                .l32r(5, 2)
+                .movi(6, 0)
+                .l32r(9, 3)
+                .l32r(10, 4)
+                .s32i(10, 9, 0x24);
+            for _ in 0..20 + lead {
+                pro.nop();
+            }
+            for _ in 0..10 {
+                match beside {
+                    Beside::Late => pro.straddling_s32i(6, 5, 0x60),
+                    Beside::LatePad => {
+                        (pro.straddling_s32i(10, 9, 0x08)).straddling_s32i(10, 9, 0x0c)
+                    }
+                    Beside::Pad => pro.s32i(10, 9, 0x08).s32i(10, 9, 0x0c),
+                    Beside::Transfer | Beside::Bytes => pro.nop(),
+                };
+            }
+            pro.raw(&LOOP);
+            let app = toggles(APP, 60);
+            let make = || {
+                let mut chip = chip(&pro, &boot_rom(), &[&app]);
+                for &(offset, value) in &stores {
+                    let mut bus = chip.soc.bus();
+                    let stored = bus.store(Cycle(0), block + offset, Width::Word, value);
+                    assert_eq!(stored, Ok(()), "{offset:#x}");
+                }
+                chip
+            };
+            let seen = however_split(make, 300);
+            // Both cores end in a spin, whose fault may share the last halt's tick.
+            let halts = seen.0.iter().map(|(halt, _)| halt);
+            let halts = halts.filter(|halt| !matches!(halt, Halt::Fault(..)));
+            let halts: Vec<Tick> = halts.map(|halt| halt.at()).collect();
+            assert!(
+                halts.windows(2).all(|w| w[0] < w[1]),
+                "{beside:?} {lead}: {halts:?}"
+            );
+            let changes = pad(&seen, 0);
+            assert_eq!(changes.len(), 1 + 2 * 60, "{beside:?} {lead}");
+            assert!(
+                changes.windows(2).all(|w| w[0].0.0 + c(1).0 <= w[1].0.0),
+                "{beside:?} {lead}: {changes:?}"
+            );
+        }
+    }
+}
+
+/// The PRO CPU raises GPIO4 in a step that lands a cycle after it starts, on the tick a PWM edge on
+/// GPIO21 falls due or the ones after. The edge halts the run first or with it, and shows nothing of
+/// a store after it, so GPIO4 moves on the ticks it moves on with no PWM.
+#[test]
+fn a_pwm_edge_before_a_late_pad_store_shows_nothing_of_it() {
+    const LEDC: u32 = 0x6001_9000;
+    let pwm = [
+        (IO_MUX + 4 + 4 * 21, 1 << 12 | 3 << 10 | 1 << 9),
+        (GPIO + 0x554 + 4 * 21, u32::from(ledc::SIGNAL)),
+        (GPIO + 0x24, GPIO21),
+        (SYSTEM + 0x18, 0xf9c1_e06f | 1 << 11),
+        (LEDC + 0xd0, 3),
+        (LEDC + 0xa0, 1 | 768 << 4 | 1 << 25),
+        (LEDC + 0x08, 1 << 4),
+        (LEDC + 0x0c, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10),
+        (LEDC, 1 << 2 | 1 << 4),
+    ];
+    // At 80 MHz a CPU cycle is 6 ticks, and the PWM's 20 MHz from the crystal puts its edges on any.
+    let clock = [(SYSTEM + 0x10, 4), (SYSTEM + 0x60, 1 << 10)];
+    let mut app = Program::at(APP, &[]);
+    for _ in 0..80 {
+        app.nop();
+    }
+    app.raw(&LOOP);
+    for lead in 0..12 {
+        let mut pro = Program::new(&[SYSTEM, APP, GPIO, GPIO4]);
+        (pro.l32r(2, 0).l32r(4, 1).release())
+            .l32r(9, 2)
+            .l32r(10, 3)
+            .s32i(10, 9, 0x24);
+        for _ in 0..20 + lead {
+            pro.nop();
+        }
+        for _ in 0..8 {
+            (pro.straddling_s32i(10, 9, 0x08)).straddling_s32i(10, 9, 0x0c);
+        }
+        pro.raw(&LOOP);
+        let make = |from: u64, pwm: &[(u32, u32)]| {
+            let mut chip = chip(&pro, &boot_rom(), &[&app]);
+            chip.soc.stamp_from(Tick(from));
+            for &(address, value) in clock.iter().chain(pwm) {
+                let stored = (chip.soc.bus()).store(Cycle(0), address, Width::Word, value);
+                assert_eq!(stored, Ok(()), "{address:#x}");
+            }
+            chip
+        };
+        let alone = pad(&however_split(|| make(0, &[]), 130), 0);
+        assert_eq!(alone.len(), 1 + 2 * 8);
+        for from in 0..6 {
+            let seen = however_split(|| make(from, &pwm), 130);
+            let halts = seen.0.iter();
+            let halts: Vec<_> = halts
+                .map(|(halt, _)| (halt.at(), matches!(halt, Halt::Moved(_))))
+                .collect();
+            assert!(halts.windows(2).all(|w| w[0] < w[1]), "{lead}: {halts:?}");
+            assert_eq!(pad(&seen, 0), alone, "{lead} {from}");
+        }
+    }
+}
+
 mod ahead;
 mod crash;
 mod drawing;
+mod one_tick;
 mod spinning;
 mod waiting;

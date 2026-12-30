@@ -30,6 +30,7 @@ Equal generations mean equal pages only between a state and a copy made before o
 | `shows()` | What this device shows, `SHOWS` by default. A device whose params size its screen returns that size, with the same variant and kind. The engine reads this and not the const. |
 | `view()` | What it shows now, the `View` that `shows()` declares. `View::Nothing` by default. |
 | `shifted()` | The bits its serial shift register took from its pins or from a record, how many it had taken when it was last cleared, and how many when it last latched, as `Shifted`. `None` by default. `net.undriven` reads it. |
+| `sampling()` | Which of its samples the stop it waits at reads, bit `k` for sample `k`, so [`net.undriven`](diagnostics.md#netundriven) can say a converter measured a pin nothing drove. 0 by default. |
 
 `SHOWS` is what a device shows besides its drives, and `view()` returns the matching `View`.
 
@@ -72,6 +73,7 @@ An `I2cTarget` is a device on an I2C bus. The engine runs the bus: it watches `S
 | `read(cx, at)` | The next byte the master reads. |
 | `master_ack(cx, at, more)` | The master's ACK or NACK after a read byte. |
 | `stop(cx, at)` | A STOP. |
+| `talked_beside(cx, at)` | The master called the address the host was told belongs to a part beside this one that no model runs. Nothing answers it. Does nothing, unless the device says otherwise. |
 
 [engine.md](engine.md#i2c-targets) gives the order of the calls on the bus.
 
@@ -87,6 +89,10 @@ A `PulseTarget` is a device on a pulsed line. The engine watches the line, times
 | `idle(cx, at, level)` | The line has rested at `level`, `IDLE`'s level, for `IDLE`'s time, at `at`. |
 
 The WS2812 is a pulse target whose line rests low. It reads `pulse` and `idle`, latches at `idle`, and shows its colours as an LED chain. Its draw follows its latched colours. With `DOUT`, it queues each high past its last LED's bits a delay later and stops at each `DOUT` edge. A `pulse` call that `passes()` hands on that high's rise and fall, each a delay later, instead. The DHT22 is an open-drain pulse target whose line rests high. A low of at least 0.8 ms is a start, and it queues its 40-bit reply 30 us after the line rises. [netlist.md](netlist.md#dht22) gives its timings. [engine.md](engine.md#pulse-targets) gives what the engine keeps, and [engine.md](engine.md#records) gives the WS2812's windows.
+
+## Serial
+
+A serial module's port runs at one speed on two pins. `SerialOut` holds the bytes a device sends, 8N1. The device stops at each `due()`, calls `step()` and drives its pin at `level()`. `send` adds bytes after the ones on their way. `SerialIn` turns the level changes of a pin into bytes. The device calls `read(by)` and then `line(at, level)` at each change in `input`, and `read` at the end of each `run_until`, since a byte whose last bits are high ends with no change. The NEO-6M uses both.
 
 ## SPI targets
 

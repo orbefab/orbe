@@ -1,0 +1,16 @@
+{
+  "part": "hx711-module",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pads", "also": [], "at": [-12.6, 6.35, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 2, "node": "pads", "also": [], "at": [-12.6, 3.81, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 3, "node": "pads", "also": [], "at": [-12.6, 1.27, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 4, "node": "pads", "also": [], "at": [-12.6, -1.27, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 5, "node": "pads", "also": [], "at": [-12.6, -3.81, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 6, "node": "pads", "also": [], "at": [-12.6, -6.35, 1.62], "axis": [0.0, 0.0, 1.0], "kind": "pad"},
+    {"lead": 7, "node": "pin-7", "also": ["housing-7"], "at": [11.2, 3.81, 10.14], "axis": [0.0, 0.0, 1.0], "kind": "leg"},
+    {"lead": 8, "node": "pin-8", "also": ["housing-8"], "at": [11.2, 1.27, 10.14], "axis": [0.0, 0.0, 1.0], "kind": "leg"},
+    {"lead": 9, "node": "pin-9", "also": ["housing-9"], "at": [11.2, -1.27, 10.14], "axis": [0.0, 0.0, 1.0], "kind": "leg"},
+    {"lead": 10, "node": "pin-10", "also": ["housing-10"], "at": [11.2, -3.81, 10.14], "axis": [0.0, 0.0, 1.0], "kind": "leg"}
+  ]
+}

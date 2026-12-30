@@ -7,8 +7,9 @@
 //! kind, and resistors, so a series resistor or a pull-up or pull-down is fine. On an SPI line,
 //! an LED fed from the sender's pin through a resistor whose net holds nothing else, back to
 //! the sender's own supply or ground, reads nothing and is fine too, as the Nano's L LED on SCK
-//! is. Anything else on it, such as a capacitor, a transistor or another chip's pin, would
-//! miss the edges, and the first such record ends the run with `chip.link_unsupported`.
+//! is, and so is a capacitor to a rail that [`capacitors`] finds small enough for the record's
+//! clock. Anything else on it, such as a transistor or another chip's pin, would miss the edges,
+//! and the first such record ends the run with `chip.link_unsupported`.
 //!
 //! An SPI target whose CS is on another net than the record's, such as a CS the firmware drives
 //! as a GPIO, takes the record while its CS reads low at the record's end, and not while it
@@ -48,17 +49,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbe_model::{Miso, Time};
 
 use crate::active::pulse::Relay;
-use crate::active::{Chip, Core, Floor, InputLevels, Output, Takes};
+use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Takes};
 use crate::device::sd_card;
 use crate::diagnostic::{
-    Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
+    Diagnostic, InputKind, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
 };
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
 use crate::name::{Name, Ref};
-use crate::netlist::{Model, NetId, Netlist, PartId};
+use crate::netlist::{Model, NetId, Netlist, PartId, Rating};
 use crate::newton::{Circuit, Side};
-use crate::ratings::Ceiling;
+use crate::ratings::{Ceiling, PinCurrent};
 use crate::semiconductor::junction::Shockley;
 use crate::watch::Levels;
 
@@ -208,6 +209,9 @@ pub(crate) struct Routing {
     outputs: Vec<(PartId, Output)>,
     /// Each LED a resistor feeds from a net, which an SPI line holds as it holds a resistor.
     led_loads: Vec<LedLoad>,
+    /// The capacitors on each line in `lines` that a chip's SPI messages run past, as
+    /// [`capacitors`] says, and `None` where one there needs the edges.
+    capacitors: Vec<Option<Held>>,
 }
 
 impl Routing {
@@ -273,6 +277,19 @@ impl Routing {
                 outputs.extend(chip.outputs.iter().map(|output| (part, output.clone())));
             }
         }
+        let led_loads = led_loads(&circuit.netlist);
+        let net_lines = NetLines::new(&circuit.netlist);
+        let mut held = vec![Some(Held::default()); lines.len()];
+        for chip in circuit.actives.iter().filter(|chip| chip.sends) {
+            for output in &chip.outputs {
+                let own = capacitors(&circuit.netlist, &net_lines, &led_loads, chip, output);
+                let line = &mut held[line_of[output.pin.index()]];
+                *line = own.zip(*line).map(|(a, b)| Held {
+                    farads: a.farads,
+                    gap: a.gap.max(b.gap),
+                });
+            }
+        }
         Routing {
             fixed_rails,
             net_pins,
@@ -287,7 +304,8 @@ impl Routing {
             levels,
             duty_targets,
             outputs,
-            led_loads: led_loads(&circuit.netlist),
+            led_loads,
+            capacitors: held,
         }
     }
 
@@ -353,6 +371,7 @@ impl Routing {
                     high: duty.duty > 0,
                     low: u64::from(duty.duty) < 1 << duty.resolution,
                     settle: None,
+                    gap: None,
                 };
                 let nets = &self.lines[self.line(*net)][..];
                 self.check_levels(netlist, &sent, nets, landed, &mut checked);
@@ -467,6 +486,7 @@ impl Routing {
                     high: false,
                     low: true,
                     settle: None,
+                    gap: None,
                 };
                 let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                     pin: sent.pin_ref(netlist),
@@ -528,6 +548,7 @@ impl Routing {
                     high,
                     low,
                     settle: settle.filter(|_| !matches!(line, Line::SpiCs)),
+                    gap: settle,
                 },
                 through,
                 landed,
@@ -706,12 +727,19 @@ impl Routing {
                 if self.lights(&sent, other_part) {
                     continue;
                 }
+                let capacitor = matches!(part.model, Model::Capacitor(_));
+                let held = (self.capacitors[self.line(net)].zip(sent.gap))
+                    .filter(|_| through && sent.on_spi() && capacitor);
+                if held.is_some_and(|(held, gap)| held.gap <= gap) {
+                    continue;
+                }
                 return Some(Diagnostic::ChipLinkUnsupported {
                     pin: sent.pin_ref(netlist),
                     other: pin_ref(netlist, other_part, other_pin),
                     at: sent.at,
                     peripheral: sent.peripheral,
                     kind: sent.kind(),
+                    clock_hz: held.map(|(_, gap)| (0.5 / gap).round() as u32),
                 });
             }
         }
@@ -800,7 +828,8 @@ impl Routing {
                     let pins: f64 = (parts.iter())
                         .map(|&part| netlist.pin_farads(part).unwrap_or(crate::edges::PIN_FARADS))
                         .sum();
-                    pins + netlist.wiring(net)
+                    let loads = self.capacitors[self.line(net)].map_or(0.0, |held| held.farads);
+                    pins + netlist.wiring(net) + loads
                 };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
                 // What the line reaches in the time it has after the other level, through the
@@ -880,6 +909,7 @@ impl Routing {
                             pin: pin_ref(netlist, part, pin),
                             at: sent.at,
                             volts,
+                            kind: InputKind::Held,
                             low: input.at(vil, span),
                             high: input.at(vih, span),
                             fall: input.low_at(span),
@@ -1016,7 +1046,7 @@ impl Routing {
         output: &Output,
         x: &Solution,
     ) -> Vec<LedBranch> {
-        if !matches!(sent.line, Line::SpiCs | Line::SpiSclk | Line::SpiData) {
+        if !sent.on_spi() {
             return Vec::new();
         }
         (self.led_loads.iter())
@@ -1079,7 +1109,7 @@ impl Routing {
     /// Whether `part` is an LED that a resistor feeds from the SPI lane `sent` and that returns
     /// its current to the sender's own `VCC` or `GND`. It shows the level the lane is held at.
     fn lights(&self, sent: &Sent, part: PartId) -> bool {
-        if !matches!(sent.line, Line::SpiCs | Line::SpiSclk | Line::SpiData) {
+        if !sent.on_spi() {
             return false;
         }
         let Some((_, output)) = (self.outputs.iter())
@@ -1340,9 +1370,15 @@ struct Sent {
     /// Seconds each level has to settle: half the clock's period on an SPI record's clock and
     /// data lines, and the shortest whole pulse on a pulse record's.
     settle: Option<f64>,
+    /// Seconds between two edges of an SPI record's clock.
+    gap: Option<f64>,
 }
 
 impl Sent {
+    fn on_spi(&self) -> bool {
+        matches!(self.line, Line::SpiCs | Line::SpiSclk | Line::SpiData)
+    }
+
     fn pin_ref(&self, netlist: &Netlist) -> Ref {
         Ref::Pin(
             netlist.part(self.sender).name.clone(),
@@ -1498,6 +1534,127 @@ impl NetLines {
     /// Whether `a` and `b` are on one line.
     pub(crate) fn same(&self, a: NetId, b: NetId) -> bool {
         self.line_of[a.index()] == self.line_of[b.index()]
+    }
+}
+
+/// The capacitors on a line that SPI messages run past.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Held {
+    farads: f64,
+    /// Second, the shortest gap between two edges of the clock at which a message on the line is
+    /// what its edges are, 0 with no capacitor.
+    pub(crate) gap: f64,
+}
+
+/// The capacitors on the line of `output` of `chip`, where an SPI message on it is what its edges
+/// are at some clock: they give the same bytes and no warning. `None` when they may not.
+///
+/// Each capacitor goes from the line to a rail and is not reversed by the pin's levels. The line
+/// is through its edges in a quarter of the clock's shortest gap, as [`crate::edges::quickest`]
+/// says, so each level is there long before a taker reads it. The current that charges and
+/// empties the capacitors at that clock, by its RMS as the pin's rating has it, keeps to that
+/// rating beside the most the line's resistors and LEDs draw. Each edge leaves half of `C V^2`
+/// in the pin's stage.
+pub(crate) fn capacitors(
+    netlist: &Netlist,
+    lines: &NetLines,
+    loads: &[LedLoad],
+    chip: &Chip,
+    output: &Output,
+) -> Option<Held> {
+    let line = lines.line(output.pin);
+    let (mut farads, mut amps) = (0.0, 0.0);
+    let mut resistors = Vec::new();
+    for (id, part) in netlist.parts() {
+        let Some(at) = (part.model.pins().iter()).position(|net| line.contains(net)) else {
+            continue;
+        };
+        let far = |pins: [NetId; 2]| Some(pins[1 - at]).filter(|&far| lines.fixed(far));
+        match &part.model {
+            Model::Capacitor(capacitor) => {
+                let to = far(capacitor.pins)?;
+                if capacitor.reverse_voltage.is_some() && (at, to) != (0, output.gnd) {
+                    return None;
+                }
+                farads += capacitor.capacitance.si.get();
+            }
+            Model::Resistor(resistor) => {
+                let load = loads.iter().find(|load| load.resistor == id);
+                resistors.push((resistor, far(resistor.pins).is_some(), load));
+            }
+            _ => {}
+        }
+    }
+    if farads == 0.0 {
+        return Some(Held::default());
+    }
+    let Model::Chip(model) = &netlist.part(chip.part?).model else {
+        return None;
+    };
+    let ratings = crate::chip::pin_ratings(model)?;
+    let volts = (ratings.windows.iter()).find_map(|window| match window.above {
+        Some(Ceiling::Fixed(volts)) if window.net == output.vcc => Some(volts),
+        _ => None,
+    })?;
+    for (resistor, pulls, load) in resistors {
+        let ohm = resistor.resistance.fixed()?.si.get();
+        amps += match load {
+            Some(load) => load.most_current(netlist, ohm, volts),
+            None if pulls => volts / ohm,
+            None => 0.0,
+        };
+    }
+    let stages = [output.high.resistance, output.low.resistance];
+    let mut gap = crate::edges::quickest(netlist, lines, output.pin, stages[0].max(stages[1]))?;
+    // The square of the RMS current by the gap. Half of the edges go each way.
+    let squares = stages.map(|ohm| farads * volts * volts / (4.0 * ohm));
+    let mut under = |square: f64, rating: Option<&Rating>| {
+        let Some(rating) = rating else {
+            return true;
+        };
+        let left = rating.si.get() - amps;
+        gap = gap.max(square / (left * left));
+        left > 0.0
+    };
+    let rated = match &ratings.pin_current {
+        None => true,
+        Some(PinCurrent::Each(rating)) => under(squares[0] + squares[1], Some(rating)),
+        Some(PinCurrent::Ways(ways)) => {
+            let k = chip.outputs.iter().position(|own| own.pin == output.pin)?;
+            let mut ways = ways[k].iter().zip(squares);
+            ways.all(|(rating, square)| under(square, rating.as_ref()))
+        }
+    };
+    rated.then_some(Held { farads, gap })
+}
+
+/// Leaves each TFT on its pins alone where no output of a chip that is a `host` and is on its
+/// clock line sends it messages, as `sends` says by the chip's slot and the output. Another MCU
+/// on that line has its own say.
+pub(crate) fn leave_on_edges(
+    lines: &NetLines,
+    actives: &mut [Chip],
+    host: impl Fn(&Chip) -> bool,
+    sends: &[(usize, usize)],
+) {
+    for k in 0..actives.len() {
+        let Some(target) = actives[k].takes.spi.filter(SpiTarget::reads_edges) else {
+            continue;
+        };
+        let drives = |(_, output): &(usize, &Output)| lines.same(output.pin, target.sclk);
+        let sent = actives.iter().enumerate().any(|(slot, chip)| {
+            let mut own = chip.outputs.iter().enumerate().filter(drives);
+            match chip.core {
+                Core::Mcu(_) if host(chip) => {
+                    own.any(|(output, _)| sends.contains(&(slot, output)))
+                }
+                Core::Mcu(_) => own.next().is_some(),
+                _ => false,
+            }
+        });
+        if !sent {
+            crate::device::tft::keep_edges(&mut actives[k]);
+        }
     }
 }
 

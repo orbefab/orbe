@@ -1,0 +1,61 @@
+// Maxim DS3231SN, the clock with its crystal inside, in the 300 mil SO-16. Every section named here is
+// in its sheet. The engine kind keeps the time, both alarms, INT/SQW and the thermometer, and answers
+// on I2C at 0x68.
+{
+  "format": 14,
+  "part": "ds3231",
+  "version": "0.1.0",
+  "title": "DS3231SN real-time clock",
+  "summary": "Clock and calendar with its own crystal, two alarms, a square wave and a thermometer. I2C address 0x68, 2.3 to 5.5 V. It keeps time on its cell.",
+  "tags": ["ds3231", "rtc", "real-time clock", "clock", "calendar", "alarm", "time", "date", "i2c", "temperature", "chip", "smd"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Maxim DS3231, 19-5170 Rev 10, 3/15": "https://www.analog.com/media/en/technical-documentation/data-sheets/ds3231.pdf",
+  },
+  "real": { "maker": "Maxim Integrated", "number": "DS3231SN", "datasheet": "Maxim DS3231, 19-5170 Rev 10, 3/15" },
+  "pins": {
+    "32KHZ": [1], "VCC": [2], "INT_SQW": [3], "RST": [4], "NC": [5, 6, 7, 8, 9, 10, 11, 12],
+    "GND": [13], "VBAT": [14], "SDA": [15], "SCL": [16],
+  },
+  "params": {
+    // What the clock says when the run starts, such as 2026-03-14T09:26:00. Without it the chip is
+    // new: it says 2000-01-01 00:00:00 and that it lost power, until a sketch sets it.
+    // The day of the week is 1 on a Monday, as RTClib writes it. DS3232RTC writes 1 for a Sunday.
+    "time": { "unit": "date", "default": null, "sets": "/time" },
+    // A cell with charge on VBAT. The simulation has no circuit there.
+    "cell": { "bool": true, "default": true, "sets": "/cell", "live": true },
+    // The board the chip sits on has an EEPROM at 0x57 beside it.
+    "eeprom": { "bool": true, "default": false, "sets": "/eeprom" },
+  },
+  "model": {
+    "kind": "ds3231",
+    "pins": { "VCC": "VCC", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "INT": "INT_SQW" },
+    "low_resistance": { "value": 133.0, "unit": "ohm", "source": { "closed_form": { "note": "Maxim DS3231, 19-5170 Rev 10, 3/15, Electrical Characteristics, VOL of SDA and INT/SQW at most 0.4 V at 3 mA. 0.4 V / 3 mA. The sheet gives no typical, so the open drain is that maximum." } } },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Recommended Operating Conditions, logic 0 input at most 0.3 x VCC", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Recommended Operating Conditions, logic 1 input at least 0.7 x VCC", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+    },
+    "pin_capacitance": { "value": 1e-11, "unit": "F", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "AC Electrical Characteristics, capacitance for SDA and SCL, CI/O 10 pF. The sheet gives no other value", "basis": "max" } } },
+    "cell": { "value": 1, "unit": "1", "source": { "estimate": { "note": "The clock comes with its cell in." } } },
+    "eeprom": false,
+    "ratings": {
+      "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Absolute Maximum Ratings, voltage range on any pin relative to ground -0.3 V to +6.0 V", "basis": "absolute_max" } } },
+      "pin_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Absolute Maximum Ratings, voltage range on any pin relative to ground -0.3 V to +6.0 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 2.3, "unit": "V", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Recommended Operating Conditions, supply voltage VCC 2.3 V to 5.5 V", "basis": "min" } }, "typical": { "value": 2.3, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+      "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Recommended Operating Conditions, supply voltage VCC 2.3 V to 5.5 V", "basis": "max" } } },
+      "temperature": {
+        "min": { "value": -40.0, "unit": "degC", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Absolute Maximum Ratings, operating temperature range of the DS3231SN -40 °C to +85 °C", "basis": "absolute_max" } } },
+        "max": { "value": 85.0, "unit": "degC", "source": { "datasheet": { "doc": "Maxim DS3231, 19-5170 Rev 10, 3/15", "at": "Absolute Maximum Ratings, operating temperature range of the DS3231SN -40 °C to +85 °C", "basis": "absolute_max" } } },
+      },
+    },
+  },
+  "marks": [{ "what": "dimple beside lead 1", "pin": "32KHZ" }],
+  "not_simulated": [
+    { "what": "the 32 kHz output", "pins": ["32KHZ"], "why": "The real pin gives 32.768 kHz from power-up. This one stays released, and warns when a sketch turns it on again." },
+    { "what": "the reset pin", "pins": ["RST"], "why": "The real pin pulls low while VCC is under 2.575 V and reads a button. This one does nothing." },
+    { "what": "the cell's circuit", "pins": ["VBAT"], "why": "The real cell drains over years. Here the `cell` setting says only whether a good one is in." },
+    { "what": "I2C on the cell alone", "why": "The real chip can answer with VCC off if its bus is still pulled up. This one answers only with VCC on." },
+    { "what": "drift and the aging register", "why": "A real one gains or loses up to 0.17 s a day and AGING trims it. This one is exact, whatever AGING holds." },
+    { "what": "thermometer error", "why": "A real one reads up to 3 C off. This one reads the world's temperature to the nearest 0.25 C." },
+  ],
+}

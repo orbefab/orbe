@@ -1,0 +1,44 @@
+{
+  "part": "load-cell-5kg",
+  "source": {
+    "script": "model.py",
+    "sha256": "a4f73846df5de6a286c7296767dc630001aea9c76525427d7604b8b020f9bf59",
+    "bytes": 3341
+  },
+  "files": {
+    "load-cell-5kg.glb": {
+      "sha256": "368420efa4a3adb909d3a82a9bf56cdf07c707b8b7074bcf6f03aa2704ac9f58",
+      "bytes": 62464
+    },
+    "load-cell-5kg.anchors.json": {
+      "sha256": "6a71cec267b7dc6fadd68ed903356f5f61661285c4e24b6bdd6df97d519e555f",
+      "bytes": 558
+    }
+  },
+  "box": {
+    "min": [-39.999999, -6.35, 0],
+    "max": [51, 6.35, 13.6]
+  },
+  "kept_nodes": ["tip-1", "tip-2", "tip-3", "tip-4", "wire-black", "wire-green", "wire-red", "wire-white"],
+  "draw_calls": 11,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0.003294
+    },
+    "seating": {
+      "lowest_node": "bar",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 11
+    }
+  }
+}

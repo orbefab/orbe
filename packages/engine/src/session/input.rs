@@ -498,6 +498,14 @@ fn decision(
             }
             Ok(level_decision(&pot.position, field, *value, from))
         }
+        (Model::LoadCell(cell), Setting::Level { field, value })
+            if field == crate::passive::LoadCell::LEVEL =>
+        {
+            if let Some(rule) = cell.level_rule(value.get()) {
+                return Err(Rejected::Value(rule));
+            }
+            Ok(level_decision(&cell.weight, field, *value, from))
+        }
         (Model::Potentiometer(_), Setting::Contact(_)) => Err(Rejected::WrongSetting),
         (Model::ChangeoverSwitch(switch), Setting::Level { field, value })
             if field == crate::passive::ChangeoverSwitch::LEVEL =>

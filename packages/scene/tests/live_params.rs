@@ -108,7 +108,7 @@ fn gate1_refuses_bad_bounds_step_bool_defaults_and_live_targets() {
         "inverted": { "unit": "m", "min": 4, "max": 1, "default": 2, "sets": "/u1/distance" },
         "flat_live": { "unit": "m", "min": 1, "max": 1, "default": 1, "sets": "/u1/distance", "live": true },
         "zero_step": { "unit": "m", "min": 0.02, "max": 4, "step": 0, "default": 0.5, "sets": "/u1/distance" },
-        "off_step_default": { "unit": "m", "min": 0.02, "max": 4, "step": 0.01, "default": 0.025, "sets": "/u1/distance", "live": true },
+        "off_step_default": { "unit": "1", "min": 0, "max": 4, "step": 1, "default": 2.5, "sets": "/u1/motion" },
         "null_live": { "unit": "m", "min": 0.02, "max": 4, "default": null, "sets": "/u1/distance", "live": true },
         "bad_bool_key": { "bool": false, "default": "yes", "sets": "/u1/motion", "live": true },
         "bad_live_field": { "unit": "m", "min": 0.02, "max": 4, "default": 0.5, "sets": "/u1/bogus", "live": true },
@@ -136,7 +136,7 @@ fn gate1_refuses_bad_bounds_step_bool_defaults_and_live_targets() {
         "param `inverted`: lower bound 4 must be less than upper bound 1",
         "param `flat_live`: lower bound 1 must be less than upper bound 1",
         "param `zero_step`: `step` must be greater than 0",
-        "param `off_step_default` default: 0.025 is not a step of 0.01 m from 0.02 m",
+        "param `off_step_default` default: 2.5 is not a step of 1 from 0",
         "param `null_live`: a live param cannot have \"default\": null",
         "param `bad_bool_key`: `bool` must be true",
         "param `bad_bool_key` default: expected true or false, found a string",
@@ -201,7 +201,7 @@ fn gate2_validates_scene_initial_values_and_forwards_composite_live_params() {
     assert_eq!(wrap.params["motion"].input_index, Some(1));
     assert!(wrap.params["motion"].is_bool);
 
-    // Gate 2 refusals: out of range, off step, non-bool.
+    // Gate 2 refusals: out of range and non-bool.
     let bad_scene = r#"{
       "format": 1,
       "parts": {
@@ -237,10 +237,9 @@ fn gate2_validates_scene_initial_values_and_forwards_composite_live_params() {
             .any(|m| m.contains("`a.motion`: expected true or false, found a string")),
         "{messages:#?}"
     );
+    // Its `step` of 1 cm is the slider's. A person may write any distance in the range.
     assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("`b.distance`: 0.025 is not a step of 0.01 m from 0.02 m")),
+        !messages.iter().any(|m| m.contains("b.distance")),
         "{messages:#?}"
     );
 }
@@ -286,7 +285,7 @@ fn card_and_param_sentence_show_range_step_unit_and_bool() {
     assert!(dist.live);
     assert_eq!(
         param_sentence(dist),
-        "a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs"
+        "a value in m from 0.02 to 4 m, slider step 0.01 m, 0.5 m by default, and `set` changes it while a session runs"
     );
 
     let motion = c.params.iter().find(|p| p.name == "motion").unwrap();
@@ -301,13 +300,13 @@ fn card_and_param_sentence_show_range_step_unit_and_bool() {
     let accel = c.params.iter().find(|p| p.name == "accel_z").unwrap();
     assert_eq!(
         param_sentence(accel),
-        "a value in g from -16 to 16 g, step 0.01 g, 1 g by default"
+        "a value in g from -16 to 16 g, slider step 0.01 g, 1 g by default"
     );
 
     let gyro = c.params.iter().find(|p| p.name == "gyro_z").unwrap();
     assert_eq!(
         param_sentence(gyro),
-        "a value in deg/s from -250 to 250 deg/s, step 0.5 deg/s, 0 deg/s by default"
+        "a value in deg/s from -250 to 250 deg/s, slider step 0.5 deg/s, 0 deg/s by default"
     );
 }
 

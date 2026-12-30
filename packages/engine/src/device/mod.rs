@@ -14,13 +14,16 @@ pub(crate) mod cst9217;
 pub(crate) mod detent_knob;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
+pub(crate) mod ds3231;
 pub(crate) mod hc595;
 pub(crate) mod hc_sr04;
 pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
+pub(crate) mod hx711;
 pub mod max7219;
 pub(crate) mod mpu6050;
+pub(crate) mod neo6m;
 pub(crate) mod pulses_replay;
 pub(crate) mod qmi8658;
 pub(crate) mod quadrature_encoder;
@@ -41,13 +44,16 @@ pub use cst816::Cst816;
 pub use detent_knob::DetentKnob;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use ds3231::Ds3231;
 pub use hc_sr04::HcSr04;
 pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
+pub use hx711::Hx711;
 pub use max7219::Max7219;
 pub use mpu6050::Mpu6050;
+pub use neo6m::Neo6m;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
 pub use qmi8658::Qmi8658;
 pub use quadrature_encoder::QuadratureEncoder;
@@ -77,6 +83,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "bme280" => bmp280::model::Bme280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "ds3231" => ds3231::model::Ds3231::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         "qmi8658" => mpu6050::model::qmi8658::Qmi8658::WORLD,
         "axp2101" => axp2101::model::Axp2101::WORLD,

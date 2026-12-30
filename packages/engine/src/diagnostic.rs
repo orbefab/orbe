@@ -316,6 +316,8 @@ pub enum ValueRule {
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A `ds3231` with no cell is given the time it kept before t = 0.
+    NoCell,
     /// A threshold's typical switch point is outside its guaranteed limits, or its typical
     /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
     Typical,
@@ -348,6 +350,7 @@ impl ValueRule {
             ValueRule::Step => "step",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::NoCell => "no_cell",
             ValueRule::Typical => "typical",
         }
     }
@@ -624,10 +627,16 @@ pub enum ProtocolRule {
     /// A motion sensor's register was written before its start-up was over, and the write was
     /// dropped.
     InitWrite,
+    /// An HX711 was clocked with no reading ready, or past the 27 pulses of a read.
+    ReadEarly,
+    /// A read of an HX711 stopped before its 25th pulse.
+    ReadShort,
+    /// An input of an HX711 was outside the voltages it can measure at.
+    CommonMode,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 24] = [
+    pub(crate) const ALL: [ProtocolRule; 27] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -652,6 +661,9 @@ impl ProtocolRule {
         ProtocolRule::MisoHeld,
         ProtocolRule::CsInTransfer,
         ProtocolRule::InitWrite,
+        ProtocolRule::ReadEarly,
+        ProtocolRule::ReadShort,
+        ProtocolRule::CommonMode,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -684,6 +696,9 @@ impl ProtocolRule {
             ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::CsInTransfer => "cs_in_transfer",
             ProtocolRule::InitWrite => "init_write",
+            ProtocolRule::ReadEarly => "read_early",
+            ProtocolRule::ReadShort => "read_short",
+            ProtocolRule::CommonMode => "common_mode",
             ProtocolRule::Timing => "timing",
             ProtocolRule::Bus => "bus",
         }
@@ -713,8 +728,6 @@ pub enum Feature {
     Read,
     /// A TFT's partial or idle mode, refresh order bit or flipped gate scan.
     PanelMode,
-    /// A byte clocked into a TFT on its pins with no SPI record.
-    BitBang,
     /// A `ds18b20` saw a bus reset with `VDD` at or below 0.1 V, parasite power.
     ParasitePower,
     /// An `mpu6050`'s FIFO.
@@ -748,17 +761,23 @@ pub enum Feature {
     PowerGauge,
     /// Another register of an `axp2101`, such as its sleep or its watchdog.
     PowerAccess,
+    /// A `ds3231`'s 32.768 kHz output.
+    #[serde(rename = "output_32khz")]
+    Output32Khz,
+    /// The EEPROM beside a `ds3231` on its module.
+    ModuleEeprom,
+    /// A setting a sketch sends a `neo6m`.
+    GpsCommand,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 23] = [
+    pub(crate) const ALL: [Feature; 25] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
         Feature::Scroll,
         Feature::Read,
         Feature::PanelMode,
-        Feature::BitBang,
         Feature::ParasitePower,
         Feature::Fifo,
         Feature::Dmp,
@@ -775,6 +794,9 @@ impl Feature {
         Feature::PowerCharger,
         Feature::PowerGauge,
         Feature::PowerAccess,
+        Feature::Output32Khz,
+        Feature::ModuleEeprom,
+        Feature::GpsCommand,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -782,11 +804,42 @@ impl Feature {
         self as usize
     }
 
+    /// Its name in `diagnostics.json`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Feature::PixelFormat => "pixel_format",
+            Feature::Spi3w => "spi3w",
+            Feature::Spi => "spi",
+            Feature::Scroll => "scroll",
+            Feature::Read => "read",
+            Feature::PanelMode => "panel_mode",
+            Feature::ParasitePower => "parasite_power",
+            Feature::Fifo => "fifo",
+            Feature::Dmp => "dmp",
+            Feature::AuxI2c => "aux_i2c",
+            Feature::Interrupt => "interrupt",
+            Feature::LowPower => "low_power",
+            Feature::SelfTest => "self_test",
+            Feature::SdCommand => "sd_command",
+            Feature::TearingLines => "tearing_lines",
+            Feature::TouchAccess => "touch_access",
+            Feature::MotionAccess => "motion_access",
+            Feature::AttitudeEngine => "attitude_engine",
+            Feature::PowerRail => "power_rail",
+            Feature::PowerCharger => "power_charger",
+            Feature::PowerGauge => "power_gauge",
+            Feature::PowerAccess => "power_access",
+            Feature::Output32Khz => "output_32khz",
+            Feature::ModuleEeprom => "module_eeprom",
+            Feature::GpsCommand => "gps_command",
+        }
+    }
+
     /// The feature a device names in `Cx::unmodeled`, by its name in `diagnostics.json`.
     pub(crate) fn named(name: &str) -> Option<Feature> {
         Feature::ALL
             .into_iter()
-            .find(|feature| rule_text(feature) == name)
+            .find(|feature| feature.name() == name)
     }
 
     /// What the firmware did, and what the model does instead.
@@ -801,9 +854,6 @@ impl Feature {
             Feature::Read => "took a read, so what it answers is not its own data",
             Feature::PanelMode => {
                 "took a command for a panel mode, which is partial mode, idle mode, a refresh order or a gate scan, so its picture does not show that mode"
-            }
-            Feature::BitBang => {
-                "was clocked on its pins with no SPI peripheral, so it shows nothing of those bits"
             }
             Feature::ParasitePower => {
                 "saw a 1-Wire reset with VDD at or below 0.1 V, which is parasite power, so it did not answer"
@@ -853,6 +903,15 @@ impl Feature {
             Feature::PowerAccess => {
                 "was asked for something past its rails, charger, ADC and power key, such as sleep, its watchdog, another power-off voltage or a register its datasheet does not have, so nothing changed"
             }
+            Feature::Output32Khz => {
+                "had its 32.768 kHz output turned on, so that pin stays high and gives no pulses"
+            }
+            Feature::ModuleEeprom => {
+                "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
+            }
+            Feature::GpsCommand => {
+                "took a setting or a request over its serial port, in UBX or a $PUBX line, which it did not follow. It goes on as it left the factory: 9600 baud, each sentence once a second"
+            }
         }
     }
 }
@@ -868,6 +927,14 @@ pub enum LowSupplyWork {
 }
 
 impl LowSupplyWork {
+    /// Its name in `diagnostics.json`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            LowSupplyWork::Move => "move",
+            LowSupplyWork::BusCycle => "bus_cycle",
+        }
+    }
+
     /// The work a device names in `Cx::supply_low`, by its name in `diagnostics.json`.
     pub(crate) fn named(name: &str) -> Option<LowSupplyWork> {
         match name {
@@ -959,7 +1026,7 @@ pub enum Diagnostic {
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
     /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
-    /// `no_host`, `square`, or `step`. Resistance must be positive, and its reciprocal must be finite. A
+    /// `no_host`, `square`, `step`, or `no_cell`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
     /// rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position *
     /// resistance` or `(1 - position) * resistance`, that breaks the resistance rules is
@@ -1014,7 +1081,8 @@ pub enum Diagnostic {
     /// breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs
     /// from its width breaks `square` on `glass.height`, and `value` is that height. A round glass
     /// is a circle about its centre, so the two are equal. An `axp2101` rail's `voltage` that the
-    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `detent_knob` `detent_time` at or
+    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `ds3231` with a `time` and no
+    /// cell at the start breaks `no_cell` on `time`. A `detent_knob` `detent_time` at or
     /// under its `low_time` breaks `range`, since the contact must open between two detents, and so
     /// does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref
     /// `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven
@@ -1455,7 +1523,7 @@ pub enum Diagnostic {
     /// | --- | --- |
     /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. |
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
-    /// | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
+    /// | `bit` | A `ws2812` high was in neither the T0H window, 150 ns to 430 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on, 1 s for a DHT11, or within 2 s of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
@@ -1477,6 +1545,9 @@ pub enum Diagnostic {
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
     /// | `cs_in_transfer` | The `CS` of an `st77916`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
+    /// | `read_early` | An `hx711` was clocked for 24 pulses with no reading ready, or got a 28th pulse in one read. The bits are high and no reading. |
+    /// | `read_short` | An `hx711` got 1 to 24 pulses and then none for a whole conversion time. It drops the rest and starts again with its next reading. |
+    /// | `common_mode` | An `hx711` converted with an input of the channel it reads under 1.2 V over `AGND` or over 1.3 V under `AVDD`, the sheet's common mode range. The reading is still the volts between the two inputs. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -1495,7 +1566,6 @@ pub enum Diagnostic {
     /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
     /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller or an `st77916` took a command that reads it back, which answers nothing. |
     /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
-    /// | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
     /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
     /// | `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
     /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
@@ -1513,6 +1583,9 @@ pub enum Diagnostic {
     /// | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
     /// | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
     /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
+    /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
+    /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
+    /// | `gps_command` | A `neo6m` took a whole UBX message or `$PUBX` line with a right checksum on `RXD`. It keeps its settings and answers nothing. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -1539,13 +1612,24 @@ pub enum Diagnostic {
     /// and low at or below its typical falling one, both on its card.
     ///
     /// Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's
-    /// supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it
-    /// within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for
-    /// 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft
-    /// power-up, does not count. `t_ps` is the last sample at the held level, or the sample
-    /// 10 ms into the hold. An
-    /// input that records reach, such as a bus run as records, warns at the record whose level
-    /// sits in the band, by the level the line settles to.
+    /// supply, for at least 100 ns, or half a bit on the serial input of a `neo6m`. It counts when
+    /// an edge of at least 10% of the supply ends it within 100 ns, as a driver's edge does, or
+    /// when it holds within 0.1% of the supply for 10 ms. So an edge passing through the band, or a
+    /// slow one such as a reset's RC on a soft power-up, does not count. `t_ps` is the last sample
+    /// at the held level, or the sample 10 ms into the hold. An input that records reach, such as a
+    /// bus run as records, warns at the record whose level sits in the band, by the level the line
+    /// settles to.
+    ///
+    /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
+    /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
+    /// 50 µs, one is 580 ns or longer, and the line reaches neither `VIH` nor 95% of the level that
+    /// output and the line's resistors would settle at. `t_ps` and `volts` are its highest peak's.
+    ///
+    /// An SPI display that reads its bus by its edges, with `CS` low, also warns when `SCLK` has not
+    /// reached the switch point of the level it is driven to by the time it is driven back, or
+    /// `DIN` by the rise of `SCLK` that takes its bit. So does its `CS` that is driven low and has
+    /// not reached it by such a rise, or by a record's end, and its `DC` that has not by the last bit
+    /// of a byte, or by a record's end. `t_ps` and `volts` are the line's then.
     ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
@@ -1580,9 +1664,13 @@ pub enum Diagnostic {
     /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
     /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives a
     /// level. A line that a reset or a lost supply lets go doesn't count until the chip's program
-    /// drives it again. When the netlist has a `wiring`, the check judges only the nets it names,
-    /// which the scene reader writes for each net the maker wires, so a line inside one part's
-    /// design is left to that part.
+    /// drives it again. On a line that is not I2C, an edge no chip output drives, such as a rise
+    /// through a pull-up, counts only if the clock's next edge comes before the line settles,
+    /// within four times the edge's time with twice the wiring. So the rise of a pin with its
+    /// pull-up on after `SPI.end()` doesn't warn, and an open-drain clock with a weak pull-up does.
+    /// When the netlist has a `wiring`, the check judges only the nets it names, which the scene
+    /// reader writes for each net the maker wires, so a line inside one part's design is left to
+    /// that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///
@@ -1625,6 +1713,9 @@ pub enum Diagnostic {
     /// - `analog_reference`: an ATmega328P's `AREF` as its firmware measures any input against it,
     ///   as `analogReference(EXTERNAL)` asks, after nothing drove it for 1 ms. A capacitor does not
     ///   drive it. It is a build problem.
+    /// - `analog_input`: an analog input of a converter (such as an HX711's `INPA`, `INNA`, `INPB`
+    ///   or `INNB`) as it converts that channel after nothing drove the pin for 1 ms. A capacitor
+    ///   does not drive it. It is a build problem.
     ///
     /// Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating)
     /// and not this.
@@ -1649,14 +1740,17 @@ pub enum Diagnostic {
     /// takes that record.
     ///
     /// `data` holds `kind` (`"spi"` or `"pulses"`) and `peripheral`, the peripheral that sent the
-    /// record. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
+    /// record, and `clock_hz`, its SPI clock, where `other` is a capacitor too large for it. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
     /// pin and every net that net reaches through resistors, stopping at ground and fixed supply
     /// rails. The line may hold only the sender's pin, parts that take that record kind on that
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
-    /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
-    /// capacitor, a transistor or another chip's pin, stops the run at the first record. An ESP32
-    /// or an ESP32-S3 sends edges there instead, unless a display or an SD card is on the clock.
+    /// supply or ground, reads nothing and is fine too. So is a capacitor to a rail, where the
+    /// line is through its edges in a quarter of the transfer's shortest gap and the current that
+    /// charges it keeps to the pin's rating. Any other element on it, such as a larger capacitor,
+    /// a transistor or another chip's pin, stops the run at the first record. An ESP32 or an
+    /// ESP32-S3 sends edges there instead, unless an SD card or a QSPI panel is on the clock, or
+    /// a display beside a capacitor.
     /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
     /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
     /// diagnostic.
@@ -1666,6 +1760,7 @@ pub enum Diagnostic {
         at: Time,
         peripheral: &'static str,
         kind: LinkKind,
+        clock_hz: Option<u32>,
     },
     /// A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other`
     /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
@@ -1689,8 +1784,8 @@ pub enum Diagnostic {
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
     /// the line's sources settles into the capacitance the edge check counts on the taker's net,
     /// each chip pin's capacitance the record reaches there and the netlist's `wiring`, as
-    /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
-    /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
+    /// [`net.slow_edge`](#netslow_edge) says, and each capacitor on the line. The solver itself
+    /// models no pin, input or wire capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
     /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
     /// takes nothing, as a panel wired that way stays dark on the bench. On a pulse record's line
     /// it is the level the line reaches in the train's shortest whole pulse, so a pixel behind
@@ -3383,6 +3478,7 @@ pub struct InputLevel {
     pub at: Time,
     /// Volt over the chip's ground.
     pub volts: f64,
+    pub kind: InputKind,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -3391,6 +3487,20 @@ pub struct InputLevel {
     pub fall: f64,
     /// Where the typical part reads high, above, in volts there.
     pub rise: f64,
+}
+
+/// What [`InputLevel::volts`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    /// A level that held.
+    Held,
+    /// The highest a train of pulses rose to.
+    Train,
+    /// Where a line that a clock paces was when its clock moved on, too low for the high it was
+    /// driven to.
+    Rise,
+    /// The same, too high for the low it was driven to.
+    Fall,
 }
 
 impl InputLevel {
@@ -3669,15 +3779,18 @@ pub enum UndrivenRule {
     AnalogRead,
     /// The `AREF` pin the firmware measured against.
     AnalogReference,
+    /// An analog input of a converter measured while converting that channel.
+    AnalogInput,
 }
 
 impl UndrivenRule {
-    pub const ALL: [UndrivenRule; 5] = [
+    pub const ALL: [UndrivenRule; 6] = [
         UndrivenRule::Gate,
         UndrivenRule::GateLightLoad,
         UndrivenRule::ClockedInput,
         UndrivenRule::AnalogRead,
         UndrivenRule::AnalogReference,
+        UndrivenRule::AnalogInput,
     ];
 
     pub fn name(self) -> &'static str {
@@ -3687,14 +3800,16 @@ impl UndrivenRule {
             UndrivenRule::ClockedInput => "clocked_input",
             UndrivenRule::AnalogRead => "analog_read",
             UndrivenRule::AnalogReference => "analog_reference",
+            UndrivenRule::AnalogInput => "analog_input",
         }
     }
 
     pub fn group(self) -> Group {
         match self {
-            UndrivenRule::Gate | UndrivenRule::ClockedInput | UndrivenRule::AnalogReference => {
-                Group::BuildProblem
-            }
+            UndrivenRule::Gate
+            | UndrivenRule::ClockedInput
+            | UndrivenRule::AnalogReference
+            | UndrivenRule::AnalogInput => Group::BuildProblem,
             UndrivenRule::GateLightLoad | UndrivenRule::AnalogRead => Group::Margin,
         }
     }
@@ -4139,6 +4254,170 @@ impl Diagnostic {
             if excursion.limit == VoltageLimit::PulledUp)
     }
 
+    /// What tells two diagnostics apart when a run or a session lists them: code, refs, the
+    /// variant's own distinguishing fields, and a rating's mode. Every variant names its fields
+    /// here, so a new variant cannot be forgotten.
+    pub fn key(&self) -> Key {
+        let (detail, rating) = match self {
+            Diagnostic::NetlistSyntax {
+                path, line, column, ..
+            } => (
+                Cow::Owned(format!("{path}:{line}:{column}")),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistName { path, name, .. } => {
+                (Cow::Owned(format!("{path}:{name}")), RatingMode::None)
+            }
+            Diagnostic::NetlistUnknownNet { net, .. } | Diagnostic::NetlistGround { net } => {
+                (Cow::Owned(net.clone()), RatingMode::None)
+            }
+            Diagnostic::NetlistUnit { field, .. } => (field.clone(), RatingMode::None),
+            Diagnostic::NetlistValue { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule.name())),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistFirmware { line, rule, .. } => (
+                Cow::Owned(format!("{line:?}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistBlob { role, rule, .. } => (
+                Cow::Owned(format!("{}:{}", role.as_str(), rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistAnalysis { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistSchedule {
+                field, event, rule, ..
+            } => (
+                Cow::Owned(format!("{field}[{event}]:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistWaveform { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistWorld {
+                field, name, rule, ..
+            } => (
+                Cow::Owned(format!("{field}:{name}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::ChipProtocol { rule, .. } => (Cow::Borrowed(rule.name()), RatingMode::None),
+            Diagnostic::ChipUnmodeledFeature { feature, .. } => {
+                (Cow::Borrowed(feature.name()), RatingMode::None)
+            }
+            Diagnostic::ChipSupplyLow { work, .. } => {
+                (Cow::Borrowed(work.name()), RatingMode::None)
+            }
+            Diagnostic::ChipInputLevel(level) => (Cow::Borrowed(level.reads()), RatingMode::None),
+            Diagnostic::NetSlowEdge(edge) => (Cow::Borrowed(edge.rule.key()), RatingMode::None),
+            Diagnostic::NetUndriven(undriven) => {
+                let rule = match undriven.rule {
+                    UndrivenRule::Gate | UndrivenRule::GateLightLoad => "gate",
+                    other => other.name(),
+                };
+                (Cow::Borrowed(rule), RatingMode::None)
+            }
+            Diagnostic::ChipLinkLevels(levels) => {
+                let level = match levels.level {
+                    LinkLevel::High => "high",
+                    LinkLevel::Low => "low",
+                };
+                (Cow::Borrowed(level), RatingMode::None)
+            }
+            Diagnostic::ChipUnsupportedSetting {
+                peripheral,
+                setting,
+                ..
+            } => (
+                Cow::Owned(format!("{peripheral}:{}", setting.name())),
+                RatingMode::None,
+            ),
+            Diagnostic::ChipCrashed { kind, .. } => (Cow::Borrowed(kind.name()), RatingMode::None),
+            Diagnostic::ChipStrap { pin, .. } | Diagnostic::ChipFlashPin { pin, .. } => {
+                (Cow::Borrowed(*pin), RatingMode::None)
+            }
+            Diagnostic::ChipUnmodeledRegister { address, .. } => {
+                (Cow::Owned(format!("{address:#x}")), RatingMode::None)
+            }
+            Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
+                let mode = if excursion.held_ps.is_some() {
+                    RatingMode::OverNow
+                } else if excursion.basis == Basis::Peak {
+                    RatingMode::Peak
+                } else {
+                    RatingMode::Sustained
+                };
+                (Cow::Borrowed(""), mode)
+            }
+            Diagnostic::RatingVoltage(excursion) => {
+                let detail = match excursion.limit {
+                    VoltageLimit::InputRange { .. } => "input_range",
+                    VoltageLimit::OperatingSupply => "operating_supply",
+                    VoltageLimit::PulledUp => "pulled_up",
+                    VoltageLimit::Rated | VoltageLimit::Operating => "",
+                };
+                (Cow::Borrowed(detail), RatingMode::None)
+            }
+            Diagnostic::NetworkHttp {
+                method, host, path, ..
+            } => (
+                Cow::Owned(format!("{method} {host}{path}")),
+                RatingMode::None,
+            ),
+            Diagnostic::NetworkTls { host, .. } => (Cow::Owned(host.clone()), RatingMode::None),
+            Diagnostic::NetworkDns { name, .. } => (Cow::Owned(name.clone()), RatingMode::None),
+            Diagnostic::NetworkUnreachable { ip, .. } => (Cow::Owned(ip.clone()), RatingMode::None),
+            Diagnostic::NetlistVersion { .. }
+            | Diagnostic::NetlistDuplicate { .. }
+            | Diagnostic::NetlistPins { .. }
+            | Diagnostic::NetlistSameNet { .. }
+            | Diagnostic::NetFloating { .. }
+            | Diagnostic::NoSupply { .. }
+            | Diagnostic::NetShort { .. }
+            | Diagnostic::SolverSingular { .. }
+            | Diagnostic::SolverNonFinite { .. }
+            | Diagnostic::SolverTooLarge { .. }
+            | Diagnostic::SolverStepLimit { .. }
+            | Diagnostic::SolverStepWork { .. }
+            | Diagnostic::SolverConvergence { .. }
+            | Diagnostic::ChipUnsettled { .. }
+            | Diagnostic::ChipSupplyCycling { .. }
+            | Diagnostic::ChipLinkMiswired { .. }
+            | Diagnostic::ChipLinkUnsupported { .. }
+            | Diagnostic::ChipFloatingInput { .. }
+            | Diagnostic::ChipUnsupportedInstruction { .. }
+            | Diagnostic::ChipUnmappedFetch { .. }
+            | Diagnostic::ChipHalted { .. }
+            | Diagnostic::ChipWatchdog { .. }
+            | Diagnostic::ChipEfuseProgram { .. }
+            | Diagnostic::ChipFlashCommand { .. }
+            | Diagnostic::ChipUnsupportedClock { .. }
+            | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipStackOverflow { .. }
+            | Diagnostic::ChipDataOverwritten { .. }
+            | Diagnostic::ChipFaultRestart { .. }
+            | Diagnostic::ChipUnmappedLoad { .. }
+            | Diagnostic::ChipPsramPastEnd { .. }
+            | Diagnostic::TraceTooLarge { .. }
+            | Diagnostic::TraceRowInterpolated { .. }
+            | Diagnostic::RatingSupplyLow(_)
+            | Diagnostic::RatingSupplyReversed(_)
+            | Diagnostic::RegulatorCurrentLimit(_)
+            | Diagnostic::RatingTemperature(_)
+            | Diagnostic::CapacitorPowerOnSurge { .. }
+            | Diagnostic::NetworkJoin { .. } => (Cow::Borrowed(""), RatingMode::None),
+        };
+        Key {
+            code: self.code(),
+            refs: self.refs(),
+            detail,
+            rating,
+        }
+    }
+
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
     pub fn sort_key(&self) -> (Option<Time>, &'static str, Vec<Ref>) {
         (self.at(), self.code(), self.refs())
@@ -4303,6 +4582,9 @@ impl Diagnostic {
                     }
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
+                    ValueRule::NoCell => format!(
+                        "{part} {field} is {value}, and its cell is out, so nothing kept that time before the run; put the cell in, or leave the time out"
                     ),
                     ValueRule::Typical => format!(
                         "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
@@ -4781,9 +5063,27 @@ impl Diagnostic {
                         }
                         limit
                     });
+                let at = time(level.at.as_ps());
+                let slow = match level.kind {
+                    InputKind::Held => None,
+                    InputKind::Train => Some(format!(
+                        "rose only to {volts} V at {at}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further"
+                    )),
+                    InputKind::Rise => Some(format!(
+                        "rose only to {volts} V by {at}, under its guaranteed high of {high} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it rise in time"
+                    )),
+                    InputKind::Fall => Some(format!(
+                        "fell only to {volts} V by {at}, over its guaranteed low of {low} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it fall in time"
+                    )),
+                };
+                if let Some(slow) = slow {
+                    return format!(
+                        "{pin} {slow}. orbe runs a typical part, switching near {rise} V rising and {fall} V falling"
+                    );
+                }
                 format!(
                     "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
-                    time(level.at.as_ps()),
+                    at,
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4934,6 +5234,31 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule:
+                    rule
+                    @ (ProtocolRule::ReadEarly | ProtocolRule::ReadShort | ProtocolRule::CommonMode),
+            } => {
+                let what = match rule {
+                    ProtocolRule::ReadEarly => {
+                        "was clocked while it had no reading ready, so the sketch read bits that are no reading. Wait until its data pin goes low before each read"
+                    }
+                    ProtocolRule::ReadShort => {
+                        "got fewer than 25 clock pulses for a reading, so its data pin never went back high. Send 25 pulses, or 26 or 27 for another gain"
+                    }
+                    _ => {
+                        "converted with an input outside the voltages it can measure at, 1.2 V over its ground to 1.3 V under its analog supply, so the reading means nothing. A wire of the load cell is loose or on the wrong pin"
+                    }
+                };
+                format!(
+                    "{} {what}, breaking rule {} at {}, the first time",
+                    namer(part),
+                    rule_text(rule),
+                    time(at.as_ps())
+                )
+            }
             Diagnostic::ChipProtocol { part, at, rule } => {
                 let part = namer(part);
                 format!(
@@ -4980,9 +5305,17 @@ impl Diagnostic {
                 at,
                 peripheral,
                 kind,
+                clock_hz,
             } => {
                 let pin = namer(pin);
                 let other = namer(other);
+                if let Some(hz) = clock_hz {
+                    return format!(
+                        "{pin} sent an SPI record from {peripheral} at {} with its clock at {} MHz, and the capacitor at {other} is too large for that clock; the model sends {peripheral} output there as records rather than pin edges, so the line has to settle well inside each half of the clock; this is orbe's limit, not a fault it found in the build; it runs with a smaller capacitor or a slower clock, but ask the maker before you change the build",
+                        time(at.as_ps()),
+                        significant(f64::from(*hz) / 1e6),
+                    );
+                }
                 match kind {
                     LinkKind::Spi => format!(
                         "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output there as records rather than pin edges; this is orbe's limit, not a fault it found in the build; it runs without {other} on that net, but ask the maker before you change the build",
@@ -5783,9 +6116,16 @@ impl Diagnostic {
                 serde_json::json!({ "sender": sender.as_str() })
             }
             Diagnostic::ChipLinkUnsupported {
-                peripheral, kind, ..
+                peripheral,
+                kind,
+                clock_hz,
+                ..
             } => {
-                serde_json::json!({ "kind": kind, "peripheral": peripheral })
+                let mut data = serde_json::json!({ "kind": kind, "peripheral": peripheral });
+                if let Some(hz) = clock_hz {
+                    data["clock_hz"] = (*hz).into();
+                }
+                data
             }
             Diagnostic::ChipLinkLevels(levels) => serde_json::json!({
                 "kind": levels.kind,
@@ -6476,6 +6816,9 @@ fn undriven_net(
         UndrivenRule::AnalogReference => format!(
             "the firmware measured against {pin}{on} at {at} with nothing driving it for {over} by then, so its analog readings mean nothing; wire {pin} to a reference voltage, or measure against the supply with `analogReference(DEFAULT)`"
         ),
+        UndrivenRule::AnalogInput => format!(
+            "the converter measured {pin}{on} at {at} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level; wire the sensor to {pin}"
+        ),
     }
 }
 
@@ -6485,6 +6828,78 @@ fn name_problem(problem: NameError) -> &'static str {
         NameError::TooLong => "it is longer than 64 bytes",
         NameError::BadChar => "it must be an ASCII letter, then letters, digits, or underscore",
         NameError::Reserved => "`net` is reserved",
+    }
+}
+
+/// Which kind of excursion a `rating.current` or `rating.power` diagnostic is, since one
+/// quantity can warn over now, on its sustained filter and on its peak limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RatingMode {
+    None,
+    OverNow,
+    Peak,
+    Sustained,
+}
+
+/// What tells two diagnostics apart when a run or a session lists them: their code, their refs,
+/// the variant's own distinguishing detail, and a rating's mode.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key {
+    pub code: &'static str,
+    pub refs: Vec<Ref>,
+    pub detail: Cow<'static, str>,
+    pub rating: RatingMode,
+}
+
+/// The [`Key::detail`] of a diagnostic from its serialized JSON (either raw engine JSON or a
+/// session reply's). Kept right beside [`Diagnostic::key`] so both
+/// tell the same diagnostics apart.
+pub fn json_detail(code: &str, json: &serde_json::Value) -> String {
+    let data = &json["data"];
+    let str_at = |field: &str| data[field].as_str().unwrap_or_default().to_string();
+    match code {
+        "chip.protocol" | "net.slow_edge" => str_at("rule"),
+        "chip.unmodeled_feature" => str_at("feature"),
+        "chip.supply_low" => str_at("work"),
+        "chip.crashed" => str_at("kind"),
+        "chip.link_levels" => str_at("level"),
+        "chip.input_level" => str_at("reads"),
+        "net.undriven" => match data["rule"].as_str() {
+            Some("gate" | "gate_light_load") => "gate".to_string(),
+            Some(rule) => rule.to_string(),
+            None => String::new(),
+        },
+        "chip.unsupported_setting" => match (data["peripheral"].as_str(), data["setting"].as_str())
+        {
+            (Some(p), Some(s)) => format!("{p}:{s}"),
+            _ => String::new(),
+        },
+        "chip.strap" | "chip.flash_pin" => str_at("pin"),
+        "chip.unmodeled_register" => match data["address"].as_u64() {
+            Some(address) => format!("{address:#x}"),
+            None => String::new(),
+        },
+        "rating.voltage" => {
+            if data["input_range"] == true {
+                "input_range".to_string()
+            } else if data["operating_supply"] == true {
+                "operating_supply".to_string()
+            } else if data["pulled_up"] == true {
+                "pulled_up".to_string()
+            } else {
+                String::new()
+            }
+        }
+        "network.http" => format!(
+            "{} {}{}",
+            data["method"].as_str().unwrap_or_default(),
+            data["host"].as_str().unwrap_or_default(),
+            data["path"].as_str().unwrap_or_default()
+        ),
+        "network.tls" => str_at("host"),
+        "network.dns" => str_at("name"),
+        "network.unreachable" => str_at("ip"),
+        _ => String::new(),
     }
 }
 
@@ -6555,12 +6970,321 @@ mod tests {
         }
         assert_eq!(ProtocolRule::named("glitch"), None);
         for (index, feature) in Feature::ALL.into_iter().enumerate() {
+            assert_eq!(feature.name(), rule_text(&feature));
             assert_eq!(Feature::named(&rule_text(&feature)), Some(feature));
             assert_eq!(feature.index(), index);
         }
         for work in [LowSupplyWork::Move, LowSupplyWork::BusCycle] {
+            assert_eq!(work.name(), rule_text(&work));
             assert_eq!(LowSupplyWork::named(&rule_text(&work)), Some(work));
         }
+    }
+
+    #[test]
+    fn key_distinguishes_every_multi_instance_warning_and_matches_json_detail() {
+        let part: Ref = "#u1".parse().unwrap();
+        let pin_a: Ref = "#u1.pin.A".parse().unwrap();
+        let pin_b: Ref = "#u2.pin.B".parse().unwrap();
+        let net: Ref = "#net.n1".parse().unwrap();
+        let qty: Ref = "#led1.i".parse().unwrap();
+
+        let assert_json_matches = |d: &Diagnostic| {
+            let value = serde_json::to_value(d).unwrap();
+            assert_eq!(
+                json_detail(d.code(), &value),
+                d.key().detail.as_ref(),
+                "{d:?}"
+            );
+        };
+
+        // Pairs on the same refs that must have distinct keys.
+        let distinct_pairs: Vec<(Diagnostic, Diagnostic)> = vec![
+            (
+                Diagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    feature: Feature::ModuleEeprom,
+                },
+                Diagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    feature: Feature::Output32Khz,
+                },
+            ),
+            (
+                Diagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    rule: ProtocolRule::InitWait,
+                },
+                Diagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    rule: ProtocolRule::Font,
+                },
+            ),
+            (
+                Diagnostic::ChipSupplyLow {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    work: LowSupplyWork::Move,
+                },
+                Diagnostic::ChipSupplyLow {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    work: LowSupplyWork::BusCycle,
+                },
+            ),
+            (
+                Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                    pin: pin_a.clone(),
+                    other: pin_b.clone(),
+                    net: net.clone(),
+                    at: Time::from_ps(1),
+                    peripheral: "SPI",
+                    kind: LinkKind::Spi,
+                    level: LinkLevel::High,
+                    volts: 2.0,
+                    limit: LinkLimit::Vih,
+                    limit_volts: 3.0,
+                })),
+                Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                    pin: pin_a.clone(),
+                    other: pin_b.clone(),
+                    net: net.clone(),
+                    at: Time::from_ps(2),
+                    peripheral: "SPI",
+                    kind: LinkKind::Spi,
+                    level: LinkLevel::Low,
+                    volts: 1.5,
+                    limit: LinkLimit::Vil,
+                    limit_volts: 1.0,
+                })),
+            ),
+            (
+                Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                    pin: pin_a.clone(),
+                    at: Time::from_ps(1),
+                    volts: 2.6,
+                    kind: InputKind::Held,
+                    low: 1.0,
+                    high: 3.0,
+                    fall: 2.0,
+                    rise: 2.5,
+                })),
+                Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                    pin: pin_a.clone(),
+                    at: Time::from_ps(2),
+                    volts: 1.8,
+                    kind: InputKind::Held,
+                    low: 1.0,
+                    high: 3.0,
+                    fall: 2.0,
+                    rise: 2.5,
+                })),
+            ),
+            (
+                Diagnostic::ChipUnmodeledRegister {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    address: 0x66,
+                    register: "OSCCAL".into(),
+                    pc: 0x100,
+                    app: false,
+                    symbol: None,
+                    write: true,
+                    kept: false,
+                },
+                Diagnostic::ChipUnmodeledRegister {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    address: 0xb8,
+                    register: "TWBR".into(),
+                    pc: 0x104,
+                    app: false,
+                    symbol: None,
+                    write: true,
+                    kept: false,
+                },
+            ),
+            (
+                Diagnostic::NetworkHttp {
+                    at: Time::from_ps(1),
+                    method: "GET".into(),
+                    host: "example.test".into(),
+                    path: "/a".into(),
+                    status: 404,
+                },
+                Diagnostic::NetworkHttp {
+                    at: Time::from_ps(2),
+                    method: "GET".into(),
+                    host: "example.test".into(),
+                    path: "/b".into(),
+                    status: 404,
+                },
+            ),
+            (
+                Diagnostic::NetworkTls {
+                    at: Time::from_ps(1),
+                    host: "a.test".into(),
+                },
+                Diagnostic::NetworkTls {
+                    at: Time::from_ps(2),
+                    host: "b.test".into(),
+                },
+            ),
+            (
+                Diagnostic::NetworkDns {
+                    at: Time::from_ps(1),
+                    part: Some(part.clone()),
+                    name: "a.test".into(),
+                },
+                Diagnostic::NetworkDns {
+                    at: Time::from_ps(2),
+                    part: Some(part.clone()),
+                    name: "b.test".into(),
+                },
+            ),
+            (
+                Diagnostic::NetworkUnreachable {
+                    at: Time::from_ps(1),
+                    part: Some(part.clone()),
+                    ip: "1.2.3.4".into(),
+                },
+                Diagnostic::NetworkUnreachable {
+                    at: Time::from_ps(2),
+                    part: Some(part.clone()),
+                    ip: "5.6.7.8".into(),
+                },
+            ),
+            (
+                Diagnostic::RatingCurrent(Box::new(Excursion {
+                    quantity: qty.clone(),
+                    limit: 0.02,
+                    peak: 0.01,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    basis: Basis::Sustained {
+                        tau_ps: 1_000_000_000,
+                        average: Average::Mean,
+                    },
+                    sample: 0.03,
+                    held_ps: NonZeroU64::new(100),
+                    characterized: false,
+                    supply: None,
+                })),
+                Diagnostic::RatingCurrent(Box::new(Excursion {
+                    quantity: qty.clone(),
+                    limit: 0.02,
+                    peak: 0.025,
+                    peak_at: Time::from_ps(2),
+                    first: Time::from_ps(1),
+                    over_ps: Some(2),
+                    basis: Basis::Sustained {
+                        tau_ps: 1_000_000_000,
+                        average: Average::Mean,
+                    },
+                    sample: 0.03,
+                    held_ps: None,
+                    characterized: false,
+                    supply: None,
+                })),
+            ),
+            (
+                Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
+                    pin: pin_a.clone(),
+                    over: None,
+                    low: Some(-0.3),
+                    high: Some(3.6),
+                    peak: 4.0,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    limit: VoltageLimit::Rated,
+                })),
+                Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
+                    pin: pin_a.clone(),
+                    over: None,
+                    low: Some(-0.3),
+                    high: Some(3.6),
+                    peak: 4.0,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    limit: VoltageLimit::PulledUp,
+                })),
+            ),
+        ];
+        for (a, b) in &distinct_pairs {
+            assert_eq!(a.code(), b.code());
+            assert_eq!(a.refs(), b.refs());
+            assert_ne!(a.key(), b.key(), "{a:?} vs {b:?}");
+            assert_json_matches(a);
+            assert_json_matches(b);
+        }
+
+        // A gate upgrading from GateLightLoad to Gate keeps the same key so probe updates replace it.
+        let gate_light = Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::GateLightLoad,
+            pin: pin_a.clone(),
+            net: net.clone(),
+            at: Time::from_ps(1),
+            over_ps: 1_000,
+            volts: 0.0,
+            amps: Some(0.001),
+            clock: None,
+        }));
+        let gate_heavy = Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::Gate,
+            pin: pin_a.clone(),
+            net: net.clone(),
+            at: Time::from_ps(1),
+            over_ps: 2_000,
+            volts: 0.0,
+            amps: Some(0.5),
+            clock: None,
+        }));
+        assert_eq!(gate_light.key(), gate_heavy.key());
+        assert_json_matches(&gate_light);
+        assert_json_matches(&gate_heavy);
+
+        // An ESP32-S3 notes every write to a register it keeps. A list names the register once.
+        let write = |at| Diagnostic::ChipUnmodeledRegister {
+            part: part.clone(),
+            at: Time::from_ps(at),
+            address: 0x600c_0000,
+            register: "SYSTEM+0x00".into(),
+            pc: 0x100,
+            app: false,
+            symbol: None,
+            write: true,
+            kept: true,
+        };
+        assert_eq!(write(10).key(), write(20).key());
+        assert_json_matches(&write(10));
+
+        // A repeated crash of the same kind keeps the same key.
+        let crash_once = Diagnostic::ChipCrashed {
+            part: part.clone(),
+            at: Time::from_ps(1),
+            kind: Crash::Exception("LoadProhibited"),
+            pc: Some(0x100),
+            app: false,
+            symbol: None,
+            times: 1,
+        };
+        let crash_twice = Diagnostic::ChipCrashed {
+            part,
+            at: Time::from_ps(1),
+            kind: Crash::Exception("LoadProhibited"),
+            pc: Some(0x100),
+            app: false,
+            symbol: None,
+            times: 2,
+        };
+        assert_eq!(crash_once.key(), crash_twice.key());
+        assert_json_matches(&crash_once);
     }
 
     #[test]

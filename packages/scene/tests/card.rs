@@ -834,6 +834,7 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
         "linear_regulator",
         &["current", "power", "input_voltage", "reverse_voltage"],
     ),
+    ("load_cell", &["voltage"]),
     (
         "max7219",
         &[
@@ -843,7 +844,9 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
             "supply_current",
         ],
     ),
+    ("ds3231", &["supply_voltage", "pin_margin"]),
     ("mpu6050", &["supply_voltage", "pin_margin"]),
+    ("neo6m", &["supply_voltage", "pin_margin", "pin_current"]),
     ("nmos", FET_LIMITS),
     ("npn", BJT_LIMITS),
     ("pmos", FET_LIMITS),
@@ -892,6 +895,7 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
     "dht22",
     "hc_sr04",
     "hc_sr501",
+    "hx711",
     "inductor",
     "st77916",
 ];

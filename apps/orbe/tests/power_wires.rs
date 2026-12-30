@@ -635,6 +635,50 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     }
 }
 
+/// A sensor with its `SDA` wire left out, and one whose `SCL` wire ends in a row no board is on. The
+/// verdict names the pin, and so does `orbe check`.
+#[test]
+fn an_i2c_part_with_one_line_open_is_a_seen_line_and_a_lint() {
+    let bmp = r#", "u": { "type": "gy-bmp280" }"#;
+    let power = r#"["nano.3V3", "u.VCC"], ["nano.GND", "u.GND"]"#;
+    let open = |wires: &str| nano(true, bmp, &format!("{power}, {wires}"));
+    let two = r#", "u": { "type": "gy-bmp280" }, "w": { "type": "gy-bmp280" }"#;
+    let apart = r#"["nano.3V3", "w.VCC"], ["nano.GND", "w.GND"], ["nano.A4", "u.SDA"], ["u.SDA", "w.SDA"], ["u.SCL", "w.SCL"]"#;
+    let cases = [
+        (
+            open(r#"["nano.A5", "u.SCL"]"#),
+            "`u` has no wire on SDA, so `u` never answers on I2C",
+        ),
+        (
+            nano(true, two, &format!("{power}, {apart}")),
+            "`w.SCL` is wired, and that wire reaches no board, so `w` never answers on I2C",
+        ),
+    ];
+    for (dir, want) in cases {
+        let found = seen(&dir);
+        assert!(found.iter().any(|fact| fact == want), "{want}: {found:?}");
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let line = format!("warning[scene.unconnected]: {want}\n");
+        assert!(lint.stdout.contains(&line), "{want}: {}", lint.stdout);
+        let record = orbe(dir.path(), &["test", "--json"]).json();
+        let facts = record["data"]["verdicts"][0]["facts"].as_array().unwrap();
+        let fact = facts.iter().find(|fact| fact["message"] == want).unwrap();
+        assert_eq!(fact["kind"], "line_open", "{fact}");
+    }
+    // A sensor wired for SPI, its chip select on a pin or on ground, has no I2C line to miss. One
+    // with it on its supply runs on I2C.
+    for (select, spi) in [("nano.D10", true), ("nano.GND", true), ("nano.3V3", false)] {
+        let wired = open(&format!(r#"["nano.D13", "u.SCL"], ["{select}", "u.CSB"]"#));
+        let told = seen(&wired).iter().any(|fact| fact.contains("I2C"));
+        assert_eq!(told, !spi, "{select}");
+    }
+    let whole = open(r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#);
+    assert!(!seen(&whole).iter().any(|fact| fact.contains("I2C")));
+    // A module on nothing but its supply may be left so.
+    let neither = nano(true, bmp, power);
+    assert!(!seen(&neither).iter().any(|fact| fact.contains("I2C")));
+}
+
 /// The board on USB and the motor on its battery share a gate and no ground, so the motor never
 /// turns, and a test that does not look at it fails too.
 #[test]

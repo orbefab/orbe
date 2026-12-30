@@ -83,17 +83,30 @@ impl Guaranteed {
     }
 }
 
-/// Which watches read against their guaranteed band, because only leakage holds their net.
-/// Empty when none do.
+/// Which watches read against their guaranteed band, and how. Empty when none do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Undriven(pub(crate) Vec<bool>);
+pub(crate) struct Undriven(pub(crate) Vec<Reads>);
+
+/// What an input with a guaranteed band reads against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// Its own switch points.
+    #[default]
+    Typical,
+    /// The band, since only leakage holds its net.
+    Band,
+    /// The band to rise and its own point to fall, since an output pulls its net low. What a
+    /// wire kept while it floated may sit above the typical point, and it only drains from there.
+    /// That starts no high.
+    Falling,
+}
 
 impl Undriven {
     /// No watch reads against its guaranteed band.
     pub(crate) const NONE: &Undriven = &Undriven(Vec::new());
 
-    fn of(&self, k: usize) -> bool {
-        self.0.get(k).copied().unwrap_or(false)
+    fn of(&self, k: usize) -> Reads {
+        self.0.get(k).copied().unwrap_or_default()
     }
 }
 
@@ -146,24 +159,24 @@ impl Watch {
     /// The value that decides the level next, from the level `high` in force: the level is
     /// high on `x` when it is above 0. From low it is the lower form, which is `rise` on an
     /// ordered band, and from high the higher, `fall` on an ordered band. A closed gate decides
-    /// with its own value, at or below 0. An `undriven` input with a guaranteed band reads
-    /// against that band.
-    fn decider(&self, x: &Solution, high: bool, undriven: bool) -> f64 {
+    /// with its own value, at or below 0. An input with a guaranteed band goes by `reads`.
+    fn decider(&self, x: &Solution, high: bool, reads: Reads) -> f64 {
         for gate in self.gate.iter().flatten() {
             let gate = gate.at(x);
             if gate <= 0.0 {
                 return gate;
             }
         }
-        let (rise, fall) = match &self.guaranteed {
-            Some(band) if undriven => (band.rise.at(x), band.fall.at(x)),
+        let (rise, fall) = match (&self.guaranteed, reads) {
+            (Some(band), Reads::Band) => (band.rise.at(x), band.fall.at(x)),
+            (Some(band), Reads::Falling) => (band.rise.at(x), self.fall.at(x)),
             _ => (self.rise.at(x), self.fall.at(x)),
         };
         if high { rise.max(fall) } else { rise.min(fall) }
     }
 
-    fn level(&self, x: &Solution, prior: Option<bool>, undriven: bool) -> bool {
-        self.decider(x, prior.unwrap_or(false), undriven) > 0.0
+    fn level(&self, x: &Solution, prior: Option<bool>, reads: Reads) -> bool {
+        self.decider(x, prior.unwrap_or(false), reads) > 0.0
     }
 }
 
@@ -486,14 +499,15 @@ mod tests {
         for volts in [0.0, 5.0] {
             let x = x(volts);
             for prior in [None, Some(false), Some(true)] {
-                assert!(watch.level(&x, prior, false));
-                assert!(!watch.level(&x, prior, true));
+                assert!(watch.level(&x, prior, Reads::Typical));
+                assert!(!watch.level(&x, prior, Reads::Band));
             }
         }
     }
 
     /// A typical part switching at 2.5 V inside a guaranteed 0.8 V to 3.5 V band. Undriven,
-    /// a line at 2.6 V keeps the level it has, and reads past the band's edges only.
+    /// a line at 2.6 V keeps the level it has, and reads past the band's edges only. While an
+    /// output pulls it low, what it kept at 2.6 V starts no high, and a high falls at 2.5 V.
     #[test]
     fn an_undriven_input_reads_against_its_guaranteed_band() {
         let watch = Watch {
@@ -506,13 +520,17 @@ mod tests {
         };
         let watches = Watches::new(vec![vec![watch]]);
         let (low, high) = (Levels(vec![false]), Levels(vec![true]));
-        let undriven = Undriven(vec![true]);
+        let undriven = Undriven(vec![Reads::Band]);
         assert_eq!(watches.levels(&x(2.6), None, Undriven::NONE), high);
         assert_eq!(watches.levels(&x(2.6), None, &undriven), low);
         assert_eq!(watches.levels(&x(2.6), Some(&low), &undriven), low);
         assert_eq!(watches.levels(&x(2.4), Some(&high), &undriven), high);
         assert_eq!(watches.levels(&x(3.6), Some(&low), &undriven), high);
         assert_eq!(watches.levels(&x(0.7), Some(&high), &undriven), low);
+        let falling = Undriven(vec![Reads::Falling]);
+        assert_eq!(watches.levels(&x(2.6), Some(&low), &falling), low);
+        assert_eq!(watches.levels(&x(2.6), Some(&high), &falling), high);
+        assert_eq!(watches.levels(&x(2.4), Some(&high), &falling), low);
     }
 
     #[test]

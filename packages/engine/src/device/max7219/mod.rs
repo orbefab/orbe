@@ -345,6 +345,7 @@ pub(crate) fn chip(part: PartId, dev: &Max7219, netlist: &Netlist) -> Chip {
                 shifts: Some(chain),
                 cs_watch: None,
                 reset_watch: None,
+                edges: true,
             }),
             levels: place.map(|_| InputLevels {
                 vcc: pins[VCC],

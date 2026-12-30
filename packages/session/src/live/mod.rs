@@ -23,8 +23,8 @@ use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
 use orbe_engine::finite::Finite;
 use orbe_engine::{
-    DeviceEvent, EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status,
-    SupplyMark, WorldChange,
+    DeviceEvent, EdgeCursor, Input, Places, Planned, Probe, Refused, Rejected, Session, Setting,
+    Status, SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
 use orbe_scene::{Files, MapAccept, MapParam, OwnGround, RefMap, View};
@@ -101,6 +101,8 @@ struct Open {
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
     contacts: BTreeMap<String, (bool, Vec<(u64, bool)>)>,
+    /// Where a page's last release of a switch landed, which can be after `now`.
+    page_released: Option<Time>,
     /// Each touch controller's finger after its last input, by engine part. A controller starts
     /// with no finger on it.
     fingers: Fingers,
@@ -182,6 +184,8 @@ struct Open {
     judged: Vec<Diagnostic>,
     /// The supplies and grounds the reader is in doubt about, each as its pin and the message.
     doubts: Vec<(Vec<String>, String)>,
+    /// The open lines of I2C parts the reader found, the same way.
+    open_lines: Vec<(Vec<String>, String)>,
 }
 
 /// A pin of a board that reaches its chip and nothing else.
@@ -214,37 +218,16 @@ struct Finger {
 pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// The least time a press made on the page lasts, and the least time from a release to the page's
-/// next press there: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
+/// next press of any switch: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
 /// can take 70 ms and its button's bounce to see a change.
 pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
-/// A rating over now and the same rating's window warning are two keys, so a step lists the
-/// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
-/// something else then does. Each kind of crash of a chip is its own.
-type Key = (
-    &'static str,
-    Vec<EngineRef>,
-    bool,
-    bool,
-    bool,
-    bool,
-    bool,
-    Option<&'static str>,
-);
+/// What tells two engine diagnostics apart while a session steps, from one place in the engine
+/// so every variant's distinguishing fields stay in sync.
+type Key = orbe_engine::diagnostic::Key;
 
 fn key(d: &EngineDiagnostic) -> Key {
-    (
-        d.code(),
-        d.refs(),
-        d.over_now(),
-        d.peak(),
-        d.input_range(),
-        d.operating_supply(),
-        d.pulled_up(),
-        d.crash(),
-    )
+    d.key()
 }
 
 impl Live {
@@ -379,6 +362,27 @@ impl Live {
         self.reply(data, None)
     }
 
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run stays
+    /// the same.
+    pub fn look_at_chips(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.engine.look_at_chips();
+        }
+    }
+
+    /// Ends the looks, and gives `each` the scene part of each chip, how often its CPUs
+    /// stood at each place, and the images it runs.
+    pub fn end_looks(&mut self, mut each: impl FnMut(&str, &Places, &[&[u8]])) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        for (chip, places, images) in open.engine.end_looks() {
+            if let Some(part) = network::scene_part(&open.refs, chip.as_str()) {
+                each(&part, &places, &images);
+            }
+        }
+    }
+
     /// The files on an SD card that `data`, the reply to a `get`, is of. `None` when it is of
     /// something else.
     pub fn taken(&self, data: &Data) -> Option<Result<Taken, Error>> {
@@ -460,6 +464,7 @@ impl Live {
             leds: open.leds_seen(),
             unwired: open.driven_unwired(),
             doubts: open.doubts.clone(),
+            open_lines: open.open_lines.clone(),
         })
     }
 
@@ -502,7 +507,13 @@ impl Live {
                 let at = open.page_time(&touch.target, true);
                 open.touch(&touch.target, Some(touch), at)
             }
-            (Command::Release(r), Some(open)) => open.release(r, open.page_time(r, false)),
+            (Command::Release(r), Some(open)) => {
+                let released = open.release(r, open.page_time(r, false));
+                if let Ok(Data::Landed { landed_ps, .. }) = &released {
+                    open.page_released = Some(Time::from_ps(*landed_ps));
+                }
+                released
+            }
             _ => return self.run(command),
         };
         match result {
@@ -578,6 +589,7 @@ impl Live {
             previous_crash: None,
             pace: None,
             film: None,
+            chip_time: None,
         }
     }
 
@@ -605,9 +617,12 @@ impl Live {
             Group::of(w.code.as_str()) == Some(Group::BuildProblem)
                 && netlist.accept_of(w).is_none()
         };
-        let doubts: Vec<_> = (netlist.doubts.iter().filter(shows)).cloned().collect();
-        let mut found: Vec<_> = (netlist.warnings.iter().filter(shows)).cloned().collect();
-        found.extend(doubts.iter().cloned());
+        let shown_of = |of: &[orbe_scene::Diagnostic]| -> Vec<_> {
+            of.iter().filter(shows).cloned().collect()
+        };
+        let [doubts, open_lines] = [&netlist.doubts, &netlist.open_lines].map(|of| shown_of(of));
+        let mut found = shown_of(&netlist.warnings);
+        found.extend(doubts.iter().chain(&open_lines).cloned());
         let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
@@ -624,10 +639,8 @@ impl Live {
             refused
         })?;
         open.judged = judged;
-        open.doubts = doubts
-            .into_iter()
-            .map(|w| (scene_refs(&w.refs), w.message))
-            .collect();
+        [open.doubts, open.open_lines] = [doubts, open_lines]
+            .map(|of| (of.into_iter().map(|w| (scene_refs(&w.refs), w.message))).collect());
         open.wire_pins = wire_pins;
         open.own_grounds = netlist.own_grounds;
         let mut diagnostics =
@@ -995,6 +1008,7 @@ impl Open {
             links: None,
             fingers: Fingers::new(),
             contacts,
+            page_released: None,
             playing: false,
             owed: std::time::Duration::ZERO,
             broken_off: None,
@@ -1030,6 +1044,7 @@ impl Open {
             message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
+            open_lines: Vec::new(),
         };
         open.not_checked = open.simplified();
         open.inputs = open.find_inputs();
@@ -1492,7 +1507,10 @@ impl Open {
 
     /// Where a page's press or release of `r` asks to land: now, or [`PAGE_PRESS`] after the
     /// release or the press before it when that is later and before the session's stop. So quick
-    /// clicks line up one after the other. A finger that moves on the glass moves now.
+    /// clicks line up one after the other. A press of a switch also lands that long after the
+    /// page's last release of any other: a busy device takes both at one moment, and a keypad's
+    /// sketch misses a key that goes down as another comes up. A finger that moves on the glass
+    /// moves now.
     fn page_time(&self, r: &Ref, pressed: bool) -> Time {
         let now = self.engine.now();
         let last = match self.touch_part(r) {
@@ -1503,9 +1521,12 @@ impl Open {
             None => (self.contact_input(r, pressed, now).ok())
                 .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last().copied()),
         };
+        let other = (self.page_released).filter(|_| pressed && self.touch_part(r).is_none());
         let from = last
             .filter(|(_, was)| *was != pressed)
-            .map_or(0, |(at, _)| at.saturating_add(PAGE_PRESS.as_ps()));
+            .map(|(at, _)| at)
+            .max(other.map(Time::as_ps))
+            .map_or(0, |at| at.saturating_add(PAGE_PRESS.as_ps()));
         if from < self.stop_ps {
             now.max(Time::from_ps(from))
         } else {
@@ -1735,7 +1756,8 @@ impl Open {
         Ok((param, input))
     }
 
-    /// The value `set` gives its param, in the param's unit, inside its range and on its step.
+    /// The value `set` gives its param, in the param's unit, inside its range. A count, such as an
+    /// encoder's detents, also sits on its step.
     fn param_value(&self, set: &ParamSet, label: &str, spec: &MapParam) -> Result<f64, Error> {
         if spec.is_bool {
             return match set.text.trim() {
@@ -1770,22 +1792,17 @@ impl Open {
                 format!("set {label} to a value {bounds}"),
             ));
         }
-        if let Some(step) = spec.step {
+        if spec.unit == "1"
+            && let Some(step) = spec.step
+        {
             let lower = spec.min.or(spec.above);
             let anchor = lower.unwrap_or(0.0);
             if !orbe_scene::on_step(value, anchor, step) {
-                let fmt = |v: f64| match spec.unit.as_str() {
-                    "" | "1" => v.to_string(),
-                    u => format!("{v} {u}"),
-                };
-                let step_text = fmt(step);
-                let from = lower
-                    .map(|lo| format!(" from {}", fmt(lo)))
-                    .unwrap_or_default();
+                let from = lower.map(|lo| format!(" from {lo}")).unwrap_or_default();
                 return Err(Error::new(
                     Code::Value,
-                    format!("{label} moves in steps of {step_text}{from}, not {value}"),
-                    format!("set {label} to a multiple of {step_text}{from}"),
+                    format!("{label} moves in steps of {step}{from}, not {value}"),
+                    format!("set {label} to a multiple of {step}{from}"),
                 ));
             }
         }
@@ -1841,13 +1858,23 @@ impl Open {
             Target::Param { path, param, spec } => (path, param, spec),
             Target::Part(path) => {
                 let live = live_params(&self.refs.parts[&path]);
+                let hint = if let Some(param) = live.first() {
+                    format!("name the param, such as `{r}.{param}`")
+                } else {
+                    let inner = crate::target::inner_live_params(&self.refs, &path);
+                    let cards = crate::target::inner_cards(&self.refs, &path);
+                    match (inner.first(), cards.first()) {
+                        (Some(param), Some(card)) => format!(
+                            "name the param, such as `{r}.{param}`, or `set {r}.{card} out` / `in`"
+                        ),
+                        (Some(param), None) => format!("name the param, such as `{r}.{param}`"),
+                        (None, _) => format!("`{path}` has no live param"),
+                    }
+                };
                 return Err(Error::new(
                     code,
                     format!("{r} is a part, not one of its params"),
-                    match live.first() {
-                        Some(param) => format!("name the param, such as `{r}.{param}`"),
-                        None => format!("`{path}` has no live param"),
-                    },
+                    hint,
                 ));
             }
             _ => {
@@ -2090,18 +2117,30 @@ impl Open {
                             Some(hole) if self.holed(&path) => {
                                 format!("read one of its holes, such as `{path}.{hole}`")
                             }
-                            _ => format!(
-                                "read one of its {}",
-                                names(
+                            _ => {
+                                let mut lead: Vec<String> =
+                                    crate::target::inner_cards(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|card| format!("`@{path}.{card}` (its files)"))
+                                        .collect();
+                                lead.extend(
+                                    crate::target::inner_live_params(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|param| format!("`@{path}.{param}`")),
+                                );
+                                let offered = names(
                                     Some(&self.refs),
                                     &path,
                                     &self.refs.parts[&path],
                                     &[],
-                                    &|engine| {
-                                        self.reports.get(engine).cloned().unwrap_or_default()
-                                    },
-                                )
-                            ),
+                                    &|engine| self.reports.get(engine).cloned().unwrap_or_default(),
+                                );
+                                if lead.is_empty() {
+                                    format!("read one of its {offered}")
+                                } else {
+                                    format!("read {}, or one of its {offered}", lead.join(", "))
+                                }
+                            }
                         },
                     )
                 })?;

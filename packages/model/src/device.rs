@@ -126,6 +126,11 @@ pub trait Device: State {
     fn shifted(&self) -> Option<Shifted> {
         None
     }
+    /// Which of its samples the stop it waits at reads, bit `k` for sample `k`, so the host can
+    /// tell when a conversion reads an input nothing drove. 0 by default.
+    fn sampling(&self) -> u32 {
+        0
+    }
 }
 
 /// The bits a device's serial shift register took, whether from its pins or from a record,
@@ -338,6 +343,9 @@ pub trait I2cTarget: Device {
     /// Its supplies are up and the pin that holds its bus in reset is low, so it answers
     /// nothing, and the master talked to it all the same, in the way `talk` says.
     fn talked_while_held(&mut self, _cx: &mut Cx, _at: Time, _talk: Talk) {}
+    /// The master addressed the chip that sits beside this one on its module and that nothing
+    /// models, at the address the host was given for it. Nothing answers it.
+    fn talked_beside(&mut self, _cx: &mut Cx, _at: Time) {}
 }
 
 /// How a master talked to an [`I2cTarget`] whose bus is held in reset.

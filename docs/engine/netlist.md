@@ -493,6 +493,23 @@ Its one quantity is `i`, the current into `com`. `ratings` is optional. When pre
 
 It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` holds it to two `switch` parts with the same times, which `rc-switch` holds to ngspice.
 
+### Load cell
+
+`kind` is `load_cell`, a full bridge of four strain gauges on a bar. Pins are `e_plus`, `e_minus`, `a_plus` and `a_minus`. Every pin is required.
+
+With `strain = zero_balance + rated_output * (weight / capacity)`, the bridge stamps `resistance * (1 - strain)` between `e_plus` and `a_plus` and between `a_minus` and `e_minus`, and `resistance * (1 + strain)` between `a_plus` and `e_minus` and between `e_plus` and `a_minus`. The open bridge therefore gives `V(a_plus) - V(a_minus) = strain * (V(e_plus) - V(e_minus))` and presents `resistance` across both the excitation and signal pairs.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `resistance` | `ohm` | the resistor's |
+| `rated_output` | `1` | greater than 0, else rule `positive` |
+| `zero_balance` | `1` | finite |
+| `capacity` | `kg` | greater than 0, else rule `positive` |
+| `weight` | `kg` | a value object or a `steps` waveform; `strain` must stay within `±0.5`, else rule `range` |
+| `ratings.voltage` | `V` | optional `ratings` object; positive value or `null`, bounds `|V(e_plus) - V(e_minus)|` |
+
+A session's input moves `weight` live. A `load_cell` has no `i`, `v`, or `p`. Its DC paths are the four bridge arms. `packages/engine/tests/circuits/load-cell` matches ngspice.
+
 ### DC motor
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
@@ -1183,7 +1200,7 @@ An `st77916` has no `ratings` object and no `i`, `v`, or `p`. Its logic signal i
 The model is the controller's command set, its frame memory of 240 columns and 320 rows, and its waits, read from the ST7789V sheet, version 1.6.
 
 - The controller starts once `V(VCC) - V(GND)` rises to 1.65 V, `VDDI`'s minimum in section 7.2, and stops once it falls below 1.485 V. The sheet gives no falling threshold, so the 10 % band is a guess. Stopped, it takes no transaction and loses the frame memory. Starting again is a power-on reset. There is no upper bound.
-- Each byte on `DIN` is a command while `DC` reads low, and a parameter or pixel byte of the last command while it reads high, at the level `DC` holds when the transaction ends. A transaction's phases stream first, most significant bit first, then its bytes, so a command may come as an 8-bit phase or as a byte of data. A transaction with a phase or data on more than one lane, or whose phases are not whole bytes, as 9-bit SPI's are, is dropped, rule `bus`. The controller reads bytes only from records, so eight `SCLK` rises on its pins while `CS` reads low, powered and out of reset, with no record between them, as a bit-banged byte does, draw nothing, feature `bit_bang`. A transaction that reads is taken as a write, and the host reads what `MISO` holds, as [engine.md](engine.md#spi-targets) says.
+- Each byte on `DIN` is a command while `DC` reads low, and a parameter or pixel byte of the last command while it reads high, at the level `DC` holds when the transaction ends. A transaction's phases stream first, most significant bit first, then its bytes, so a command may come as an 8-bit phase or as a byte of data. A transaction with a phase or data on more than one lane, or whose phases are not whole bytes, as 9-bit SPI's are, is dropped, rule `bus`. Where the bytes come as edges, as from software SPI or past a level shifter, it takes the level of `DIN` at each rise of `SCLK` while `CS` reads low, powered and out of reset, and each eighth bit ends a byte. A rise of `CS`, a reset or a record drops the bits of a byte that is not whole. A transaction that reads is taken as a write, and the host reads what `MISO` holds, as [engine.md](engine.md#spi-targets) says.
 - A release of `CS` pauses the open command, and the next transaction goes on with it. A command closes when the next command comes, when `RST` goes low, or when the controller stops.
 - A register command runs once its last parameter comes. One the next command cuts short runs with the parameters it took and its old values for the rest, as section 8.5 has it, rule `command`.
 - `SWRESET` (0x01) resets the registers but keeps `MADCTL` and `COLMOD`. `SLPIN` and `SLPOUT` (0x10, 0x11) set and clear sleep, `INVOFF` and `INVON` (0x20, 0x21) the inverted flag, and `DISPOFF` and `DISPON` (0x28, 0x29) the display flag. `CASET` and `RASET` (0x2A, 0x2B) take a big-endian start and end, both ends included. A start after its end changes nothing, rule `command`. An end past the frame memory is kept, and a pixel that lands past the frame memory is dropped, rule `command`, as sections 9.1.20 and 9.1.21 have it. Adafruit's start-up sets the columns to 0 to 240 and the rows to 0 to 320, one past the frame memory, and draws nothing there. `MADCTL` (0x36), `COLMOD` (0x3A) and `LCMCTRL` (0xC0) take one byte.
@@ -1460,7 +1477,7 @@ An `hd44780_i2c` has no `i`, `v`, or `p`. Its `ratings` object is optional, with
 
 `leds` may be absent. It is then 13. An integer from 0 to 65535 outside 1 to 1024 is `netlist.value` with rule `leds`, and its message prints the count as an integer. Any other number, a negative, a fraction, `13.0`, or one above 65535, is `netlist.syntax`.
 
-T1H is the Worldsemi WS2812E-1313 datasheet's, V1.1, page 3: a high of 580 ns to 1 µs is a 1. T0H, a 0, is 220 ns to 400 ns, that page's 380 ns extended to the SK68xx T0H maximum. Each end is included. A low up to 280 µs ends the bit, however short or long. The same page gives T0L and T1L as 580 ns to 1 µs and a bit of at least 1.25 µs, and the WS2812E 5050 datasheet, V1.0, page 3, gives T1L as 220 ns to 420 ns. The chain checks no low against either, so a train timed to either sheet decodes, the 300 ns high and 900 ns low of an RMT 0 and its 900 ns high and 300 ns low 1 among them, and Arduino `rgbLedWrite`'s 400 ns high and 800 ns low 0 and its 800 ns high and 400 ns low 1. RES is a low longer than 280 µs, and it latches. The table gives ">280µs", so a low of exactly 280 µs is no reset and the chain latches at the fall plus 280 µs plus 1 ps. A high outside both windows drops that bit, and the first drop is `chip.protocol` rule `bit`.
+T1H is the Worldsemi WS2812E-1313 datasheet's, V1.1, page 3: a high of 580 ns to 1 µs is a 1. FastLED's `WS2812BV5` rounds to 575 ns on an ESP32 and stays out, since measured WS2812D pixels read up to 600 ns as a 0. T0H, a 0, is 150 ns to 430 ns for every pixel. That page gives 220 ns to 380 ns and the SK68XXMINI-HS sheet 200 ns to 400 ns, but stock libraries send 200 ns and 400 ns, and a wire's capacitance moves both. 150 ns is the lowest a pixel's sheet allows, the SK6812's, Rev. 01. 430 ns is under 440 ns, [the shortest high measured](https://cpldcpu.com/2016/03/09/the-sk6812-another-intelligent-rgb-led/) to read as a 1, on an SK6812. A high outside a pixel's own sheet but inside these windows gives no warning, and the part's card says so. Each end is included. A low up to 280 µs ends the bit, however short or long. The same page gives T0L and T1L as 580 ns to 1 µs and a bit of at least 1.25 µs, and the WS2812E 5050 datasheet, V1.0, page 3, gives T1L as 220 ns to 420 ns. The chain checks no low against either, so a train timed to either sheet decodes, the 300 ns high and 900 ns low of an RMT 0 and its 900 ns high and 300 ns low 1 among them, and Arduino `rgbLedWrite`'s 400 ns high and 800 ns low 0 and its 800 ns high and 400 ns low 1. RES is a low longer than 280 µs, and it latches. The table gives ">280µs", so a low of exactly 280 µs is no reset and the chain latches at the fall plus 280 µs plus 1 ps. A high outside both windows drops that bit, and the first drop is `chip.protocol` rule `bit`. What the floating wire still holds when the pin begins to pull it low starts no high. A pin that turns on high starts a real one.
 
 With `dout`, once every LED holds its 24 bits, each high on `DIN` goes on to `DOUT` `dout.delay` later, its rise and its fall alike, until the chain latches. `DOUT` is low before that and after the latch. It drives high through `dout.output.high_drop` under `VCC` behind `dout.output.high_resistance`, and low through `dout.output.low_drop` over `GND` behind `dout.output.low_resistance`, as an NE555's OUT does. The SK6812MINI-HS datasheet, Rev. 04, section 11, gives the delay from `DIN` to `DOUT` as at most 500 ns, rise and fall alike, and gives no output widths, so `DOUT` passes each high as long as it came. A second chain whose `DIN` is that net takes those bits as it would from a chip, so parts chained one after the other each take their own 24 bits. When `DOUT`'s line goes only to the next chain's `DIN`, straight or through resistors in series, whole frames go on as `Pulses` records with the same delay, whichever chip sends the first, and `DOUT` stays low, as [engine.md](engine.md#pulse-targets) says. So the voltage and the logic level of that line show no bits, and `link.csv` and the colours do. At most 8 `DOUT` edges are due at once. The datasheet's times queue 2, and a line that changes faster drops the newest high whole.
 
@@ -1781,6 +1798,84 @@ The chip does not limit the current from `VBUS`, does not add the battery's to i
 
 A part file cannot name this kind yet.
 
+### DS3231
+
+`kind` is `ds3231`, a Maxim DS3231 real-time clock, 19-5170 Rev 10, 3/15. It is an active chip whose clock the netlist never sees and an I2C target at address 0x68. Pins are `VCC`, `GND`, `SCL`, `SDA` and `INT`, the sheet's `INT/SQW`. Every pin is required. `SDA` and `INT` are open drain into `GND` behind `low_resistance`, and the pull-ups are not part of this kind. The part reads `SCL` and `SDA` through `input_threshold`, fractions of `VCC`. It reads the netlist's `temperature`, which the netlist's `world` must declare.
+
+The cell behind the sheet's `VBAT` is a live input, `cell`, and no pin: 1 with a good cell in and 0 without. A session's `set` moves it while the run goes on.
+
+`time` is what the clock says at t = 0, in whole seconds from 1970-01-01 00:00:00 on the clock itself, which knows no zone. The part has then been counting on its cell since before the run. Without `time` it is new: it starts at 2000-01-01 00:00:00 when `VCC` first comes up, with `OSF` set.
+
+- The time registers count seconds to years in 12 or 24-hour mode, with the 29th of February each fourth year. A START, and the register pointer's step from 0x12 to 0x00, copies them for the master, so a read crosses no second. A write of the seconds starts the second again.
+- Each alarm is compared as a second begins, by its mask bits and `DY/DT`, and sets `A1F` or `A2F`. With `INTCN` set, `INT` pulls low while a flag and its enable bit are both set. With `INTCN` clear it is the square wave, at 1 Hz, 1.024 kHz, 4.096 kHz or 8.192 kHz, and at 1 Hz it falls as the second begins.
+- The flags in the status register take only a 0.
+- The thermometer reads the world in 0.25 °C steps 2 s after the chip starts, then each 64 s, and when `CONV` is set. A conversion takes 125 ms. A part with `time` has its first reading at t = 0.
+- The part runs on `VCC` from 2.3 V, and off it below 2.07 V. The sheet gives no level for that, so the 10 % band is a guess. On the cell alone it counts, compares and measures, and does not answer on I2C. The sheet lets a chip answer there while its bus is pulled up. Below 2.575 V, the power-fail voltage, `INT` lets go unless `BBSQW` is set. `EOSC` stops the clock on the cell alone, which sets `OSF`. With neither supply it loses every register.
+- `VCC` draws 100 µA into `GND`, between the sheet's typical 85 µA at 3.3 V and 120 µA at 5 V.
+
+The clock is exact, so the aging register is kept and changes nothing. The 32 kHz output, `RST` and the drain on the cell are not modelled. A write that turns the 32 kHz output on again is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `output_32khz`. `eeprom` says that an EEPROM sits beside the chip on its module, at address 0x57. Nothing answers there, and the first call to it is one warning, feature `module_eeprom`.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `time` | `s` | a whole number of the years 2000 to 2099, else rule `range`, and with no cell at t = 0 rule `no_cell`; optional |
+| `cell` | `1` | 0 or 1, a value object or a `steps` waveform |
+| `eeprom` | | true or false, false by default |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+`ratings.supply_voltage` is the ceiling on every pin over `GND`, whatever `VCC` is, and `ratings.pin_margin` how far one may sit below `GND`. `parts/ds3231` carries the sheet's 6 V and 0.3 V, its 2.3 V to 5.5 V supply and the DS3231SN's -40 to 85 degC. A `ds3231` has no `i`, `v`, or `p`. Its logic signals are `SCL` and `SDA`.
+
+### HX711
+
+`kind` is `hx711`, an Avia Semiconductor HX711 24-bit ADC for weigh scales, V2.0. Pins are `VSUP`, `BASE`, `AVDD`, `AGND`, `INNA`, `INPA`, `INNB`, `INPB`, `PD_SCK`, `DOUT` and `DVDD`. Every pin is required.
+
+The chip samples `INPA`, `INNA`, `INPB`, `INNB` and `AVDD` over `AGND` when each conversion ends, and converts `V(inp) - V(inn)` against `AVDD` into a 24-bit two's-complement reading with full scale `±0.5 * AVDD / gain`, saturated at `0x800000` and `0x7FFFFF`. `DOUT` is push-pull through `output`, and `PD_SCK` reads through `input_threshold`, fractions of `DVDD`. `BASE` switches `VSUP` (0.01 ohm on, 100 kohm to `AGND` off) to feed the board's analog regulator while the chip runs.
+
+`fast` selects `RATE`: `false` for 10 Hz with 400 ms settling, `true` for 80 Hz with 50 ms settling. After `DOUT` falls, 25 to 27 pulses on `PD_SCK` shift out 24 bits (100 ns after each rising edge), pull `DOUT` high on pulse 25, and choose the next conversion's channel and gain (25: A/128, 26: B/32, 27: A/64). Holding `PD_SCK` high for 60 us powers the chip and `BASE` down; bringing it low wakes it with the last choice and a new settling time. The chip runs on `DVDD` from 2.6 V (releases below 2.34 V), drawing 1.5 mA running and 0.5 uA powered down.
+
+`chip.protocol` rules: `read_early` (clocked 24 pulses with no reading ready or a 28th pulse in one read), `read_short` (1 to 24 pulses then none for a full conversion period), and `common_mode` (active channel input outside `AGND + 1.2 V` to `AVDD - 1.3 V`). `INPA`, `INNA`, `INPB` and `INNB` are DC paths to `AGND` for `net.floating` so an unused channel stays quiet, and converting a channel with an undriven input warns [`net.undriven`](diagnostics.md#netundriven) (`analog_input`). Only conversions on a channel chosen by a read's pulses count for `common_mode` and `net.undriven`, so a channel-B-only build stays quiet on the default power-on conversion until reset by a supply cut.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output` | | push-pull stage for `DOUT` |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `fast` | | `true` (80 Hz) or `false` (10 Hz) |
+| `ratings.supply_min`, `ratings.supply_max` | `V` | optional `ratings` object; positive values or `null`, `supply_min < supply_max` |
+
+An `hx711` has no `i`, `v`, or `p`. Its logic signal is `PD_SCK`.
+### NEO-6M
+
+`kind` is `neo6m`, a u-blox NEO-6M GPS receiver, NEO-6 Data Sheet GPS.G6-HW-09005-E and protocol GPS.G6-SW-10018-F. It is an active chip whose clock the netlist never sees. Pins are `VCC`, `GND`, `TXD`, `RXD` and `TIMEPULSE`, and every pin is required. `TXD` and `TIMEPULSE` are push-pull through `output`. `RXD` reads through `input_threshold`, fractions of `VCC`, with `pull_up` to `VCC`, and leaks to `VCC` and `GND` through 5.5 Mohm each, powered or not.
+
+- `TXD` sends NMEA sentences at 9600 baud, 8N1, and changes its pin at each edge. Five `TXT` lines follow 100 ms after `VCC` comes up. Each second of UTC then has `RMC`, `VTG`, `GGA`, `GSA`, `GSV` and `GLL`, from 50 ms into it. Neither time is in a source, so both are guesses.
+- The first fix comes at the first whole second after `first_fix` under the sky since power-up. Once the part had one, it takes 1 s. Without a fix the sentences have empty fields, and `RMC`, `GGA` and `GLL` keep the time once it is known.
+- The live inputs are read as a second begins, and that second's sentences hold that one reading. A place is exact to 0.00001 minutes. The satellites are the protocol's own example, ten in view and eight in use.
+- `RMC` and `VTG` leave the course out below 0.1 m/s, where the receiver freezes it. `GGA`'s geoid separation is 0.
+- `TIMEPULSE` is high for the first 100 ms of each second with a fix.
+- The part runs from 2.7 V and stops below 2.43 V. The sheet gives no level for that, so the 10 % band is a guess. It loses its place, its time and the byte on its way, and starts cold.
+- `VCC` draws 47 mA into `GND` while the part searches and 39 mA with a fix.
+
+A whole UBX message or `$PUBX` line on `RXD` with a right checksum is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `gps_command`, and changes nothing. The part ignores any other line, as a real one does.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output.high_drop`, `output.low_drop` | `V` | at least 0, else rule `non_negative` |
+| `output.high_resistance`, `output.low_resistance`, `pull_up` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `time` | `s` | UTC at t = 0, a whole number of seconds from 1970-01-01 00:00:00 in the years 2000 to 2099, else rule `range` |
+| `first_fix` | `ps` | a whole number from 1 s to 3600 s, else rule `range` |
+| `latitude`, `longitude` | `deg` | from -90 to 90 and from -180 to 180, else rule `range`; a value object or a `steps` waveform |
+| `altitude` | `m` | from -1000 to 50000, the same way |
+| `speed` | `m/s` | from 0 to 500, the same way |
+| `course` | `deg` | from 0 to 360, the same way |
+| `fix` | `1` | 0 or 1, whether the part sees the sky, the same way |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+`ratings.supply_voltage` is the ceiling on `VCC` and `RXD` over `GND`, and `ratings.pin_margin` how far one may sit below `GND`. `parts/neo-6m` carries the sheet's 3.6 V and 0.5 V, 10 mA through an output, and its 2.7 V to 3.6 V supply. A `neo6m` has no `i`, `v`, or `p`. Its logic signal is `RXD`.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -2065,6 +2160,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | --- | --- | --- |
 | `resistor` | `power`, optional `voltage` | `#<part>.p`, and `#<part>.v` (a max voltage limit or the peak of a sounding drive) |
 | `potentiometer` | `voltage`, optional | `#<part>.v` (`V(b) - V(a)` across the track) |
+| `load_cell` | `voltage`, optional | `#<part>.v` (`V(e_plus) - V(e_minus)` across the excitation pair) |
 | `switch` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the contact) |
 | `h_bridge` | `output_current`, `power`, `vs_voltage`, `vcc_voltage`, `input_voltage`, `input_below_gnd`, `output_margin`, `sense_voltage`, `sense_below_gnd`, optional | the current through `out1` and `out2`, `#<part>.p`, and the voltage at each pin |
 | `dc_motor` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the terminals) |
@@ -2081,6 +2177,9 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `ds3231` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `temperature` | `VCC`, `SCL`, `SDA` and `INT` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `hx711` | optional `supply_min`, `supply_max` | `DVDD` voltage over `AGND`, named `#<part>.pin.DVDD` |
+| `neo6m` | `supply_voltage`, `pin_margin`, optional `pin_current`, `supply_min`, `supply_max` | `VCC` and `RXD` voltage over `GND` and the current of `TXD` and `TIMEPULSE`, each named `#<part>.pin.<pin>` |
 | `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |

@@ -73,11 +73,14 @@ fn start(kind: &str) -> Option<Start> {
             mpu6050::model::qmi8658::WATCH_VDDIO_MIN,
         ]),
         "axp2101" => Start::Watches(&[axp2101::model::WATCH_VSYS]),
+        "ds3231" => Start::Watches(&[ds3231::model::WATCH_VCC_MIN]),
+        "hx711" => Start::Gate(&[hx711::model::WATCH_SUPPLY]),
+        "neo6m" => Start::Watches(&[neo6m::model::WATCH_SUPPLY]),
         "cst9217" => Start::Watches(&[cst816::model::cst9217::WATCH_VCC_MIN]),
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
         "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"
-        | "diode" | "h_bridge" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn"
-        | "op_amp" | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch"
+        | "diode" | "h_bridge" | "inductor" | "led" | "linear_regulator" | "load_cell" | "nmos"
+        | "npn" | "op_amp" | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch"
         | "voltage_source" | "zener" => {
             return None;
         }
@@ -232,7 +235,7 @@ fn bench(chip: &Value, supplies: &[(String, f64)], pin: &str, volts: f64) -> Val
     let mut nets = BTreeSet::from(["gnd".to_string()]);
     let mut parts = Vec::new();
     for (name, net) in chip["pins"].as_object_mut().unwrap() {
-        if name.starts_with("GND") || name == "VSS" {
+        if name.starts_with("GND") || name == "VSS" || name == "AGND" {
             *net = "gnd".into();
             continue;
         }

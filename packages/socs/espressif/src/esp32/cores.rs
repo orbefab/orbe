@@ -197,6 +197,20 @@ impl Cores {
         self.reached
     }
 
+    /// Where each core that runs stands, its stack read with `word`.
+    pub(crate) fn places(
+        &self,
+        word: impl Fn(u32) -> Option<u32>,
+        mut saw: impl FnMut(orbe_mcu::Place),
+    ) {
+        for id in BOTH {
+            let lane = &self.lanes[id as usize];
+            if !lane.held {
+                saw(crate::host::place(id, &lane.core, &word));
+            }
+        }
+    }
+
     pub(crate) fn pc(&self, id: CoreId) -> u32 {
         self.lanes[id as usize].core.pc()
     }

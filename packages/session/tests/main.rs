@@ -7,13 +7,17 @@
 
 mod buzzer;
 mod catalog_roles;
+mod chip_time;
 mod currents;
 mod declared_inputs;
+mod ds3231;
 mod edges;
 mod esp32s3;
 mod esp32s3_devkit;
 mod esp32s3_stock;
 mod files;
+mod gps;
+mod hx711_inputs;
 mod kit_keypad;
 mod kit_rgb_ring_joystick;
 mod kit_tmp36;

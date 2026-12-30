@@ -632,11 +632,10 @@ fn slow_edges(diagnostics: &[Diagnostic]) -> Vec<(String, Time, f64)> {
         .collect()
 }
 
-/// A sketch that turns the data pin into an input with its pull-up between bytes gives the
-/// line a slow rise, which the edge check judges against the clock's shortest gap. The records
-/// carry that gap, so the run warns as on the edges, on the same net at the same time.
+/// A sketch that turns the data pin into an input with its pull-up between bytes gives the line a
+/// slow rise. The clock rests for 80 us from there, so the run is quiet, as on the edges.
 #[test]
-fn a_data_line_a_pull_up_lifts_warns_against_the_clock_the_records_carry() {
+fn a_data_line_a_pull_up_lifts_while_the_clock_rests_is_quiet_as_on_the_edges() {
     // 20 pF of wiring on the data line, which its driven stage settles within the rules.
     let run = |parts: &[String]| {
         let mut netlist = hc595_running(HC595_PULLUP, HC595_STOP, "vcc", "pb4", "qhp", &[], parts);
@@ -651,20 +650,8 @@ fn a_data_line_a_pull_up_lifts_warns_against_the_clock_the_records_carry() {
     let (on_edges, edge_diagnostics, trace) = outputs(&run(&[capacitor("cclk", "pb4", 1e-18)]));
     assert!(!ran_as_records(&trace, "PB4"));
     same_outputs(&levels, &on_edges);
-    let [(net, at, limit)] = &slow_edges(&diagnostics)[..] else {
-        panic!("one slow edge: {diagnostics:?}");
-    };
-    let [(edge_net, edge_at, edge_limit)] = &slow_edges(&edge_diagnostics)[..] else {
-        panic!("one slow edge on the edges: {edge_diagnostics:?}");
-    };
-    assert_eq!((net, at), (edge_net, edge_at));
-    assert!(net.contains("pb3"), "{net}");
-    // A quarter of the two cycles between the clock's moves, within the time each edge takes
-    // to cross on the edges.
-    assert!(
-        (limit - edge_limit).abs() < 0.02 * edge_limit,
-        "{limit} s, {edge_limit} s"
-    );
+    assert_eq!(slow_edges(&diagnostics), []);
+    assert_eq!(slow_edges(&edge_diagnostics), []);
 }
 
 /// A clock set high after its pin becomes an output, as `digitalWrite` after `pinMode` does,

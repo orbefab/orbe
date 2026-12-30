@@ -3,8 +3,8 @@
 //! chip. [`glass`] draws what the panel shows. This file is each part's netlist struct, its JSON
 //! wire type, its row in the device table, and the electrical side: it reads `DC`, `RST`, `CS`
 //! and `SCLK` through watches and its supply through a comparator, and drives no pin. The host's
-//! SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the `Duty`
-//! records on `BL`. `CS` and `SCLK` as levels only tell it when a byte came as bare clocks.
+//! SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, or reads the edges of `CS`,
+//! `SCLK` and `DIN` where a line keeps them, and its PWM pin takes the `Duty` records on `BL`.
 
 use serde::Deserialize;
 
@@ -13,6 +13,7 @@ use orbe_model::{Device, Fields, Value as FieldValue};
 use crate::active::native::Native;
 use crate::active::{Chip, Core, Floor, InputLevels, SpiTarget, Takes, duty, spi};
 use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
+use crate::inputs::Pace;
 use crate::mna::Node;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
@@ -61,6 +62,17 @@ pub(crate) const ROW: crate::device::Row = crate::device::Row::new(&[]);
 /// The host engines of its SPI bus and of its `BL` pin.
 pub(crate) type Port = (spi::Engine, duty::Pin);
 
+/// Leaves `chip`, a panel no chip sends SPI records, on its pins alone, and shows them.
+pub(crate) fn keep_edges(chip: &mut Chip) {
+    chip.takes.spi = None;
+    chip.signals.extend([
+        (St7789::PINS[CS], model::WATCH_CS),
+        (St7789::PINS[SCLK], model::WATCH_SCLK),
+        (St7789::PINS[DIN], model::WATCH_DIN),
+    ]);
+    chip.signals.sort_unstable();
+}
+
 pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
     let pins = panel.pins;
     // V(pin) - f * V(VCC) - (1 - f) * V(GND): the pin against a fraction of the chip's supply.
@@ -86,7 +98,14 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
     Chip {
         part: Some(part),
         outputs: Vec::new(),
-        watches: vec![watch(DC), watch(RST), supply, watch(CS), watch(SCLK)],
+        watches: vec![
+            watch(DC),
+            watch(RST),
+            supply,
+            watch(CS),
+            watch(SCLK),
+            watch(DIN),
+        ],
         signals: vec![
             (St7789::PINS[DC], model::WATCH_DC),
             (St7789::PINS[RST], model::WATCH_RST),
@@ -105,6 +124,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 shifts: None,
                 cs_watch: Some(model::WATCH_CS),
                 reset_watch: Some(model::WATCH_RST),
+                edges: true,
             }),
             i2c: None,
             duty: Some(pins[BL]),
@@ -163,19 +183,30 @@ fn port(pins: &[NetId; 8]) -> Port {
         data: [pins[DIN]; 4],
         reset: Some(model::WATCH_RST),
         miso: false,
+        clocked: Some(spi::Clocked {
+            cs: model::WATCH_CS,
+            sclk: model::WATCH_SCLK,
+            data: model::WATCH_DIN,
+            power: model::WATCH_VCC,
+        }),
     };
     (spi::Engine::new(bus), duty::Pin)
 }
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
 pub(crate) fn input_bands(dev: &St7789) -> Vec<crate::inputs::Band> {
-    crate::inputs::Band::of(
+    let mut bands = crate::inputs::Band::of(
         [CS, SCLK, DIN, DC, RST].map(|pin| (St7789::PINS[pin], dev.pins[pin])),
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
         false,
-    )
+    );
+    let paces = [Pace::Select, Pace::Clock, Pace::Data, Pace::Byte];
+    for (band, pace) in bands.iter_mut().zip(paces) {
+        band.bus = Some((pace, [dev.pins[CS], dev.pins[SCLK]]));
+    }
+    bands
 }
 
 /// The part's voltage ratings on `VCC` and its logic inputs, `None` when it has no `ratings`

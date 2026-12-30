@@ -151,10 +151,79 @@ fn build(text: &str) -> Circuit {
     circuit
 }
 
+/// Joins pairs of pins that a part's own traces join internally (such as `GND` and `E_MINUS` on
+/// `hx711-module`, or `5V` and `IOREF` on `uno-board`).
+fn join_part_internals(block: &str, built: &mut Circuit) {
+    let dir = common::repo().join("blocks").join(block);
+    let scene_text = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
+    let scene = orbe_scene::read_value(&scene_text).unwrap();
+    let Some(parts) = scene.get("parts").and_then(Value::as_object) else {
+        return;
+    };
+    let catalog = common::repo().join("parts");
+    for (inst, entry) in parts {
+        let Some(kind) = entry.get("type").and_then(Value::as_str) else {
+            continue;
+        };
+        let path = if kind.starts_with("./") || kind.starts_with("../") {
+            dir.join(kind).join("part.jsonc")
+        } else {
+            catalog.join(kind).join("part.jsonc")
+        };
+        let Ok(part_text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(part) = orbe_scene::read_value(&part_text) else {
+            continue;
+        };
+        let Some(wires) = part.get("wires").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut inside = Circuit::default();
+        if let Some(pins) = part.get("pins").and_then(Value::as_object) {
+            for (name, target) in pins {
+                if let Some(to) = target.as_str() {
+                    inside.join(name, to);
+                } else if let Some(list) = target.as_array() {
+                    for to in list.iter().filter_map(Value::as_str) {
+                        inside.join(name, to);
+                    }
+                }
+            }
+        }
+        for wire in wires {
+            let Some(ends) = wire.as_array() else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                ends.first().and_then(Value::as_str),
+                ends.get(1).and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            inside.join(a, b);
+        }
+        let pins: Vec<String> = built
+            .pins
+            .iter()
+            .filter_map(|p| p.strip_prefix(inst)?.strip_prefix('.').map(str::to_string))
+            .collect();
+        for (i, a) in pins.iter().enumerate() {
+            let root = inside.root(a);
+            for b in &pins[i + 1..] {
+                if inside.root(b) == root {
+                    built.join(&format!("{inst}.{a}"), &format!("{inst}.{b}"));
+                }
+            }
+        }
+    }
+}
+
 /// Compares the circuit the facts of `block` tell of with the scene's own nets.
 fn rebuild(block: &str) -> Result<usize, String> {
     let text = printed(block, &["sheet", "--only", "wiring"]);
-    let built = build(&text);
+    let mut built = build(&text);
+    join_part_internals(block, &mut built);
     // A part whose legs differ says how to tell them apart. Makers mark the + of a buzzer in ways
     // of their own, and swapping a motor's wires only turns it the other way.
     let mut title = "";
