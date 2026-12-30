@@ -104,6 +104,8 @@ struct Takers<'a> {
     shifters: Vec<PartId>,
     /// The `SCLK` of each part that takes them, and whether it reads them no other way.
     clocks: Vec<(NetId, bool)>,
+    /// The `SCLK` of each SD card, which answers on MISO.
+    cards: Vec<NetId>,
     /// `CS` and `RST` of each part that reads SPI no other way.
     frames: Vec<NetId>,
     /// The `DIN` of each LED strip.
@@ -230,6 +232,7 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
         spi: Vec::new(),
         shifters: Vec::new(),
         clocks: Vec::new(),
+        cards: Vec::new(),
         frames: Vec::new(),
         strips: Vec::new(),
     };
@@ -237,6 +240,8 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
     for (slot, chip) in actives.iter().enumerate() {
         if let Some(target) = &chip.takes.spi {
             (takers.clocks).push((target.sclk, !target.edges));
+            let card = crate::device::sd_card::card(netlist, chip).map(|_| target.sclk);
+            takers.cards.extend(card);
         }
         let Some(part) = chip.part else {
             continue;
@@ -284,13 +289,12 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             pulses,
             only,
         };
-        let framed = |output: &Output| {
-            takers
-                .frames
-                .iter()
-                .any(|&net| takers.lines.same(net, output.pin))
+        let on = |nets: &[NetId]| {
+            Takers::outputs(chip, |output| {
+                (nets.iter()).any(|&net| takers.lines.same(net, output.pin))
+            })
         };
-        let frames = Takers::outputs(chip, framed);
+        let (frames, answers) = (on(&takers.frames), on(&takers.cards));
         // An ESP32 tells its transfers whole by their clock alone.
         let clocks = Takers::outputs(chip, |output| {
             takers.clocks(output, false) && takers.feeds(chip, output, whole.data)
@@ -300,7 +304,8 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Esp32(esp32)) if clocks | pulses != 0 => {
                 let list = |bits: u64| (0..64).filter(|k| bits >> k & 1 != 0).collect::<Vec<_>>();
-                esp32.mcu.tell(&list(clocks), &list(frames), &list(pulses));
+                let spi = [clocks, frames, answers].map(list);
+                (esp32.mcu).tell(spi.each_ref().map(Vec::as_slice), &list(pulses));
             }
             Core::Mcu(Esp32s3(esp32s3)) => esp32s3.mcu.tell(whole),
             _ => {}

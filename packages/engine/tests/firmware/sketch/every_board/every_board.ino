@@ -10,19 +10,19 @@
 #endif
 
 #ifdef __AVR__
-const uint8_t CHOICE[] = { 2, 3, 4, 5 }, P1 = 6, P2 = 7, P3 = 9, SPARE = 8, AN = A0, CS = 10, MO = 11, CK = 13;
+const uint8_t CHOICE[] = { 2, 3, 4, 5 }, P1 = 6, P2 = 7, P3 = 9, SPARE = 8, AN = A0, CS = 10, MO = 11, MI = 12, CK = 13;
 #elif CONFIG_IDF_TARGET_ESP32
-const uint8_t CHOICE[] = { 13, 16, 17, 32 }, P1 = 4, P2 = 18, P3 = 19, SPARE = 25, AN = 34, CS = 26, MO = 23, CK = 27, SD = 21, SC = 22;
+const uint8_t CHOICE[] = { 13, 16, 17, 32 }, P1 = 4, P2 = 18, P3 = 19, SPARE = 25, AN = 34, CS = 26, MO = 23, MI = 33, CK = 27, SD = 21, SC = 22;
 #else
-const uint8_t CHOICE[] = { 15, 16, 17, 18 }, P1 = 4, P2 = 5, P3 = 7, SPARE = 6, AN = 1, CS = 10, MO = 11, CK = 12, SD = 8, SC = 9;
+const uint8_t CHOICE[] = { 15, 16, 17, 18 }, P1 = 4, P2 = 5, P3 = 7, SPARE = 6, AN = 1, CS = 10, MO = 11, MI = 13, CK = 12, SD = 8, SC = 9;
 #endif
-enum { PIXELS, TWO_WIRE, HARD_SPI, SHIFT_OUT, ONE_WIRE, PULSE, ANALOG_IN, TURNS, ARM, PANEL, NEIGHBOUR, FAST_SPI };
+enum { PIXELS, TWO_WIRE, HARD_SPI, SHIFT_OUT, ONE_WIRE, PULSE, ANALOG_IN, TURNS, ARM, PANEL, NEIGHBOUR, FAST_SPI, SPI_AGAIN, CARD };
 
-void beginSpi(uint32_t hz = 4000000) {
+void beginSpi(uint32_t hz = 4000000, int8_t miso = -1) {
 #ifdef __AVR__
   SPI.begin();
 #else
-  SPI.begin(CK, -1, MO, -1);
+  SPI.begin(CK, miso, MO, -1);
 #endif
   SPI.beginTransaction(SPISettings(hz, MSBFIRST, SPI_MODE0));
 }
@@ -93,6 +93,32 @@ void registers(bool hard, uint32_t hz = 4000000) {
   for (auto &r : on) latched(hard, r[0], r[1]);
   for (uint8_t row = 1; row < 9; row++) latched(hard, row, row * 29);
   latched(hard, 1, 0xA5);
+}
+
+// The clock and data pins rest on their pull-ups between two uses of the bus.
+void spiAgain() {
+  registers(true);
+  SPI.endTransaction();
+  SPI.end();
+  pinMode(CK, INPUT_PULLUP);
+  pinMode(MO, INPUT_PULLUP);
+  delay(1);
+  registers(true);
+}
+
+// Asks an SD card to go idle, as each library does first. It answers 1 within 8 bytes.
+void card() {
+  pinMode(CS, OUTPUT);
+  digitalWrite(CS, HIGH);
+  beginSpi(400000, MI);
+  for (uint8_t i = 0; i < 10; i++) SPI.transfer(0xFF);
+  digitalWrite(CS, LOW);
+  const uint8_t idle[] = { 0x40, 0, 0, 0, 0, 0x95 };
+  for (uint8_t byte : idle) SPI.transfer(byte);
+  uint8_t answer = 0xFF;
+  for (uint8_t i = 0; i < 8 && answer != 1; i++) answer = SPI.transfer(0xFF);
+  digitalWrite(CS, HIGH);
+  Serial.println(answer == 1 ? "card" : "no card");
 }
 
 // A DS18B20 at 9 bits, which converts in 94 ms.
@@ -219,6 +245,8 @@ void setup() {
     case PANEL: display(); break;
     case NEIGHBOUR: neighbour(); break;
     case FAST_SPI: registers(true, 8000000); break;
+    case SPI_AGAIN: spiAgain(); break;
+    case CARD: card(); break;
   }
   Serial.println("done");
 }

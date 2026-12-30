@@ -13,6 +13,7 @@ use orbe_model::{Device, Fields, Value as FieldValue};
 use crate::active::native::Native;
 use crate::active::{Chip, Core, Floor, InputLevels, SpiTarget, Takes, duty, spi};
 use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
+use crate::inputs::Pace;
 use crate::mna::Node;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
@@ -201,9 +202,9 @@ pub(crate) fn input_bands(dev: &St7789) -> Vec<crate::inputs::Band> {
         &dev.input_threshold,
         false,
     );
-    let paced = |band: &&mut crate::inputs::Band| matches!(band.pin, "SCLK" | "DIN");
-    for band in bands.iter_mut().filter(paced) {
-        band.bus = Some([dev.pins[CS], dev.pins[SCLK]]);
+    let paces = [Pace::Select, Pace::Clock, Pace::Data, Pace::Byte];
+    for (band, pace) in bands.iter_mut().zip(paces) {
+        band.bus = Some((pace, [dev.pins[CS], dev.pins[SCLK]]));
     }
     bands
 }

@@ -39,12 +39,12 @@ type Program = fn() -> Vec<(&'static str, Vec<u8>)>;
 /// What the wires of `CASES` call a board's pins. `C0` to `C3` choose the sketch's function, and
 /// `IO` is the supply of the chip's own pins, `5V` the pin that gives USB's 5 V and
 /// `3V3` the one that gives 3.3 V, or `NONE`.
-const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO 5V 3V3";
-const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V 5V 3V3";
-const PRO_MINI_PINS: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 VCC VCC NONE";
-const ESP32: &str = "GPIO13 GPIO16 GPIO17 GPIO32 GPIO4 GPIO18 GPIO19 GPIO25 GPIO34 GPIO26 GPIO23 GPIO27 GPIO21 GPIO22 3V3 5V 3V3";
-const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3 5V 3V3";
-const N16R8_PINS: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3 5Vin 3V3";
+const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO MI CK SDA SCL IO 5V 3V3";
+const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D12 D13 A4 A5 5V 5V 3V3";
+const PRO_MINI_PINS: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D12 D13 A4 A5 VCC VCC NONE";
+const ESP32: &str = "GPIO13 GPIO16 GPIO17 GPIO32 GPIO4 GPIO18 GPIO19 GPIO25 GPIO34 GPIO26 GPIO23 GPIO33 GPIO27 GPIO21 GPIO22 3V3 5V 3V3";
+const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO13 GPIO12 GPIO8 GPIO9 3V3 5V 3V3";
+const N16R8_PINS: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO13 GPIO12 GPIO8 GPIO9 3V3 5Vin 3V3";
 
 const NANO: &str = "nano-board";
 const UNO: &str = "uno-board";
@@ -146,6 +146,8 @@ const CASES: &[Case] = &[
     Case { name: "spi display with 22 pF on its clock", choice: 9, parts: "m=lcd-st7789-240x240 c=capacitor-ceramic-disc/capacitance/22p", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.CK-c.a b.GND-c.b", line: "m__display.logic.SCLK", way: "messages", want: "2 bytes lit", warns: "" },
     Case { name: "spi display with 22 pF on its data line", choice: 9, parts: "m=lcd-st7789-240x240 c=capacitor-ceramic-disc/capacitance/22p", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.MO-c.a b.GND-c.b", line: "m__display.logic.SCLK", way: "messages", want: "2 bytes lit", warns: "" },
     Case { name: "spi display with 10 nF on its clock", choice: 9, parts: "m=lcd-st7789-240x240 c=capacitor-ceramic-disc/capacitance/10n", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.CK-c.a b.GND-c.b", line: "m__display.logic.SCLK", way: "edges", want: "0 bytes lit", warns: "chip.input_level@m__display.pin.SCLK" },
+    Case { name: "spi display with a slow CS", choice: 9, parts: "m=lcd-st7789-240x240 r=resistor-axial/resistance/4.7k c=capacitor-ceramic-disc/capacitance/10n", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-r.a r.b-m.CS b.P1-m.DC r.b-c.a b.GND-c.b b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "m__display.logic.SCLK", way: "messages", want: "0 bytes lit", warns: "chip.input_level@m__display.pin.CS" },
+    Case { name: "spi display with a slow DC", choice: 9, parts: "m=lcd-st7789-240x240 r=resistor-axial/resistance/4.7k c=capacitor-ceramic-disc/capacitance/10n", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-r.a r.b-m.DC r.b-c.a b.GND-c.b b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "m__display.logic.SCLK", way: "messages", want: "0 bytes lit", warns: "chip.input_level@m__display.pin.DC chip.protocol@m__display chip.unmodeled_feature@m__display" },
     Case { name: "spi display with an LED on its data line", choice: 9, parts: "m=lcd-st7789-240x240 r=resistor-axial/resistance/1k d=led-5mm", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.MO-r.a r.b-d.anode d.cathode-b.GND", line: "m__display.logic.SCLK", way: "messages", want: "2 bytes lit", warns: "" },
     Case { name: "spi display with a 74hc595 on its clock and data", choice: 9, parts: "m=lcd-st7789-240x240 s=hc595-dip16", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.CK-s.SRCLK b.MO-s.SER b.IO-s.VCC b.IO-s.SRCLR b.GND-s.RCLK b.GND-s.OE b.GND-s.GND", line: "m__display.logic.SCLK", way: "edges", want: "2 bytes lit", warns: "" },
     Case { name: "spi display behind a level shifter", choice: 9, parts: "m=lcd-st7789-240x240 s=ahct125-dip14", wires: "b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND b.CK-s.A1 s.Y1-m.CLK b.MO-s.A2 s.Y2-m.DIN b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A3 b.GND-s.A4", line: "m__display.logic.SCLK", way: "edges", want: "2 bytes lit", warns: "" },
@@ -155,6 +157,9 @@ const CASES: &[Case] = &[
     Case { name: "pulse of an hc-sr04", choice: 5, parts: "m=hc-sr04", wires: "b.P1-m.TRIG b.P2-m.ECHO b.5V-m.VCC b.GND-m.GND", line: "m.logic.TRIG", way: "edges", want: "100 cm", warns: "" },
     Case { name: "analog potentiometer", choice: 6, parts: "m=potentiometer-wh148/resistance/10k", wires: "b.IO-m.a b.AN-m.wiper b.GND-m.b", line: "", way: "", want: "50%", warns: "" },
     Case { name: "rotary encoder", choice: 7, parts: "m=ky-040", wires: "b.P1-m.CLK b.P2-m.DT b.IO-m.VCC b.GND-m.GND", line: "", way: "", want: "turn, 4", warns: "" },
+    Case { name: "spi 74hc595 after its pins rested on pull-ups", choice: 12, parts: "m=hc595-dip16", wires: "b.CK-m.SRCLK b.MO-m.SER b.CS-m.RCLK b.IO-m.VCC b.IO-m.SRCLR b.GND-m.GND b.GND-m.OE", line: "m.logic.SRCLK", way: "messages", want: "QA to QH 10100101", warns: "" },
+    Case { name: "sd card", choice: 13, parts: "m=microsd-module-5v", wires: "b.CK-m.SCK b.MO-m.MOSI b.MI-m.MISO b.CS-m.CS b.5V-m.VCC b.GND-m.GND", line: "m__card.logic.SCLK", way: "messages", want: "card", warns: "" },
+    Case { name: "sd card without its miso wire", choice: 13, parts: "m=microsd-module-5v", wires: "b.CK-m.SCK b.MO-m.MOSI b.CS-m.CS b.5V-m.VCC b.GND-m.GND", line: "", way: "", want: "no card", warns: "chip.link_miswired@m__card" },
     Case { name: "servo", choice: 8, parts: "m=servo-sg90", wires: "b.P3-m.SIGNAL b.5V-m.VCC b.GND-m.GND", line: "m.logic.SIGNAL", way: "edges", want: "123 degrees", warns: "" },
     Case { name: "open input beside the one read", choice: 10, parts: "r=resistor-axial/resistance/10k s=tactile-switch-6mm", wires: "b.IO-r.a b.P1-r.b b.IO-s.a b.SPARE-s.b", line: "", way: "", want: "high", warns: "" },
 ];
@@ -193,14 +198,16 @@ const DIFFERENCES: &[Difference] = &[
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SDA"], Real("after a wire timeout the chip holds SCL low while SDA is free, which takes the unpowered sensor's limit under SDA")),
-    (&["spi display", "spi display with 22 pF on its clock", "spi display with 22 pF on its data line", "spi display with 10 nF on its clock", "spi display with an LED on its data line", "spi display with a 74hc595 on its clock and data", "spi display behind a level shifter"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
+    (&["spi 74hc595 after its pins rested on pull-ups"], &[NANO], &["warns chip.input_level@m.pin.SRCLK"], Real("the LED on D13 holds the pin's pull-up between the levels the register guarantees to read")),
+    (&["spi display", "spi display with 22 pF on its clock", "spi display with 22 pF on its data line", "spi display with 10 nF on its clock", "spi display with a slow CS", "spi display with a slow DC", "spi display with an LED on its data line", "spi display with a 74hc595 on its clock and data", "spi display behind a level shifter"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
     (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends the first pixel no message, and the note says it does")),
     (&["neopixels with 100 pF on their line", "neopixels with 1 nF on their line", "neopixels behind a level shifter", "neopixels with an LED on the data line", "neopixels with a pull-up to 5 V", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["servo"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["spi 74hc595"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
-    (&["spi 74hc595"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
+    (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
+    (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
     (&["spi max7219 behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["spi display with a slow CS"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P sends no message past a capacitor this large on CS")),
     (&["spi display with 10 nF on its clock"], &[CLASSIC, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32 sends the display messages alone, which this capacitor is too large for, so the run stops and names it")),
     (&["spi display behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@m__display.pin.DIN", "warns rating.voltage@m__display.pin.SCLK"], Real("the shifter gives 5 V to a panel that runs on 3.3 V")),
     (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),

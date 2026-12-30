@@ -263,6 +263,8 @@ pub struct Transfer {
     /// The ticks of a clock.
     pub period: u64,
     pub bytes: Vec<u8>,
+    /// Whether it reads, from a part whose answer the controller then waits for.
+    pub asks: bool,
 }
 
 /// What is kept of a transfer to tell its bytes.
@@ -275,6 +277,8 @@ struct Whole {
     clocks: u64,
     /// The first clock not told yet.
     from: u64,
+    /// The clocks each answer is for, and its bytes.
+    heard: Vec<(Clocks, Vec<u8>)>,
 }
 
 impl Whole {
@@ -427,7 +431,23 @@ impl Run {
             end: now,
             period,
             bytes,
+            asks: false,
         })
+    }
+
+    /// Puts what the parts answered in place of the level of MISO in the clocks they answered.
+    fn hear(&mut self) {
+        let heard = self.whole.as_ref().map_or(&[][..], |whole| &whole.heard);
+        let (reads, lsb_first) = (self.shift.reads.clone(), self.shift.lsb_first);
+        for (clocks, bytes) in heard {
+            for n in clocks.start.max(reads.start)..clocks.end.min(reads.end) {
+                let (at, bit) = (n - clocks.start, n - reads.start);
+                let high = bytes[at as usize / 8] >> (7 - at % 8) & 1;
+                let shift = if lsb_first { bit % 8 } else { 7 - bit % 8 };
+                let byte = &mut self.shift.got[bit as usize / 8];
+                *byte = *byte & !(1 << shift) | high << shift;
+            }
+        }
     }
 }
 
@@ -457,6 +477,9 @@ pub(crate) struct Spi {
     seen: bool,
     /// The pads of its lines, where the next transfers are told whole.
     whole: Option<SpiPads>,
+    /// Whether a part that takes them whole answers on MISO, and whether an answer is owed.
+    asks: bool,
+    waits: bool,
     /// The bytes told since the last [`Spi::take_told`].
     told: Vec<Transfer>,
     /// The tick of the last step.
@@ -492,6 +515,8 @@ impl Spi {
             miso: false,
             seen: false,
             whole: None,
+            asks: false,
+            waits: false,
             told: Vec::new(),
             at: Tick(0),
             run: None,
@@ -504,6 +529,7 @@ impl Spi {
             miso: self.miso,
             seen: self.seen,
             whole: self.whole,
+            asks: self.asks,
             told: std::mem::take(&mut self.told),
             at: self.at,
             ..Spi::new(self.index, self.clock)
@@ -556,7 +582,7 @@ impl Spi {
 
     /// The tick of its next step.
     pub(crate) fn next(&self) -> Tick {
-        let Some(run) = &self.run else {
+        let Some(run) = self.run.as_ref().filter(|_| !self.waits) else {
             return NEVER;
         };
         let edge = if self.seen { run.edge(self.at) } else { NEVER };
@@ -566,11 +592,28 @@ impl Spi {
     /// Tells the bytes sent by `now`, before a pad moves then. With `anew` a part on the bus counts
     /// its next byte's bits from there on, as one does whose CS moves.
     pub(crate) fn tell(&mut self, now: Tick, anew: bool) {
-        let told = self
-            .run
-            .as_mut()
-            .and_then(|run| run.tell(self.index, now, anew));
-        self.told.extend(told);
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        if let Some(mut told) = run.tell(self.index, now, anew) {
+            told.asks = self.asks && !run.shift.reads.is_empty();
+            self.waits = told.asks;
+            let from = (told.first.0 - run.shift.first.0) / told.period;
+            if let Some(whole) = run.whole.as_mut().filter(|_| told.asks) {
+                let clocks = from..from + 8 * told.bytes.len() as u64;
+                whole.heard.push((clocks, vec![0xff; told.bytes.len()]));
+            }
+            self.told.push(told);
+        }
+    }
+
+    /// The parts answered the bytes told last with `miso`.
+    pub(crate) fn answered(&mut self, miso: &[u8]) {
+        self.waits = false;
+        let whole = self.run.as_mut().and_then(|run| run.whole.as_mut());
+        if let Some((_, bytes)) = whole.and_then(|whole| whole.heard.last_mut()) {
+            bytes.copy_from_slice(miso);
+        }
     }
 
     pub(crate) fn take_told(&mut self) -> std::vec::Drain<'_, Transfer> {
@@ -586,8 +629,9 @@ impl Spi {
     /// Whether something sees the outputs from `now` on. With `whole`, its pads, the next transfers
     /// are told whole. One told whole goes on by its edges when its pads change or something else
     /// comes to see them.
-    pub(crate) fn watch(&mut self, now: Tick, seen: bool, whole: Option<SpiPads>) {
-        self.whole = whole;
+    /// With `asks`, a part they go to answers them.
+    pub(crate) fn watch(&mut self, now: Tick, seen: bool, whole: Option<SpiPads>, asks: bool) {
+        (self.whole, self.asks) = (whole, asks);
         let told = self.run.as_ref().and_then(|run| run.whole.as_ref());
         let changed = told.is_some_and(|told| Some(told.pads) != whole);
         if changed {
@@ -640,11 +684,13 @@ impl Spi {
             run.keep(run.refill);
             run.fill(memory);
         }
+        let end = run.shift.end;
         if now >= run.shift.clock(run.shift.clocks) {
-            self.told.extend(run.tell(self.index, now, false));
+            self.tell(now, false);
         }
-        if now >= run.shift.end {
+        if let Some(run) = self.run.as_mut().filter(|_| now >= end) {
             run.shift.sample(now, self.miso);
+            run.hear();
             self.put();
             self.finish(memory);
         }
@@ -900,6 +946,7 @@ impl Spi {
                 out: Vec::new(),
                 clocks: 0,
                 from: 0,
+                heard: Vec::new(),
             });
         }
         if run.list.is_some() {

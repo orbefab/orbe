@@ -72,8 +72,8 @@ pub(crate) struct Band {
     pub(crate) volts: bool,
     /// The shortest high of a 1, on an input that reads a bit by the length of its high.
     pub(crate) one: Option<u64>,
-    /// The `CS`, active low, and `SCLK` of the bus this input is the clock or the data of.
-    pub(crate) bus: Option<[NetId; 2]>,
+    /// What it is to an SPI bus, and that bus's `CS`, active low, and `SCLK`.
+    pub(crate) bus: Option<(Pace, [NetId; 2])>,
 }
 
 impl Band {
@@ -577,20 +577,40 @@ struct Watched {
     paced: Option<Paced>,
 }
 
-/// An input a clock paces, on a bus that keeps its edges: `SCLK`, or the data it takes.
+/// What a part takes from an input of its SPI bus, and so when the level there counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// `SCLK`: each level it is driven to, by the time it is driven back.
+    Clock,
+    /// The data: at each rise of `SCLK`.
+    Data,
+    /// `CS`, active low: a low, at each rise of `SCLK`. A late release may drop bits that are no
+    /// byte yet, so it says nothing.
+    Select,
+    /// `DC`: at the last bit of each byte.
+    Byte,
+}
+
+/// An input a clock paces, on a bus that keeps its edges, and a `CS` or `DC` beside records.
 ///
 /// A line too slow for its clock holds no level either. What counts is what the typical part
 /// misses, so a slow line it reads right says nothing.
 #[derive(Clone)]
 struct Paced {
+    pace: Pace,
     line: Line,
-    cs: usize,
-    sclk: usize,
-    /// Whether the input is `SCLK` itself.
+    /// The columns of `CS` and `SCLK`, and the nets of their lines.
+    bus: [usize; 2],
+    nets: [Vec<NetId>; 2],
+    /// Whether `CS` reads low and `SCLK` high.
+    selected: bool,
     clock: bool,
-    /// The last step's end: the level the line was driven to, its volts and those of `SCLK` over
-    /// the chip's ground, and when.
-    last: Option<(bool, f64, f64, Time)>,
+    /// The bits of a byte so far.
+    bits: u8,
+    /// The last step's end: the level the line was driven to, its volts over the chip's ground, and
+    /// when. And whether a record ended there that took it.
+    last: Option<(bool, f64, Time)>,
+    taken: bool,
 }
 
 impl Paced {
@@ -603,22 +623,29 @@ impl Paced {
         v: f64,
         [gnd, fall, rise]: [f64; 3],
     ) -> Option<(InputKind, f64, Time)> {
-        let high = self.line.driven(cores, Drive::High);
-        if !high && !self.line.driven(cores, Drive::Low) {
-            self.last = None;
-            return None;
-        }
-        let sclk = row[self.sclk].get() - gnd;
-        let last = self.last.replace((high, v, sclk, at));
-        let (was, before, clock, when) = last.filter(|_| row[self.cs].get() - gnd <= fall)?;
-        let (drove, volts, when) = if self.clock {
-            (was != high).then_some((was, before, when))?
-        } else {
-            (clock <= rise && sclk > rise).then_some((high, v, at))?
+        let [cs, sclk] = self.bus.map(|column| row[column].get() - gnd);
+        let rose = !std::mem::replace(&mut self.clock, sclk > rise) && self.clock;
+        self.selected = cs <= fall;
+        self.bits = match (self.selected, rose) {
+            (false, _) => 0,
+            (true, true) => self.bits % 8 + 1,
+            (true, false) => self.bits,
         };
-        match drove {
-            true if volts <= rise => Some((InputKind::Rise, volts, when)),
-            false if volts > fall => Some((InputKind::Fall, volts, when)),
+        let high = self.line.driven(cores, Drive::High);
+        let now = (high || self.line.driven(cores, Drive::Low)).then_some((high, v, at));
+        let last = std::mem::replace(&mut self.last, now);
+        let counts = match self.pace {
+            _ if std::mem::take(&mut self.taken) => last,
+            Pace::Clock => last.filter(|last| self.selected && last.0 != high),
+            Pace::Data => now.filter(|_| self.selected && rose),
+            Pace::Select => now.filter(|_| rose),
+            Pace::Byte => now.filter(|_| rose && self.bits == 8),
+        };
+        match counts? {
+            (true, volts, when) if volts <= rise && self.pace != Pace::Select => {
+                Some((InputKind::Rise, volts, when))
+            }
+            (false, volts, when) if volts > fall => Some((InputKind::Fall, volts, when)),
             _ => None,
         }
     }
@@ -770,12 +797,16 @@ impl Inputs {
                     col: columns.net(band.net),
                     line: (drivers.pulses.iter()).position(|line| line.net == band.net),
                     floor,
-                    paced: band.bus.map(|[cs, sclk]| Paced {
+                    paced: band.bus.map(|(pace, bus)| Paced {
+                        pace,
                         line: Line::new(netlist, actives, &lines, band.net),
-                        cs: columns.net(cs),
-                        sclk: columns.net(sclk),
-                        clock: band.net == sclk,
+                        bus: bus.map(|net| columns.net(net)),
+                        nets: bus.map(|net| lines.line(net).to_vec()),
+                        selected: false,
+                        clock: true,
+                        bits: 0,
                         last: None,
+                        taken: false,
                     }),
                     band,
                     held: None,
@@ -818,6 +849,20 @@ impl Inputs {
             key: Vec::new(),
             bands,
             found: Vec::new(),
+        }
+    }
+
+    /// Notes an SPI record on `nets` that ended at the last sample, whose bytes no edge shows. A
+    /// record's own `CS` moves no pad.
+    pub(crate) fn recorded_spi(&mut self, nets: &crate::link::SpiNets) {
+        for paced in self.bands.iter_mut().filter_map(|w| w.paced.as_mut()) {
+            let on = |k: usize, net: Option<NetId>| net.is_some_and(|n| paced.nets[k].contains(&n));
+            paced.taken |= on(1, nets.sclk)
+                && match paced.pace {
+                    Pace::Clock | Pace::Data => false,
+                    Pace::Select => nets.cs.is_none(),
+                    Pace::Byte => on(0, nets.cs) || nets.cs.is_none() && paced.selected,
+                };
         }
     }
 
@@ -922,7 +967,8 @@ impl Inputs {
                 watched.high.break_span();
                 watched.low.break_span();
                 watched.train = Train::default();
-                (watched.paced.iter_mut()).for_each(|paced| paced.last = None);
+                (watched.paced.iter_mut())
+                    .for_each(|paced| (paced.last, paced.clock) = (None, true));
                 continue;
             }
             let [low, high, fall, rise] = watched.band.volts_at(supply);

@@ -164,6 +164,11 @@ pub struct Bmp280 {
 }
 
 impl Bmp280 {
+    /// The net of `CSB`, which is low for SPI.
+    pub(crate) fn chip_select(&self) -> NetId {
+        self.pins[CSB]
+    }
+
     /// The supply pins that power the part, `VDD` and `VDDIO`, each with its ground.
     pub(crate) fn supplies(&self) -> Vec<(NetId, NetId)> {
         vec![

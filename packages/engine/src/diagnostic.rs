@@ -1566,7 +1566,9 @@ pub enum Diagnostic {
     ///
     /// An SPI display that reads its bus by its edges, with `CS` low, also warns when `SCLK` has not
     /// reached the switch point of the level it is driven to by the time it is driven back, or
-    /// `DIN` by the rise of `SCLK` that takes its bit. `t_ps` and `volts` are the line's then.
+    /// `DIN` by the rise of `SCLK` that takes its bit. So does its `CS` that is driven low and has
+    /// not reached it by such a rise, or by a record's end, and its `DC` that has not by the last bit
+    /// of a byte, or by a record's end. `t_ps` and `volts` are the line's then.
     ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
@@ -1601,9 +1603,13 @@ pub enum Diagnostic {
     /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
     /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives a
     /// level. A line that a reset or a lost supply lets go doesn't count until the chip's program
-    /// drives it again. When the netlist has a `wiring`, the check judges only the nets it names,
-    /// which the scene reader writes for each net the maker wires, so a line inside one part's
-    /// design is left to that part.
+    /// drives it again. On a line that is not I2C, an edge no chip output drives, such as a rise
+    /// through a pull-up, counts only if the clock's next edge comes before the line settles,
+    /// within four times the edge's time with twice the wiring. So the rise of a pin with its
+    /// pull-up on after `SPI.end()` doesn't warn, and an open-drain clock with a weak pull-up does.
+    /// When the netlist has a `wiring`, the check judges only the nets it names, which the scene
+    /// reader writes for each net the maker wires, so a line inside one part's design is left to
+    /// that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///
@@ -4830,10 +4836,10 @@ impl Diagnostic {
                         "rose only to {volts} V at {at}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further"
                     )),
                     InputKind::Rise => Some(format!(
-                        "rose only to {volts} V by {at}, under its guaranteed high of {high} V, before the clock moved on, so its bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it rise in time"
+                        "rose only to {volts} V by {at}, under its guaranteed high of {high} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it rise in time"
                     )),
                     InputKind::Fall => Some(format!(
-                        "fell only to {volts} V by {at}, over its guaranteed low of {low} V, before the clock moved on, so its bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it fall in time"
+                        "fell only to {volts} V by {at}, over its guaranteed low of {low} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it fall in time"
                     )),
                 };
                 if let Some(slow) = slow {
