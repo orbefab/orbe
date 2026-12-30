@@ -320,6 +320,24 @@ fn keypad_viewer_channels_expose_all_16_keys_and_accept_clicks() {
     );
     run(&mut live, "release @pad.k4");
     run(&mut live, "step 40ms");
+
+    // A busy page's session takes one key's release and the next key's press at one moment, and
+    // the sketch still reads both keys.
+    for (cmd, key) in [("press", "k1"), ("release", "k1"), ("press", "k9")] {
+        let text = json!({ "id": 3, "cmd": cmd, "ref": format!("@pad.{key}") }).to_string();
+        let (reply, _) = viewer::answer(&mut live, &text);
+        assert!(reply.ok(), "{}", reply.text());
+        if key == "k1" && cmd == "press" {
+            run(
+                &mut live,
+                "step --until serial contains \"key=1\" --timeout 100ms",
+            );
+        }
+    }
+    run(
+        &mut live,
+        "step --until serial contains \"key=9\" --timeout 200ms",
+    );
     run(&mut live, "expect no diagnostics");
 
     // Bounce param forwards from keypad-4x4 to child keys (5 ms window).

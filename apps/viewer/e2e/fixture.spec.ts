@@ -868,12 +868,16 @@ test.describe("viewer page", () => {
       const before = await inputs.boundingBox();
       const cdp = await context.newCDPSession(page);
       const pressed = ["1", "5", "9", "2", "6"];
+      const times: string[] = [];
+      const note = async (what: string) => times.push(`${what} by ${Math.round(performance.now())} ms, simulated ${await textOf(page, "time")}`);
       for (const [k, name] of pressed.entries()) {
         const key = await page.getByRole("button", { name: `Press pad.k${name}`, exact: true }).boundingBox();
         if (key === null) throw new Error("the key has no box");
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: key.x + key.width / 2, y: key.y + key.height / 2 }] });
-        await expect(text).toContainText(new RegExp(pressed.slice(0, k + 1).map((each) => `key=${each}`).join("\\s+")), { timeout: 60_000 });
+        await note(`${name} down`);
+        await expect(text, times.join("\n")).toContainText(new RegExp(pressed.slice(0, k + 1).map((each) => `key=${each}`).join("\\s+")), { timeout: 60_000 });
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await note(`${name} up`);
         await page.waitForTimeout(150);
       }
       const keys = inputs.getByRole("button", { name: /^Press pad\./ });
