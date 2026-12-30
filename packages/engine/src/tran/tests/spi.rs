@@ -375,6 +375,7 @@ fn record_target_on(
         data: [net(netlist, mosi), net(netlist, miso), gnd, gnd],
         reset: None,
         miso: true,
+        clocked: None,
     };
     active::Chip {
         part: None,
@@ -395,6 +396,7 @@ fn record_target_on(
                 shifts: None,
                 cs_watch: None,
                 reset_watch: None,
+                edges: false,
             }),
             ..Takes::default()
         },

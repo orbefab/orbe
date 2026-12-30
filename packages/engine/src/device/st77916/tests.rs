@@ -50,6 +50,7 @@ impl Core {
             data: lanes(),
             reset: Some(WATCH_RST),
             miso: true,
+            clocked: None,
         };
         Core {
             native: Native::new(

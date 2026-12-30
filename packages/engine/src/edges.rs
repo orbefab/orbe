@@ -202,14 +202,7 @@ struct EdgeLimit {
 /// clean. One that fails with this much is near.
 pub const LONG_WIRING: f64 = 2.0;
 
-/// Whether every net of the line of `net` the check would judge passes it with room, for a
-/// line that may run as records, whose edges the check then never sees. Each net the maker
-/// wires, off the fixed rails, is held to a quarter of `shortest`, the shortest gap in seconds
-/// its clock can have, with [`LONG_WIRING`] times its wiring, so the edges would neither warn
-/// nor be near. Its resistance is at most `drive`, the weaker stage of the pin on `net` that
-/// drives the line, plus the line's resistors between `net` and it, as a network with nothing
-/// else on it, since a path to a rail or to a load only lowers it. Its capacitance counts a
-/// pin of each chip on it.
+/// Whether [`quickest`] allows the line of `net` a clock whose shortest gap is `shortest` seconds.
 pub(crate) fn settles(
     netlist: &Netlist,
     lines: &NetLines,
@@ -217,11 +210,30 @@ pub(crate) fn settles(
     drive: f64,
     shortest: f64,
 ) -> bool {
+    quickest(netlist, lines, net, drive).is_some_and(|gap| gap <= shortest)
+}
+
+/// Second, the shortest gap a clock may have for every net of the line of `net` the check would
+/// judge to pass it with room, for a line that may run as records, whose edges the check then
+/// never sees. Each net the maker wires, off the fixed rails, is held to a quarter of that gap,
+/// with [`LONG_WIRING`] times its wiring, so the edges would neither warn nor be near. `None`
+/// where a resistor on the line has no fixed value. Its resistance is at most `drive`, the weaker stage of the pin on `net` that
+/// drives the line, plus the line's resistors between `net` and it, as a network with nothing
+/// else on it, since a path to a rail or to a load only lowers it. Its capacitance counts a
+/// pin of each chip on it, and each capacitor on the line in full, which is at least what slows
+/// this net.
+pub(crate) fn quickest(netlist: &Netlist, lines: &NetLines, net: NetId, drive: f64) -> Option<f64> {
     let line = lines.line(net);
     let n = line.len();
     let index = |n: NetId| line.binary_search(&n).ok();
     let mut g = vec![0.0; n * n];
+    let mut loads = 0.0;
     for (_, part) in netlist.parts() {
+        if let Model::Capacitor(capacitor) = &part.model
+            && capacitor.pins.iter().any(|&pin| index(pin).is_some())
+        {
+            loads += capacitor.capacitance.si.get();
+        }
         let Model::Resistor(resistor) = &part.model else {
             continue;
         };
@@ -229,7 +241,7 @@ pub(crate) fn settles(
             continue;
         };
         let crate::world::Param::Fixed(value) = &resistor.resistance else {
-            return false;
+            return None;
         };
         let s = 1.0 / value.si.get();
         g[a * n + a] += s;
@@ -247,9 +259,9 @@ pub(crate) fn settles(
         }
     }
     g[source * n + source] = 1.0;
-    (0..n)
+    let gaps = (0..n)
         .filter(|&k| !lines.fixed(line[k]) && netlist.wired(line[k]))
-        .all(|k| {
+        .map(|k| {
             let at = line[k];
             // With a unit current into the net, its voltage is its resistance to the driving net.
             let between = if k == source {
@@ -267,9 +279,10 @@ pub(crate) fn settles(
                 })
                 .map(|(id, _)| netlist.pin_farads(id).unwrap_or(PIN_FARADS))
                 .sum();
-            let farads = pins + LONG_WIRING * netlist.wiring(at);
-            TO_THRESHOLD * (drive + between) * farads <= shortest / 4.0
-        })
+            let farads = pins + loads + LONG_WIRING * netlist.wiring(at);
+            4.0 * TO_THRESHOLD * (drive + between) * farads
+        });
+    Some(gaps.fold(0.0, f64::max))
 }
 
 /// A chip's data pin and the clock pin that clocks it, by pin name. A data pin in [`BESIDE`]

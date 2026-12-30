@@ -868,12 +868,16 @@ test.describe("viewer page", () => {
       const before = await inputs.boundingBox();
       const cdp = await context.newCDPSession(page);
       const pressed = ["1", "5", "9", "2", "6"];
+      const times: string[] = [];
+      const note = async (what: string) => times.push(`${what} by ${Math.round(performance.now())} ms, simulated ${await textOf(page, "time")}`);
       for (const [k, name] of pressed.entries()) {
         const key = await page.getByRole("button", { name: `Press pad.k${name}`, exact: true }).boundingBox();
         if (key === null) throw new Error("the key has no box");
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: key.x + key.width / 2, y: key.y + key.height / 2 }] });
-        await expect(text).toContainText(new RegExp(pressed.slice(0, k + 1).map((each) => `key=${each}`).join("\\s+")), { timeout: 60_000 });
+        await note(`${name} down`);
+        await expect(text, times.join("\n")).toContainText(new RegExp(pressed.slice(0, k + 1).map((each) => `key=${each}`).join("\\s+")), { timeout: 60_000 });
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await note(`${name} up`);
         await page.waitForTimeout(150);
       }
       const keys = inputs.getByRole("button", { name: /^Press pad\./ });
@@ -885,6 +889,50 @@ test.describe("viewer page", () => {
       expect(over).toBeGreaterThan(0);
       expect(left).toBeLessThan(2);
       expect(shows).toBeGreaterThanOrEqual(20);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("on a busy phone, a tap whose click comes late is one press, and the next key is read", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 416, height: 572 }, hasTouch: true, isMobile: true });
+    try {
+      await startCards(context, ["inputs", "serial"]);
+      // The browser makes the click as the finger lifts, and this page gets it only after 200 ms.
+      await context.addInitScript(() => {
+        window.addEventListener(
+          "click",
+          (event) => {
+            if (!event.isTrusted || !(event.target as Element).closest("[data-testid=hold-to-press]")) return;
+            event.stopPropagation();
+            const { target, detail, timeStamp } = event;
+            const late = new PointerEvent("click", { bubbles: true, cancelable: true, detail });
+            Object.defineProperty(late, "timeStamp", { value: timeStamp });
+            setTimeout(() => target?.dispatchEvent(late), 200);
+          },
+          { capture: true }
+        );
+      });
+      const page = await context.newPage();
+      await page.goto(`${host.base}/?block=nano-keypad`);
+      await expect(page.getByTestId("play")).toBeVisible({ timeout: 60_000 });
+      await play(page);
+      const text = page.getByTestId("serial").locator("pre");
+      await expect(text).toContainText("ready", { timeout: 60_000 });
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      let read = "ready";
+      for (const name of ["5", "9"]) {
+        const key = await page.getByRole("button", { name: `Press pad.k${name}`, exact: true }).boundingBox();
+        if (key === null) throw new Error("the key has no box");
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: key.x + key.width / 2, y: key.y + key.height / 2 }] });
+        read += ` key=${name}`;
+        await expect(text).toHaveText(read, { timeout: 30_000 });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        // Past the late click, and past the hold it would start.
+        await page.waitForTimeout(400);
+      }
+      await expect(text).toHaveText(read);
     } finally {
       await context.close();
     }

@@ -3,7 +3,7 @@ use orbe_model::Time;
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, CurrentLimitExcursion, Diagnostic, Excursion, Feature, FirmwareRule,
-    InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork, ProtocolRule,
+    InputKind, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork, ProtocolRule,
     ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
     TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, VoltageLimit,
     WaveformRule, WorldRule,
@@ -184,7 +184,7 @@ fn samples() -> Vec<Diagnostic> {
             pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
             volts: 3.3,
-            peak: false,
+            kind: InputKind::Held,
             low: 0.8,
             high: 3.5,
             fall: 1.65,
@@ -226,6 +226,7 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(7_000),
             peripheral: "RMT",
             kind: LinkKind::Pulses,
+            clock_hz: None,
         },
         Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
             pin: Ref::Pin(name("u1"), name("GPIO38")),

@@ -1,6 +1,6 @@
 //! A colour TFT controller on 4-wire SPI as a device. One model runs the controllers that share
 //! the MIPI DCS commands, and a [`Table`] row per chip sizes its frame memory and names what only
-//! that chip has. The host's SPI engine gives it each transaction on its bus, and its PWM pin
+//! that chip has. The host's SPI engine gives it each transaction on its bus, or each byte its pins' edges bring, and its PWM pin
 //! each duty on `BL`. It reads `DC`, `RST` and its supply through watches and drives no pin.
 //!
 //! Each byte is a command while `DC` reads low and a parameter or pixel byte of the last command
@@ -30,11 +30,7 @@ pub(crate) const WATCH_RST: usize = 1;
 pub(crate) const WATCH_VCC: usize = 2;
 pub(crate) const WATCH_CS: usize = 3;
 pub(crate) const WATCH_SCLK: usize = 4;
-
-/// `SCLK` rises this many times with `CS` low and no record between, one byte's clocks, before
-/// the panel says it cannot read them. A single edge, such as a host setting its clock's idle
-/// level, is no byte.
-const BARE_CLOCKS: u8 = 8;
+pub(crate) const WATCH_DIN: usize = 5;
 
 /// Rows of the frame memory in one page. A copy copies only the pages a write touched.
 const BAND_ROWS: usize = 8;
@@ -121,10 +117,6 @@ const BUS: &str = "bus";
 /// Partial or idle mode, a MADCTL that sets a refresh order bit, or an LCMCTRL that flips the
 /// gate scan. The model stores each and shows the picture without it.
 const PANEL_MODE: &str = "panel_mode";
-/// A byte's clocks on `SCLK` with `CS` low and no record, as bit-banged SPI gives. The model
-/// reads records only.
-const BIT_BANG: &str = "bit_bang";
-
 /// One controller's row: what sets it apart from the others the model runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Table {
@@ -327,10 +319,6 @@ struct Controller {
     reset: bool,
     /// `DC` reads high.
     data: bool,
-    /// `SCLK` reads high.
-    clock: bool,
-    /// How often `SCLK` rose with `CS` low since `CS` was last high or a record came.
-    bare: u8,
     registers: Registers,
     open: Open,
     waits: Waits,
@@ -593,8 +581,6 @@ impl<C: Sheet> Device for Tft<C> {
                 powered: false,
                 reset: false,
                 data: false,
-                clock: false,
-                bare: 0,
                 registers: Registers::power_on(&table),
                 open: Open::Idle,
                 waits: Waits::after_reset(Time::ZERO, &table),
@@ -627,23 +613,10 @@ impl<C: Sheet> Device for Tft<C> {
     /// controller off, and rising back to it is a power-on reset whose waits start there. `RST`
     /// going low, while powered, resets the registers and drops an open command with no row,
     /// and its waits start when it goes high. The frame memory keeps its pixels through it.
-    /// A byte's clocks on `SCLK` with `CS` low and no record are bits it cannot read, which
-    /// are feature `bit_bang`.
-    fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
+    fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
         let table = C::TABLE;
         let powered = levels.high(WATCH_VCC);
         let controller = &mut self.controller;
-        let clock = levels.high(WATCH_SCLK);
-        let rose = clock && !controller.clock;
-        controller.clock = clock;
-        if levels.high(WATCH_CS) {
-            controller.bare = 0;
-        } else if rose && powered && !controller.reset {
-            controller.bare = controller.bare.saturating_add(1);
-            if controller.bare == BARE_CLOCKS {
-                cx.unmodeled(BIT_BANG, at);
-            }
-        }
         if powered != controller.powered {
             if controller.powered {
                 self.frame.clear();
@@ -745,7 +718,6 @@ impl<C: Sheet> SpiTarget for Tft<C> {
         if !self.controller.powered {
             return;
         }
-        self.controller.bare = 0;
         let bits: u32 = spi.phases.iter().map(|phase| u32::from(phase.bits)).sum();
         let one_lane = spi.phases.iter().all(|phase| phase.lanes == Lanes::One)
             && (spi.data.is_empty() || spi.lanes == Lanes::One);

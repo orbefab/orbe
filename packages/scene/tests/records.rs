@@ -196,3 +196,66 @@ fn a_nanos_bus_reads_the_same_as_records_and_on_its_edges() {
         }
     }
 }
+
+/// Runs `netlist` through each of `stops`, in picoseconds: the glass of the display `lcd__display`
+/// at each stop of `at`, and each warning's code.
+fn pictures(netlist: &Value, blobs: &Blobs, stops: &[u64], at: &[u64]) -> (Vec<Vec<u8>>, Value) {
+    let json = serde_json::to_vec(netlist).unwrap();
+    let mut session = Session::open_json(&json, blobs).unwrap();
+    let mut glass = Vec::new();
+    for &stop in stops {
+        let status = session.advance_to(Time::from_ps(stop));
+        assert_eq!(status, Status::Running, "{:?}", session.fault());
+        if at.contains(&stop) {
+            let display = session
+                .display(&Name::new("lcd__display").unwrap())
+                .unwrap();
+            glass.push(display.pixels());
+        }
+    }
+    let warned = (session.diagnostics().into_iter()).map(|w| json!([w.code(), w.refs()]));
+    (glass, warned.collect())
+}
+
+/// 22 pF on a display's clock or data line, a scope probe's worth, changes no pixel, half way
+/// through the picture and at its end, and neither does a run cut into uneven steps.
+#[test]
+fn a_small_capacitor_or_a_cut_run_changes_no_pixel_of_a_picture() {
+    for (block, half, end) in [
+        ("nano-lcd-st7789", 885, 960),
+        ("devkitc-lcd-st7789", 655, 720),
+    ] {
+        let scene = common::repo().join("blocks").join(block);
+        let read = orbe_scene::read(&Files::disk(), &scene.join("scene.jsonc")).unwrap();
+        let bare: Value = serde_json::from_str(&read.json).unwrap();
+        let at = [half * MS, end * MS];
+        let want = pictures(&bare, &read.blobs, &at, &at);
+        let lit = |glass: &[u8]| glass.chunks(4).filter(|p| p[..3] != [0; 3]).count();
+        let [first, last] = [0, 1].map(|k| lit(&want.0[k]));
+        assert!(0 < first && first < last, "{block}: {first} and {last} lit");
+        for pin in ["SCLK", "DIN"] {
+            let mut loaded = bare.clone();
+            let parts = loaded["parts"].as_array_mut().unwrap();
+            let line = (parts.iter())
+                .find(|part| part["name"] == "lcd__display")
+                .unwrap();
+            let line = line["pins"][pin].clone();
+            parts.push(json!({
+                "name": "probe", "kind": "capacitor", "pins": { "a": line, "b": "GND" },
+                "capacitance": { "value": 22e-12, "unit": "F" }, "initial": null,
+            }));
+            let mut cuts: Vec<u64> = (0..40)
+                .map(|n| (half - 20) * MS + n * 987_654_321)
+                .collect();
+            cuts.extend(at);
+            cuts.sort_unstable();
+            let got = pictures(&loaded, &read.blobs, &cuts, &at);
+            assert!(
+                got == want,
+                "{block} with 22 pF on {pin}: {} and {}",
+                got.1,
+                want.1
+            );
+        }
+    }
+}

@@ -4,37 +4,45 @@ export interface HoldTarget {
   release(): void;
 }
 
+/** `at` is each event's `timeStamp`, when the browser made it. A busy page gets it later. */
 export interface HoldGesture {
   keyDown(key: string, repeat: boolean): void;
   keyUp(key: string): void;
-  pointerDown(id: number, button: number): void;
-  /** `onControl` is true when this pointerup's target is the control, so its click follows. */
-  pointerEnd(id: number, onControl: boolean): void;
+  pointerDown(id: number, button: number, at: number): void;
+  /** `onControl` is true when the pointer lifted on the control, so its click may follow. */
+  pointerEnd(id: number, onControl: boolean, at: number): void;
   /** The pointer left the control while down. Its pointerup can still land on the control. */
   pointerLeave(id: number): void;
   /** The focus went elsewhere, as when another finger takes a slider. Only a key needs it. */
   blur(): void;
   /** The window blurred, or the page was hidden. */
   drop(): void;
-  click(): void;
+  /** `detail` is the click's own count, 0 when no pointer made it. */
+  click(detail: number, at: number): void;
 }
 
-/** How long a click with no pointer or key before it holds the button. */
+/** How long a click with no pointer before it holds the button, in ms. */
 const CLICK_MS = 300;
+/** The most between the making of a pointer's lift and of its click, in ms. Chrome gives both one
+ * time, and Firefox makes a finger's click about 0.2 s later. */
+const OWN_CLICK_MS = 1000;
+/** A pointer down for less than this, in ms, is no hand. TalkBack in Chrome and VoiceOver in Safari
+ * press a control with a pointerdown, a pointerup and a click made at once. */
+const HAND_MS = 20;
 
 /** Holds the circuit button while Space, Enter or a pointer is down, and releases it when that
- * gesture ends or {@link HoldGesture.drop} runs. The click the browser fires for that pointer
- * or key is ignored, so it does not press twice. A click after that, or a click with no pointer
- * or key before it, presses for {@link CLICK_MS}. A blur while a pointer is still down keeps
- * the click that follows ignored. A blur while only a key is down does not. */
+ * gesture ends or {@link HoldGesture.drop} runs. The click the browser fires for a pointer is
+ * ignored however late it comes, so a tap does not press twice. It is told by its `detail` and by
+ * when it was made, since Safari gives it another pointer's id. Any other click, as a voice command
+ * or a script makes, presses for {@link CLICK_MS}, and so does a screen reader's pointer. */
 export function holdGesture(target: HoldTarget): HoldGesture {
   let down = 0;
   const keys = new Set<string>();
-  const pointers = new Set<number>();
-  /** The click that belongs to the pointer or key that just ended. */
-  let oweClick = false;
+  /** When each pointer that is down went down. */
+  const pointers = new Map<number, number>();
+  /** When a pointer last lifted on the control. */
+  let lifted = Number.NEGATIVE_INFINITY;
   let clickTimer: ReturnType<typeof setTimeout> | undefined;
-  let settle: ReturnType<typeof setTimeout> | undefined;
 
   const press = () => {
     down += 1;
@@ -46,31 +54,18 @@ export function holdGesture(target: HoldTarget): HoldGesture {
     if (down === 0) target.release();
   };
   const cancelClick = () => {
-    if (clickTimer === undefined) return;
+    if (clickTimer === undefined) return false;
     clearTimeout(clickTimer);
     clickTimer = undefined;
+    return true;
   };
-  const cancelSettle = () => {
-    if (settle === undefined) return;
-    clearTimeout(settle);
-    settle = undefined;
-  };
-  /** This pointer or key owns the click fired for it. A click after this turn does not. */
-  const ownClick = () => {
-    oweClick = true;
-    cancelSettle();
-  };
-  const settleClick = () => {
-    cancelSettle();
-    settle = setTimeout(() => {
-      settle = undefined;
-      if (down === 0 && keys.size === 0 && pointers.size === 0) oweClick = false;
-    }, 0);
-  };
-  /** Nothing is held, so a click from here on is a new one. */
-  const releaseClick = () => {
-    oweClick = false;
-    cancelSettle();
+  /** Lets go of one hold after {@link CLICK_MS}, and at once of one that already waited to. */
+  const releaseSoon = () => {
+    if (cancelClick()) releaseOne();
+    clickTimer = setTimeout(() => {
+      clickTimer = undefined;
+      releaseOne();
+    }, CLICK_MS);
   };
 
   const gesture: HoldGesture = {
@@ -78,35 +73,26 @@ export function holdGesture(target: HoldTarget): HoldGesture {
       if (key !== " " && key !== "Enter") return;
       if (repeat || keys.has(key)) return;
       keys.add(key);
-      ownClick();
       press();
     },
     keyUp(key) {
-      if (!keys.delete(key)) return;
-      releaseOne();
-      if (keys.size === 0 && pointers.size === 0) settleClick();
+      if (keys.delete(key)) releaseOne();
     },
-    pointerDown(id, button) {
+    pointerDown(id, button, at) {
       if (button !== 0 || pointers.has(id)) return;
-      pointers.add(id);
-      ownClick();
+      pointers.set(id, at);
       press();
     },
-    pointerEnd(id, onControl) {
-      if (pointers.delete(id)) releaseOne();
-      // A pointerup on the control is followed by its click. A pointerup anywhere else is not,
-      // so the next click is a new press.
-      if (onControl) {
-        oweClick = true;
-        settleClick();
-        return;
-      }
-      if (pointers.size === 0 && keys.size === 0) releaseClick();
+    pointerEnd(id, onControl, at) {
+      if (onControl) lifted = at;
+      const since = pointers.get(id);
+      if (since === undefined) return;
+      pointers.delete(id);
+      if (onControl && at - since < HAND_MS) releaseSoon();
+      else releaseOne();
     },
     pointerLeave(id) {
-      if (!pointers.delete(id)) return;
-      oweClick = true;
-      releaseOne();
+      if (pointers.delete(id)) releaseOne();
     },
     blur() {
       if (pointers.size === 0) return gesture.drop();
@@ -114,28 +100,17 @@ export function holdGesture(target: HoldTarget): HoldGesture {
       keys.clear();
     },
     drop() {
-      // A pointer that was still down owns the click that follows. A key does not, and neither
-      // does a pointer that had already left.
-      oweClick = pointers.size > 0;
       keys.clear();
       pointers.clear();
       cancelClick();
-      cancelSettle();
       if (down === 0) return;
       down = 0;
       target.release();
     },
-    click() {
-      if (oweClick || down > 0) {
-        oweClick = false;
-        cancelSettle();
-        return;
-      }
+    click(detail, at) {
+      if (down > 0 || (detail > 0 && at - lifted < OWN_CLICK_MS)) return;
       press();
-      clickTimer = setTimeout(() => {
-        clickTimer = undefined;
-        releaseOne();
-      }, CLICK_MS);
+      releaseSoon();
     },
   };
   return gesture;
