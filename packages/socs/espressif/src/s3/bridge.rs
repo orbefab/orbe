@@ -97,6 +97,7 @@ pub struct Bridge {
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
     drove: Drove,
+    i2c_used: crate::UsedI2c,
 }
 
 /// How long after its reset the chip counts as past its system start-up without a FreeRTOS tick
@@ -130,6 +131,7 @@ impl Clone for Bridge {
             flash_free: self.flash_free,
             ran: self.ran,
             drove: self.drove,
+            i2c_used: self.i2c_used,
         }
     }
 
@@ -160,6 +162,7 @@ impl Clone for Bridge {
             flash_free,
             ran,
             drove,
+            i2c_used,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -186,6 +189,7 @@ impl Clone for Bridge {
         *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
+        *i2c_used = source.i2c_used;
     }
 }
 
@@ -271,6 +275,7 @@ impl Bridge {
             flash_free: None,
             ran: false,
             drove: Drove::default(),
+            i2c_used: crate::UsedI2c::default(),
         };
         bridge.refresh();
         bridge.redraw();
@@ -875,6 +880,9 @@ impl Bridge {
             ..self.drove_by_now()
         };
         self.archive_before_reset(at);
+        self.chip
+            .i2c_used()
+            .for_each(|pair| self.i2c_used.push(pair));
         self.cut_i2c(at);
         let busy = self.chip.flash_busy_until(self.to_tick(at));
         self.flash_free = busy.map(|until| self.tick_time(until));
@@ -894,6 +902,9 @@ impl Bridge {
             ..self.drove_by_now()
         };
         self.archive_before_reset(at);
+        self.chip
+            .i2c_used()
+            .for_each(|pair| self.i2c_used.push(pair));
         self.cut_i2c(at);
         self.chip.go_down();
         self.queue_console(at);
@@ -991,6 +1002,14 @@ impl Mcu for Bridge {
 
     fn drove_since_reset(&self, output: usize) -> bool {
         self.drove.since_reset(output, &self.image, self.program())
+    }
+
+    fn i2c_buses(&self) -> Vec<[usize; 2]> {
+        let mut all = self.i2c_used;
+        self.chip.i2c_used().for_each(|pair| all.push(pair));
+        (all.slice().iter())
+            .filter_map(|&(scl, sda)| Some([self.output(scl)?, self.output(sda)?]))
+            .collect()
     }
 
     fn sampling(&self) -> u32 {

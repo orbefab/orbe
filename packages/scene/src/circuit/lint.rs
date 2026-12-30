@@ -1666,27 +1666,45 @@ fn doubtful_power(s: &Scope, out: &mut Findings) {
     power_wires(s, false, out);
 }
 
-/// A part with one line of its I2C bus on a board's pin and nothing that talks on the other.
+/// A part with one line of its I2C bus wired to a board's pin (or another circuit) while the
+/// other is open or wired straight to a supply or ground.
 fn half_wired_i2c(s: &Scope, out: &mut Findings) {
-    for (name, net) in orbe_engine::half_wired_i2c(s.engine) {
+    use orbe_engine::I2cLineOn;
+    for open in orbe_engine::half_wired_i2c(s.engine) {
+        let name = open.part;
         let of = s.tops.iter().find(|(instance, ..)| instance.name == name);
         let &(instance, id, part) = of.expect("an engine part sits in a scene part");
-        let on = |root| s.on_net(root, net);
-        let Some((wired, pins)) = pins_on(s, (id, part), on, &BTreeSet::new()) else {
+        let on = |root| s.on_net(root, open.net);
+        let target = BTreeSet::from([open.pin]);
+        let Some((wired, pins)) = pins_on(s, (id, part), on, &target) else {
             continue;
         };
         let pin = pins[0];
-        let found = match wired {
-            true => format!("`{name}.{pin}` is wired, and that wire reaches no board"),
-            false => format!("`{name}` has no wire on {pin}"),
+        let wire = format!(
+            "wire it, as [\"{name}.{pin}\", \"<board>.<pin>\"], to the pin the sketch uses"
+        );
+        let (found, hint) = match open.on {
+            I2cLineOn::Open => (
+                match wired {
+                    true => format!("`{name}.{pin}` is wired, and that wire reaches no board"),
+                    false => format!("`{name}` has no wire on {pin}"),
+                },
+                wire,
+            ),
+            I2cLineOn::Ground => (
+                format!("`{name}.{pin}` is wired to ground"),
+                format!("take `{name}.{pin}` off ground and {wire}"),
+            ),
+            I2cLineOn::Supply => (
+                format!("`{name}.{pin}` is wired to a supply"),
+                format!("take `{name}.{pin}` off the supply and {wire}"),
+            ),
         };
         out.push_about(
             Code::Lint(Lint::Unconnected),
             instance.name_span,
             format!("{found}, so `{name}` never answers on I2C"),
-            format!(
-                "wire it, as [\"{name}.{pin}\", \"<board>.<pin>\"], to the pin the sketch uses"
-            ),
+            hint,
             s.pin_refs(id, pin),
         );
     }

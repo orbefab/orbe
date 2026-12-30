@@ -1601,6 +1601,21 @@ impl Session {
         Some(mcu.drove(output))
     }
 
+    /// Miswired I2C targets found from what the firmware's chips drove, together with `(board, net)`
+    /// pins of active I2C buses already explained so they are not repeated as unwired pins.
+    pub fn i2c_miswired(
+        &self,
+    ) -> (
+        Vec<crate::mcu::i2c_records::MiswiredI2c>,
+        Vec<(String, String)>,
+    ) {
+        crate::mcu::i2c_records::miswired_i2c(
+            &self.circuit.netlist,
+            &self.circuit.actives,
+            self.actives.cores(),
+        )
+    }
+
     /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
     /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
     /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a

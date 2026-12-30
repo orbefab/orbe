@@ -424,7 +424,10 @@ pub fn open_power(
         .filter(|(_, way)| way.ohm <= FEED_OHM)
         .map(|(net, way)| (net, way.to, Through::of(&netlist.part(way.part).model)));
     let mut outlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
-    for (from, to, through) in whole_out.chain(near_out).filter(|&(from, to, _)| from != to) {
+    for (from, to, through) in whole_out
+        .chain(near_out)
+        .filter(|&(from, to, _)| from != to)
+    {
         outlets[from].push((to, through));
     }
     let sinks: BTreeSet<usize> = std::iter::once(ground)

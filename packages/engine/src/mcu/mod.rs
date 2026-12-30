@@ -636,6 +636,10 @@ impl Mcu {
         each!(self, host => host.mcu.drove_since_reset(output))
     }
 
+    pub(crate) fn i2c_buses(&self) -> Vec<[usize; 2]> {
+        each!(self, host => host.mcu.i2c_buses())
+    }
+
     #[inline]
     pub(crate) fn held_level(&self) -> [f64; 2] {
         each!(self, host => host.held.map_or([0.0; 2], |held| held.shares))

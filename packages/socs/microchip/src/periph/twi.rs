@@ -249,6 +249,8 @@ pub(crate) struct Twi {
     vec: u8,
     out: VecDeque<I2cStamp>,
     twamr: u8,
+    /// Whether this master started a transfer since power-on.
+    ran: bool,
     /// The bus runs as records, as the host armed it. Boxed, so the TWI stays within the size
     /// the device enum allows.
     rec: Option<Box<Records>>,
@@ -410,8 +412,13 @@ impl Twi {
             vec: cfg.vec,
             out: VecDeque::new(),
             twamr: 0,
+            ran: false,
             rec: None,
         }
+    }
+
+    pub(crate) fn ran(&self) -> bool {
+        self.ran
     }
 
     /// Arms, replaces or disarms the bus as records.
@@ -973,6 +980,7 @@ impl Twi {
         };
         match action {
             Action::Start { repeated } => {
+                self.ran = true;
                 if repeated {
                     self.at(Step::RestartSda, at + data);
                 } else if self.busy {

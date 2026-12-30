@@ -300,8 +300,17 @@ fn a_shared_forgotten_ground_is_named_once_as_a_problem() {
             "{}",
             lint.stdout
         );
-        assert!(lint.stdout.contains(&format!("warning[scene.unconnected]: {want}\n")), "{}", lint.stdout);
-        assert!(lint.stdout.contains("\n1 build problem;"), "{}", lint.stdout);
+        assert!(
+            lint.stdout
+                .contains(&format!("warning[scene.unconnected]: {want}\n")),
+            "{}",
+            lint.stdout
+        );
+        assert!(
+            lint.stdout.contains("\n1 build problem;"),
+            "{}",
+            lint.stdout
+        );
     }
 }
 
@@ -751,6 +760,294 @@ fn an_i2c_part_with_one_line_open_is_a_seen_line_and_a_lint() {
     // A module on nothing but its supply may be left so.
     let neither = nano(true, bmp, power);
     assert!(!seen(&neither).iter().any(|fact| fact.contains("I2C")));
+    // An unused part with one line tied to 3V3 or GND and the other open stays quiet.
+    for rail in ["nano.3V3", "nano.GND"] {
+        let unused = open(&format!(r#"["{rail}", "u.SCL"]"#));
+        assert!(
+            !seen(&unused).iter().any(|fact| fact.contains("I2C")),
+            "{rail}"
+        );
+    }
+}
+
+/// An I2C line wired straight to a supply or ground is named in `orbe check` and `orbe test`,
+/// without repeating the unwired board pin in `orbe test`.
+#[test]
+fn an_i2c_line_on_a_rail_or_ground_is_named_without_repeating_the_board_pin() {
+    let run_block = |id: &str, board: &str, ms: u32, edits: &[(&str, &str)]| {
+        let dir = block(id, edits);
+        let test = format!("open\nstep {ms}ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        dir
+    };
+    let cases = [
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c8""#, r#""bb.c2""#)]),
+            "`oled.SDA` is wired to a supply, so `oled` never answers on I2C",
+        ),
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c8""#, r#""bb.c14""#)]),
+            "`oled.SDA` is wired to ground, so `oled` never answers on I2C",
+        ),
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c9""#, r#""bb.c2""#)]),
+            "`oled.SCL` is wired to a supply, so `oled` never answers on I2C",
+        ),
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c9""#, r#""bb.c14""#)]),
+            "`oled.SCL` is wired to ground, so `oled` never answers on I2C",
+        ),
+        (
+            run_block(
+                "nano-plant-light",
+                "nano",
+                300,
+                &[(r#"["bb.a8", "clock.SDA""#, r#"["bb.a2", "clock.SDA""#)],
+            ),
+            "`clock.SDA` is wired to a supply, so `clock` never answers on I2C",
+        ),
+        (
+            run_block(
+                "nano-plant-light",
+                "nano",
+                300,
+                &[(r#"["bb.a8", "clock.SDA""#, r#"["bb.X1", "clock.SDA""#)],
+            ),
+            "`clock.SDA` is wired to ground, so `clock` never answers on I2C",
+        ),
+        (
+            run_block(
+                "esp32-bmp280-oled",
+                "board",
+                250,
+                &[(r#""bb.j13""#, r#""bb.Y20""#)],
+            ),
+            "`mod.SDA` is wired to a supply, so `mod` never answers on I2C",
+        ),
+        (
+            run_block(
+                "esp32-bmp280-oled",
+                "board",
+                250,
+                &[(r#""bb.j13""#, r#""bb.Z20""#)],
+            ),
+            "`mod.SDA` is wired to ground, so `mod` never answers on I2C",
+        ),
+        (
+            run_block(
+                "devkitc-gy-bmp280",
+                "board",
+                360,
+                &[(r#""bb.j11""#, r#""bb.j21""#)],
+            ),
+            "`mod.SDA` is wired to a supply, so `mod` never answers on I2C",
+        ),
+        (
+            run_block(
+                "devkitc-gy-bmp280",
+                "board",
+                360,
+                &[(r#""bb.j11""#, r#""bb.i1""#)],
+            ),
+            "`mod.SDA` is wired to ground, so `mod` never answers on I2C",
+        ),
+    ];
+    for (dir, want) in cases {
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let line = format!("warning[scene.unconnected]: {want}\n");
+        assert!(lint.stdout.contains(&line), "{want}: {}", lint.stdout);
+        let found = seen(&dir);
+        assert!(found.iter().any(|fact| fact == want), "{want}: {found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|fact| fact.starts_with("the sketch drove ")),
+            "{want}: repeated unwired board pin: {found:?}"
+        );
+    }
+}
+
+/// An I2C line on the wrong GPIO pin, SDA and SCL swapped, or a powered module with neither line
+/// wired while the sketch runs I2C are each named once in `orbe test`, and right builds stay quiet.
+#[test]
+fn an_i2c_line_on_the_wrong_pin_or_swapped_or_neither_is_named() {
+    let run_block = |id: &str, board: &str, ms: u32, edits: &[(&str, &str)]| {
+        let dir = block(id, edits);
+        let test = format!("open\nstep {ms}ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        dir
+    };
+    let cases = [
+        // Wrong GPIO pin (single module and two-module bus, all three boards).
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c8""#, r#""bb.c7""#)]),
+            "`oled.SDA` is wired to `nano.A3`, not `nano.A4`, so `oled` never answers on I2C",
+        ),
+        (
+            run_block("nano-oled", "nano", 270, &[(r#""bb.c9""#, r#""bb.c7""#)]),
+            "`oled.SCL` is wired to `nano.A3`, not `nano.A5`, so `oled` never answers on I2C",
+        ),
+        (
+            run_block(
+                "nano-plant-light",
+                "nano",
+                300,
+                &[(r#"["bb.a8", "clock.SDA""#, r#"["bb.a7", "clock.SDA""#)],
+            ),
+            "`clock.SDA` is wired to `nano.A3`, not `nano.A4`, so `clock` never answers on I2C",
+        ),
+        (
+            run_block(
+                "esp32-bmp280-oled",
+                "board",
+                250,
+                &[(r#""bb.j13""#, r#""bb.j11""#)],
+            ),
+            "`oled.SDA` and `mod.SDA` are wired to `board.GPIO25`, not `board.GPIO32`, so they never answer on I2C",
+        ),
+        (
+            run_block(
+                "devkitc-gy-bmp280",
+                "board",
+                360,
+                &[(r#""bb.j11""#, r#""bb.j19""#)],
+            ),
+            "`mod.SDA` is wired to `board.GPIO4`, not `board.GPIO8`, so `mod` never answers on I2C",
+        ),
+        // Swapped SDA and SCL.
+        (
+            run_block(
+                "nano-oled",
+                "nano",
+                270,
+                &[
+                    (r#"["bb.c9", "bb.d22""#, r#"["bb.c8", "bb.d22""#),
+                    (r#"["bb.c8", "bb.e23""#, r#"["bb.c9", "bb.e23""#),
+                ],
+            ),
+            "`oled.SDA` and `oled.SCL` are swapped, so `oled` never answers on I2C",
+        ),
+        (
+            run_block(
+                "nano-plant-light",
+                "nano",
+                300,
+                &[
+                    (r#"["bb.a8", "clock.SDA""#, r#"["bb.a9", "clock.SDA""#),
+                    (r#"["bb.a9", "clock.SCL""#, r#"["bb.a8", "clock.SCL""#),
+                ],
+            ),
+            "`clock.SDA` and `clock.SCL` are swapped, so `clock` never answers on I2C",
+        ),
+        (
+            run_block(
+                "esp32-bmp280-oled",
+                "board",
+                250,
+                &[
+                    (r#"["bb.j12", "bb.i27""#, r#"["bb.j13", "bb.i27""#),
+                    (r#"["bb.j13", "bb.i28""#, r#"["bb.j12", "bb.i28""#),
+                ],
+            ),
+            "`oled` and `mod` have SDA and SCL swapped, so they never answer on I2C",
+        ),
+        (
+            run_block(
+                "devkitc-gy-bmp280",
+                "board",
+                360,
+                &[
+                    (r#"["bb.j8", "bb.j28"]"#, r#"["bb.j11", "bb.j28"]"#),
+                    (r#"["bb.j11", "bb.j27"]"#, r#"["bb.j8", "bb.j27"]"#),
+                ],
+            ),
+            "`mod.SDA` and `mod.SCL` are swapped, so `mod` never answers on I2C",
+        ),
+        // Supply wired, neither SDA nor SCL.
+        (
+            run_block(
+                "nano-oled",
+                "nano",
+                270,
+                &[
+                    (
+                        r##"    ["bb.c9", "bb.d22", { "color": "#f1c40f" }], // A5 to SCL"##,
+                        "",
+                    ),
+                    (
+                        r##"    ["bb.c8", "bb.e23", { "color": "#2980b9" }], // A4 to SDA"##,
+                        "",
+                    ),
+                ],
+            ),
+            "`oled` has no wire on SDA or SCL, so `oled` never answers on I2C",
+        ),
+        (
+            run_block(
+                "nano-plant-light",
+                "nano",
+                300,
+                &[
+                    (
+                        r##"    ["bb.a8", "clock.SDA", { "color": "#2f7de1" }], // A4"##,
+                        "",
+                    ),
+                    (
+                        r##"    ["bb.a9", "clock.SCL", { "color": "#e8c21a" }], // A5"##,
+                        "",
+                    ),
+                ],
+            ),
+            "`clock` has no wire on SDA or SCL, so `clock` never answers on I2C",
+        ),
+        (
+            run_block(
+                "devkitc-gy-bmp280",
+                "board",
+                360,
+                &[
+                    (r#"    ["bb.j8", "bb.j28"], // GPIO9 (SCL) to SCL"#, ""),
+                    (r#"    ["bb.j11", "bb.j27"], // GPIO8 (SDA) to SDA"#, ""),
+                ],
+            ),
+            "`mod` has no wire on SDA or SCL, so `mod` never answers on I2C",
+        ),
+    ];
+    for (dir, want) in cases {
+        let found = seen(&dir);
+        assert!(found.iter().any(|fact| fact == want), "{want}: {found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|fact| fact.starts_with("the sketch drove ")),
+            "{want}: repeated unwired board pin: {found:?}"
+        );
+    }
+    // Right builds stay quiet: custom ESP32 pins (GPIO32/33), S3 default pins, and a module behind
+    // a BSS138 level shifter.
+    let shifted = nano(
+        true,
+        r#", "sh": { "type": "bss138-level-shifter" }, "u": { "type": "gy-bmp280" }"#,
+        r#"["nano.5V", "sh.HV"], ["nano.3V3", "sh.LV"], ["nano.GND", "sh.GND"], ["nano.A4", "sh.HV1"], ["nano.A5", "sh.HV2"], ["sh.LV1", "u.SDA"], ["sh.LV2", "u.SCL"], ["nano.3V3", "u.VCC"], ["nano.GND", "u.GND"]"#,
+    );
+    let hex = common::repo().join("blocks/nano-oled/build/hello.ino.hex");
+    fs::copy(hex, shifted.path().join("build/button.ino.hex")).unwrap();
+    fs::write(
+        shifted.path().join("tests/a.test"),
+        "open\nstep 270ms\nexpect @nano.GND < 1V\n",
+    )
+    .unwrap();
+    for dir in [
+        run_block("esp32-bmp280-oled", "board", 250, &[]),
+        run_block("devkitc-gy-bmp280", "board", 360, &[]),
+        shifted,
+    ] {
+        let found = seen(&dir);
+        assert!(
+            !found.iter().any(|fact| fact.contains("I2C")),
+            "sound build warned: {found:?}"
+        );
+    }
 }
 
 /// The board on USB and the motor on its battery share a gate and no ground, so the motor never

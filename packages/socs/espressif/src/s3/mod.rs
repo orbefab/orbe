@@ -1795,6 +1795,13 @@ impl Esp32s3 {
             .collect()
     }
 
+    pub fn i2c_used(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
+        self.soc
+            .i2c
+            .iter()
+            .flat_map(|port| port.used().iter().copied())
+    }
+
     /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's
     /// `SCL` and `SDA` pads.
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {

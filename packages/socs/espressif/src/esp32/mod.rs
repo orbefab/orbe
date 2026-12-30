@@ -379,6 +379,11 @@ impl Esp32 {
         self.soc.buses.driven()
     }
 
+    /// `(scl, sda)` pad pairs an I2C controller started a transfer on since power-on.
+    pub(crate) fn i2c_used(&self) -> &[(u8, u8)] {
+        self.soc.buses.i2c_used()
+    }
+
     /// What the last [`Halt::Record`] told of.
     pub fn take_record(&mut self) -> Record {
         self.recorded().expect("a record the run halted at")
