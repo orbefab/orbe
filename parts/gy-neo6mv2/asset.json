@@ -1,0 +1,50 @@
+{
+  "part": "gy-neo6mv2",
+  "source": {
+    "script": "model.py",
+    "sha256": "777d7a01a829fa141101d883fb0c3357011b52989b6ef67e0fe68ca529373d37",
+    "bytes": 7755
+  },
+  "files": {
+    "gy-neo6mv2.glb": {
+      "sha256": "fb3dd903e08529a65103ff8d96076ec2ca3017e2463d794ecf9367155fe99953",
+      "bytes": 134376
+    },
+    "gy-neo6mv2.anchors.json": {
+      "sha256": "a462b20e8045e8e6995986441b2c37f5ed86f2b580b95fb8f3872cd4dc79616b",
+      "bytes": 561
+    }
+  },
+  "box": {
+    "min": [-13, -17.750001, 0],
+    "max": [45.5, 25.319999, 8.25]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "pin-1", "pin-2", "pin-3", "pin-4"],
+  "draw_calls": 22,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0.000001
+    },
+    "seating": {
+      "lowest_node": "antenna-can",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 31,
+      "primitives_out": 22
+    },
+    "composition": {
+      "children": 10,
+      "lowest_node": "antenna-can",
+      "z_mm": 0,
+      "draw_calls": 50
+    }
+  }
+}

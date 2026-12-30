@@ -9,6 +9,7 @@
 //! `open --headed` opens it in the default browser.
 
 mod card;
+mod chip_time;
 mod daemon;
 mod film;
 mod gestures;
@@ -52,6 +53,9 @@ struct Request {
     stop: Option<String>,
     #[serde(default)]
     step_budget: Option<String>,
+    /// `step --chip-time`: the reply says where each chip's time went.
+    #[serde(default)]
+    chip_time: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,6 +153,8 @@ struct Invocation {
     out: Option<String>,
     /// `step --out <file> --screen <ref>`: the screen to film.
     screen: Option<Box<Ref>>,
+    /// `step --chip-time`.
+    chip_time: bool,
 }
 
 impl Invocation {
@@ -162,6 +168,7 @@ impl Invocation {
             show: Show::default(),
             out: None,
             screen: None,
+            chip_time: false,
         };
         let (words, flags) = crate::split_live(spec.name, args);
         invocation.words = words;
@@ -176,6 +183,7 @@ impl Invocation {
                 "--no-browser" => invocation.browser = false,
                 "--edges" => invocation.show.edges = Some(Vec::new()),
                 "--art" => invocation.show.art = true,
+                "--chip-time" => invocation.chip_time = true,
                 "--out" => {
                     let file = value.ok_or("`--out` takes a file, such as `--out lcd.png`")?;
                     invocation.out = Some(file.to_string());
@@ -250,7 +258,8 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                     .map(String::as_str)
                     .unwrap_or_default()
             });
-            let client = Client::new(invocation.session.as_deref(), opening)?;
+            let mut client = Client::new(invocation.session.as_deref(), opening)?;
+            client.chip_time = invocation.chip_time;
             if invocation.all {
                 return client.close_all().map(Answer::All);
             }
@@ -294,14 +303,17 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
         });
     match answer {
         Ok(Answer::One(done, show, note)) => {
-            let film = match &done {
-                Done::Reply(reply) => reply.film.as_ref(),
-                _ => None,
+            let (film, chip_time) = match &done {
+                Done::Reply(reply) => (reply.film.as_ref(), reply.chip_time.as_ref()),
+                _ => (None, None),
             };
             if json {
                 let mut envelope = done.json_with(&show);
                 if let Some(film) = film {
                     envelope["data"]["wrote"] = json!(film);
+                }
+                if let Some(chip_time) = chip_time {
+                    envelope["data"]["chip_time"] = json!(chip_time);
                 }
                 if let (Some(note), Some(error)) = (&note, envelope.get_mut("error")) {
                     let hint = error["hint"].as_str().unwrap_or_default();
@@ -310,6 +322,11 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 print_json(&envelope);
             } else {
                 crate::out::line(&done.text_with(&show));
+                if let Some(chip_time) = chip_time {
+                    // A long reply goes to a file, and the list asked for prints whole after it.
+                    crate::out::flush();
+                    println!("{}", chip_time::text(chip_time));
+                }
                 if let Some(film) = film {
                     println!("wrote {film}");
                 }
@@ -694,6 +711,7 @@ impl Refusal {
             previous_crash: self.previous_crash.as_deref().map(str::to_string),
             pace: None,
             film: None,
+            chip_time: None,
         }
     }
 
@@ -758,6 +776,8 @@ struct Client {
     place: Place,
     socket: PathBuf,
     cwd: String,
+    /// Whether what it sends is a `step --chip-time`.
+    chip_time: bool,
 }
 
 impl Client {
@@ -938,6 +958,7 @@ impl Client {
             place,
             socket,
             cwd,
+            chip_time: false,
         })
     }
 
@@ -1279,10 +1300,11 @@ impl Client {
             ask,
             stop,
             step_budget,
+            chip_time: self.chip_time,
         };
         let deadline = reply_deadline(&request.ask);
-        // What goes on with the film, for the hint of a step that ran too long.
-        let film = match &request.ask {
+        // What goes on with the film and the list, for the hint of a step that ran too long.
+        let mut flags = match &request.ask {
             Ask::Out { out, screen, .. } => {
                 let out = orbe_scene::shell_word(&out.display().to_string());
                 let screen = screen.as_ref().map(|r| format!(" --screen {r}"));
@@ -1290,6 +1312,9 @@ impl Client {
             }
             _ => String::new(),
         };
+        if request.chip_time {
+            flags.push_str(" --chip-time");
+        }
         let mut wire = serde_json::to_string(&request).map_err(|error| {
             self.refuse(
                 Code::IoError,
@@ -1346,7 +1371,7 @@ impl Client {
                 Code::StepTimeout => {
                     if let Some((before, after)) = error.hint.rsplit_once("` to ") {
                         let session = self.session_flag();
-                        error.hint = format!("{before}{film}{session}` to {after}");
+                        error.hint = format!("{before}{flags}{session}` to {after}");
                     }
                 }
                 Code::Cancelled if error.message.starts_with("the session was closed at ") => {

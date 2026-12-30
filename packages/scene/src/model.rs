@@ -178,6 +178,8 @@ pub(crate) struct Range {
     pub(crate) max: Option<f64>,
     pub(crate) above: Option<f64>,
     pub(crate) below: Option<f64>,
+    /// How far apart the values a count takes are, with unit `1`. With any other unit, how far a
+    /// page's slider moves, and the param takes any value in its range.
     pub(crate) step: Option<f64>,
 }
 
@@ -3041,8 +3043,8 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                     out.push(
                         Code::Param,
                         unit.span,
-                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, kg, g, deg/s, date and 1",
-                        "use one of ohm, F, H, V, A, s, Hz, W, m, kg, g, deg/s, date or 1".into(),
+                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, kg, m/s, g, deg, deg/s, date and 1",
+                        "use one of ohm, F, H, V, A, s, Hz, W, m, kg, m/s, g, deg, deg/s, date or 1".into(),
                     );
                     continue;
                 };

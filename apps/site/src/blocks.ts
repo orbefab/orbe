@@ -67,6 +67,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-pir": note("sensors", "Hallway light", "a hallway light that turns on when I walk by", "neopixel-stick-8"),
   "promini-cupboard-light": note("sensors", "Stair light", "a stair light on batteries that turns on when I walk by", "ldr-5mm"),
   "nano-mpu6050": note("sensors", "Level", "a level that shows when my shelf is straight", "oled-ssd1306-128x64"),
+  "nano-treasure-finder": note("sensors", "Bike speedometer", "a speedometer for my bike with GPS", "oled-ssd1306-128x64"),
   "nano-ds18b20": ds18b20,
   "devkitc-ds18b20": ds18b20,
   "n16r8-rgb-thermometer": note("sensors", "Bath light", "a light that turns green when the bath water is right", "ds18b20"),

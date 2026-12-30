@@ -608,9 +608,9 @@ fn a_listing_keeps_what_this_orbe_reads_and_counts_the_rest() {
     let dir = index_for_newer(|row| row["name"] == "led-5mm");
     let registry = file_template(dir.path());
     let project = tempfile::tempdir().unwrap();
-    let (code, stdout, stderr) = run(project.path(), &["search", "led"], &registry);
+    let (code, stdout, stderr) = run(project.path(), &["search", "5mm"], &registry);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("  led-3mm  "), "{stdout}");
+    assert!(stdout.contains("  led-5mm-blue  "), "{stdout}");
     assert!(!stdout.contains("  led-5mm  "), "{stdout}");
     assert!(
         stdout.contains("\n1 more part or Block that matches needs a newer orbe\n"),
@@ -1187,9 +1187,9 @@ impl Kept {
 #[test]
 fn a_kept_index_serves_for_a_minute_and_only_its_own_registry() {
     let kept = Kept::new(registry_env::dir());
-    let (first, asked) = kept.run(&["search", "led"]);
+    let (first, asked) = kept.run(&["search", "5mm"]);
     assert_eq!(asked, 1);
-    let (again, asked) = kept.run(&["search", "led"]);
+    let (again, asked) = kept.run(&["search", "5mm"]);
     assert_eq!((asked, again), (0, first.clone()));
     let (_, asked) = kept.run(&["part", "led-5mm"]);
     assert_eq!(asked, 0);
@@ -1205,8 +1205,8 @@ fn a_kept_index_serves_for_a_minute_and_only_its_own_registry() {
     ];
     for (what, spoil) in spoil {
         spoil();
-        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 1), "{what}");
-        assert_eq!(kept.run(&["search", "led"]).1, 0, "{what}");
+        assert_eq!(kept.run(&["search", "5mm"]), (first.clone(), 1), "{what}");
+        assert_eq!(kept.run(&["search", "5mm"]).1, 0, "{what}");
     }
 
     let (_other, reg) = cloned_registry();
@@ -1215,28 +1215,28 @@ fn a_kept_index_serves_for_a_minute_and_only_its_own_registry() {
         rows.retain(|row| row["name"] == "led-5mm");
     });
     let other = Server::bind(reg, Mode::Observe);
-    let (theirs, asked) = kept.run_on(&other, &["search", "led"]);
+    let (theirs, asked) = kept.run_on(&other, &["search", "5mm"]);
     assert_eq!(asked, 1);
     assert_ne!(theirs, first);
-    assert_eq!(kept.run(&["search", "led"]), (first, 0));
+    assert_eq!(kept.run(&["search", "5mm"]), (first, 0));
 }
 
 #[test]
 fn commands_run_at_once_each_read_a_whole_index() {
     let kept = Kept::new(registry_env::dir());
-    let (first, _) = kept.run(&["search", "led"]);
+    let (first, _) = kept.run(&["search", "5mm"]);
     for _ in 0..3 {
         kept.move_copy(-60);
         thread::scope(|scope| {
             let runs: Vec<_> = (0..6)
-                .map(|_| scope.spawn(|| kept.run(&["search", "led"]).0))
+                .map(|_| scope.spawn(|| kept.run(&["search", "5mm"]).0))
                 .collect();
             for run in runs {
                 assert_eq!(run.join().unwrap(), first);
             }
         });
         // One whole copy is left, and no temporary file beside it.
-        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 0));
+        assert_eq!(kept.run(&["search", "5mm"]), (first.clone(), 0));
         kept.copy();
     }
 }

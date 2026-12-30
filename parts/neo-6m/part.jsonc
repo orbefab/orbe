@@ -1,0 +1,78 @@
+// u-blox NEO-6M, the GPS receiver in its 24-pad can. The sheet is GPS.G6-HW-09005-E, and "the
+// protocol" is GPS.G6-SW-10018-F. The engine kind sends the sentences at 9600 baud once a second
+// and pulses TIMEPULSE while it has a fix.
+{
+  "format": 14,
+  "part": "neo-6m",
+  "version": "0.1.0",
+  "title": "u-blox NEO-6M GPS receiver",
+  "summary": "GPS receiver that sends its place, speed, course and UTC as NMEA text once a second at 9600 baud. 2.7 to 3.6 V.",
+  "tags": ["neo-6m", "gps", "gnss", "receiver", "nmea", "serial", "uart", "location", "chip", "smd"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E": "https://content.u-blox.com/sites/default/files/products/documents/NEO-6_DataSheet_%28GPS.G6-HW-09005%29.pdf",
+    "u-blox 6 Receiver Description, GPS.G6-SW-10018-F": "https://content.u-blox.com/sites/default/files/products/documents/u-blox6_ReceiverDescrProtSpec_%28GPS.G6-SW-10018%29_Public.pdf",
+    "u-blox 6 Hardware Integration Manual, UBX-14054794 R15": "https://content.u-blox.com/sites/default/files/products/documents/LEA-NEO-MAX-6_HIM_%28UBX-14054794%29_1.pdf",
+  },
+  "real": { "maker": "u-blox", "number": "NEO-6M-0-001", "datasheet": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E" },
+  "pins": {
+    "NC": [1, 8, 17], "SS_N": [2], "TIMEPULSE": [3], "EXTINT0": [4], "USB_DM": [5], "USB_DP": [6], "VDDUSB": [7],
+    "VCC_RF": [9], "RF_IN": [11], "GND": [10, 12, 13, 24], "MOSI": [14], "MISO": [15], "SCK": [16],
+    "SDA2": [18], "SCL2": [19], "TXD1": [20], "RXD1": [21], "V_BCKP": [22], "VCC": [23],
+  },
+  "params": {
+    // Degrees north of the equator, south below 0, as a map gives them. 0.0001 is 11 m.
+    "latitude": { "unit": "deg", "min": -90, "max": 90, "step": 0.0001, "default": 47.2852, "sets": "/latitude", "live": true },
+    // Degrees east of Greenwich, west below 0.
+    "longitude": { "unit": "deg", "min": -180, "max": 180, "step": 0.0001, "default": 8.5653, "sets": "/longitude", "live": true },
+    // Over the sea.
+    "altitude": { "unit": "m", "min": -1000, "max": 50000, "step": 1, "default": 500, "sets": "/altitude", "live": true },
+    // The speed and course it reports. They do not move the place.
+    "speed": { "unit": "m/s", "min": 0, "max": 500, "step": 0.1, "default": 0, "sets": "/speed", "live": true },
+    // Clockwise from north. Under 0.1 m/s the receiver leaves it out.
+    "course": { "unit": "deg", "min": 0, "max": 360, "step": 1, "default": 0, "sets": "/course", "live": true },
+    // Whether it sees the sky. The place comes `first_fix` after it does, and within 2 s once it had one.
+    "fix": { "bool": true, "default": true, "sets": "/fix", "live": true },
+    // UTC when the run starts, such as 2026-03-14T09:26:00. The sketch gets it with the first fix.
+    "time": { "unit": "date", "default": "2026-01-01T00:00:00", "sets": "/time" },
+    // From power-up under the sky to the first place. Take 1 s in a test.
+    "first_fix": { "unit": "s", "min": 1, "max": 3600, "default": 27, "sets": "/first_fix" },
+  },
+  "model": {
+    "kind": "neo6m",
+    "pins": { "VCC": "VCC", "GND": "GND", "TXD": "TXD1", "RXD": "RXD1", "TIMEPULSE": "TIMEPULSE" },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "Table 10, VOH at least VCC - 0.4 V at 4 mA, taken as one resistance to VCC." } } },
+      "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 10, VOH at least VCC - 0.4 V at 4 mA. 0.4 V / 4 mA. The sheet gives no typical, so the output is that limit." } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "Table 10, VOL at most 0.4 V at 4 mA, taken as one resistance to GND." } } },
+      "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 10, VOL at most 0.4 V at 4 mA. 0.4 V / 4 mA. The sheet gives no typical, so the output is that limit." } } },
+    },
+    "pull_up": { "value": 100000.0, "unit": "ohm", "source": { "estimate": { "note": "A guess. The Hardware Integration Manual's pin table says RxD1 has an internal pull-up to VCC and gives no value, and no public u-blox document found does. 100 kohm is an ordinary one, and under it the usual divider of 10 kohm and 20 kohm still rests low." } } },
+    "input_threshold": {
+      "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, digital IO pin low level input voltage at most 0.2 x VCC", "basis": "max" } }, "typical": { "value": 0.45, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, digital IO pin high level input voltage at least 0.7 x VCC", "basis": "min" } }, "typical": { "value": 0.45, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+    },
+    "time": { "value": 1767225600, "unit": "s", "source": "user" },
+    "first_fix": { "value": 27000000000000, "unit": "ps", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 2, NEO-6M cold start, all satellites at -130 dBm", "basis": "typical" } } },
+    "latitude": { "value": 47.2852, "unit": "deg", "source": "user" },
+    "longitude": { "value": 8.5653, "unit": "deg", "source": "user" },
+    "altitude": { "value": 500, "unit": "m", "source": "user" },
+    "speed": { "value": 0, "unit": "m/s", "source": "user" },
+    "course": { "value": 0, "unit": "deg", "source": "user" },
+    "fix": { "value": 1, "unit": "1", "source": "user" },
+    "ratings": {
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 9, power supply voltage and input pin voltage at most 3.6 V", "basis": "absolute_max" } } },
+      "pin_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 9, power supply voltage and input pin voltage at least -0.5 V", "basis": "absolute_max" } } },
+      "pin_current": { "value": 0.01, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 9, DC current through any digital I/O pin at most 10 mA", "basis": "absolute_max" } } },
+      "supply_min": { "value": 2.7, "unit": "V", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, power supply voltage of the NEO-6Q/M 2.7 V to 3.6 V", "basis": "min" } }, "typical": { "value": 2.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+      "supply_max": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E", "at": "Table 10, power supply voltage of the NEO-6Q/M 2.7 V to 3.6 V", "basis": "max" } } },
+    },
+  },
+  "marks": [{ "what": "black dot on the label beside pad 1", "pin": "NC" }],
+  "not_simulated": [
+    { "what": "settings", "why": "A real one takes another speed, rate or sentence choice over RXD1. This one keeps its factory settings and warns once." },
+    { "what": "the radio", "pins": ["VCC_RF", "RF_IN"], "why": "A real one is some metres off, and its satellites change. This one is exact, and its satellites are made up and never change." },
+    { "what": "the backup supply", "pins": ["V_BCKP"], "why": "With a cell a real one finds its place again seconds after a power cut. This one always starts cold." },
+    { "what": "the other ports", "pins": ["SS_N", "EXTINT0", "USB_DM", "USB_DP", "VDDUSB", "MOSI", "MISO", "SCK", "SDA2", "SCL2"], "why": "The real chip also talks over USB, SPI and I2C. This one uses its serial port only." },
+  ],
+}

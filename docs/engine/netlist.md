@@ -1846,6 +1846,35 @@ The chip samples `INPA`, `INNA`, `INPB`, `INNB` and `AVDD` over `AGND` when each
 | `ratings.supply_min`, `ratings.supply_max` | `V` | optional `ratings` object; positive values or `null`, `supply_min < supply_max` |
 
 An `hx711` has no `i`, `v`, or `p`. Its logic signal is `PD_SCK`.
+### NEO-6M
+
+`kind` is `neo6m`, a u-blox NEO-6M GPS receiver, NEO-6 Data Sheet GPS.G6-HW-09005-E and protocol GPS.G6-SW-10018-F. It is an active chip whose clock the netlist never sees. Pins are `VCC`, `GND`, `TXD`, `RXD` and `TIMEPULSE`, and every pin is required. `TXD` and `TIMEPULSE` are push-pull through `output`. `RXD` reads through `input_threshold`, fractions of `VCC`, with `pull_up` to `VCC`, and leaks to `VCC` and `GND` through 5.5 Mohm each, powered or not.
+
+- `TXD` sends NMEA sentences at 9600 baud, 8N1, and changes its pin at each edge. Five `TXT` lines follow 100 ms after `VCC` comes up. Each second of UTC then has `RMC`, `VTG`, `GGA`, `GSA`, `GSV` and `GLL`, from 50 ms into it. Neither time is in a source, so both are guesses.
+- The first fix comes at the first whole second after `first_fix` under the sky since power-up. Once the part had one, it takes 1 s. Without a fix the sentences have empty fields, and `RMC`, `GGA` and `GLL` keep the time once it is known.
+- The live inputs are read as a second begins, and that second's sentences hold that one reading. A place is exact to 0.00001 minutes. The satellites are the protocol's own example, ten in view and eight in use.
+- `RMC` and `VTG` leave the course out below 0.1 m/s, where the receiver freezes it. `GGA`'s geoid separation is 0.
+- `TIMEPULSE` is high for the first 100 ms of each second with a fix.
+- The part runs from 2.7 V and stops below 2.43 V. The sheet gives no level for that, so the 10 % band is a guess. It loses its place, its time and the byte on its way, and starts cold.
+- `VCC` draws 47 mA into `GND` while the part searches and 39 mA with a fix.
+
+A whole UBX message or `$PUBX` line on `RXD` with a right checksum is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `gps_command`, and changes nothing. The part ignores any other line, as a real one does.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output.high_drop`, `output.low_drop` | `V` | at least 0, else rule `non_negative` |
+| `output.high_resistance`, `output.low_resistance`, `pull_up` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `time` | `s` | UTC at t = 0, a whole number of seconds from 1970-01-01 00:00:00 in the years 2000 to 2099, else rule `range` |
+| `first_fix` | `ps` | a whole number from 1 s to 3600 s, else rule `range` |
+| `latitude`, `longitude` | `deg` | from -90 to 90 and from -180 to 180, else rule `range`; a value object or a `steps` waveform |
+| `altitude` | `m` | from -1000 to 50000, the same way |
+| `speed` | `m/s` | from 0 to 500, the same way |
+| `course` | `deg` | from 0 to 360, the same way |
+| `fix` | `1` | 0 or 1, whether the part sees the sky, the same way |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+`ratings.supply_voltage` is the ceiling on `VCC` and `RXD` over `GND`, and `ratings.pin_margin` how far one may sit below `GND`. `parts/neo-6m` carries the sheet's 3.6 V and 0.5 V, 10 mA through an output, and its 2.7 V to 3.6 V supply. A `neo6m` has no `i`, `v`, or `p`. Its logic signal is `RXD`.
 
 ### 74HC595
 
@@ -2150,6 +2179,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ds3231` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `temperature` | `VCC`, `SCL`, `SDA` and `INT` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hx711` | optional `supply_min`, `supply_max` | `DVDD` voltage over `AGND`, named `#<part>.pin.DVDD` |
+| `neo6m` | `supply_voltage`, `pin_margin`, optional `pin_current`, `supply_min`, `supply_max` | `VCC` and `RXD` voltage over `GND` and the current of `TXD` and `TIMEPULSE`, each named `#<part>.pin.<pin>` |
 | `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |

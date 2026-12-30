@@ -12,7 +12,9 @@ pub(crate) enum Unit {
     Watt,
     Meter,
     Kg,
+    MeterPerSec,
     G,
+    Deg,
     DegPerSec,
     One,
     /// A date and a time of day, `2026-03-14T09:26:00`, which the engine takes as seconds from
@@ -33,7 +35,9 @@ impl Unit {
             "W" => Unit::Watt,
             "m" => Unit::Meter,
             "kg" => Unit::Kg,
+            "m/s" => Unit::MeterPerSec,
             "g" => Unit::G,
+            "deg" => Unit::Deg,
             "deg/s" => Unit::DegPerSec,
             "1" => Unit::One,
             "date" => Unit::Date,
@@ -53,7 +57,9 @@ impl Unit {
             Unit::Watt => "W",
             Unit::Meter => "m",
             Unit::Kg => "kg",
+            Unit::MeterPerSec => "m/s",
             Unit::G => "g",
+            Unit::Deg => "deg",
             Unit::DegPerSec => "deg/s",
             Unit::One => "1",
             Unit::Date => "date",
@@ -72,7 +78,9 @@ impl Unit {
             Unit::Watt => &["W"],
             Unit::Meter => &["m"],
             Unit::Kg => &["kg"],
+            Unit::MeterPerSec => &["m/s"],
             Unit::G => &["g"],
+            Unit::Deg => &["deg"],
             Unit::DegPerSec => &["deg/s"],
             Unit::One | Unit::Date => &[],
         }
@@ -91,7 +99,9 @@ impl Unit {
             Unit::Watt => "\"0.25\"",
             Unit::Meter => "\"0.5\" or \"50cm\"",
             Unit::Kg => "\"1\" or \"500g\"",
+            Unit::MeterPerSec => "\"1.5\" or \"12m/s\"",
             Unit::G => "\"1\" or \"0.5g\"",
+            Unit::Deg => "\"47.2852\" or \"-8.5deg\"",
             Unit::DegPerSec => "\"90\" or \"45deg/s\"",
             Unit::One => "3",
             Unit::Date => "\"2026-03-14T09:26:00\"",
@@ -230,6 +240,11 @@ mod tests {
         assert_eq!(parse("500mg", Unit::G, 0), Ok(0.5));
         assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0), Ok(-45.0));
         assert_eq!(parse("500mdeg/s", Unit::DegPerSec, 0), Ok(0.5));
+        assert_eq!(parse("-8.5652deg", Unit::Deg, 0), Ok(-8.5652));
+        assert_eq!(parse("12 m/s", Unit::MeterPerSec, 0), Ok(12.0));
+        assert_eq!(parse("500mm/s", Unit::MeterPerSec, 0), Ok(0.5));
+        assert_eq!(parse("2m", Unit::MeterPerSec, 0), Ok(0.002));
+        assert!(parse("3deg/s", Unit::Deg, 0).is_err());
         assert_eq!(parse("1000000cohm", Unit::Ohm, 0), Ok(10000.0));
         assert!(parse("10kV", Unit::Ohm, 0).is_err());
         assert!(parse("k10", Unit::Ohm, 0).is_err());

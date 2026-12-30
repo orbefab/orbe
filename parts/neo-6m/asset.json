@@ -1,0 +1,44 @@
+{
+  "part": "neo-6m",
+  "source": {
+    "script": "model.py",
+    "sha256": "eb86a406906de7738e6eab6a6a9857f470702ada7c7dc537deaed390360be995",
+    "bytes": 3292
+  },
+  "files": {
+    "neo-6m.glb": {
+      "sha256": "ee4d275bf2b6c030179c9a8fbcb3d1ef6bbce73a67036efc840e0d360204f231",
+      "bytes": 57360
+    },
+    "neo-6m.anchors.json": {
+      "sha256": "3e111ea3632b1e32b23502ba8161f4034705fa37227ede6ec6d5e13c52116d3b",
+      "bytes": 2779
+    }
+  },
+  "box": {
+    "min": [-8, -6.225, 0],
+    "max": [8, 6.225, 2.44]
+  },
+  "kept_nodes": [],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 24,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "board",
+      "z_mm": 0.04
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 29,
+      "primitives_out": 6
+    }
+  }
+}
