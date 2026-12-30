@@ -151,6 +151,28 @@ fn a_cable_card_names_its_quantities() {
     );
 }
 
+/// Each microSD module names its inner card's files and live `inserted` param on its card.
+#[test]
+fn microsd_module_cards_name_inner_card_reads_and_live_param() {
+    for id in [
+        "microsd-module-5v",
+        "microsd-module-5v-shared-bus",
+        "microsd-module-3v3",
+    ] {
+        let (code, stdout, stderr) = orbe(&["part", id]);
+        assert_eq!(code, 0, "{id}: {stderr}");
+        assert!(
+            stdout.contains("`@<name>.card` (its files), `@<name>.card.inserted`"),
+            "{id}:\n{stdout}"
+        );
+        let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+        assert_eq!(code, 0, "{id}: {stderr}");
+        let refs = card_json(&stdout)["reads"]["refs"].as_array().unwrap().clone();
+        assert_eq!(refs[0], "@<name>.card", "{id}: {refs:?}");
+        assert_eq!(refs[1], "@<name>.card.inserted", "{id}: {refs:?}");
+    }
+}
+
 #[test]
 fn a_screen_names_the_bare_ref_and_a_board_does_not() {
     let line = |id: &str| {

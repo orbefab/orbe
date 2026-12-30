@@ -1858,13 +1858,23 @@ impl Open {
             Target::Param { path, param, spec } => (path, param, spec),
             Target::Part(path) => {
                 let live = live_params(&self.refs.parts[&path]);
+                let hint = if let Some(param) = live.first() {
+                    format!("name the param, such as `{r}.{param}`")
+                } else {
+                    let inner = crate::target::inner_live_params(&self.refs, &path);
+                    let cards = crate::target::inner_cards(&self.refs, &path);
+                    match (inner.first(), cards.first()) {
+                        (Some(param), Some(card)) => format!(
+                            "name the param, such as `{r}.{param}`, or `set {r}.{card} out` / `in`"
+                        ),
+                        (Some(param), None) => format!("name the param, such as `{r}.{param}`"),
+                        (None, _) => format!("`{path}` has no live param"),
+                    }
+                };
                 return Err(Error::new(
                     code,
                     format!("{r} is a part, not one of its params"),
-                    match live.first() {
-                        Some(param) => format!("name the param, such as `{r}.{param}`"),
-                        None => format!("`{path}` has no live param"),
-                    },
+                    hint,
                 ));
             }
             _ => {
@@ -2107,18 +2117,30 @@ impl Open {
                             Some(hole) if self.holed(&path) => {
                                 format!("read one of its holes, such as `{path}.{hole}`")
                             }
-                            _ => format!(
-                                "read one of its {}",
-                                names(
+                            _ => {
+                                let mut lead: Vec<String> =
+                                    crate::target::inner_cards(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|card| format!("`@{path}.{card}` (its files)"))
+                                        .collect();
+                                lead.extend(
+                                    crate::target::inner_live_params(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|param| format!("`@{path}.{param}`")),
+                                );
+                                let offered = names(
                                     Some(&self.refs),
                                     &path,
                                     &self.refs.parts[&path],
                                     &[],
-                                    &|engine| {
-                                        self.reports.get(engine).cloned().unwrap_or_default()
-                                    },
-                                )
-                            ),
+                                    &|engine| self.reports.get(engine).cloned().unwrap_or_default(),
+                                );
+                                if lead.is_empty() {
+                                    format!("read one of its {offered}")
+                                } else {
+                                    format!("read {}, or one of its {offered}", lead.join(", "))
+                                }
+                            }
                         },
                     )
                 })?;

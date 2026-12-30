@@ -411,6 +411,8 @@ pub struct Reads {
     pub state: Option<String>,
     /// `get @<name>` itself prints a reading.
     pub bare: bool,
+    /// Inner parts that `get` reads on their own, such as `("card", Some("its files"))`.
+    pub inner: Vec<(String, Option<String>)>,
     /// Segments that resolve under the part. Hole pins are left out.
     pub segments: Vec<String>,
     /// How many of `segments`, at its end, are pins.
@@ -454,6 +456,11 @@ pub fn reads(map: &RefMap, path: &str, reports: &dyn Fn(&str) -> Vec<Quantity>) 
             segments.push(name);
         }
     }
+    let inner: Vec<(String, Option<String>)> = inner_cards(map, path)
+        .into_iter()
+        .map(|below| (below, Some("its files".to_string())))
+        .collect();
+    segments.extend(inner_live_params(map, path));
     let holes: BTreeSet<&str> = part.holes.iter().map(String::as_str).collect();
     let rows = segments.len();
     for pin in part.pins.keys() {
@@ -477,11 +484,70 @@ pub fn reads(map: &RefMap, path: &str, reports: &dyn Fn(&str) -> Vec<Quantity>) 
     Reads {
         state,
         bare,
+        inner,
         segments,
         pins,
         hole: part.holes.first().cloned(),
         touch,
     }
+}
+
+/// The engine part and field a live param targets, so a child's live param that an ancestor
+/// already exposes under its own name is not listed twice.
+fn param_target<'a>(part: &'a MapPart, spec: &'a MapParam) -> Option<(&'a str, &'a str)> {
+    let field = spec.field.as_deref()?;
+    let engine = match spec.engine.as_deref() {
+        Some(engine) => engine,
+        None => match part.engine.as_slice() {
+            [one] => one.name.as_str(),
+            _ => return None,
+        },
+    };
+    Some((engine, field))
+}
+
+/// Relative paths below `path` of inner parts that are SD cards, in path order.
+pub(crate) fn inner_cards(map: &RefMap, path: &str) -> Vec<String> {
+    let below = format!("{path}.");
+    map.parts
+        .iter()
+        .filter(|(name, _)| name.starts_with(&below))
+        .filter(|(_, child)| crate::live::card::engine(child).is_some())
+        .map(|(name, _)| name.strip_prefix(&below).unwrap_or("").to_string())
+        .collect()
+}
+
+/// Relative `<child>.<param>` paths of live params on inner parts under `path` that are not
+/// already exposed by a live param on `path` or a shallower ancestor.
+pub(crate) fn inner_live_params(map: &RefMap, path: &str) -> Vec<String> {
+    let mut covered: BTreeSet<(&str, &str)> = BTreeSet::new();
+    if let Some(part) = map.parts.get(path) {
+        for param in live_params(part) {
+            if let Some(target) = part.params.get(param).and_then(|s| param_target(part, s)) {
+                covered.insert(target);
+            }
+        }
+    }
+    let below = format!("{path}.");
+    let mut found = Vec::new();
+    for (name, child) in &map.parts {
+        let Some(rel) = name.strip_prefix(&below) else {
+            continue;
+        };
+        for param in live_params(child) {
+            let target = child
+                .params
+                .get(param)
+                .and_then(|spec| param_target(child, spec));
+            if let Some(target) = target
+                && !covered.insert(target)
+            {
+                continue;
+            }
+            found.push(format!("{rel}.{param}"));
+        }
+    }
+    found
 }
 
 /// Whether `get` on the part itself prints a reading, and the words in parentheses when it
@@ -537,6 +603,9 @@ pub fn read_refs(reads: &Reads) -> Vec<String> {
     if reads.bare {
         refs.push(format!("@{SCENE_NAME}"));
     }
+    for (below, _) in &reads.inner {
+        refs.push(format!("@{SCENE_NAME}.{below}"));
+    }
     for seg in &reads.segments {
         refs.push(format!("@{SCENE_NAME}.{seg}"));
     }
@@ -553,6 +622,12 @@ pub fn read_line(reads: &Reads) -> String {
         match &reads.state {
             Some(state) => shown.push(format!("`@{SCENE_NAME}` ({state})")),
             None => shown.push(format!("`@{SCENE_NAME}`")),
+        }
+    }
+    for (below, state) in &reads.inner {
+        match state {
+            Some(state) => shown.push(format!("`@{SCENE_NAME}.{below}` ({state})")),
+            None => shown.push(format!("`@{SCENE_NAME}.{below}`")),
         }
     }
     // A board's many pins read one way, so they print as one pattern.
