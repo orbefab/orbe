@@ -431,7 +431,7 @@ fn takes(source: Source, mhz: u32) -> u64 {
     let halts = told.iter().map(|&(halt, _)| halt);
     let mut made = halts.filter(|&halt| halt.at().0 >= start.0 + AHEAD && source.makes(halt));
     let first = made.next().expect("the source halts the run");
-    let last = made.last().filter(|_| source == Source::UartEnd);
+    let last = made.next_back().filter(|_| source == Source::UartEnd);
     last.unwrap_or(first).at().0 - start.0
 }
 

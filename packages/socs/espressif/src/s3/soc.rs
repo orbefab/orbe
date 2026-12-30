@@ -3597,8 +3597,11 @@ impl Soc {
         let clock = word == SYSTEM + SYSCLK_CONF || word == SYSTEM + CPU_PER_CONF;
         // The other core's refetched access on a tie can have stamped the cycle after `start`,
         // and a switch at `start` would hold the reported tick until the new clock caught up.
+        // `latest` can also be the tick after a halt at `start`, which moves no switch: the other
+        // core may still have a step there.
         let at = if clock && step.paired {
-            step.start.max(self.clock.cycle_after(self.latest))
+            let latest = Tick(self.latest.0.saturating_sub(1));
+            step.start.max(self.clock.cycle_after(latest))
         } else {
             cycle
         };
