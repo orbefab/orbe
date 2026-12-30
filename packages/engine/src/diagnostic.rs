@@ -4315,18 +4315,8 @@ impl Diagnostic {
             Diagnostic::ChipStrap { pin, .. } | Diagnostic::ChipFlashPin { pin, .. } => {
                 (Cow::Borrowed(*pin), RatingMode::None)
             }
-            Diagnostic::ChipUnmodeledRegister {
-                address, kept, at, ..
-            } => {
-                let detail = if *kept {
-                    format!("{address:#x}@{}", at.as_ps())
-                } else {
-                    format!("{address:#x}")
-                };
-                (Cow::Owned(detail), RatingMode::None)
-            }
-            Diagnostic::TraceRowInterpolated { at, .. } => {
-                (Cow::Owned(at.as_ps().to_string()), RatingMode::None)
+            Diagnostic::ChipUnmodeledRegister { address, .. } => {
+                (Cow::Owned(format!("{address:#x}")), RatingMode::None)
             }
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 let mode = if excursion.held_ps.is_some() {
@@ -4388,6 +4378,7 @@ impl Diagnostic {
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
             | Diagnostic::TraceTooLarge { .. }
+            | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingSupplyLow(_)
             | Diagnostic::RatingSupplyReversed(_)
             | Diagnostic::RegulatorCurrentLimit(_)
@@ -6808,18 +6799,12 @@ pub struct Key {
     pub rating: RatingMode,
 }
 
-/// The [`Key::detail`] of a diagnostic from its serialized JSON (either raw engine JSON with
-/// `t_ps` or a session reply's JSON with `t_ms`). Kept right beside [`Diagnostic::key`] so both
+/// The [`Key::detail`] of a diagnostic from its serialized JSON (either raw engine JSON or a
+/// session reply's). Kept right beside [`Diagnostic::key`] so both
 /// tell the same diagnostics apart.
 pub fn json_detail(code: &str, json: &serde_json::Value) -> String {
     let data = &json["data"];
     let str_at = |field: &str| data[field].as_str().unwrap_or_default().to_string();
-    let time_text = || {
-        json["t_ps"]
-            .as_u64()
-            .map(|ps| ps.to_string())
-            .or_else(|| json["t_ms"].as_f64().map(number_text))
-    };
     match code {
         "chip.protocol" | "net.slow_edge" => str_at("rule"),
         "chip.unmodeled_feature" => str_at("feature"),
@@ -6839,14 +6824,9 @@ pub fn json_detail(code: &str, json: &serde_json::Value) -> String {
         },
         "chip.strap" | "chip.flash_pin" => str_at("pin"),
         "chip.unmodeled_register" => match data["address"].as_u64() {
-            Some(address) if data["kept"] == true => match time_text() {
-                Some(at) => format!("{address:#x}@{at}"),
-                None => format!("{address:#x}"),
-            },
             Some(address) => format!("{address:#x}"),
             None => String::new(),
         },
-        "trace.row_interpolated" => time_text().unwrap_or_default(),
         "rating.voltage" => {
             if data["input_range"] == true {
                 "input_range".to_string()
@@ -7076,42 +7056,6 @@ mod tests {
                 },
             ),
             (
-                Diagnostic::ChipUnmodeledRegister {
-                    part: part.clone(),
-                    at: Time::from_ps(10),
-                    address: 0x600c_0000,
-                    register: "SYSTEM+0x00".into(),
-                    pc: 0x100,
-                    app: false,
-                    symbol: None,
-                    write: true,
-                    kept: true,
-                },
-                Diagnostic::ChipUnmodeledRegister {
-                    part: part.clone(),
-                    at: Time::from_ps(20),
-                    address: 0x600c_0000,
-                    register: "SYSTEM+0x00".into(),
-                    pc: 0x100,
-                    app: false,
-                    symbol: None,
-                    write: true,
-                    kept: true,
-                },
-            ),
-            (
-                Diagnostic::TraceRowInterpolated {
-                    at: Time::from_ps(100),
-                    from: Time::from_ps(90),
-                    to: Time::from_ps(110),
-                },
-                Diagnostic::TraceRowInterpolated {
-                    at: Time::from_ps(200),
-                    from: Time::from_ps(190),
-                    to: Time::from_ps(210),
-                },
-            ),
-            (
                 Diagnostic::NetworkHttp {
                     at: Time::from_ps(1),
                     method: "GET".into(),
@@ -7252,6 +7196,21 @@ mod tests {
         assert_eq!(gate_light.key(), gate_heavy.key());
         assert_json_matches(&gate_light);
         assert_json_matches(&gate_heavy);
+
+        // An ESP32-S3 notes every write to a register it keeps. A list names the register once.
+        let write = |at| Diagnostic::ChipUnmodeledRegister {
+            part: part.clone(),
+            at: Time::from_ps(at),
+            address: 0x600c_0000,
+            register: "SYSTEM+0x00".into(),
+            pc: 0x100,
+            app: false,
+            symbol: None,
+            write: true,
+            kept: true,
+        };
+        assert_eq!(write(10).key(), write(20).key());
+        assert_json_matches(&write(10));
 
         // A repeated crash of the same kind keeps the same key.
         let crash_once = Diagnostic::ChipCrashed {
