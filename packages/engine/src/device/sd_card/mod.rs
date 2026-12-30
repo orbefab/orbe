@@ -215,6 +215,7 @@ pub(crate) fn chip(part: PartId, card: &SdCard, on: On) -> Chip {
             data: [pins[DI], pins[DO], pins[DI], pins[DI]],
             reset: None,
             miso: true,
+            clocked: None,
         };
         let takes = Takes {
             spi: Some(SpiTarget {
@@ -224,6 +225,7 @@ pub(crate) fn chip(part: PartId, card: &SdCard, on: On) -> Chip {
                 shifts: None,
                 cs_watch: Some(model::WATCH_CS),
                 reset_watch: None,
+                edges: false,
             }),
             levels: Some(InputLevels {
                 vcc: pins[VCC],
