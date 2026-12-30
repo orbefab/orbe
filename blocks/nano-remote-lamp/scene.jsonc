@@ -1,0 +1,44 @@
+// A Nano controls a common-cathode RGB LED from a 21-key NEC remote via a KY-022 receiver.
+// The Nano straddles columns 1 to 15 (D10 is j3, D9 is j4, D6 is i7, D5 is h8; pins D3 and D11
+// are left free because IRremote uses Timer2). The KY-022 sits above columns 1 to 3 with its
+// three pins aligned to Z1 (GND), Y2 (5V) and j3 (D10). The remote lies flat beside the board
+// with no wires; its light reaches the receiver directly.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/remote-lamp.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ir": { "type": "ir-receiver-ky022" },
+    "remote": { "type": "ir-remote-21" },
+    "r_red": { "type": "resistor-axial", "resistance": "220" },
+    "r_blue": { "type": "resistor-axial", "resistance": "150" },
+    "r_green": { "type": "resistor-axial", "resistance": "150" },
+    "rgb": { "type": "led-5mm-rgb-cc" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.c1" } },
+    "usb": { "mate": "nano.usb" },
+    "ir": { "at": [-34.29, 46, 0], "rotate": [0, 0, -90] },
+    "remote": { "at": [72, 6, 0] },
+    "r_red": { "on": { "a": "bb.f24" }, "rotate": [0, 0, -90] }, // b lands in d24 (R)
+    "r_blue": { "on": { "a": "bb.f26" }, "rotate": [0, 0, -90] }, // b lands in d26 (B)
+    "r_green": { "on": { "a": "bb.f27" }, "rotate": [0, 0, -90] }, // b lands in d27 (G)
+    "rgb": { "on": { "R": "bb.c24" } }, // COM in c25, B in c26, G in c27
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to bottom + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to bottom - rail
+    ["bb.a25", "bb.X25", { "color": "#161616" }], // rgb.COM to bottom - rail
+    ["bb.W28", "bb.Y28", { "color": "#d12b2b" }], // bridge + rail to top side
+    ["bb.X29", "bb.Z29", { "color": "#161616" }], // bridge - rail to top side
+    ["bb.Z1", "ir.GND", { "color": "#161616" }], // top - rail to ir.GND (-)
+    ["bb.Y2", "ir.VCC", { "color": "#d12b2b" }], // top + rail to ir.VCC (+)
+    ["bb.j3", "ir.S", { "color": "#e0c224" }], // D10 to ir.S (signal)
+    ["bb.h8", "bb.h24", { "color": "#ea580c" }], // D5 (Timer0 PWM) to r_red.a
+    ["bb.i7", "bb.i26", { "color": "#2563eb" }], // D6 (Timer0 PWM) to r_blue.a
+    ["bb.j4", "bb.j27", { "color": "#2e8b57" }], // D9 (Timer1 PWM) to r_green.a
+  ],
+}

@@ -1,0 +1,77 @@
+// KY-022 style 38 kHz infrared receiver module with an 1838 receiver, 1 kohm resistor (R1)
+// and red indicator LED from VCC through R1 to S (flashes while IR bursts pull S low).
+// Pin order follows the board's print: S (signal), middle (+ / VCC), - (GND).
+{
+  "format": 14,
+  "part": "ir-receiver-ky022",
+  "version": "0.1.0",
+  "title": "Infrared receiver module (KY-022)",
+  "summary": "38 kHz IR receiver (1838), 2.7 to 5.5 V. S rests high and pulls low on IR bursts from any remote in the scene (260 us delay, +50 us stretch).",
+  "tags": ["ir", "infrared", "receiver", "ky-022", "ky022", "1838", "vs1838b", "tl1838", "remote", "nec", "38khz", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Joy-IT KY-022 Infrared Receiver": "https://sensorkit.joy-it.net/en/sensors/ky-022",
+    "HK Shan Hai TL1838 Infrared Receiver Datasheet": "https://iot-kmutnb.github.io/blogs/sensors/ir_receiver/TL1838_datasheet.pdf",
+    "VS1838B-M-WCON Module Manual": "https://cdn.shopify.com/s/files/1/2822/2674/files/VS1838B-M-WCON_Manual.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Joy-IT",
+    "number": "KY-022",
+    "datasheet": "Joy-IT KY-022 Infrared Receiver",
+  },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/ir-receiver-module-ky-022/", "checked": "2026-12-30" },
+  ],
+  "uses": {
+    "ir-receiver-1838": "0.1.0",
+    "led-0603": "0.2.4",
+    "resistor-0603": "0.2.0",
+  },
+  "pins": { "S": [1], "VCC": [2], "GND": [3] },
+  "marks": [
+    { "what": "pin printed S", "pin": "S" },
+    { "what": "middle pin (+)", "pin": "VCC" },
+    { "what": "pin printed -", "pin": "GND" },
+  ],
+  "parts": {
+    "u1": { "type": "ir-receiver-1838" },
+    "r1": {
+      "type": "resistor-0603",
+      "resistance": {
+        "value": 1000,
+        "unit": "ohm",
+        "source": {
+          "estimate": {
+            "note": "Marked 102 (1 kohm) in series with the indicator LED on KY-022 board photos.",
+          },
+        },
+      },
+    },
+    "led": { "type": "led-0603", "color": "red" },
+  },
+  "wires": [
+    ["S", "u1.OUT", { "kind": "trace" }],
+    ["VCC", "u1.VCC", { "kind": "trace" }],
+    ["GND", "u1.GND", { "kind": "trace" }],
+    ["VCC", "r1.a", { "kind": "trace" }],
+    ["r1.b", "led.anode", { "kind": "trace" }],
+    ["led.cathode", "u1.OUT", { "kind": "trace" }],
+  ],
+  "layout": {
+    "u1": { "at": [-3.0, 0.0, 1.6], "rotate": [0, 0, 90] },
+    "r1": { "at": [2.2, 3.6, 1.6] },
+    "led": { "at": [2.2, -3.6, 1.6] },
+  },
+  "not_simulated": [
+    {
+      "what": "blue 1838 boards",
+      "why": "Similar blue boards use another pin order (VCC, OUT, GND). Go by the pin names printed on your board.",
+      "look": true,
+    },
+    {
+      "what": "distance, angle and sunlight",
+      "why": "Every remote in the scene reaches this receiver at full strength, with no range, aiming or ambient-light limit.",
+    },
+  ],
+}

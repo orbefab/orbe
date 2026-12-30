@@ -1,0 +1,44 @@
+{
+  "part": "ir-remote-21-key",
+  "source": {
+    "script": "model.py",
+    "sha256": "8cc57c898677ac2c3b50c4a32e9bf4620f46fb541a17c51744d00959a7855186",
+    "bytes": 1116
+  },
+  "files": {
+    "ir-remote-21-key.glb": {
+      "sha256": "187bd2755382209eb79d954ade93e5a18db7867cb098d33625edb1d6208381c5",
+      "bytes": 8736
+    },
+    "ir-remote-21-key.anchors.json": {
+      "sha256": "53f5001f61de161638a1ae7b9612b21f4f5ecbe4f9c243d08ad0035cd708f098",
+      "bytes": 71
+    }
+  },
+  "box": {
+    "min": [-2.8, -2.792171, 0],
+    "max": [2.8, 2.792171, 0.75]
+  },
+  "kept_nodes": ["cap"],
+  "draw_calls": 1,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "cap",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["cap"]
+    },
+    "merge": {
+      "primitives_in": 1,
+      "primitives_out": 1
+    }
+  }
+}

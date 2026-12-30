@@ -1,0 +1,50 @@
+{
+  "part": "ir-receiver-ky022",
+  "source": {
+    "script": "model.py",
+    "sha256": "233c179289214698d0d9b0ef26c99f90a19159aea20835441c065ea7a24f6fd4",
+    "bytes": 3520
+  },
+  "files": {
+    "ir-receiver-ky022.glb": {
+      "sha256": "568e8a1e79f1f5b9c1b94e04ed376a58443560f5f404e3ecdc942e44f482df9c",
+      "bytes": 76876
+    },
+    "ir-receiver-ky022.anchors.json": {
+      "sha256": "11b22733e3c9c664f622296e200c6fe35c1a8d1273dd79b44614831452ae1735",
+      "bytes": 442
+    }
+  },
+  "box": {
+    "min": [-9.25, -7.5, -0.01],
+    "max": [15.32, 7.5, 4.14]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "pin-1", "pin-2", "pin-3"],
+  "draw_calls": 10,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "back-pads",
+      "z_mm": -0.01
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 12,
+      "primitives_out": 10
+    },
+    "composition": {
+      "children": 3,
+      "lowest_node": "back-pads",
+      "z_mm": -0.01,
+      "draw_calls": 21
+    }
+  }
+}

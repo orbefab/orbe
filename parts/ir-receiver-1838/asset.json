@@ -1,0 +1,44 @@
+{
+  "part": "ir-receiver-1838",
+  "source": {
+    "script": "model.py",
+    "sha256": "80a1d258d7799dd007081190fabec85ec71c52b2d3254f66ab9eb83bf788fc13",
+    "bytes": 3781
+  },
+  "files": {
+    "ir-receiver-1838.glb": {
+      "sha256": "59669c33fed30ae015fe6b3d99325dba7b66ab71c252f743b913c2940bf46787",
+      "bytes": 41212
+    },
+    "ir-receiver-1838.anchors.json": {
+      "sha256": "1540638aab0c0a11efe04e393f73dde077b6e4110018b99d6f3f40eafdbfccc5",
+      "bytes": 408
+    }
+  },
+  "box": {
+    "min": [-3.2, -1.87, -1.8],
+    "max": [3.2, 3.9, 7.67]
+  },
+  "kept_nodes": ["lead-1", "lead-2", "lead-3"],
+  "draw_calls": 5,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "cage",
+      "z_mm": 0.15
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 5,
+      "primitives_out": 5
+    }
+  }
+}

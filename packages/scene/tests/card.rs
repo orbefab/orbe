@@ -897,6 +897,7 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
     "hc_sr501",
     "hx711",
     "inductor",
+    "ir_remote",
     "st77916",
 ];
 

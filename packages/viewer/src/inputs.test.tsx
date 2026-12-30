@@ -59,6 +59,73 @@ test("the keys of one part share a line, and the two ways of a stick do", () => 
   expect(button?.name).toBe("Button");
 });
 
+test("a 21-key remote shows printed key labels in three columns", () => {
+  const keys = [
+    ["@remote.ch_minus", "CH-"],
+    ["@remote.ch", "CH"],
+    ["@remote.ch_plus", "CH+"],
+    ["@remote.prev", "|<<"],
+    ["@remote.next", ">>|"],
+    ["@remote.play", ">||"],
+    ["@remote.minus", "-"],
+    ["@remote.plus", "+"],
+    ["@remote.eq", "EQ"],
+  ] as const;
+  const instances = keys.map(([ref, label], k) => ({
+    path: ref.slice(1),
+    label,
+    pressable: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10 * (k % 3), -10 * Math.floor(k / 3), 0, 1],
+  }));
+  const scene = {
+    world: [],
+    params: [],
+    built: { instances, turns: [] },
+    channels: { switches: keys.map(([ref]) => ref) },
+  } as unknown as SceneMessage;
+  const frame: FrameMessage = {
+    type: "frame",
+    seq: 0,
+    t_ps: 0,
+    state: "playing",
+    pins: [],
+    led_a: [],
+    switches: keys.map(() => 0 as const),
+    pixel_rgb: [],
+    diagnostics: 0,
+    params: [],
+    world: [],
+  };
+  const source: SessionSource = {
+    subscribe(listener) {
+      listener(frame);
+      return () => {};
+    },
+    send: () => new Promise(() => {}),
+    close() {},
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() =>
+    root.render(
+      <Inputs
+        inputs={inputsOf(scene)}
+        now={{ current: frame }}
+        onClose={vi.fn()}
+        scene={scene}
+        send={() => Promise.resolve({ ok: true, data: {} } as Reply)}
+        source={source}
+      />,
+    ),
+  );
+  const grid = host.querySelector<HTMLElement>("[data-testid=input] .grid");
+  expect(grid?.className).toContain("grid-cols-3");
+  const texts = [...host.querySelectorAll<HTMLElement>("[data-testid=inputs] button")].map((b) => b.textContent);
+  expect(texts).toEqual(["CH-", "CH", "CH+", "|<<", ">>|", ">||", "-", "+", "EQ"]);
+});
+
 test("a chip that feels gravity has one Lean, and the air stands last", () => {
   const params = [
     ...["x", "y", "z"].map((way) => axis(`@imu1.accel_${way}`, "g", way === "z" ? 1 : 0)),

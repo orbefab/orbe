@@ -2293,6 +2293,7 @@ fn card_of(part: orbe_registry::PartItem) -> Result<Card, Fail> {
         lit,
         dim,
         pressable,
+        keys,
         holes,
     } = part;
     let uses = bare_uses(&head)?;
@@ -2320,6 +2321,7 @@ fn card_of(part: orbe_registry::PartItem) -> Result<Card, Fail> {
         lit,
         dim,
         pressable,
+        keys,
         holes,
     })
 }

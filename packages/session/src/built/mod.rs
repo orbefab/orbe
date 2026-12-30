@@ -79,6 +79,9 @@ pub(crate) struct BuiltInstance {
     pub(crate) matrix: [f64; 16],
     /// The part has a press control.
     pub(crate) pressable: bool,
+    /// Printed label on a remote key, for the viewer's key list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
     /// Why the part is not simulated, for hover.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) why: Option<String>,
@@ -855,6 +858,10 @@ impl<'v> Builder<'v> {
             top: parent.is_none(),
         });
         let pressable = part.is_some_and(|part| part.controls.press.is_some());
+        let label = parent
+            .and_then(|p| self.part(self.groups[p].instance).ok())
+            .and_then(|p| p.key_labels.get(&instance.name))
+            .cloned();
         let mut out = BuiltInstance {
             path: path.join("."),
             part: instance.part.clone(),
@@ -864,6 +871,7 @@ impl<'v> Builder<'v> {
             }),
             matrix: matrix.0,
             pressable,
+            label,
             why: instance.not_simulated.clone(),
             error: None,
             leads: Vec::new(),

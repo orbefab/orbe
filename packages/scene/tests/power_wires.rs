@@ -91,6 +91,8 @@ const CASES: &[Case] = &[
     case("hx711-module", 5.0, VCC, GND),
     case("hx711-regulator", 5.0, &["IN"], GND),
     case("ir-obstacle-fc51", 5.0, VCC, GND),
+    case("ir-receiver-1838", 5.0, VCC, GND),
+    case("ir-receiver-ky022", 5.0, VCC, GND),
     either_way(case("joystick-ky023", 5.0, VCC, GND)),
     either_way(case("ky-040", 5.0, VCC, GND)),
     case("lcd-st7789-240x240", 3.3, VCC, GND),

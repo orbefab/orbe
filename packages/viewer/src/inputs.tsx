@@ -229,19 +229,36 @@ function SettingRow({ label, setting: { control, from, channel, rest }, way, fra
 const LEANS = Array.from({ length: MOST + 1 }, (_, k) => 2 * k - MOST);
 const sayLean = (value: number, more: string, less: string) => (Math.abs(value) < 0.5 ? "0°" : `${Math.round(Math.abs(value))}° ${value > 0 ? more : less}`);
 
-/** What the key `ref` says on itself: its name without what all of them start with. */
-function keyText(ref: Ref, keys: readonly Ref[]): string {
+/** What the key `ref` says on itself: its printed label when given, else its name without what all of them start with. */
+function keyText(ref: Ref, keys: readonly Ref[], labels: ReadonlyMap<Ref, string>): string {
+  const printed = labels.get(ref);
+  if (printed !== undefined) return printed;
   let shared = 0;
   while (keys.every((key) => key[shared] === ref[shared])) shared += 1;
   const own = ref.slice(shared);
   return { star: "*", hash: "#" }[own] ?? (keys.every((key) => key.length > shared && key.length <= shared + 4) ? own.toUpperCase() : ref.slice(ref.lastIndexOf(".") + 1));
 }
 
+/** How many columns a multi-key grid has (3 for a 3x7 remote, 4 for a 4x4 keypad), inferred from the top row of keys. */
+function keyCols(keys: readonly Ref[], scene: SceneMessage): 3 | 4 {
+  const byPath = new Map(scene.built.instances.map((each) => [`@${each.path}` as Ref, each]));
+  const first = byPath.get(keys[0] as Ref);
+  if (first === undefined) return 4;
+  const y0 = first.matrix[13] ?? 0;
+  let row = 0;
+  for (const key of keys) {
+    const inst = byPath.get(key);
+    if (inst !== undefined && Math.abs((inst.matrix[13] ?? 0) - y0) <= 2) row += 1;
+  }
+  return row === 3 ? 3 : 4;
+}
+
 /** Buttons to hold, each by its own finger, which share the line evenly. One that is down shows it,
  * whoever pressed it. */
-function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; down: (key: Ref) => boolean; send: Send }) {
+function Keys({ name, keys, cols, labels, down, send }: { name: string; keys: readonly Ref[]; cols: 3 | 4; labels: ReadonlyMap<Ref, string>; down: (key: Ref) => boolean; send: Send }) {
+  const grid = keys.length > 6 ? (cols === 3 ? "grid-cols-3" : "grid-cols-4") : "auto-cols-fr grid-flow-col";
   return (
-    <span className={`col-span-3 mr-2.5 grid min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid-cols-4" : "auto-cols-fr grid-flow-col"}`}>
+    <span className={`col-span-3 mr-2.5 grid min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${grid}`}>
       {keys.map((ref) => (
         <HoldButton
           className={`grid h-9 min-w-0 place-items-center rounded-full px-2 font-semibold enabled:hover:brightness-110 ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
@@ -251,7 +268,7 @@ function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; 
           target={{ press: () => void send({ cmd: "press", ref }), release: () => void send({ cmd: "release", ref }) }}
         >
           {keys.length > 1 ? (
-            <span className="max-w-full truncate">{keyText(ref, keys)}</span>
+            <span className="max-w-full truncate">{keyText(ref, keys, labels)}</span>
           ) : (
             <span className="flex items-center gap-2">
               <Hand aria-hidden="true" className="size-4 shrink-0" />
@@ -301,6 +318,10 @@ export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: S
     return () => seen.disconnect();
   }, []);
   const { switches } = scene.channels;
+  const labels = new Map<Ref, string>();
+  for (const inst of scene.built.instances) {
+    if (inst.label !== undefined) labels.set(`@${inst.path}` as Ref, inst.label);
+  }
   return (
     <div
       className="relative grid grid-cols-[fit-content(7.5rem)_minmax(4.5rem,1fr)_max-content_2.25rem] gap-x-2.5 pb-1.5 pl-3.5 pr-1 text-[0.9375rem] leading-tight"
@@ -327,7 +348,7 @@ export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: S
               const way = settings.length === 1 ? undefined : k === 0 ? "x" : "y";
               return <SettingRow frame={frame} key={setting.control.id} label={way === undefined ? name : `${name} ${way}`} off={off} send={send} setting={setting} way={way} />;
             })}
-            {keys === undefined ? null : <Keys down={(key) => frame?.switches[switches.indexOf(key)] === 1} keys={keys} name={name} send={send} />}
+            {keys === undefined ? null : <Keys cols={keyCols(keys, scene)} down={(key) => frame?.switches[switches.indexOf(key)] === 1} keys={keys} labels={labels} name={name} send={send} />}
             {tilt === undefined ? null : (
               <>
                 <Slide frame={felt.side} id="lean-side" label={`${name} to the side`} off={off} put={(side) => want(leanTo(side, lean.front))} say={(at) => sayLean(at, "right", "left")} stops={LEANS} value={lean.side} way="x" />

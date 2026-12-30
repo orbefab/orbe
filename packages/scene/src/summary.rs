@@ -56,8 +56,20 @@ pub struct Card {
     pub dim: Option<Threshold>,
     #[serde(default, skip_serializing_if = "skip_false")]
     pub pressable: bool,
+    /// Named keys on a remote control, with their printed label and protocol code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<CardKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holes: Option<Holes>,
+}
+
+/// One key of a remote control part: its press name, printed label and NEC command code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CardKey {
+    pub name: String,
+    pub label: String,
+    pub code: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -925,8 +937,40 @@ fn build<'a>(
         lit: threshold(tree, "lit"),
         dim: threshold(tree, "dim"),
         pressable: tree.get("controls").and_then(|c| c.get("press")).is_some(),
+        keys: remote_keys(tree),
         holes: holes(tree),
     })
+}
+
+fn remote_keys(tree: &Node) -> Vec<CardKey> {
+    let Some(keymap) = tree.get("model").and_then(|m| m.get("keymap")).and_then(Node::props) else {
+        return Vec::new();
+    };
+    let mut by_name: BTreeMap<&str, CardKey> = BTreeMap::new();
+    for prop in keymap {
+        let Some(code) = prop.value.get("code").and_then(Node::number) else { continue };
+        let Some(label) = prop.value.get("label").and_then(Node::str) else { continue };
+        if code.fract() == 0.0 && (0.0..=255.0).contains(&code) {
+            by_name.insert(
+                prop.key.as_str(),
+                CardKey {
+                    name: prop.key.clone(),
+                    label: label.to_string(),
+                    code: code as u8,
+                },
+            );
+        }
+    }
+    let mut out = Vec::with_capacity(by_name.len());
+    if let Some(parts) = tree.get("parts").and_then(Node::props) {
+        for prop in parts {
+            if let Some(key) = by_name.remove(prop.key.as_str()) {
+                out.push(key);
+            }
+        }
+    }
+    out.extend(by_name.into_values());
+    out
 }
 
 fn text(tree: &Node, key: &str) -> Option<String> {
