@@ -366,84 +366,24 @@ impl<'p> Circuit<'p> {
                 Some(part) if !part.open.is_empty() => part.open.clone(),
                 _ => continue,
             };
-            let is_contained = |root: usize| {
-                !reached.contains(&root)
-                    && (0..self.pins.len()).all(|other| {
-                        if root_of[other] != root {
-                            return true;
-                        }
-                        let pin = &self.pins[other];
-                        pin.hole
-                            || self.insts[pin.inst].dropped.is_some()
-                            || inside(self, pin.inst, inst)
-                    })
-            };
-            let non_open_external: BTreeSet<usize> = self
-                .part(inst)
-                .map(|part| {
-                    part.pins
-                        .iter()
-                        .filter(|pin| !open.contains(&pin.name))
-                        .filter_map(|pin| {
-                            self.keys
-                                .get(&(inst, pin.name.clone()))
-                                .map(|&k| root_of[k])
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut quiet_roots = BTreeSet::new();
             for pin_name in open {
                 let Some(&key) = self.keys.get(&(inst, pin_name)) else {
                     continue;
                 };
                 let root = root_of[key];
-                if is_contained(root) {
-                    quiet_roots.insert(root);
+                if reached.contains(&root) {
+                    continue;
                 }
-            }
-            // An internal series resistor behind an unused `open` pin leaves the pin's inner net
-            // floating beside it. Quiet that inner net too while it stays inside this part and
-            // reaches no other external pin of it.
-            let resistors: Vec<[usize; 2]> = (1..self.insts.len())
-                .filter(|&child| {
-                    child != inst
-                        && self.insts[child].dropped.is_none()
-                        && inside(self, child, inst)
-                })
-                .flat_map(|child| {
-                    let Some(part) = self.part(child) else {
-                        return Vec::new();
-                    };
-                    part.bodies
-                        .iter()
-                        .filter(|body| body.kind == "resistor" && body.pins.len() == 2)
-                        .filter_map(|body| {
-                            let a = self.keys.get(&(child, body.pins[0].1.clone()))?;
-                            let b = self.keys.get(&(child, body.pins[1].1.clone()))?;
-                            Some([root_of[*a], root_of[*b]])
-                        })
-                        .collect()
-                })
-                .collect();
-            let mut grew = true;
-            while grew {
-                grew = false;
-                for &[a, b] in &resistors {
-                    for (from, to) in [(a, b), (b, a)] {
-                        if quiet_roots.contains(&from)
-                            && !quiet_roots.contains(&to)
-                            && !non_open_external.contains(&to)
-                            && is_contained(to)
-                        {
-                            quiet_roots.insert(to);
-                            grew = true;
-                        }
+                let contained = (0..self.pins.len()).all(|other| {
+                    if root_of[other] != root {
+                        return true;
                     }
-                }
-            }
-            for root in quiet_roots {
-                if let Some(name) = nets.get(&root) {
+                    let pin = &self.pins[other];
+                    pin.hole
+                        || self.insts[pin.inst].dropped.is_some()
+                        || inside(self, pin.inst, inst)
+                });
+                if contained && let Some(name) = nets.get(&root) {
                     quiet.insert(name.clone());
                 }
             }

@@ -126,6 +126,11 @@ pub trait Device: State {
     fn shifted(&self) -> Option<Shifted> {
         None
     }
+    /// Which of its samples the stop it waits at reads, bit `k` for sample `k`, so the host can
+    /// tell when a conversion reads an input nothing drove. 0 by default.
+    fn sampling(&self) -> u32 {
+        0
+    }
 }
 
 /// The bits a device's serial shift register took, whether from its pins or from a record,

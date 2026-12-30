@@ -290,3 +290,141 @@ fn hx711_unpowered_at_zero_stays_silent_and_powers_up_cleanly() {
     let last = dout.len() - 1;
     assert!(dout[last] < 0.1, "at 60 ms: {}", dout[last]);
 }
+
+#[test]
+fn hx711_warns_undriven_only_on_the_converted_channel() {
+    use orbe_engine::diagnostic::{Diagnostic, UndrivenRule};
+
+    let run = |a_plus: &str, a_minus: &str, b_plus: &str, b_minus: &str, read_b: bool| {
+        // At 80 Hz (`fast: true`), the first conversion finishes at 50 ms. When `read_b` is true,
+        // send 26 pulses on PD_SCK at 55 ms to select channel B (settling finishes at ~105 ms),
+        // then run to 140 ms (past multiple conversions to ensure each pin warns only once).
+        let sck_events = if read_b {
+            let mut events = Vec::new();
+            for i in 0..26u64 {
+                let rise = 55_000_000_000 + i * 20_000_000;
+                let fall = rise + 10_000_000;
+                events.push(format!(
+                    r#"{{ "t_ps": {rise}, "level": {{ "value": 5.0, "unit": "V" }} }}"#
+                ));
+                events.push(format!(
+                    r#"{{ "t_ps": {fall}, "level": {{ "value": 0.0, "unit": "V" }} }}"#
+                ));
+            }
+            events.join(",\n")
+        } else {
+            String::new()
+        };
+        let stop_ps: u64 = if read_b {
+            140_000_000_000
+        } else {
+            80_000_000_000
+        };
+        let mut nets = vec![
+            "gnd", "vcc", "base", "avdd", "ap", "am", "bp", "bm", "inpa", "inpb", "sck", "dout",
+        ];
+        for n in [a_plus, a_minus, b_plus, b_minus] {
+            if !nets.contains(&n) {
+                nets.push(n);
+            }
+        }
+        let nets_json = nets
+            .iter()
+            .map(|n| format!(r#""{n}""#))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = format!(
+            r#"{{
+          "version": 1,
+          "seed": 0,
+          "analysis": {{ "transient": {{ "stop_ps": {stop_ps}, "max_step_ps": 2000000000, "grid_ps": 2000000000 }} }},
+          "ground": "gnd",
+          "nets": [{nets_json}],
+          "parts": [
+            {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }}, "voltage": {{ "value": 5.0, "unit": "V" }} }},
+            {{ "name": "vavdd", "kind": "voltage_source", "pins": {{ "p": "avdd", "n": "gnd" }}, "voltage": {{ "value": 4.3, "unit": "V" }} }},
+            {{
+              "name": "vsck",
+              "kind": "voltage_source",
+              "pins": {{ "p": "sck", "n": "gnd" }},
+              "voltage": {{
+                "kind": "steps",
+                "initial": {{ "value": 0.0, "unit": "V" }},
+                "events": [{sck_events}]
+              }}
+            }},
+            {{ "name": "lc_a", "kind": "load_cell", "pins": {{ "e_plus": "avdd", "e_minus": "gnd", "a_plus": "ap", "a_minus": "am" }}, "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "rated_output": {{ "value": 0.001, "unit": "1" }}, "zero_balance": {{ "value": 0.0, "unit": "1" }}, "capacity": {{ "value": 5.0, "unit": "kg" }}, "weight": {{ "value": 1.0, "unit": "kg" }} }},
+            {{ "name": "lc_b", "kind": "load_cell", "pins": {{ "e_plus": "avdd", "e_minus": "gnd", "a_plus": "bp", "a_minus": "bm" }}, "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "rated_output": {{ "value": 0.001, "unit": "1" }}, "zero_balance": {{ "value": 0.0, "unit": "1" }}, "capacity": {{ "value": 5.0, "unit": "kg" }}, "weight": {{ "value": 1.0, "unit": "kg" }} }},
+            {{ "name": "ra", "kind": "resistor", "pins": {{ "a": "{a_plus}", "b": "inpa" }}, "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "ratings": {{ "power": null }} }},
+            {{ "name": "ca", "kind": "capacitor", "pins": {{ "a": "inpa", "b": "{a_minus}" }}, "capacitance": {{ "value": 1e-7, "unit": "F" }}, "initial": {{ "value": 0.0, "unit": "V" }} }},
+            {{ "name": "rb", "kind": "resistor", "pins": {{ "a": "{b_plus}", "b": "inpb" }}, "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "ratings": {{ "power": null }} }},
+            {{ "name": "cb", "kind": "capacitor", "pins": {{ "a": "inpb", "b": "{b_minus}" }}, "capacitance": {{ "value": 1e-7, "unit": "F" }}, "initial": {{ "value": 0.0, "unit": "V" }} }},
+            {{
+              "name": "u1",
+              "kind": "hx711",
+              "pins": {{
+                "VSUP": "vcc", "BASE": "base", "AVDD": "avdd", "AGND": "gnd",
+                "INNA": "{a_minus}", "INPA": "inpa", "INNB": "{b_minus}", "INPB": "inpb",
+                "PD_SCK": "sck", "DOUT": "dout", "DVDD": "vcc"
+              }},
+              "output": {{
+                "high_drop": {{ "value": 0.0, "unit": "V" }},
+                "high_resistance": {{ "value": 100.0, "unit": "ohm" }},
+                "low_drop": {{ "value": 0.0, "unit": "V" }},
+                "low_resistance": {{ "value": 100.0, "unit": "ohm" }}
+              }},
+              "input_threshold": {{ "low": {{ "value": 0.3, "unit": "1" }}, "high": {{ "value": 0.7, "unit": "1" }} }},
+              "fast": true
+            }}
+          ]
+        }}"#
+        );
+        let results = simulate(&text);
+        let floating: Vec<_> = results
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code() == "net.floating")
+            .cloned()
+            .collect();
+        assert!(floating.is_empty(), "unexpected net.floating: {floating:?}");
+        let mut undriven: Vec<String> = results
+            .diagnostics()
+            .iter()
+            .filter_map(|d| match d {
+                Diagnostic::NetUndriven(u) if u.rule == UndrivenRule::AnalogInput => {
+                    Some(u.pin.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        undriven.sort();
+        undriven
+    };
+
+    // Channel B unwired while only Channel A converts stays quiet.
+    assert_eq!(
+        run("ap", "am", "bp_open", "bm_open", false),
+        Vec::<String>::new()
+    );
+    // Channel A: one wire left off or both left off each warn once per open input.
+    assert_eq!(
+        run("ap_open", "am", "bp_open", "bm_open", false),
+        vec!["#u1.pin.INPA"]
+    );
+    assert_eq!(
+        run("ap", "am_open", "bp_open", "bm_open", false),
+        vec!["#u1.pin.INNA"]
+    );
+    assert_eq!(
+        run("ap_open", "am_open", "bp_open", "bm_open", false),
+        vec!["#u1.pin.INNA", "#u1.pin.INPA"]
+    );
+    // Channel B: switching to B catches B+ open, B- open, or both open, each once.
+    assert_eq!(run("ap", "am", "bp", "bm", true), Vec::<String>::new());
+    assert_eq!(run("ap", "am", "bp_open", "bm", true), vec!["#u1.pin.INPB"]);
+    assert_eq!(run("ap", "am", "bp", "bm_open", true), vec!["#u1.pin.INNB"]);
+    assert_eq!(
+        run("ap", "am", "bp_open", "bm_open", true),
+        vec!["#u1.pin.INNB", "#u1.pin.INPB"]
+    );
+}

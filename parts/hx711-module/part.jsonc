@@ -17,7 +17,7 @@
   },
   "real": { "generic": true, "maker": null, "number": "HX711 breakout", "datasheet": "Avia Semiconductor HX711, V2.0" },
   "buy": [
-    { "seller": "SparkFun (red board, same HX711 pins plus RATE jumper)", "url": "https://www.sparkfun.com/sparkfun-load-cell-amplifier-hx711.html", "checked": "2026-12-30" },
+    { "seller": "HandsOn Tech", "url": "https://handsontec.com/index.php/product/hx711-weighing-scale-sensors-adc-module/", "checked": "2026-12-30" },
   ],
   "uses": {
     "capacitor-0603": "0.2.0",
@@ -124,5 +124,6 @@
     { "what": "analog supply transistor", "why": "A linear regulator stands in for the S8550 transistor and feedback loop, holding E+ at 4.3 V (~3.2 V on 3.3 V)." },
     { "what": "pins driven above VCC", "why": "Avia's sheet gives no absolute limits, so orbe checks VCC (2.6 to 5.5 V) and cannot warn if a pin goes above VCC." },
     { "what": "settling curve", "why": "After power-up or a channel change, the model waits the sheet's 400 ms or 50 ms instead of ramping over four reads." },
+    { "what": "power-down right after a gain change", "why": "Avia's sheet (p. 5) says powering down before a new channel or gain settles may lose the change; the model keeps it." },
   ],
 }

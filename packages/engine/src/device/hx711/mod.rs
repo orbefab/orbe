@@ -43,8 +43,19 @@ const DVDD: usize = 10;
 const BASE_OHM: f64 = 0.01;
 const BASE_OFF_OHM: f64 = 100_000.0;
 
-pub(crate) const DC_PATHS: [(usize, usize); 4] =
-    [(DOUT, DVDD), (DOUT, AGND), (BASE, VSUP), (BASE, AGND)];
+/// The pin pairs the chip joins at DC, for `net.floating`. An unused analog channel is no fault
+/// until a conversion reads it, which `net.undriven` names; `Drivers` ignores an active chip's
+/// paths, so those inputs still count as undriven unless the circuit holds them.
+pub(crate) const DC_PATHS: [(usize, usize); 8] = [
+    (DOUT, DVDD),
+    (DOUT, AGND),
+    (BASE, VSUP),
+    (BASE, AGND),
+    (INPA, AGND),
+    (INNA, AGND),
+    (INPB, AGND),
+    (INNB, AGND),
+];
 
 /// The pin a supply's current leaves the chip at on its way to the cell, and the one it enters.
 pub(crate) const FEEDS: (usize, usize) = (BASE, VSUP);

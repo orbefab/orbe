@@ -1674,6 +1674,9 @@ pub enum Diagnostic {
     /// - `analog_reference`: an ATmega328P's `AREF` as its firmware measures any input against it,
     ///   as `analogReference(EXTERNAL)` asks, after nothing drove it for 1 ms. A capacitor does not
     ///   drive it. It is a build problem.
+    /// - `analog_input`: an analog input of a converter (such as an HX711's `INPA`, `INNA`, `INPB`
+    ///   or `INNB`) as it converts that channel after nothing drove the pin for 1 ms. A capacitor
+    ///   does not drive it. It is a build problem.
     ///
     /// Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating)
     /// and not this.
@@ -3736,15 +3739,18 @@ pub enum UndrivenRule {
     AnalogRead,
     /// The `AREF` pin the firmware measured against.
     AnalogReference,
+    /// An analog input of a converter measured while converting that channel.
+    AnalogInput,
 }
 
 impl UndrivenRule {
-    pub const ALL: [UndrivenRule; 5] = [
+    pub const ALL: [UndrivenRule; 6] = [
         UndrivenRule::Gate,
         UndrivenRule::GateLightLoad,
         UndrivenRule::ClockedInput,
         UndrivenRule::AnalogRead,
         UndrivenRule::AnalogReference,
+        UndrivenRule::AnalogInput,
     ];
 
     pub fn name(self) -> &'static str {
@@ -3754,14 +3760,16 @@ impl UndrivenRule {
             UndrivenRule::ClockedInput => "clocked_input",
             UndrivenRule::AnalogRead => "analog_read",
             UndrivenRule::AnalogReference => "analog_reference",
+            UndrivenRule::AnalogInput => "analog_input",
         }
     }
 
     pub fn group(self) -> Group {
         match self {
-            UndrivenRule::Gate | UndrivenRule::ClockedInput | UndrivenRule::AnalogReference => {
-                Group::BuildProblem
-            }
+            UndrivenRule::Gate
+            | UndrivenRule::ClockedInput
+            | UndrivenRule::AnalogReference
+            | UndrivenRule::AnalogInput => Group::BuildProblem,
             UndrivenRule::GateLightLoad | UndrivenRule::AnalogRead => Group::Margin,
         }
     }
@@ -6603,6 +6611,9 @@ fn undriven_net(
         ),
         UndrivenRule::AnalogReference => format!(
             "the firmware measured against {pin}{on} at {at} with nothing driving it for {over} by then, so its analog readings mean nothing; wire {pin} to a reference voltage, or measure against the supply with `analogReference(DEFAULT)`"
+        ),
+        UndrivenRule::AnalogInput => format!(
+            "the converter measured {pin}{on} at {at} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level; wire the sensor to {pin}"
         ),
     }
 }

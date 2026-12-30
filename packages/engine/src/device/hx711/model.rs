@@ -20,6 +20,8 @@
 //! - A read under way when a conversion ends keeps its bits, and that conversion is lost. After a
 //!   whole conversion time the read counts as given up.
 //! - `DOUT` is high while the chip is off.
+//! - Powering down right after a gain or channel change keeps the new choice; page 5 says the
+//!   change may be lost unless the chip settles first.
 
 use orbe_model::{Cx, Device, Draw, Drive, Drives, Error, Levels, Params, State, Stop, Time};
 
@@ -365,5 +367,12 @@ impl Device for Hx711 {
         }
         self.bits = convert(plus - minus, gain, supply).cast_unsigned() & 0xFF_FFFF;
         self.converted = self.choice;
+    }
+
+    fn sampling(&self) -> u32 {
+        match self.choice {
+            Choice::A128 | Choice::A64 => (1 << INPA) | (1 << INNA),
+            Choice::B32 => (1 << INPB) | (1 << INNB),
+        }
     }
 }

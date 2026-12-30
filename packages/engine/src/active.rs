@@ -2207,13 +2207,16 @@ impl Actives {
         self.ahead[k].core.read(output)
     }
 
-    /// Which of its samples active chip `k`'s firmware reads at `at`, bit `n` for sample `n`,
-    /// asked before the landing there. None for a chip that does not stop there to sample.
+    /// Which of its samples active chip `k` reads at `at`, bit `n` for sample `n`, asked before
+    /// the landing there. None for a chip that does not stop there to sample.
     pub(crate) fn sampling(&self, k: usize, at: Time) -> u32 {
         let ahead = &self.ahead[k];
         match (ahead.reach, &ahead.core) {
             (Reach::Stopped(stop), Core::Mcu(mcu)) if stop.at == at && stop.sample => {
                 mcu.sampling()
+            }
+            (Reach::Stopped(stop), Core::Device(dev)) if stop.at == at && stop.sample => {
+                dev.sampling()
             }
             _ => 0,
         }

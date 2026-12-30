@@ -1836,7 +1836,7 @@ The chip samples `INPA`, `INNA`, `INPB`, `INNB` and `AVDD` over `AGND` when each
 
 `fast` selects `RATE`: `false` for 10 Hz with 400 ms settling, `true` for 80 Hz with 50 ms settling. After `DOUT` falls, 25 to 27 pulses on `PD_SCK` shift out 24 bits (100 ns after each rising edge), pull `DOUT` high on pulse 25, and choose the next conversion's channel and gain (25: A/128, 26: B/32, 27: A/64). Holding `PD_SCK` high for 60 us powers the chip and `BASE` down; bringing it low wakes it with the last choice and a new settling time. The chip runs on `DVDD` from 2.6 V (releases below 2.34 V), drawing 1.5 mA running and 0.5 uA powered down.
 
-`chip.protocol` rules: `read_early` (clocked 24 pulses with no reading ready or a 28th pulse in one read), `read_short` (1 to 24 pulses then none for a full conversion period), and `common_mode` (active channel input outside `AGND + 1.2 V` to `AVDD - 1.3 V`).
+`chip.protocol` rules: `read_early` (clocked 24 pulses with no reading ready or a 28th pulse in one read), `read_short` (1 to 24 pulses then none for a full conversion period), and `common_mode` (active channel input outside `AGND + 1.2 V` to `AVDD - 1.3 V`). `INPA`, `INNA`, `INPB` and `INNB` are DC paths to `AGND` for `net.floating` so an unused channel stays quiet, and converting a channel with an undriven input warns [`net.undriven`](diagnostics.md#netundriven) (`analog_input`).
 
 | Field | Unit | Rule |
 | --- | --- | --- |

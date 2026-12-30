@@ -252,6 +252,26 @@ impl Undriven {
                     }
                 }
             }
+            if let Model::Chip(Chip::Hx711(_)) = model {
+                for (sample, signal) in chip.samples.iter().take(4).enumerate() {
+                    let Some(&(node, _)) = signal.terms.first() else {
+                        continue;
+                    };
+                    let mut pins = model.pins().iter().enumerate();
+                    let Some((k, &net)) = pins.find(|&(_, &net)| Node::from(net) == node) else {
+                        continue;
+                    };
+                    if let Some(net) = watch(net, None) {
+                        undriven.analog.push(Analog {
+                            rule: UndrivenRule::AnalogInput,
+                            net,
+                            active,
+                            sample,
+                            pin: pin(id, k),
+                        });
+                    }
+                }
+            }
         }
         undriven
     }
