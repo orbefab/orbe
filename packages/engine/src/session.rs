@@ -3095,7 +3095,7 @@ fn line(from: (Time, &[Finite]), to: (Time, &[Finite]), at: Time) -> Vec<Finite>
 /// formula `from`'s past gives. `from` is only read, so a retry calls this again.
 ///
 /// Newton starts from `start`, or from where the points before the step lead, and from the last
-/// of them when that stalls. On a linear circuit the start does not matter.
+/// of them when that fails. On a linear circuit the start does not matter.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attempt(
     circuit: &Circuit,
@@ -3112,11 +3112,10 @@ pub(crate) fn attempt(
         && !euler
         && !circuit.linear
         && let Some(ahead) = from.past.predict(from.at, &from.iterate.solution, h)
+        && let Ok(solved) =
+            newton_from_prediction(circuit, solver, &conditions, ahead, &from.iterate, budget)
     {
-        match newton_from_prediction(circuit, solver, &conditions, ahead, &from.iterate, budget) {
-            Err(Failure::Stalled(_)) => {}
-            solved => return solved,
-        }
+        return Ok(solved);
     }
     let start = start.unwrap_or(&from.iterate).clone();
     newton(circuit, solver, &conditions, start, budget)
@@ -3185,4 +3184,76 @@ fn restart_solve(
         Some(levels),
         budget,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// When the predicted start overflows into a non-finite linear solve, `attempt` falls back to
+    /// solving from the last accepted point instead of returning the failure.
+    #[test]
+    fn attempt_falls_back_when_predicted_start_is_non_finite() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 2000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vdd", "d"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vdd", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vdd", "b": "d" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "m1", "kind": "nmos", "pins": { "drain": "d", "gate": "vdd", "source": "gnd" },
+              "threshold_voltage": { "value": 2.5, "unit": "V" },
+              "transconductance_parameter": { "value": 1.0, "unit": "A/V^2" },
+              "channel_length_modulation": { "value": 0.01, "unit": "1/V" },
+              "gate_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "gate_drain_capacitance": { "value": 1e-12, "unit": "F" },
+              "drain_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "ratings": { "current": null, "power": null } }
+          ]
+        }"#;
+        let mut session = Session::open_json(json.as_bytes(), &Blobs::default()).unwrap();
+        let next = session.next_at().unwrap();
+        session.advance_to(next);
+        let State::Running { accepted, .. } = &session.state else {
+            panic!("session should still be running");
+        };
+        let mut from = accepted.clone();
+        let huge = Solution::from(vec![-1e200; session.circuit.layout.size()]);
+        from.past =
+            Past::START
+                .clone()
+                .advance((Time::ZERO, huge), from.at, Plan { h: 2_000, order: 2 });
+        let h = 1_000_000;
+        let conditions = conditions_of(&from, session.actives.cores(), h, false);
+        let ahead = from
+            .past
+            .predict(from.at, &from.iterate.solution, h)
+            .expect("past has a point to predict from");
+        let predicted = newton_from_prediction(
+            &session.circuit,
+            &mut session.solver,
+            &conditions,
+            ahead,
+            &from.iterate,
+            BUDGET.step,
+        );
+        assert!(
+            matches!(predicted, Err(Failure::NonFinite { .. })),
+            "expected NonFinite from predicted start, got {predicted:?}"
+        );
+        let fallback = attempt(
+            &session.circuit,
+            &mut session.solver,
+            &from,
+            session.actives.cores(),
+            h,
+            None,
+            false,
+            BUDGET.step,
+        );
+        assert!(fallback.is_ok(), "attempt should fall back: {fallback:?}");
+    }
 }
