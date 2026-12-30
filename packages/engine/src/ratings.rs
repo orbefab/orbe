@@ -18,6 +18,7 @@ use crate::chip::{
         limit_drop,
     },
 };
+use crate::curve::{Bend, Curve, KEPT};
 use crate::diagnostic::{
     CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion, SupplyExcursion, SupplyLoad,
     VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
@@ -104,6 +105,10 @@ pub(crate) struct Ratings {
     last: Option<Time>,
     /// The last sample was the restart at an edge, so the next sample holds back to it.
     restarted: bool,
+    /// That restart's row gave each filter its input just after the edge.
+    resumed: bool,
+    /// The samples before the last one, which a filter's average over a step reads.
+    curve: Curve,
     /// The filters' decays over the span to the sample being taken.
     decays: Decays,
 }
@@ -382,11 +387,11 @@ fn root(average: Average, store: f64) -> f64 {
     }
 }
 
-/// A first-order filter with time constant `tau_ps`, whose input runs straight from each sample
-/// to the next. It holds 0 before its first sample, so it starts cold. An input that runs from `x`
-/// at a slope `k` moves the level `y` over `t` to `x + k * t - k * tau + (y - x + k * tau) *
-/// exp(-t / tau)`, exactly, so a longer step moves the reading only by how far the input bends
-/// inside it.
+/// A first-order filter with time constant `tau_ps`, whose input runs straight over the span to
+/// each sample, at the slope between the two samples and with the average of the [`Curve`] through
+/// them and the ones before. It holds 0 before its first sample, so it starts cold. An input that
+/// runs from `x` at a slope `k` moves the level `y` over `t` to `x + k * t - k * tau + (y - x +
+/// k * tau) * exp(-t / tau)`, exactly.
 #[derive(Clone)]
 struct Filter {
     average: Average,
@@ -394,6 +399,8 @@ struct Filter {
     level: f64,
     /// The last sample's time and stored value.
     held: Option<(i64, f64)>,
+    /// The stored values at the samples before it, the newest first.
+    before: [f64; KEPT],
     /// `held` was read just after an edge, on its restart solve.
     edge: bool,
 }
@@ -405,7 +412,7 @@ struct Ramp {
     /// ps, above 0.
     span: u64,
     tau_ps: f64,
-    /// The stored input at each end.
+    /// The stored input at each end of its line.
     from: f64,
     to: f64,
     /// The level at `start`.
@@ -433,8 +440,8 @@ impl Ramp {
     }
 }
 
-/// The average over the last `length` ps, the input straight from each sample to the next, from
-/// the first sample on.
+/// The average over the last `length` ps, from the first sample on, the input over the span to each
+/// sample that of a [`Filter`].
 #[derive(Clone)]
 struct Recent {
     average: Average,
@@ -446,8 +453,6 @@ struct Recent {
     sum: f64,
     /// The last sample's time and stored value.
     held: Option<(i64, f64)>,
-    /// `held` was read just after an edge, on its restart solve.
-    edge: bool,
     /// The first sample's time.
     origin: Option<i64>,
 }
@@ -2121,6 +2126,8 @@ impl Ratings {
             temperatures: temperature::watches(netlist, columns),
             last: None,
             restarted: false,
+            resumed: false,
+            curve: Curve::default(),
             decays: Decays::default(),
         }
     }
@@ -2143,6 +2150,7 @@ impl Ratings {
     /// moves at such an edge alone, so every row until the next one reads the contact it has now.
     pub(crate) fn restarted(&mut self, netlist: &Netlist, at: Time) {
         self.restarted = true;
+        self.curve.restarted();
         for contacts in &mut self.contacts {
             contacts.slide(netlist, at);
         }
@@ -2167,6 +2175,7 @@ impl Ratings {
             self.restarted && self.last == Some(at),
             "a restart follows the step it is at"
         );
+        self.resumed = true;
         for gauge in self.chips.iter_mut().filter(|gauge| gauge.instant) {
             gauge.read(at, row, &cores[gauge.active], states);
         }
@@ -2255,8 +2264,14 @@ impl Ratings {
         let outside = step.outside;
         self.follow(outside);
         self.follow_rails(row, cores, states);
+        // Back to a restart that gave no filter its input just after the edge, the inputs there
+        // are not known.
+        if let Some(last) = self.last.filter(|_| !self.restarted || self.resumed) {
+            self.curve.passed(last);
+        }
         self.last = Some(at);
         self.restarted = false;
+        self.resumed = false;
     }
 
     /// Follows each window behind a reversed supply, when [`Step::outside`] says one may have moved.
@@ -2298,6 +2313,8 @@ impl Ratings {
             rated: _,
             last,
             restarted,
+            resumed: _,
+            curve,
             decays,
         } = self;
         let step = Step {
@@ -2307,6 +2324,7 @@ impl Ratings {
             timing: *timing,
             chips,
             contacts,
+            bend: last.map_or(Bend::default(), |last| curve.bend(last, at)),
             decays,
             actives: None,
             inside,
@@ -2336,6 +2354,8 @@ impl Ratings {
             rated: _,
             last: _,
             restarted: _,
+            resumed: _,
+            curve: _,
             decays: _,
         } = self;
         [watches, windows, supplies, limits, drives, supply_ceilings]
@@ -2655,6 +2675,7 @@ impl Ratings {
             timing: self.timing,
             chips: &chips,
             contacts: &contacts,
+            bend: (self.last).map_or(Bend::default(), |last| self.curve.bend(last, at)),
             decays: &mut Decays::default(),
             actives: None,
             inside: None,
@@ -2691,6 +2712,8 @@ struct Step<'a> {
     chips: &'a [Gauge],
     /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Pair],
+    /// How each filter's input bends in the step to this sample.
+    bend: Bend,
     decays: &'a mut Decays,
     /// The active chips, which tell a window when its line of an I2C bus of records would be low.
     /// `None` in a quiet check.
@@ -2853,16 +2876,8 @@ impl<T: Rated> Family for Vec<T> {
     }
 }
 
-/// What a watch reads in one row.
+/// What a watch reads in one row without mutating it.
 struct WatchReading {
-    /// The row's magnitude.
-    sample: f64,
-    /// A sustained rating's filter after taking it, in a run.
-    filter: Option<Filter>,
-    /// When the filter's reading peaked inside the step, and the reading there.
-    crest: Option<(Time, f64)>,
-    /// What the rating checks: the filter's reading, or else the sample.
-    reading: f64,
     /// `reading` is over the rating.
     over: bool,
     /// `sample` is over the rating.
@@ -2873,21 +2888,16 @@ impl Watch {
     fn read(&self, step: &mut Step, row: &[Finite]) -> WatchReading {
         let sample = magnitude(self, step, row);
         let back = step.back().is_some();
-        let (filter, crest) = match (&self.heat, step.timing) {
+        let reading = match (&self.heat, step.timing) {
             (Some(heat), Timing::Run) => {
+                let value = stored(heat.filter.average, sample);
+                let ramp = heat.filter.ramp_stored(step.at, value, back, step.bend);
                 let mut filter = heat.filter.clone();
-                filter.take_in(step.at, sample, back, step.decays);
-                let crest = heat.filter.crest(step.at, sample, back, &filter);
-                (Some(filter), crest)
+                filter.take_stored(step.at, value, ramp.as_ref(), step.decays)
             }
-            _ => (None, None),
+            _ => sample,
         };
-        let reading = filter.as_ref().map_or(sample, Filter::reading);
         WatchReading {
-            sample,
-            filter,
-            crest,
-            reading,
             over: exceeds_rounded(reading, self.limit_rounded),
             sample_over: exceeds_rounded(sample, self.limit_rounded),
         }
@@ -2927,28 +2937,34 @@ impl Rated for Watch {
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
-        let WatchReading {
-            sample,
-            filter,
-            crest,
-            reading,
-            over,
-            sample_over,
-        } = self.read(step, row);
+        let sample = magnitude(self, step, row);
+        let back = step.back().is_some();
+        let (reading, ramp) = match (&mut self.heat, step.timing) {
+            (Some(heat), Timing::Run) => {
+                let value = stored(heat.filter.average, sample);
+                let ramp = heat.filter.ramp_stored(step.at, value, back, step.bend);
+                let reading = heat
+                    .filter
+                    .take_stored(step.at, value, ramp.as_ref(), step.decays);
+                if let Some(recent) = &mut heat.recent {
+                    recent.take(step.at, sample, ramp.as_ref());
+                }
+                (reading, ramp)
+            }
+            _ => (sample, None),
+        };
+        let over = exceeds_rounded(reading, self.limit_rounded);
+        let sample_over = exceeds_rounded(sample, self.limit_rounded);
         if step.timing == Timing::Run {
             self.near
                 .sample(step.at, sample, self.limit, self.limit - sample, self.limit);
         }
-        let back = step.back().is_some();
         // A sustained rating's reading is its filter's, whose closed form says when it crossed.
-        let change = match &self.heat {
+        let change = match (&self.heat, &ramp) {
             _ if was == over => None,
-            Some(heat) if filter.is_some() => {
-                heat.filter
-                    .cross(step.at, sample, back, self.limit_rounded, over)
-            }
-            Some(_) => None,
-            None => self.cross_sample(step, row, over),
+            (Some(heat), Some(ramp)) => Some(heat.filter.cross(ramp, self.limit_rounded, over)),
+            (Some(_), None) => None,
+            (None, _) => self.cross_sample(step, row, over),
         };
         let first = step.count(
             was,
@@ -2956,12 +2972,6 @@ impl Rated for Watch {
             change,
             self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
         );
-        if let (Some(heat), Some(filter)) = (&mut self.heat, filter) {
-            if let Some(recent) = &mut heat.recent {
-                recent.take(step.at, sample, back);
-            }
-            heat.filter = filter;
-        }
         self.last = sample;
         if !sample_over {
             self.since = None;
@@ -2981,6 +2991,12 @@ impl Rated for Watch {
             self.since = Some(crossed.unwrap_or(held));
         }
         self.over = over;
+        let crest = match &self.heat {
+            Some(heat) if over || (was && self.excursion.is_some()) => {
+                heat.filter.crest(ramp.as_ref())
+            }
+            _ => None,
+        };
         // A filter's reading peaks where the quantity, on its way down, meets it, so there the
         // quantity's own value is the reading.
         let (peak_at, reading, sample) = match crest {
@@ -4030,6 +4046,7 @@ impl Filter {
             tau_ps: tau_ps as f64,
             level: 0.0,
             held: None,
+            before: [0.0; KEPT],
             edge: false,
         }
     }
@@ -4042,39 +4059,47 @@ impl Filter {
         }
     }
 
-    /// The span from the last sample to one of `magnitude` at `at`. With `back` the input before
+    /// The span from the last sample to a stored input `to` at `at`. With `back` the input before
     /// `at` is not known, as after an edge whose restart solve is no sample, so it is this one's.
-    fn ramp(&self, at: Time, magnitude: f64, back: bool) -> Option<Ramp> {
+    #[inline]
+    fn ramp_stored(&self, at: Time, to: f64, back: bool, bend: Bend) -> Option<Ramp> {
         let (start, held) = self.held?;
         let span = u64::try_from(ps(at) - start)
             .ok()
             .filter(|&span| span > 0)?;
-        let to = stored(self.average, magnitude);
+        let from = if back && !self.edge { to } else { held };
+        let bend = bend.of(&self.before, from, to);
         Some(Ramp {
             start,
             span,
             tau_ps: self.tau_ps,
-            from: if back && !self.edge { to } else { held },
-            to,
+            from: from + bend,
+            to: to + bend,
             level: self.level,
         })
     }
 
-    /// Takes `magnitude` at `at`, and returns the reading there. [`Self::ramp`] says what fills
-    /// the time up to `at`.
+    /// Takes `magnitude` at `at`, and returns the reading there. [`Self::ramp_stored`] says what
+    /// fills the time up to `at`.
     #[cfg(test)]
     fn take(&mut self, at: Time, magnitude: f64, back: bool) -> f64 {
-        self.take_in(at, magnitude, back, &mut Decays::default())
+        let to = stored(self.average, magnitude);
+        let ramp = self.ramp_stored(at, to, back, Bend::default());
+        self.take_stored(at, to, ramp.as_ref(), &mut Decays::default())
     }
 
-    /// `take`, with the decay from `decays`.
+    /// `take`, with the stored input `to` and the decay from `decays`.
     #[inline]
-    fn take_in(&mut self, at: Time, magnitude: f64, back: bool, decays: &mut Decays) -> f64 {
-        if let Some(ramp) = self.ramp(at, magnitude, back) {
+    fn take_stored(&mut self, at: Time, to: f64, ramp: Option<&Ramp>, decays: &mut Decays) -> f64 {
+        if let Some(ramp) = ramp {
             let decay = decays.get(ramp.span as i64, self.tau_ps);
             self.level = decay.level(ramp.level, ramp.from, ramp.to);
         }
-        self.held = Some((ps(at), stored(self.average, magnitude)));
+        if let Some((_, held)) = self.held {
+            let [first, second, _] = self.before;
+            self.before = [held, first, second];
+        }
+        self.held = Some((ps(at), to));
         self.edge = false;
         self.reading()
     }
@@ -4095,30 +4120,28 @@ impl Filter {
             .then(|| (self.tau_ps * libm::log((x - self.level) / (x - target))).ceil() as u64)
     }
 
-    /// When the reading turns `over` against `limit`, rounded as [`significant`] rounds it,
-    /// between the last sample and a sample of `magnitude` at `at` that turns it, with `back` as
-    /// [`Self::ramp`] takes it. The level moves as a closed form that rises and then falls, or
+    /// When the reading turns `over` against `limit`, rounded as [`significant`] rounds it, inside
+    /// `ramp`, the span to a sample that turns it. The level moves as a closed form that rises and then falls, or
     /// falls and then rises, so a reading that turned between the two ends turned once. Its
     /// crossing is the first picosecond the reading there turns.
-    fn cross(&self, at: Time, magnitude: f64, back: bool, limit: f64, over: bool) -> Option<Time> {
-        let ramp = self.ramp(at, magnitude, back)?;
+    fn cross(&self, ramp: &Ramp, limit: f64, over: bool) -> Time {
         // The same sum `take_in` makes, so the search turns where the sample did.
         let reads = |t: u64| exceeds_rounded(root(self.average, ramp.at(t)), limit) == over;
         // The search starts where the input held at its middle would cross, as
         // [`Self::held_ps`] works it out.
         let target = stored(self.average, rounded_up(limit));
         let x = (ramp.from + ramp.to) / 2.0;
-        let ratio = (x - self.level) / (x - target);
+        let ratio = (x - ramp.level) / (x - target);
         let guess = (ratio > 1.0 && ratio.is_finite())
             .then(|| libm::round(self.tau_ps * libm::log(ratio)) as u64);
         let t = first_of(ramp.span, guess, reads);
-        Some(Time::from_ps(ramp.start as u64 + t))
+        Time::from_ps(ramp.start as u64 + t)
     }
 
-    /// The highest reading strictly inside the span to a sample of `magnitude` at `at`, whose
-    /// reading is `end`, and its time, when the reading turned down there.
-    fn crest(&self, at: Time, magnitude: f64, back: bool, end: &Filter) -> Option<(Time, f64)> {
-        let (at, level) = self.ramp(at, magnitude, back)?.crest(end.level)?;
+    /// The highest reading strictly inside `ramp`, which it took last, and its time, when the
+    /// reading turned down there.
+    fn crest(&self, ramp: Option<&Ramp>) -> Option<(Time, f64)> {
+        let (at, level) = ramp?.crest(self.level)?;
         Some((at, root(self.average, level)))
     }
 }
@@ -4131,7 +4154,6 @@ impl Recent {
             spans: VecDeque::new(),
             sum: 0.0,
             held: None,
-            edge: false,
             origin: None,
         }
     }
@@ -4140,21 +4162,18 @@ impl Recent {
     fn after_edge(&mut self, magnitude: f64) {
         if let Some((_, held)) = &mut self.held {
             *held = stored(self.average, magnitude);
-            self.edge = true;
         }
     }
 
-    /// Takes `magnitude` at `at`, with the time up to `at` filled as [`Filter::ramp`] fills it.
-    fn take(&mut self, at: Time, magnitude: f64, back: bool) {
+    /// Takes `magnitude` at `at`, with `ramp` the span to it that the rating's [`Filter`] took.
+    fn take(&mut self, at: Time, magnitude: f64, ramp: Option<&Ramp>) {
         let at = ps(at);
         let sample = stored(self.average, magnitude);
-        if let Some((last, held)) = self.held
-            && at > last
-        {
-            let held = match back && !self.edge {
-                true => sample,
-                false if held == sample => sample,
-                false => (held + sample) / 2.0,
+        if let Some(ramp) = ramp {
+            let last = ramp.start;
+            let held = match ramp.from == ramp.to {
+                true => ramp.to,
+                false => (ramp.from + ramp.to) / 2.0,
             };
             match self.spans.back_mut() {
                 Some((_, to, back)) if *to == last && *back == held => *to = at,
@@ -4181,7 +4200,6 @@ impl Recent {
         }
         self.origin.get_or_insert(at);
         self.held = Some((at, sample));
-        self.edge = false;
     }
 
     /// The average over the time since the first sample while that is shorter than the
@@ -5137,6 +5155,28 @@ mod tests {
         close(later, rms * libm::exp(-0.5f64));
     }
 
+    /// The same load on steps of a fifth of its 1 ms. Straight lines between the samples read it
+    /// 0.33% high, and the curve through them 0.05%.
+    #[test]
+    fn a_decaying_load_s_average_reads_the_curve_through_long_steps() {
+        let load = |at: u64| 0.5 * libm::exp(-(at as f64) / 1e9);
+        let (mut ratings, columns) = sustained_as(Average::Mean);
+        let (before, after) = (row(&columns, 0.0), row(&columns, load(0)));
+        jump(&mut ratings, 0, &before, &after);
+        let mut straight = Filter::new(Average::Mean, DEFAULT_TAU_PS);
+        straight.take(Time::ZERO, load(0), false);
+        for at in (1..=20).map(|k| k * MS / 5) {
+            ratings.sample(Time::from_ps(at), &row(&columns, load(at)), &[], &[]);
+            straight.take(Time::from_ps(at), load(at), false);
+        }
+        let left = |tau: f64| libm::exp(-4e9 / tau);
+        let want = 0.5 * (left(TAU) - left(1e9)) / (TAU / 1e9 - 1.0);
+        let heat = ratings.watches[0].heat.as_ref().unwrap();
+        let off = |filter: &Filter| (filter.reading() / want - 1.0).abs();
+        assert!(off(&straight) > 2.5e-3, "{}", off(&straight));
+        assert!(off(&heat.filter) < 6e-4, "{}", off(&heat.filter));
+    }
+
     /// A load that dies away over 1 ms, under the 10.2 ms filter. The reading peaks where the load
     /// has fallen to it, and is the same whatever steps sample it.
     #[test]
@@ -6010,6 +6050,7 @@ mod tests {
                 timing: Timing::Run,
                 chips,
                 contacts: &[],
+                bend: Bend::default(),
                 decays: &mut decays,
                 actives: None,
                 inside: None,

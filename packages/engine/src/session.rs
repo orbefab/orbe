@@ -26,10 +26,13 @@ use crate::RunStats;
 use crate::active::native::Hosted;
 use crate::active::{self, Actives, Places};
 use crate::chip;
+use crate::curve::Averaged;
 use crate::inputs::Inputs;
-use crate::lte::{self, Past, Ranges, Stores};
+use crate::lte::{self, Past, Ranges, Stores, Taken};
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
+use crate::newton::{
+    Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton, newton_from_prediction,
+};
 use crate::observe::{self, Columns};
 use crate::op;
 use crate::power_on;
@@ -391,6 +394,8 @@ pub struct Session {
     /// Integral of each analog column from t = 0 through the last accepted step, in `refs`
     /// order. The unit is the column's unit times picoseconds.
     integrals: Vec<f64>,
+    /// The rows before the last accepted step, which an integral reads.
+    averaged: Averaged<Finite>,
     /// Each LED's voltage column with the least and the most it held on an accepted step.
     lamp_volts: Vec<(usize, [f64; 2])>,
     /// Bytes a USART sent whose stop bit ended at or before the last accepted step, in the
@@ -754,7 +759,7 @@ impl Session {
             iterate: start.iterate,
             row,
             restart_row: None,
-            past: Past::Start,
+            past: Past::START.clone(),
             ranges,
             chips: start.chips,
             levels: start.levels,
@@ -792,6 +797,7 @@ impl Session {
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
+            averaged: Averaged::default(),
             lamp_volts,
             serial: Vec::new(),
             serial_forgotten: 0,
@@ -1464,8 +1470,9 @@ impl Session {
 
     /// Every analog column at `now`. On an accepted step it is that step's row. Between steps it
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
-    /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
-    /// accepted step to these values, and that piece is not stored.
+    /// The integrals run from t = 0 to that time. Between steps they add the piece from the
+    /// accepted step to these values, on the curve through the steps before it, and that piece is
+    /// not stored.
     pub fn probe(&self) -> Result<Probe<'_>, Diagnostic> {
         let (at, values, interpolated, integrals) = match &self.state {
             State::Running {
@@ -1485,7 +1492,8 @@ impl Session {
                 };
                 let mut integrals = self.integrals.clone();
                 let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
-                trapezoid(&mut integrals, (accepted.at, left), (*now, &values));
+                let from = (accepted.at, &left[..]);
+                integrate(&mut integrals, &self.averaged, from, (*now, &values));
                 (*now, values, interpolated, integrals)
             }
             State::Running { accepted, .. } => (
@@ -2106,23 +2114,15 @@ impl Session {
                 from,
                 cores,
                 h,
-                &from.iterate,
+                None,
                 euler,
                 self.budget.step,
             );
             let solved = self.solver.solves.total() - solves;
             let fault = match tried {
                 Ok(converged) => {
-                    let past = if euler { &Past::Start } else { &from.past };
-                    let error = lte::error(
-                        &self.stores,
-                        past,
-                        from.at,
-                        &from.iterate.solution,
-                        h,
-                        (&converged.iterate.solution, &converged.moved),
-                        &from.ranges,
-                    );
+                    let past = if euler { Past::START } else { &from.past };
+                    let error = taken(&self.stores, from, past, h, &converged).error();
                     // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
@@ -2167,7 +2167,7 @@ impl Session {
                                     from,
                                     cores,
                                     h,
-                                    &from.iterate,
+                                    None,
                                     false,
                                     self.budget.probe,
                                 )
@@ -2226,7 +2226,7 @@ impl Session {
                     self.stats.stalls += 1;
                     self.stats.failed_iterations += solved;
                     iterations += stall.iterations;
-                    if let Some(next) = Plan::halve(h) {
+                    if let Some(next) = plan.halve(h) {
                         plan = next;
                         continue;
                     }
@@ -2255,7 +2255,7 @@ impl Session {
 
     /// Records `landing`, takes its chip events and any restart, and solves the step after it
     /// in a call to `to`.
-    fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
+    fn accept(&mut self, mut accepted: Accepted, landing: Landing, to: Time) -> State {
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -2317,8 +2317,9 @@ impl Session {
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
-        trapezoid(
+        integrate(
             &mut self.integrals,
+            &self.averaged,
             (accepted.at, left),
             (landing.at, &landing.row),
         );
@@ -2332,6 +2333,9 @@ impl Session {
                 *range = [range[0].min(volts), range[1].max(volts)];
             }
         }
+        // Nothing below reads the rows the step started from.
+        let left = (accepted.restart_row.take()).unwrap_or(std::mem::take(&mut accepted.row));
+        self.averaged.passed(accepted.at, left);
         self.stats.landings += 1;
         self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {
@@ -2410,15 +2414,15 @@ impl Session {
                 Err(state) => return *state,
             }
         } else {
-            let landed = at.as_ps() - accepted.at.as_ps();
-            // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
-            // started from is dropped from the past when the next step would be more than twice the
-            // one it took.
+            // A step cut short by a breakpoint or a watch keeps the step it wanted.
             let planned = || match h == plan.h && !cut {
-                true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+                true => {
+                    let taken = taken(stores, &accepted, &accepted.past, h, &converged);
+                    let reach = |order| taken.reach(&error, order);
+                    Plan::accepted(h, &error, reach, transient.max_step)
+                }
                 false => plan,
             };
-            let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
             // The landing's error sets the next step where `planned` is taken and not `plan`.
             let sets_next = h == plan.h && !cut && !euler;
             let paced = sets_next.then_some(error.worst).flatten();
@@ -2449,11 +2453,11 @@ impl Session {
             let next = Accepted {
                 at,
                 past: if euler {
-                    Past::Start
+                    Past::START.clone()
                 } else {
                     accepted
                         .past
-                        .advance(accepted.at, accepted.iterate.solution, keep(self.plan))
+                        .advance((accepted.at, accepted.iterate.solution), at, self.plan)
                 },
                 ranges,
                 iterate: converged.iterate,
@@ -2545,14 +2549,15 @@ impl Session {
         let stores = &self.stores;
         let transient = &self.transient;
         let landed = at.as_ps() - accepted.at.as_ps();
-        // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
-        // started from is dropped from the past when the next step would be more than twice the
-        // one it took.
+        // A step cut short by a breakpoint or a watch keeps the step it wanted.
         let planned = || match h == plan.h && !cut {
-            true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+            true => {
+                let taken = taken(stores, &accepted, &accepted.past, h, &converged);
+                let reach = |order| taken.reach(&error, order);
+                Plan::accepted(h, &error, reach, transient.max_step)
+            }
             false => plan,
         };
-        let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
         // The landing's error sets the next step where `planned` is taken and not `plan`.
         let sets_next = h == plan.h && !cut && !euler;
         let paced = sets_next.then_some(error.worst).flatten();
@@ -2618,6 +2623,7 @@ impl Session {
         // took at it, so a peak there is in no landing's row. A source's jump across a
         // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
         // carries.
+        self.averaged.restarted();
         self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
             self.ratings.sample_restart(
@@ -2642,7 +2648,7 @@ impl Session {
                 ..Conditions::NOMINAL
             };
             let after = flow.read(circuit, &conditions, &held.iterate);
-            flow.stands(after);
+            flow.restarted(after);
         }
         self.actives.input(
             circuit,
@@ -2697,8 +2703,9 @@ impl Session {
         let past = match smooth && !euler {
             true => accepted
                 .past
-                .advance(accepted.at, accepted.iterate.solution, keep(self.plan)),
-            false => Past::Start,
+                .advance((accepted.at, accepted.iterate.solution), at, self.plan)
+                .across_edge(),
+            false => Past::START.clone(),
         };
         if euler {
             self.plan = Plan::RESTART;
@@ -2759,6 +2766,26 @@ impl Session {
     }
 }
 
+/// The step of `h` ps from `from` to `end`, by the formula `past` gives, as its error is read.
+fn taken<'s>(
+    stores: &'s Stores,
+    from: &'s Accepted,
+    past: &'s Past,
+    h_ps: u64,
+    end: &'s Converged,
+) -> Taken<'s> {
+    Taken {
+        stores,
+        past,
+        at: from.at,
+        last: &from.iterate.solution,
+        h_ps,
+        next: &end.iterate.solution,
+        moved: &end.moved,
+        ranges: &from.ranges,
+    }
+}
+
 /// The step from `accepted` to `row` at `at`, as the checks of what drives a net read it.
 fn undriven_step<'a>(
     circuit: &'a Circuit,
@@ -2813,8 +2840,8 @@ impl Span<'_> {
             ..probes
         });
         match self
-            .solve(at, &self.from.iterate)
-            .or_else(|_| self.solve(at, &self.to.converged.iterate))
+            .solve(at, None)
+            .or_else(|_| self.solve(at, Some(&self.to.converged.iterate)))
         {
             Ok(row) => Probed::Solved(row),
             Err(_) => {
@@ -2824,9 +2851,9 @@ impl Span<'_> {
         }
     }
 
-    /// The row at `at` solved from `start` the way the landing was. An error names the unknown
-    /// or the part the solve failed at.
-    pub(crate) fn solve(&self, at: Time, start: &Iterate) -> Result<Vec<Finite>, Ref> {
+    /// The row at `at` solved the way the landing was, from `start` as [`attempt`] takes it. An
+    /// error names the unknown or the part the solve failed at.
+    pub(crate) fn solve(&self, at: Time, start: Option<&Iterate>) -> Result<Vec<Finite>, Ref> {
         let (row, iterations) = self.solve_alone(at, start);
         let probes = self.probes.get();
         self.probes.set(Probes {
@@ -2837,7 +2864,7 @@ impl Span<'_> {
     }
 
     /// [`Self::solve`], and the iterations it took, which it does not count.
-    fn solve_alone(&self, at: Time, start: &Iterate) -> (Result<Vec<Finite>, Ref>, u64) {
+    fn solve_alone(&self, at: Time, start: Option<&Iterate>) -> (Result<Vec<Finite>, Ref>, u64) {
         debug_assert!(
             self.from.at < at && at < self.to.at,
             "a row at {at:?} is not inside the span"
@@ -2911,13 +2938,12 @@ impl StepRows for SpanRows<'_, '_> {
         let k = match self.solved.iter().position(|(t, _)| *t == at) {
             Some(k) => k,
             None => {
-                let mut solve = |start| {
+                let mut solve = |start: Option<&Iterate>| {
                     let (row, iterations) = self.span.solve_alone(at, start);
                     self.iterations += iterations;
                     row.ok()
                 };
-                let row = solve(&self.span.from.iterate)
-                    .or_else(|| solve(&self.span.to.converged.iterate));
+                let row = solve(None).or_else(|| solve(Some(&self.span.to.converged.iterate)));
                 self.probes += 1;
                 self.solved.push((at, row));
                 self.solved.len() - 1
@@ -3038,15 +3064,18 @@ fn forget_prefix<T>(items: &mut Vec<T>, forgotten: &mut u64, cursor: u64) {
     *forgotten += n as u64;
 }
 
-/// The width is picoseconds, so the unit is the column's unit times picoseconds.
-fn trapezoid(integrals: &mut [f64], from: (Time, &[Finite]), to: (Time, &[Finite])) {
-    debug_assert_eq!(integrals.len(), from.1.len());
-    debug_assert_eq!(integrals.len(), to.1.len());
-    debug_assert!(to.0 >= from.0);
-    let h = (to.0.as_ps() - from.0.as_ps()) as f64;
-    for ((sum, left), right) in integrals.iter_mut().zip(from.1).zip(to.1) {
-        *sum += h * 0.5 * (left.get() + right.get());
-    }
+/// Adds the step between two rows to each column's integral. The width is picoseconds, so the unit
+/// is the column's unit times picoseconds.
+fn integrate(
+    integrals: &mut [f64],
+    averaged: &Averaged<Finite>,
+    (from, left): (Time, &[Finite]),
+    (to, right): (Time, &[Finite]),
+) {
+    let h = (to.as_ps() - from.as_ps()) as f64;
+    averaged.add(integrals, (from, left), (to, right), |sum, a, b, bend| {
+        *sum += h * (0.5 * (a + b) + bend);
+    });
 }
 
 /// The straight line from the row `from` to the row `to`, read at `at` between them.
@@ -3064,6 +3093,9 @@ fn line(from: (Time, &[Finite]), to: (Time, &[Finite]), at: Time) -> Vec<Finite>
 
 /// One step of `h` ps from `from`. `euler` uses backward Euler. Otherwise the step uses the
 /// formula `from`'s past gives. `from` is only read, so a retry calls this again.
+///
+/// Newton starts from `start`, or from where the points before the step lead, and from the last
+/// of them when that fails. On a linear circuit the start does not matter.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attempt(
     circuit: &Circuit,
@@ -3071,12 +3103,22 @@ pub(crate) fn attempt(
     from: &Accepted,
     cores: &[active::Core],
     h: u64,
-    start: &Iterate,
+    start: Option<&Iterate>,
     euler: bool,
     budget: u32,
 ) -> Result<Converged, Failure> {
     let conditions = conditions_of(from, cores, h, euler);
-    newton(circuit, solver, &conditions, start.clone(), budget)
+    if start.is_none()
+        && !euler
+        && !circuit.linear
+        && let Some(ahead) = from.past.predict(from.at, &from.iterate.solution, h)
+        && let Ok(solved) =
+            newton_from_prediction(circuit, solver, &conditions, ahead, &from.iterate, budget)
+    {
+        return Ok(solved);
+    }
+    let start = start.unwrap_or(&from.iterate).clone();
+    newton(circuit, solver, &conditions, start, budget)
 }
 
 /// What [`attempt`] solves the step of `h` from `from` with.
@@ -3087,7 +3129,7 @@ fn conditions_of<'a>(
     h: u64,
     euler: bool,
 ) -> Conditions<'a> {
-    let past = if euler { &Past::Start } else { &from.past };
+    let past = if euler { Past::START } else { &from.past };
     Conditions {
         at: Time::from_ps(from.at.as_ps() + h),
         history: History::Step(past.integration(from.at, &from.iterate.solution, h)),
@@ -3142,4 +3184,76 @@ fn restart_solve(
         Some(levels),
         budget,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// When the predicted start overflows into a non-finite linear solve, `attempt` falls back to
+    /// solving from the last accepted point instead of returning the failure.
+    #[test]
+    fn attempt_falls_back_when_predicted_start_is_non_finite() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 2000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vdd", "d"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vdd", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vdd", "b": "d" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "m1", "kind": "nmos", "pins": { "drain": "d", "gate": "vdd", "source": "gnd" },
+              "threshold_voltage": { "value": 2.5, "unit": "V" },
+              "transconductance_parameter": { "value": 1.0, "unit": "A/V^2" },
+              "channel_length_modulation": { "value": 0.01, "unit": "1/V" },
+              "gate_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "gate_drain_capacitance": { "value": 1e-12, "unit": "F" },
+              "drain_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "ratings": { "current": null, "power": null } }
+          ]
+        }"#;
+        let mut session = Session::open_json(json.as_bytes(), &Blobs::default()).unwrap();
+        let next = session.next_at().unwrap();
+        session.advance_to(next);
+        let State::Running { accepted, .. } = &session.state else {
+            panic!("session should still be running");
+        };
+        let mut from = accepted.clone();
+        let huge = Solution::from(vec![-1e200; session.circuit.layout.size()]);
+        from.past =
+            Past::START
+                .clone()
+                .advance((Time::ZERO, huge), from.at, Plan { h: 2_000, order: 2 });
+        let h = 1_000_000;
+        let conditions = conditions_of(&from, session.actives.cores(), h, false);
+        let ahead = from
+            .past
+            .predict(from.at, &from.iterate.solution, h)
+            .expect("past has a point to predict from");
+        let predicted = newton_from_prediction(
+            &session.circuit,
+            &mut session.solver,
+            &conditions,
+            ahead,
+            &from.iterate,
+            BUDGET.step,
+        );
+        assert!(
+            matches!(predicted, Err(Failure::NonFinite { .. })),
+            "expected NonFinite from predicted start, got {predicted:?}"
+        );
+        let fallback = attempt(
+            &session.circuit,
+            &mut session.solver,
+            &from,
+            session.actives.cores(),
+            h,
+            None,
+            false,
+            BUDGET.step,
+        );
+        assert!(fallback.is_ok(), "attempt should fall back: {fallback:?}");
+    }
 }
