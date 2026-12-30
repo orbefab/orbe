@@ -1333,7 +1333,7 @@ test.describe("nano-button-led", () => {
   test("a mouse click on the button in the list presses once, not twice", async () => {
     const holds = () => page.evaluate(() => window.orbeTrack?.sent.filter((cmd) => cmd === "press" || cmd === "release") ?? []);
     const before = (await holds()).length;
-    await page.getByTestId("hold-to-press").click();
+    await page.getByTestId("hold-to-press").click({ delay: 100 });
     // The browser's click after the pointer's release must not press again. The commands the
     // page sent count the presses, however late the LED's frames draw.
     await waitGlow(page, false);

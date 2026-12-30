@@ -182,6 +182,8 @@ struct Tx {
     /// No pad drove TXD at some moment from the start bit to the stop bit, so no line carried the
     /// whole byte, and it is not logged.
     cut: bool,
+    /// It is in `sent` already, or cut.
+    logged: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -606,7 +608,38 @@ impl Port {
             bits: times,
             edges,
             cut: !self.on_pad,
+            logged: false,
         }
+    }
+
+    /// Logs the byte whose stop bit has ended by `now`, unless it was cut. The port moves on from
+    /// it in `finish_tx`, once each instruction at that tick has run. A halt there comes before
+    /// that and takes each byte that ended by then.
+    fn log_ended(&mut self, now: Tick) {
+        let Some(tx) = &mut self.tx else {
+            return;
+        };
+        if tx.logged || tx.bits.end() > now || !tx.edges.is_empty() {
+            return;
+        }
+        tx.logged = true;
+        if !tx.cut {
+            let sent = Sent {
+                port: 0,
+                byte: tx.byte,
+                start: tx.start,
+                end: tx.bits.end(),
+                start_moved: tx.start_moved,
+            };
+            self.log(sent);
+        }
+    }
+
+    /// Keeps `sent` in the order stop bits end. A received byte is logged in the middle of its
+    /// stop bit, so one sent can end before it.
+    fn log(&mut self, sent: Sent) {
+        let after = self.sent.partition_point(|other| other.end <= sent.end);
+        self.sent.insert(after, sent);
     }
 
     /// The earliest TXD change at or before `now` that is not driven yet.
@@ -674,16 +707,8 @@ impl Port {
             if tx.bits.end() > now {
                 return;
             }
+            self.log_ended(now);
             let tx = self.tx.take().expect("the frame");
-            if !tx.cut {
-                self.sent.push_back(Sent {
-                    port: 0,
-                    byte: tx.byte,
-                    start: tx.start,
-                    end: tx.bits.end(),
-                    start_moved: tx.start_moved,
-                });
-            }
             self.wire = true ^ self.txd_inv();
             if self.tx_fifo.is_empty() {
                 self.idle_until = self.idle_end(tx.bits.end(), apb);
@@ -815,7 +840,7 @@ impl Port {
             }
             let keep = !mask_errors || (!frame && !bad_parity);
             self.rx = None;
-            self.sent.push_back(Sent {
+            self.log(Sent {
                 port: 0,
                 byte,
                 start,
@@ -1318,6 +1343,13 @@ impl Uarts {
             .min()
     }
 
+    /// Logs each byte that has left its shifter by `now`, before a halt or a reset there.
+    pub(crate) fn log_ended(&mut self, now: Tick) {
+        for port in &mut self.ports {
+            port.log_ended(now);
+        }
+    }
+
     pub(crate) fn take_sent(&mut self, through: Tick) -> Option<Sent> {
         let (index, _) = self
             .ports
@@ -1511,6 +1543,33 @@ mod tests {
         }
         assert_eq!(port.rx_fifo, [0xF0]);
         assert_eq!(port.raw() & (FRM_ERR | PARITY_ERR), 0);
+    }
+
+    /// A received byte is logged in the middle of its stop bit, before a byte sent that ends first.
+    /// A halt on the tick a stop bit ends takes that byte, and it is logged once.
+    #[test]
+    fn a_byte_is_taken_at_the_end_of_its_stop_bit_whatever_else_the_port_receives() {
+        let gpio = Gpio::new(&[]);
+        let mut uarts = Uarts::new();
+        let port = &mut uarts.ports[0];
+        megabaud(port);
+        port.write(Tick(0), FIFO, 0x55, apb()).unwrap();
+        while port.take_edge().is_some() {}
+        let sent = port.tx.as_ref().expect("the byte").bits.end();
+        port.start_rx(Tick(50), apb());
+        port.rx_line = false;
+        port.settle(Tick(sent.0 - 1), apb());
+        assert_eq!(port.sent.len(), 1, "the received one");
+        assert_eq!(uarts.take_sent(sent), None, "neither has ended");
+        uarts.log_ended(sent);
+        let taken = uarts.take_sent(sent).expect("the sent one");
+        assert_eq!((taken.byte, taken.end), (0x55, sent));
+        uarts.settle(Tick(sent.0 + 50), &gpio, apb());
+        let taken = uarts
+            .take_sent(Tick(sent.0 + 50))
+            .expect("the received one");
+        assert_eq!(taken.end, Tick(sent.0 + 50));
+        assert_eq!(uarts.take_sent(Tick(u64::MAX)), None);
     }
 
     #[test]

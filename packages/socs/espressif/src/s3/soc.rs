@@ -371,6 +371,12 @@ pub(crate) struct Soc {
     /// ticks that one run past the limit does not. Each such stamp is at or before the tick the
     /// cores reached, and every later access is at or after that tick, so it moves no access.
     latest: Tick,
+    /// The first tick after the last halt the run reported. The other core may still have a step on
+    /// that halt's tick, or before it when a refetch put the halt's store late. What the step
+    /// changes halts the run here at the soonest, so no two halts share a tick.
+    pub(crate) free: Tick,
+    /// A CPU cycle after each core's last store that changed a pad, the soonest its next one lands.
+    apart: [Tick; 2],
 }
 
 /// The step a core is in, as its bus sees it.
@@ -651,6 +657,8 @@ impl Soc {
             boots_again: false,
             steer: None,
             latest: Tick(0),
+            free: Tick(0),
+            apart: [Tick(0); 2],
         };
         soc.plain.insert(RTC_CNTL + OPTIONS0, 0);
         soc.plain.insert(RTC_CNTL + sleep::SDIO_CONF, 0);
@@ -1702,6 +1710,7 @@ impl Soc {
         self.watchdogs.apply_gates(now, [true; 2], [true; 2]);
         self.watchdogs.apply_gates(now, [true; 2], [false; 2]);
         self.rmt.feed(now, false);
+        self.uart.log_ended(now);
         self.uart.restart(0);
         self.gpio.set_signal(uart::SIGNAL[0], true);
         if let Some(psram) = &mut self.psram {
@@ -2854,9 +2863,9 @@ impl Soc {
                 self.idle_rmt();
             }
             Block::Pcnt => self.pcnt = Pcnt::new(),
-            Block::Uart0 => self.reset_uart(0),
-            Block::Uart1 => self.reset_uart(1),
-            Block::Uart2 => self.reset_uart(2),
+            Block::Uart0 => self.reset_uart(now, 0),
+            Block::Uart1 => self.reset_uart(now, 1),
+            Block::Uart2 => self.reset_uart(now, 2),
             Block::UsbSerialJtag => {
                 self.usb = self.usb.reset();
                 self.gpio
@@ -2908,7 +2917,8 @@ impl Soc {
         }
     }
 
-    fn reset_uart(&mut self, index: usize) {
+    fn reset_uart(&mut self, now: Tick, index: usize) {
+        self.uart.log_ended(now);
         self.uart.reset(index);
         self.gpio.set_signal(uart::SIGNAL[index], true);
     }
@@ -2918,6 +2928,7 @@ impl Soc {
     /// under way goes out if the crystal clocks the shifter, and the next one stays in the FIFO.
     /// Register loads and stores still complete.
     fn sync_uart_gates(&mut self, now: Tick) {
+        self.uart.log_ended(now);
         self.uart.set_mem_clock(self.gates.uart_mem_clock());
         for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
             .into_iter()
@@ -3727,6 +3738,10 @@ impl Soc {
             self.rearmed |= self.usb.due(now) != usb_due;
             return Ok(());
         }
+        // The other core's late access can have stamped a tick past this store's cycle, and the next
+        // store's too. They still land a cycle apart, or a pulse between them would have no length.
+        let now = now.max(self.free).max(self.apart[step.core as usize]);
+        self.latest = now;
         self.settle_pwm(now);
         self.rmt.settle(now);
         // A UART store routes no pad to LEDC and moves no RMT event.
@@ -3752,6 +3767,7 @@ impl Soc {
         }
         if self.image() != before {
             self.changed = Some(now);
+            self.apart[step.core as usize] = Tick(now.0 + self.clock.source.cpu());
         }
         // A UART store moves no pad.
         if !uart {
@@ -4020,6 +4036,8 @@ const _: fn(Soc) = |soc| {
         steer: _,
         // `ran` stamps it as the steps would have.
         latest: _,
+        free: _,
+        apart: _,
     } = soc;
 };
 

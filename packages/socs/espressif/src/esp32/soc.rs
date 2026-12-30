@@ -156,6 +156,8 @@ pub(crate) struct Soc {
     clock_since: Cycle,
     /// The latest tick a peripheral saw. A later access is never earlier.
     latest: Tick,
+    /// A CPU cycle after each core's last store that changed a pad, the soonest its next one lands.
+    apart: [Tick; 2],
     /// The step just run may have changed what a core may do or what the other core sees. The
     /// scheduler takes it.
     pub(crate) steer: bool,
@@ -224,6 +226,7 @@ impl Soc {
             starts: 0,
             clock_since: Cycle(0),
             latest: Tick(0),
+            apart: [Tick(0); 2],
             steer: false,
             core_resets: [false; 2],
             chip_reset: None,
@@ -819,10 +822,16 @@ impl Soc {
             let refused = Refused::Setting("a register", "a store of less than a word");
             return Err(self.stop(refused));
         }
-        let now = self.stamp(cycle);
+        // The other core's late access can have stamped a tick past this store's cycle, and the next
+        // store's too. They still land a cycle apart, or a pulse between them would have no length.
+        let now = self.stamp(cycle).max(self.apart[step.core as usize]);
+        self.latest = now;
         let guards = has_watchdog(register);
         let before = guards.then(|| self.resets_at()).flatten();
         let mut stored = self.write_register(step, now, register, value);
+        if self.changes.iter().any(|change| change.at == now) {
+            self.apart[step.core as usize] = Tick(now.0 + self.clock.source.cpu());
+        }
         if CLOCKS.contains(&register) {
             stored = stored.and_then(|()| self.reclock(cycle, now));
         }
@@ -1545,6 +1554,7 @@ const _: fn(Soc) = |soc| {
         redrawn: _,
         starts: _,
         latest: _,
+        apart: _,
         steer: _,
         core_resets: _,
         chip_reset: _,

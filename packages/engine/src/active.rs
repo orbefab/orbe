@@ -273,6 +273,15 @@ pub(crate) struct SpiTarget {
     pub(crate) cs_watch: Option<usize>,
     /// The chip's watch on its reset pin, active low, for a target `cs_watch` names that has one.
     pub(crate) reset_watch: Option<usize>,
+    /// It also reads the edges of its pins, so a line that needs them may keep them.
+    pub(crate) edges: bool,
+}
+
+impl SpiTarget {
+    /// Whether it is framed by its `CS` and reads its pins where no message comes.
+    pub(crate) fn reads_edges(&self) -> bool {
+        self.edges && self.shifts.is_none()
+    }
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip

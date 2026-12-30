@@ -20,7 +20,7 @@ use crate::active::route::{NetLines, led_loads};
 use crate::edges::Edges;
 use crate::mcu::Mcu;
 use crate::name::Ref;
-use crate::netlist::{NetId, Netlist, PartId};
+use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::Circuit;
 
 /// What a netlist runs simplified.
@@ -34,7 +34,7 @@ pub enum Covering {
     /// A microcontroller runs its I2C bus as whole records while its I2C hardware drives the
     /// pins. The edge check still judges each line from the edges the records carry.
     I2cRecords,
-    /// An ATmega328P sends SPI as records past parts that do not read the bus.
+    /// A microcontroller sends SPI as records past parts that do not read the bus.
     IdleLoads,
     /// A part takes the bits a microcontroller's firmware shifts out on two port pins as whole
     /// records while its port drives both pins.
@@ -137,6 +137,14 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
         all.dedup();
         all
     };
+    // The capacitors on the lines of `pins`.
+    let capacitors = |pins: &[NetId]| -> Vec<PartId> {
+        let on = |net: &NetId| pins.iter().any(|&pin| lines.same(*net, pin));
+        let parts = netlist.parts().filter(|(_, part)| {
+            matches!(part.model, Model::Capacitor(_)) && part.model.pins().iter().any(on)
+        });
+        parts.map(|(id, _)| id).collect()
+    };
     let mut covered = Vec::new();
     // Each item with the nets it runs on, kept only when the maker's wiring reaches one.
     let mut push = |kind, part: Ref, loads: Vec<Ref>, nets: Vec<NetId>| {
@@ -190,6 +198,18 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             if bang {
                 push(Covering::BangRecords, name.clone(), Vec::new(), nets);
             }
+            let held = capacitors(&pins);
+            let sender = circuit.actives.iter().find(|sender| {
+                matches!(&sender.core, Core::Mcu(Mcu::Esp32(_) | Mcu::Esp32s3(_)))
+                    && (sender.outputs.iter()).any(|out| lines.same(out.pin, spi.sclk))
+            });
+            if let Some(sender) = sender.and_then(|sender| sender.part)
+                && !held.is_empty()
+            {
+                let name = |id: PartId| Ref::Part(netlist.part(id).name.clone());
+                let held = held.into_iter().map(name).collect();
+                push(Covering::IdleLoads, name(sender), held, on_lines(&pins));
+            }
         }
         if let Some(pulses) = chip.takes.pulses {
             let nets = on_lines(&[pulses]);
@@ -209,6 +229,7 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
                 .iter()
                 .filter(|load| pins.iter().any(|&pin| lines.same(load.from, pin)))
                 .flat_map(|load| [load.resistor, load.led])
+                .chain(capacitors(&pins))
                 .map(|id| Ref::Part(netlist.part(id).name.clone()))
                 .collect();
             if !loads.is_empty() {
