@@ -853,6 +853,7 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("pnp", BJT_LIMITS),
     ("potentiometer", &["voltage"]),
     ("quadrature_encoder", &["current", "voltage"]),
+    ("ir_receiver", &["supply_voltage", "pin_margin", "pin_current"]),
     (
         "relay",
         &["contact_current", "contact_voltage", "current", "power"],

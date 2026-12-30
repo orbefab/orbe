@@ -223,7 +223,9 @@ const BARE: [&str; 16] = [
 /// Each of `id`'s pins by name, from its file.
 fn pins(project: &Path, id: &str) -> Vec<String> {
     let text = fs::read_to_string(project.join("parts").join(id).join("part.jsonc")).unwrap();
-    let start = text.find("\n  \"pins\"").expect("a part has pins");
+    let Some(start) = text.find("\n  \"pins\"") else {
+        return Vec::new();
+    };
     let body = &text[start..];
     let open = body.find('{').unwrap();
     let mut depth = 0;

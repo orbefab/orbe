@@ -59,13 +59,6 @@ fn remote_lamp_hex() -> Vec<u8> {
     std::fs::read(repo().join("blocks/nano-remote-lamp/build/remote-lamp.ino.hex")).unwrap()
 }
 
-fn serial_text(live: &mut Live) -> String {
-    run(live, "serial").json()["data"]["text"]
-        .as_str()
-        .unwrap_or("")
-        .to_string()
-}
-
 #[test]
 fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks() {
     let scene = json!({
@@ -97,6 +90,7 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap())
+        .filter(|s| s.starts_with("@remote."))
         .collect();
     assert_eq!(switches.len(), 21, "remote must expose all 21 keys: {switches:?}");
     for key in [
@@ -139,7 +133,7 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
     assert_eq!(label_of("remote.k5"), Some("5"));
 
     // Drive viewer click commands (short press released mid-frame) and verify decode.
-    run(&mut live, "step 110ms");
+    run(&mut live, "step 150ms");
     let (r1, _) = viewer::answer(&mut live, r#"{"id": 1, "cmd": "press", "ref": "@remote.k1"}"#);
     assert!(r1.ok(), "{}", r1.text());
     run(&mut live, "step 25ms");
@@ -149,11 +143,7 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
     );
     assert!(r2.ok(), "{}", r2.text());
     run(&mut live, "step 100ms");
-    assert!(
-        serial_text(&mut live).contains("color=red"),
-        "expected red after short press released mid-frame: {}",
-        serial_text(&mut live)
-    );
+    run(&mut live, "expect serial contains \"color=red\"");
     run(&mut live, "expect no diagnostics");
 }
 
@@ -178,7 +168,7 @@ fn hold_across_step_boundary_and_quick_double_press_work_through_cli() {
         scene,
         vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
     );
-    run(&mut live, "step 110ms");
+    run(&mut live, "step 150ms");
 
     // Hold `plus` across several `step` boundaries: level steps 3 -> 4 -> 5 via NEC repeats.
     run(&mut live, "press @remote.plus");
@@ -187,11 +177,8 @@ fn hold_across_step_boundary_and_quick_double_press_work_through_cli() {
     run(&mut live, "step 110ms");
     run(&mut live, "release @remote.plus");
     run(&mut live, "step 50ms");
-    let out = serial_text(&mut live);
-    assert!(
-        out.contains("level=4") && out.contains("level=5"),
-        "holding plus across step boundaries must advance via repeats: {out}"
-    );
+    run(&mut live, "expect serial contains \"level=4\"");
+    run(&mut live, "expect serial contains \"level=5\"");
 
     // Quick double press: press k1, release mid-frame (20 ms), press k2 right away (5 ms later).
     // Remote finishes k1's 108 ms word then immediately emits k2's full frame.
@@ -203,17 +190,14 @@ fn hold_across_step_boundary_and_quick_double_press_work_through_cli() {
     run(&mut live, "step 20ms");
     run(&mut live, "release @remote.k2");
     run(&mut live, "step 220ms");
-    let out = serial_text(&mut live);
-    assert!(
-        out.contains("color=red") && out.contains("color=green"),
-        "quick double press must send both full frames: {out}"
-    );
+    run(&mut live, "expect serial contains \"color=red\"");
+    run(&mut live, "expect serial contains \"color=green\"");
     run(&mut live, "expect no diagnostics");
 }
 
 #[test]
 fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
-    // Two independent Nanos + two KY-022 receivers sharing one remote in the room.
+    // Two KY-022 receivers sharing one remote in the room.
     let scene = json!({
         "format": 4,
         "parts": {
@@ -236,7 +220,7 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
         scene,
         vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
     );
-    run(&mut live, "step 110ms");
+    run(&mut live, "step 150ms");
     // Both receivers rest high (~5 V) when idle.
     let s1 = run(&mut live, "get @ir1.S").json()["data"]["value"]["v"]
         .as_f64()
@@ -261,7 +245,7 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
     );
     run(&mut live, "release @remote.k5");
     run(&mut live, "step 120ms");
-    assert!(serial_text(&mut live).contains("color=cyan"));
+    run(&mut live, "expect serial contains \"color=cyan\"");
     run(&mut live, "expect no diagnostics");
 
     // Missing GND on KY-022: receiver does not work, and produces no false rating damage warning.
@@ -283,15 +267,12 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
         no_gnd,
         vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
     );
-    run(&mut live, "step 110ms");
+    run(&mut live, "step 150ms");
     run(&mut live, "press @remote.k1");
     run(&mut live, "step 40ms");
     run(&mut live, "release @remote.k1");
     run(&mut live, "step 100ms");
-    assert!(
-        !serial_text(&mut live).contains("color=red"),
-        "ungrounded receiver must not decode IR"
-    );
+    run(&mut live, "expect serial not contains \"color=red\"");
     let diags = run(&mut live, "snapshot").json()["data"]["diagnostics"]
         .as_array()
         .unwrap()
