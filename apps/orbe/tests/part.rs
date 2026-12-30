@@ -145,7 +145,7 @@ fn a_cable_card_names_its_quantities() {
     assert_eq!(code, 0, "{stderr}");
     assert!(
         stdout.contains(
-            "\nread with `orbe get`, with <name> the part's name in your scene: `@<name>.i`, `@<name>.v`, `@<name>.p`, `@<name>.<pin>` for each pin above\n"
+            "\nread with `orbe get`, with <name> the part's name in your scene: `@<name>.i`, `@<name>.v`, `@<name>.p`, `@<name>.<pin>` for each pin below\n"
         ),
         "{stdout}"
     );

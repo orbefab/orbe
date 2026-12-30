@@ -640,7 +640,7 @@ pub fn read_line(reads: &Reads) -> String {
         shown.push(format!("`@{SCENE_NAME}.{seg}`"));
     }
     if listed < reads.segments.len() {
-        shown.push(format!("`@{SCENE_NAME}.<pin>` for each pin above"));
+        shown.push(format!("`@{SCENE_NAME}.<pin>` for each pin below"));
     }
     if let Some(pin) = &reads.hole {
         shown.push(format!("`@{SCENE_NAME}.{pin}` and its other holes"));
