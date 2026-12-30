@@ -609,27 +609,8 @@ jobs:
         with:
           uv: true
 
-      - name: Restore the uv cache
-        id: uv-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/uv
-            ~/.local/share/uv/python
-          key: uv-cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cad/uv.lock', 'packages/cad/.python-version') }}
-
       - name: Part model tests
         run: uv run --project packages/cad --frozen pytest -q --rootdir=packages/cad packages/cad/tests
-
-      - name: Save the uv cache
-        if: env.CACHE_SAVE == 'true' && steps.uv-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/uv
-            ~/.local/share/uv/python
-          key: uv-cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cad/uv.lock', 'packages/cad/.python-version') }}
 
   engine-circuits:
     name: engine-circuits
