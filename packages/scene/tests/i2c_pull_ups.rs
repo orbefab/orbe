@@ -1292,8 +1292,10 @@ fn a_part_without_its_sda_or_scl_wire_is_named_and_costs_no_steps() {
 }
 
 /// An LCD without its `SDA` wire beside a clock on an Uno. With a switch, a diode or 100 ohm in its
-/// ground the LCD rises with the line, and the bus keeps its edges, whose lows warn that `SCL` is
-/// under the LCD's ground. So it does with the switch in its supply.
+/// ground the bus keeps its edges. With the open switch or 100 ohm, each low on `SCL` conducts
+/// through the pin's ground diode and warns `rating.voltage` near -0.64 V; a single 1N4007 lifts
+/// `GND` only to ~0.66 V against the Uno's ~0.06 V low (-0.604 V, ~1 nC per low), so it stays
+/// quiet. With the switch in its supply the bus keeps its edges too.
 #[test]
 fn a_part_without_its_sda_wire_keeps_the_edges_unless_its_power_is_solid() {
     let parts = r#""m": { "type": "ds3231-module" }, "x": { "type": "lcd1602-i2c" }"#;
@@ -1309,19 +1311,19 @@ fn a_part_without_its_sda_wire_keeps_the_edges_unless_its_power_is_solid() {
             switch,
             format!(r#"{supply}, ["x.GND", "s.1"], ["s.2", "b.GND"]"#),
             false,
-            Some(-4.9),
+            Some(-0.6),
         ),
         (
             diode,
             format!(r#"{supply}, ["x.GND", "s.anode"], ["s.cathode", "b.GND"]"#),
             false,
-            Some(-0.5),
+            None,
         ),
         (
             resistor,
             format!(r#"{supply}, ["x.GND", "s.a"], ["s.b", "b.GND"]"#),
             false,
-            Some(-2.0),
+            Some(-0.6),
         ),
         (
             switch,

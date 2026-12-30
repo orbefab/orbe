@@ -256,87 +256,135 @@ impl Flow {
         conditions: &Conditions<'_>,
         iterate: &Iterate,
     ) -> Vec<f64> {
-        let x = &iterate.solution;
-        let layout = &circuit.layout;
-        let mut shared = Vec::new();
-        for read in &self.reads {
-            let part = circuit.netlist.part(read.part);
-            element::Device::stamp(
-                &part.model,
-                &mut Stamp::new(&mut self.system, layout, read.part, iterate, conditions),
-            );
-            if let Some(k) = read.active {
-                active::stamp(
-                    &circuit.actives[k],
-                    &conditions.cores[k],
-                    circuit.gate(conditions.chips, k),
-                    &mut self.system,
-                    x,
-                    conditions.source_scale,
-                    conditions.at,
-                );
-            }
-            self.by_net.fill(0.0);
-            self.system.take_terms(x, &mut self.by_net);
-            let nets = layout.net_rows();
-            for (k, net) in read.nets.iter().enumerate() {
-                self.values[read.start + k] = match Node::from(*net) {
-                    Node::Row(row) => self.by_net[row],
-                    // What enters a part from the other nets leaves it to ground.
-                    Node::Ground => -self.by_net[..nets].iter().sum::<f64>(),
-                };
-                for extra in
-                    (conditions.extras.iter()).filter(|extra| extra.part == Some(read.part))
-                {
-                    let (enters, leaves) = (extra.a == *net, extra.b == *net);
-                    let sign = f64::from(u8::from(enters)) - f64::from(u8::from(leaves));
-                    self.values[read.start + k] += sign * extra.current(x);
-                }
-            }
-            for &(diode, share) in &read.diodes {
-                let amps = share * package_diode::amps(diode.volts(x));
-                for (k, net) in read.nets.iter().enumerate() {
-                    self.values[read.start + k] += amps * diode.enters(*net);
-                }
-            }
-            if let Some(Parallel { farad, .. }) = layout.parallel(read.part) {
-                // The first of the capacitors in parallel stamps them all.
-                shared.push((read.part, read.start, farad));
-            }
-        }
-        for (part, start, farad) in shared {
-            self.share(circuit, (part, start), farad, x);
-        }
-        (self.sums.iter())
-            .map(|sum| sum.iter().map(|&(k, sign)| sign * self.values[k]).sum())
-            .collect()
+        eval(
+            &self.reads,
+            &self.sums,
+            circuit,
+            conditions,
+            iterate,
+            &mut self.system,
+            &mut self.by_net,
+            &mut self.values,
+        )
     }
 
-    fn share(
-        &mut self,
+    /// [`Self::read`] without reusing scratch buffers, for an immutable probe between steps.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn read_once(
+        &self,
         circuit: &Circuit,
-        (part, start): (PartId, usize),
-        farad: f64,
-        x: &Solution,
-    ) {
-        let Model::Capacitor(cap) = &circuit.netlist.part(part).model else {
-            return;
-        };
-        let probe = Probe {
-            layout: &circuit.layout,
-            part,
-            x,
-            chips: &[],
-        };
-        let own = probe.branch(0) * (cap.capacitance.si.get() / farad);
-        let read = (self.reads.iter()).find(|read| read.start == start);
-        for (k, net) in read.map_or(&[][..], |read| &read.nets).iter().enumerate() {
-            let enters = f64::from(u8::from(*net == cap.pins[0]));
-            let leaves = f64::from(u8::from(*net == cap.pins[1]));
-            self.values[start + k] = own * (enters - leaves);
+        conditions: &Conditions<'_>,
+        iterate: &Iterate,
+    ) -> Vec<f64> {
+        let mut system = System::new(&circuit.layout);
+        let mut by_net = vec![0.0; circuit.layout.size()];
+        let mut values = vec![0.0; self.values.len()];
+        eval(
+            &self.reads,
+            &self.sums,
+            circuit,
+            conditions,
+            iterate,
+            &mut system,
+            &mut by_net,
+            &mut values,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval(
+    reads: &[Read],
+    sums: &[Vec<(usize, f64)>],
+    circuit: &Circuit,
+    conditions: &Conditions<'_>,
+    iterate: &Iterate,
+    system: &mut System,
+    by_net: &mut [f64],
+    values: &mut [f64],
+) -> Vec<f64> {
+    let x = &iterate.solution;
+    let layout = &circuit.layout;
+    let mut shared = Vec::new();
+    for read in reads {
+        let part = circuit.netlist.part(read.part);
+        element::Device::stamp(
+            &part.model,
+            &mut Stamp::new(system, layout, read.part, iterate, conditions),
+        );
+        if let Some(k) = read.active {
+            active::stamp(
+                &circuit.actives[k],
+                &conditions.cores[k],
+                circuit.gate(conditions.chips, k),
+                system,
+                x,
+                conditions.source_scale,
+                conditions.at,
+            );
+        }
+        by_net.fill(0.0);
+        system.take_terms(x, by_net);
+        let nets = layout.net_rows();
+        for (k, net) in read.nets.iter().enumerate() {
+            values[read.start + k] = match Node::from(*net) {
+                Node::Row(row) => by_net[row],
+                // What enters a part from the other nets leaves it to ground.
+                Node::Ground => -by_net[..nets].iter().sum::<f64>(),
+            };
+            for extra in (conditions.extras.iter()).filter(|extra| extra.part == Some(read.part)) {
+                let (enters, leaves) = (extra.a == *net, extra.b == *net);
+                let sign = f64::from(u8::from(enters)) - f64::from(u8::from(leaves));
+                values[read.start + k] += sign * extra.current(x);
+            }
+        }
+        for &(diode, share) in &read.diodes {
+            let amps = share * package_diode::amps(diode.volts(x));
+            for (k, net) in read.nets.iter().enumerate() {
+                values[read.start + k] += amps * diode.enters(*net);
+            }
+        }
+        if let Some(Parallel { farad, .. }) = layout.parallel(read.part) {
+            // The first of the capacitors in parallel stamps them all.
+            shared.push((read.part, read.start, farad));
         }
     }
+    for (part, start, farad) in shared {
+        share(reads, values, circuit, (part, start), farad, x);
+    }
+    (sums.iter())
+        .map(|sum| sum.iter().map(|&(k, sign)| sign * values[k]).sum())
+        .collect()
+}
 
+fn share(
+    reads: &[Read],
+    values: &mut [f64],
+    circuit: &Circuit,
+    (part, start): (PartId, usize),
+    farad: f64,
+    x: &Solution,
+) {
+    let Model::Capacitor(cap) = &circuit.netlist.part(part).model else {
+        return;
+    };
+    let probe = Probe {
+        layout: &circuit.layout,
+        part,
+        x,
+        chips: &[],
+    };
+    let own = probe.branch(0) * (cap.capacitance.si.get() / farad);
+    let read = (reads.iter()).find(|read| read.start == start);
+    for (k, net) in read.map_or(&[][..], |read| &read.nets).iter().enumerate() {
+        let enters = f64::from(u8::from(*net == cap.pins[0]));
+        let leaves = f64::from(u8::from(*net == cap.pins[1]));
+        values[start + k] = own * (enters - leaves);
+    }
+}
+
+impl Flow {
     /// Adds the step that ends at `to` with the sums `landed`.
     pub(crate) fn step(&mut self, to: Time, landed: Vec<f64>) {
         let h = (to.as_ps() - self.at.as_ps()) as f64;

@@ -701,13 +701,13 @@ fn a_gate_wire_with_no_ground_wire_is_a_problem() {
     }
 }
 
-/// A ring with no ground wire sets off many warnings, and the wire left out leads the verdict.
+/// A ring with no ground wire still warns on `ring.DIN`, and the wire left out leads the verdict.
 #[test]
 fn a_missing_wire_leads_the_problems_it_causes() {
     let ground = r##"["bb.Z29", "ring.GND", { "color": "#161616" }],"##;
     let dir = block("nano-neopixel-ring", &[(ground, "")]);
     let found = problems(&dir);
-    assert!(found.len() > 5, "{found:#?}");
+    assert!(found.len() > 1, "{found:#?}");
     assert_eq!(found[0], "scene.unconnected: `ring` has no wire on GND");
 }
 

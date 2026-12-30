@@ -101,6 +101,8 @@ pub(crate) struct Ratings {
     contacts: Vec<Pair>,
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
+    /// Current sums leaving each chipless polarized module's supply pin, read through `Flow`.
+    module_sums: Arc<[Vec<crate::flow::Entering>]>,
     last: Option<Time>,
     /// The last sample was the restart at an edge, so the next sample holds back to it.
     restarted: bool,
@@ -200,14 +202,15 @@ pub(crate) fn least_quiet_supply(min: f64) -> f64 {
 /// inside a longer low-supply episode do not replace the voltage the rail held.
 pub(crate) const SUPPLY_HOLD_PS: u64 = 1_000_000;
 
-/// A probe to sample: its time, the row there, and the cores and chip states the row was solved
-/// with.
+/// A probe to sample: its time, the row there, the cores and chip states the row was solved
+/// with, active chips, and any currents leaving chipless modules' supply pins.
 pub(crate) type Sample<'a> = (
     Time,
     &'a [Finite],
     &'a [active::Core],
     &'a [chip::State],
     Option<&'a Actives>,
+    &'a [f64],
 );
 
 /// A chip's minimum operating supply voltage on one supply pin over its ground.
@@ -735,9 +738,9 @@ enum FloorClamp {
     /// A chip's ground-to-pin diode (supply or signal pin): counts diode charge against
     /// [`HARMLESS_C`], or conduction at the operating point.
     Diode { blocked: bool },
-    /// A board with no chip: the signed terms whose sum is the current coming back out of its
-    /// supply pin.
-    Module(Arc<[(Read, f64)]>),
+    /// A board with no chip: index into `Step::module_currents`, which holds the current coming
+    /// back out of its supply pin from every part inside the module that touches it.
+    Module(usize),
 }
 
 /// What a window's voltage is, which its warning says.
@@ -1235,89 +1238,19 @@ fn polarized(model: &Model) -> bool {
     )
 }
 
-/// Signed terms whose sum is the current coming back out of `module`'s supply pin on `net`
-/// (positive leaving the module into `net`).
-fn module_supply_out(
-    netlist: &Netlist,
-    columns: &Columns,
-    module: &str,
-    net: NetId,
-) -> Arc<[(Read, f64)]> {
-    let mut terms = Vec::new();
-    let mut pair_index = 0usize;
-    for (_, part) in netlist.parts() {
-        let contacts = contact_pins(&part.model);
-        let pair = pair_index;
-        if contacts.is_some() {
-            pair_index += 1;
-        }
-        if scene_part(&part.name) != module {
-            continue;
-        }
-        let col = |quantity| {
-            let quantity = Ref::Quantity(part.name.clone(), quantity);
-            columns.index(&quantity).map(Read::Column)
-        };
-        let mut push = |read: Option<Read>, sign: f64| {
-            if sign != 0.0
-                && let Some(read) = read
-            {
-                terms.push((read, sign));
-            }
-        };
-        match &part.model {
-            Model::Npn(Npn(bjt)) | Model::Pnp(Pnp(bjt)) => {
-                let [c, b, e] = bjt.pins;
-                let ic_sign = f64::from(u8::from(e == net)) - f64::from(u8::from(c == net));
-                let ib_sign = f64::from(u8::from(e == net)) - f64::from(u8::from(b == net));
-                push(col(Quantity::Ic), ic_sign);
-                push(col(Quantity::Ib), ib_sign);
-            }
-            Model::Nmos(Nmos(fet)) | Model::Pmos(Pmos(fet)) => {
-                let [d, _, s] = fet.pins;
-                let id_sign = f64::from(u8::from(s == net)) - f64::from(u8::from(d == net));
-                push(col(Quantity::Id), id_sign);
-            }
-            Model::Relay(relay) => {
-                let coil_sign = f64::from(u8::from(relay.pins[Relay::COIL_B] == net))
-                    - f64::from(u8::from(relay.pins[Relay::COIL_A] == net));
-                push(col(Quantity::I), coil_sign);
-                let com = relay.pins[Relay::COM];
-                for (k, pin) in [Relay::NO, Relay::NC].into_iter().enumerate() {
-                    let sign = f64::from(u8::from(relay.pins[pin] == net))
-                        - f64::from(u8::from(com == net));
-                    push(Some(Read::Contact { pair, k }), sign);
-                }
-            }
-            Model::ChangeoverSwitch(switch) => {
-                let com = switch.pins[ChangeoverSwitch::COM];
-                for (k, pin) in [ChangeoverSwitch::A, ChangeoverSwitch::B]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let sign = f64::from(u8::from(switch.pins[pin] == net))
-                        - f64::from(u8::from(com == net));
-                    push(Some(Read::Contact { pair, k }), sign);
-                }
-            }
-            model => {
-                let pins = model.pins();
-                if pins.len() == 2 {
-                    let sign =
-                        f64::from(u8::from(pins[1] == net)) - f64::from(u8::from(pins[0] == net));
-                    push(col(Quantity::I), sign);
-                }
-            }
-        }
-    }
-    terms.into()
-}
-
 /// A window on each supply pin that warns when the pin sits under its ground. The floor is the
 /// pin's own where `windows` rates one, which then leaves the floor to this window, and
 /// [`REVERSED_SUPPLY_V`] elsewhere. A module with no chip is judged by its own pins, when a part
 /// of it works one way round only. Resistors, pots and switches work either way.
-fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Window>) {
+///
+/// Returns one [`crate::flow::Entering`] sum per chipless module supply pin (current leaving the
+/// module into its supply net), indexed by [`FloorClamp::Module`].
+fn reversed_supplies(
+    netlist: &Netlist,
+    columns: &Columns,
+    windows: &mut Vec<Window>,
+) -> Vec<Vec<crate::flow::Entering>> {
+    let mut module_sums = Vec::new();
     let fed_inside = crate::topology::fed_inside(netlist);
     let feeds = |part: &str, net| -> Arc<[usize]> {
         let fed = fed_inside(part, net).into_iter();
@@ -1380,14 +1313,27 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 continue;
             }
             let gnd = columns.net(ground);
-            let terms = module_supply_out(netlist, columns, name.as_str(), *net);
+            let net_name = netlist.net_name(*net);
+            let terms: Vec<crate::flow::Entering> = netlist
+                .parts()
+                .filter(|(_, part)| {
+                    scene_part(&part.name) == name.as_str() && part.model.pins().contains(net)
+                })
+                .map(|(_, part)| crate::flow::Entering {
+                    part: part.name.clone(),
+                    net: net_name.clone(),
+                    sign: -1.0,
+                })
+                .collect();
+            let slot = module_sums.len();
+            module_sums.push(terms);
             windows.push(Window {
                 role: Role::Reversed {
                     blocked: false,
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
                 },
-                clamp: FloorClamp::Module(terms),
+                clamp: FloorClamp::Module(slot),
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
                     [columns.net(*net), gnd, gnd],
@@ -1399,6 +1345,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
     }
     // A window left with neither side to judge.
     windows.retain(|window| !window.floor_elsewhere || window.above.is_some());
+    module_sums
 }
 
 /// Each window with each reversed supply that takes it outside too: on the same chip or behind the
@@ -1931,7 +1878,7 @@ impl Ratings {
                 state: chip::h_bridge::POWER_ON,
             }));
         }
-        reversed_supplies(netlist, columns, &mut windows);
+        let module_sums = reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
         for (_, part) in netlist.parts() {
             let Model::LinearRegulator(reg) = &part.model else {
@@ -2223,6 +2170,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: temperature::watches(netlist, columns),
+            module_sums: module_sums.into(),
             last: None,
             restarted: false,
             decays: Decays::default(),
@@ -2252,6 +2200,21 @@ impl Ratings {
         }
     }
 
+    /// The current sums leaving each chipless polarized module's supply pin, to evaluate through
+    /// `Flow` whenever [`Self::reads_module_flow`] is true. Empty when the netlist has none.
+    pub(crate) fn module_supply_sums(&self) -> &[Vec<crate::flow::Entering>] {
+        &self.module_sums
+    }
+
+    /// Whether any chipless polarized module's supply pin sits below its floor at `row` (or did
+    /// on the previous sample) and therefore needs its reverse current from `Flow`.
+    pub(crate) fn reads_module_flow(&self, row: &[Finite]) -> bool {
+        self.windows.iter().any(|window| {
+            matches!(window.clamp, FloorClamp::Module(_))
+                && (window.diode.under || window.read(row, &self.contacts).below)
+        })
+    }
+
     /// The restart solve's `row` at an edge at `at`, the step sampled last, after
     /// [`Self::restarted`]. It reads the state just after the edge, which the step's own row,
     /// from before it, does not. It lasts no time, so only a rating judged on one instant reads
@@ -2266,6 +2229,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: Option<&Actives>,
+        module_currents: &[f64],
     ) {
         debug_assert!(
             self.restarted && self.last == Some(at),
@@ -2277,7 +2241,7 @@ impl Ratings {
         for contacts in &mut self.contacts {
             contacts.read(states);
         }
-        let (families, mut step) = self.families_mut(at, None);
+        let (families, mut step) = self.families_mut(at, None, module_currents);
         step.actives = actives;
         for family in families {
             family.sample_restart(&mut step, row);
@@ -2310,7 +2274,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
     ) {
-        self.take(at, row, cores, states, None, None);
+        self.take(at, row, cores, states, None, &[], None);
     }
 
     /// [`Self::sample`] of the row at the end of an accepted step, whose `rows` solve the step
@@ -2318,6 +2282,7 @@ impl Ratings {
     /// step changed at the first picosecond its own test reads the change in a row solved there,
     /// and a filter's reading at the picosecond its closed form crosses. So when it went over and
     /// for how long do not depend on the steps the solver took.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample_in(
         &mut self,
         at: Time,
@@ -2325,11 +2290,21 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: &Actives,
+        module_currents: &[f64],
         rows: &mut dyn StepRows,
     ) {
-        self.take(at, row, cores, states, Some(actives), Some(rows));
+        self.take(
+            at,
+            row,
+            cores,
+            states,
+            Some(actives),
+            module_currents,
+            Some(rows),
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn take(
         &mut self,
         at: Time,
@@ -2337,6 +2312,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: Option<&Actives>,
+        module_currents: &[f64],
         rows: Option<&mut dyn StepRows>,
     ) {
         for gauge in &mut self.chips {
@@ -2351,7 +2327,7 @@ impl Ratings {
             cores,
             states,
         });
-        let (families, mut step) = self.families_mut(at, inside);
+        let (families, mut step) = self.families_mut(at, inside, module_currents);
         step.actives = actives;
         for family in families {
             family.sample(&mut step, row);
@@ -2385,6 +2361,7 @@ impl Ratings {
         &'a mut self,
         at: Time,
         inside: Option<Inside<'a>>,
+        module_currents: &'a [f64],
     ) -> ([&'a mut dyn Family; FAMILIES], Step<'a>) {
         let Ratings {
             timing,
@@ -2399,6 +2376,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: _,
+            module_sums: _,
             rated: _,
             last,
             restarted,
@@ -2411,6 +2389,7 @@ impl Ratings {
             timing: *timing,
             chips,
             contacts,
+            module_currents,
             decays,
             actives: None,
             inside,
@@ -2437,6 +2416,7 @@ impl Ratings {
             chips: _,
             contacts: _,
             temperatures: _,
+            module_sums: _,
             rated: _,
             last: _,
             restarted: _,
@@ -2710,7 +2690,7 @@ impl Ratings {
     /// they are. When [`Self::quiet_after`] says a sample there would find nothing, nothing is
     /// copied. Otherwise a copy samples it, inside `rows` when given.
     fn through(&self, probe: Option<Sample>, rows: Option<&mut dyn StepRows>) -> Through {
-        let Some((at, row, cores, states, actives)) =
+        let Some((at, row, cores, states, actives, module_currents)) =
             probe.filter(|&(at, ..)| self.last.is_none_or(|last| at > last))
         else {
             return Through::Last;
@@ -2720,7 +2700,7 @@ impl Ratings {
             return Through::Quiet;
         }
         let mut ratings = self.clone();
-        ratings.take(at, row, cores, states, actives, rows);
+        ratings.take(at, row, cores, states, actives, module_currents, rows);
         if !quiet {
             return Through::Probed(Box::new(ratings));
         }
@@ -2759,6 +2739,7 @@ impl Ratings {
             timing: self.timing,
             chips: &chips,
             contacts: &contacts,
+            module_currents: &[],
             decays: &mut Decays::default(),
             actives: None,
             inside: None,
@@ -2795,6 +2776,8 @@ struct Step<'a> {
     chips: &'a [Gauge],
     /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Pair],
+    /// Current coming back out of each chipless polarized module's supply pin, from `Flow`.
+    module_currents: &'a [f64],
     decays: &'a mut Decays,
     /// The active chips, which tell a window when its line of an I2C bus of records would be low.
     /// `None` in a quiet check.
@@ -3174,15 +3157,6 @@ impl Rated for Watch {
     }
 }
 
-fn read_signed(read: Read, step: &Step, row: &[Finite]) -> f64 {
-    match read {
-        Read::Column(column) => row[column].get(),
-        Read::Given(column) => (-row[column].get()).max(0.0),
-        Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
-        Read::Contact { pair, k } => step.contacts[pair].current(k, row),
-    }
-}
-
 impl DiodeLoad {
     /// Integrates current through a pin's ground diode (or out of a chipless module's supply pin)
     /// over this step while `under` its floor. `change` is the located crossing when `under`
@@ -3194,15 +3168,15 @@ impl DiodeLoad {
         under: bool,
         change: Option<Time>,
         clamp: &FloorClamp,
-        row: &[Finite],
     ) -> bool {
         let amps = match clamp {
             FloorClamp::None => return under,
             FloorClamp::Diode { .. } => package_diode::amps(volts),
-            FloorClamp::Module(terms) => terms
-                .iter()
-                .map(|&(read, sign)| sign * read_signed(read, step, row))
-                .sum::<f64>()
+            FloorClamp::Module(slot) => step
+                .module_currents
+                .get(*slot)
+                .copied()
+                .unwrap_or(0.0)
                 .max(0.0),
         };
         let was_under = self.under;
@@ -3222,10 +3196,12 @@ impl DiodeLoad {
                 self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
             }
             FloorClamp::Module(_) => {
-                // A chipless board may block reverse current at DC (e.g. an LED), so a reversed
-                // supply at the operating point counts on voltage alone; a transient dip counts
-                // once 10 nC has come back out of its supply pin.
-                self.coulombs > HARMLESS_C || step.last.is_none() && under
+                // A chipless board may block reverse current (e.g. an LED or transistor), so a
+                // reversed supply at the operating point or past `BLOCKED_REVERSED_V` counts at
+                // once; a shallower dip counts once 10 nC has come back out of its supply pin.
+                self.coulombs > HARMLESS_C
+                    || under && volts < -BLOCKED_REVERSED_V
+                    || step.last.is_none() && under
             }
         };
         let harmed = self.spell_harmed || crossed;
@@ -3543,7 +3519,7 @@ impl Rated for Window {
             false
         } else {
             self.diode
-                .sample(step, reading.v, below_clamped, change, &self.clamp, row)
+                .sample(step, reading.v, below_clamped, change, &self.clamp)
         };
         if matches!(self.role, Role::Reversed { .. }) {
             self.sample_under(step, row, reading.v);
@@ -5264,7 +5240,7 @@ mod tests {
         let at = Time::from_ps(at);
         ratings.sample(at, before, &[], &[]);
         ratings.restarted(&netlist(), at);
-        ratings.sample_restart(at, after, &[], &[], None);
+        ratings.sample_restart(at, after, &[], &[], None, &[]);
     }
 
     fn close(got: f64, want: f64) {
@@ -5593,6 +5569,7 @@ mod tests {
             &[][..],
             &[][..],
             None,
+            &[][..],
         ));
         assert_eq!(ratings.now(probe, None), []);
         assert_eq!(ratings.now(None, None), []);
@@ -5637,7 +5614,7 @@ mod tests {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
         ratings.restarted(&netlist(), Time::from_ps(50 * MS));
-        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[], None);
+        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[], None, &[]);
         assert!(
             over_now(&ratings).is_empty(),
             "the restart alone lasts no time"
@@ -6055,7 +6032,7 @@ mod tests {
             let at = Time::from_ps((k as u64 + 1) * 1_000_000);
             let mut copy = ratings.clone();
             copy.sample(at, row, &[], &[]);
-            let probe = Some((at, row.as_slice(), &[][..], &[][..], None));
+            let probe = Some((at, row.as_slice(), &[][..], &[][..], None, &[][..]));
             let now = ratings.now(probe, None);
             assert_eq!(now, copy.found(), "warnings at row {k}");
             assert_eq!(
@@ -6179,6 +6156,7 @@ mod tests {
                 timing: Timing::Run,
                 chips,
                 contacts: &[],
+                module_currents: &[],
                 decays: &mut decays,
                 actives: None,
                 inside: None,

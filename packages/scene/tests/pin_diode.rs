@@ -501,3 +501,144 @@ fn joystick_switched_by_irf9540n_is_quiet() {
         "joystick on IRF9540N must not warn on A0 or reversed supply, got {found:?}"
     );
 }
+
+/// A dry chipless module (water sensor) powered backwards from a pin that starts low (held down by
+/// 100 kohm until the sketch drives it high) must still warn `rating.supply_reversed`.
+#[test]
+fn swapped_sensor_on_pin_warns() {
+    let found = nano_d7_run(
+        true,
+        r#""m": { "type": "water-level-sensor" },
+           "rd": { "type": "resistor-axial", "resistance": "100k" }"#,
+        r#"["nano.D7", "m.GND"], ["nano.GND", "m.VCC"],
+           ["rd.a", "nano.D7"], ["rd.b", "nano.GND"], ["m.S", "nano.A0"]"#,
+    );
+    assert!(
+        has_warning(&found, "rating.supply_reversed", "#m.pin.VCC"),
+        "expected rating.supply_reversed on swapped water sensor on D7, got {found:?}"
+    );
+}
+
+/// A dry chipless module whose swapped supply arrives after t = 0 (at 5 V and at 3.3 V) must warn
+/// `rating.supply_reversed`.
+#[test]
+fn swapped_sensor_late_warns_at_5v_and_3v3() {
+    for volts in ["5", "3.3"] {
+        let project = common::project("nano-button");
+        let dir = project.path();
+        fs::create_dir_all(dir.join("step_src")).unwrap();
+        fs::write(
+            dir.join("step_src/part.jsonc"),
+            format!(
+                r#"{{
+                  "format": 1,
+                  "pins": {{ "pos": [1], "neg": [2] }},
+                  "model": {{
+                    "kind": "voltage_source",
+                    "pins": {{ "p": "pos", "n": "neg" }},
+                    "voltage": {{
+                      "kind": "step",
+                      "initial": {{ "value": 0, "unit": "V", "source": "user" }},
+                      "final": {{ "value": {volts}, "unit": "V", "source": "user" }},
+                      "at_ps": 1000000000
+                    }}
+                  }}
+                }}"#
+            ),
+        )
+        .unwrap();
+        let scene = r#"{
+          "format": 4,
+          "parts": {
+            "bat": { "type": "./step_src" },
+            "m": { "type": "water-level-sensor" }
+          },
+          "wires": [["bat.pos", "m.GND"], ["bat.neg", "m.VCC"]],
+          "ground": "bat.neg"
+        }"#;
+        let path = dir.join("scene.jsonc");
+        fs::write(&path, scene).unwrap();
+        let netlist = orbe_scene::read(&Files::disk(), &path)
+            .unwrap_or_else(|found| panic!("scene read failed: {found:#?}"));
+        let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
+        session.advance_to(Time::from_ps(20 * MS));
+        assert!(session.fault().is_none(), "{:?}", session.fault());
+        let found = session.diagnostics();
+        assert!(
+            has_warning(&found, "rating.supply_reversed", "#m.pin.VCC"),
+            "expected rating.supply_reversed for late {volts} V swapped supply, got {found:?}"
+        );
+    }
+}
+
+/// A chipless module with an LED and a potentiometer across VCC/GND whose reversed supply arrives
+/// after t = 0 must count the potentiometer's reverse current and warn `rating.supply_reversed`
+/// both at 5 V and at 1.5 V (below the 2.5 V blocked-reversal floor).
+#[test]
+fn own_module_with_potentiometer_warns_on_late_reversal() {
+    for volts in ["5", "1.5"] {
+        let project = common::project("nano-button");
+        let dir = project.path();
+        fs::create_dir_all(dir.join("step_src")).unwrap();
+        fs::write(
+            dir.join("step_src/part.jsonc"),
+            format!(
+                r#"{{
+                  "format": 1,
+                  "pins": {{ "pos": [1], "neg": [2] }},
+                  "model": {{
+                    "kind": "voltage_source",
+                    "pins": {{ "p": "pos", "n": "neg" }},
+                    "voltage": {{
+                      "kind": "step",
+                      "initial": {{ "value": 0, "unit": "V", "source": "user" }},
+                      "final": {{ "value": {volts}, "unit": "V", "source": "user" }},
+                      "at_ps": 1000000000
+                    }}
+                  }}
+                }}"#
+            ),
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("mod_pot")).unwrap();
+        fs::write(
+            dir.join("mod_pot/part.jsonc"),
+            r#"{
+              "format": 1,
+              "pins": { "VCC": "r1.a", "GND": "led.cathode" },
+              "parts": {
+                "led": { "type": "led-5mm" },
+                "r1": { "type": "resistor-axial", "resistance": "330" },
+                "x": { "type": "potentiometer-wh148", "resistance": "10k" }
+              },
+              "wires": [
+                ["r1.b", "led.anode"],
+                ["r1.a", "x.a"],
+                ["led.cathode", "x.b"]
+              ]
+            }"#,
+        )
+        .unwrap();
+        let scene = r#"{
+          "format": 4,
+          "parts": {
+            "bat": { "type": "./step_src" },
+            "m": { "type": "./mod_pot" }
+          },
+          "wires": [["bat.pos", "m.GND"], ["bat.neg", "m.VCC"]],
+          "ground": "bat.neg"
+        }"#;
+        let path = dir.join("scene.jsonc");
+        fs::write(&path, scene).unwrap();
+        let netlist = orbe_scene::read(&Files::disk(), &path)
+            .unwrap_or_else(|found| panic!("scene read failed: {found:#?}"));
+        let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
+        session.advance_to(Time::from_ps(20 * MS));
+        assert!(session.fault().is_none(), "{:?}", session.fault());
+        let found = session.diagnostics();
+        assert!(
+            has_warning(&found, "rating.supply_reversed", "#m.pin.VCC"),
+            "expected rating.supply_reversed for pot module at {volts} V, got {found:?}"
+        );
+    }
+}

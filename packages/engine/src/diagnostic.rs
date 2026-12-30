@@ -3249,8 +3249,9 @@ pub enum Diagnostic {
     /// an operating point, the one a run starts from too. No sheet of a catalog part gives the
     /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. A module with no chip counts the
     /// charge that comes back out of its supply pin against the same 10 nC, or warns at an
-    /// operating point. An `hc_sr501` has the series diode, and its supply warns once it is more
-    /// than 2.5 V under its ground, a figure orbe assumes too.
+    /// operating point or once its supply is more than 2.5 V under its ground. An `hc_sr501` has
+    /// the series diode, and its supply warns once it is more than 2.5 V under its ground, a
+    /// figure orbe assumes too.
     ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
     /// warning stands for the rest. It covers the other supply pins of the same chip and of the
