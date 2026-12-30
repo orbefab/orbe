@@ -1,0 +1,9 @@
+{
+  "part": "ir-receiver-ky022",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pin-1", "also": ["housing-1"], "at": [15.32, 2.54, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 2, "node": "pin-2", "also": ["housing-2"], "at": [15.32, 0.0, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 3, "node": "pin-3", "also": ["housing-3"], "at": [15.32, -2.54, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"}
+  ]
+}

@@ -58,6 +58,8 @@ enum Act {
     Sample,
     /// Tunes the radio, which changes what the chip draws.
     Tune,
+    /// The same in a straddling store that lands a cycle after its step starts.
+    LateTune,
     /// Resets the digital core, which a chip booted from RAM holds there.
     Reset,
     /// The same on a chip booted from flash, which goes down for it.
@@ -66,6 +68,8 @@ enum Act {
     Refused,
     /// Falls into a light sleep of [`ASLEEP`].
     LightSleep,
+    /// The same in a straddling store that lands a cycle after its step starts.
+    LateLightSleep,
     /// The same into a deep one, after which the chip starts over.
     DeepSleep,
 }
@@ -210,7 +214,9 @@ impl Act {
                 _ => break,
             };
         }
-        if !matches!(self, Act::Idle | Act::Pads | Act::LatePads) {
+        if matches!(self, Act::LateTune | Act::LateLightSleep) {
+            program.straddling_s32i(3, 2, 0);
+        } else if !matches!(self, Act::Idle | Act::Pads | Act::LatePads) {
             program.s32i(3, 2, 0);
         }
         let end = program.pc();
@@ -222,10 +228,12 @@ impl Act {
         match self {
             Act::Idle | Act::Pads | Act::LatePads => [GPIO, 1 << pad],
             Act::Sample => [SENS + 0x0c, 1 << 31 | 1 << 24 | 1 << 18 | 1 << 17],
-            Act::Tune => [FREQ, 1 << 8 | 24],
+            Act::Tune | Act::LateTune => [FREQ, 1 << 8 | 24],
             Act::Reset | Act::GoDown => [RTC_CNTL, 1 << 31],
             Act::Refused => [MCPWM1, 0],
-            Act::LightSleep | Act::DeepSleep => [RTC_CNTL + sleep::STATE0, 1 << 31],
+            Act::LightSleep | Act::LateLightSleep | Act::DeepSleep => {
+                [RTC_CNTL + sleep::STATE0, 1 << 31]
+            }
         }
     }
 }
@@ -702,7 +710,23 @@ impl Case {
     /// its end, and in calls cut at random ticks, some of them again from a copy. The stops and the
     /// chip are the same at the end of both calls.
     fn sleeps_however_split(&self, at: Tick, seed: u64) {
-        let (chip, _) = self.run_to(Tick(at.0 - 30));
+        self.sleeps_however_split_with(at, seed, |_| {});
+    }
+
+    fn sleeps_however_split_with(&self, at: Tick, seed: u64, tweak: impl FnOnce(&mut Esp32s3)) {
+        let mut chip = self.chip();
+        tweak(&mut chip);
+        let mut told = Vec::new();
+        let mut starts = self.sources.clone();
+        starts.sort_by_key(|&(_, at)| at);
+        for (source, at) in starts {
+            run(&mut chip, Tick(at.0 - 1), &mut told);
+            let (address, value) = source.stores().1;
+            chip.soc.stamp_from(at);
+            let stored = (chip.soc.bus()).store(Cycle(0), address, Width::Word, value);
+            assert_eq!(stored, Ok(()), "{source:?}");
+        }
+        run(&mut chip, Tick(at.0 - 30), &mut told);
         let mut whole = Seen {
             bridge: Bridge::new(chip, NETS.to_vec(), []),
             stops: Vec::new(),
@@ -793,6 +817,98 @@ fn a_sleep_that_starts_on_a_shared_tick_is_the_same_however_the_run_splits() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A word-straddling `s32i` to `RTC_CNTL_STATE0_REG` (`SLEEP_EN`) on PRO while APP stands on the
+/// previous cycle stamps the sleep entry past `self.now()`. An RMT pulse whose falling edge ends on
+/// that exact tick must be told before the sleep, not emitted after wake at a tick that is already
+/// past.
+#[test]
+fn a_straddling_light_sleep_store_settles_an_rmt_edge_on_its_tick_before_sleeping() {
+    use Act::{Idle, LateLightSleep, LateTune};
+    let mhz = 80;
+    let at = BASES[0];
+    let (_, passes, lead) = aimed(LateTune, CoreId::Pro, true, mhz, at);
+    // One-half HIGH pulse (`duration0 = 80, duration1 = 0`), so the falling edge is at the pulse's
+    // end (`80 * 6 = 480` ticks after `RMT_TX_START`, at 80 MHz / 1-tick divider = 80 MHz RMT).
+    // Sweep across the CPU cycle so we hit `rmt_end == store_tick` (> `self.now() = start_tick`).
+    for whole_pulses in [0, u64::MAX] {
+        for offset in 0..=cycle(mhz) {
+            let case = Case {
+                mhz,
+                pro: (LateLightSleep, passes, lead),
+                app: Some((Idle, 1, 0)),
+                sources: vec![(Source::Rmt, Tick(at.0 + offset - 480))],
+            };
+            case.sleeps_however_split_with(at, whole_pulses ^ offset ^ 0x5a, |chip| {
+                chip.soc.gpio.whole.pulses = whole_pulses;
+                let stored = chip
+                    .soc
+                    .bus()
+                    .store(Cycle(0), RMT + 0x800, Width::Word, 80 | 1 << 15);
+                assert_eq!(stored, Ok(()));
+            });
+        }
+    }
+}
+
+/// Peripheral events due on the exact tick of a deep sleep or a digital core reset must be told
+/// before `Halt::Down`, never silently dropped by the power-down.
+#[test]
+fn events_on_the_tick_of_a_deep_sleep_or_reset_are_not_lost() {
+    use Act::{DeepSleep, GoDown, Idle, Tune};
+    let mhz = 80;
+    let at = BASES[0];
+    for act in [DeepSleep, GoDown] {
+        for two in [false, true] {
+            let (_, passes, lead) = aimed(Tune, CoreId::Pro, two, mhz, at);
+            let app = two.then_some((Idle, 1, 0));
+            let bare = Case {
+                mhz,
+                pro: (act, passes, lead),
+                app,
+                sources: Vec::new(),
+            };
+            let bare_halts = bare.told_around(at);
+            let down_at = bare_halts
+                .iter()
+                .find_map(|halt| match *halt {
+                    Halt::Down(t) => Some(t),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("expected Halt::Down in {bare_halts:?}"));
+            for source in [
+                Source::Ledc,
+                Source::Mcpwm,
+                Source::Rmt,
+                Source::I2c,
+                Source::UartEdge,
+                Source::UartEnd,
+            ] {
+                let len = takes(source, mhz);
+                let case = Case {
+                    mhz,
+                    pro: (act, passes, lead),
+                    app,
+                    sources: vec![(source, Tick(down_at.0 - len))],
+                };
+                let halts = case.told_around(down_at);
+                let down = halts
+                    .iter()
+                    .position(|halt| matches!(halt, Halt::Down(t) if *t == down_at))
+                    .unwrap_or_else(|| {
+                        panic!("expected Halt::Down({down_at:?}) in {halts:?} of {case:?}")
+                    });
+                let made = halts[..down]
+                    .iter()
+                    .any(|&halt| halt.at() == down_at && source.makes(halt));
+                assert!(
+                    made,
+                    "lost {source:?} event at {down_at:?} before {act:?} in {halts:?} of {case:?}"
+                );
             }
         }
     }

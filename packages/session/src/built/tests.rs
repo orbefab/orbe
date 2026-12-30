@@ -139,6 +139,7 @@ fn part(model: &str) -> PartData {
         not_simulated: Vec::new(),
         strips: Vec::new(),
         fit: None,
+        key_labels: BTreeMap::new(),
     }
 }
 

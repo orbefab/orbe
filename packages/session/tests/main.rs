@@ -18,6 +18,7 @@ mod esp32s3_stock;
 mod files;
 mod gps;
 mod hx711_inputs;
+mod ir;
 mod kit_keypad;
 mod kit_rgb_ring_joystick;
 mod kit_tmp36;

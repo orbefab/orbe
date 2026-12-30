@@ -313,10 +313,13 @@ impl Kind for DcMotor {
         let (amps, slope) = self.friction(old);
         let linear = amps + slope * (solved - old);
         let (actual, _) = self.friction(solved);
-        Update {
-            limited: crosses,
-            mismatch: mismatch(linear, actual),
-        }
+        Update::whole(crosses, mismatch(linear, actual))
+    }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        let solved = probe.internal(SHAFT);
+        let old = prior[0];
+        let crosses = old.abs() > self.knee_volts() && solved * old < 0.0;
+        next[0] = if crosses { 0.0 } else { solved };
     }
     fn stamp_settled(
         &self,

@@ -854,6 +854,10 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("potentiometer", &["voltage"]),
     ("quadrature_encoder", &["current", "voltage"]),
     (
+        "ir_receiver",
+        &["supply_voltage", "pin_margin", "pin_current"],
+    ),
+    (
         "relay",
         &["contact_current", "contact_voltage", "current", "power"],
     ),
@@ -897,6 +901,7 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
     "hc_sr501",
     "hx711",
     "inductor",
+    "ir_remote",
     "st77916",
 ];
 
