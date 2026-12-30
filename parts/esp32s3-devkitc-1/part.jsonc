@@ -56,7 +56,7 @@
   "uses": {
     "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.6", "esp32s3-wroom-1-n16r8": "0.2.11",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.7", "pin-header-1x22": "0.2.2",
-    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.5", "sk68xxmini-hs": "0.2.9",
+    "resistor-0603": "0.2.1", "sgm2212-sot223": "0.2.5", "sk68xxmini-hs": "0.2.9",
     "tactile-switch-ntc013": "0.2.3", "usb-micro-b": "0.3.3"
   },
   "params": { "app": {}, "partitions": {} },

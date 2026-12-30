@@ -21,7 +21,7 @@
   "uses": {
     "led-0603": "0.2.4",
     "npn-l8050-sot23": "0.2.7",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "water-level-sensor-comb": "0.1.0",
   },
   "pins": { "S": [1], "VCC": [2], "GND": [3] },

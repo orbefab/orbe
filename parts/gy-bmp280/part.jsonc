@@ -37,7 +37,7 @@
   "uses": {
     "bmp280": "0.1.6",
     "pin-header-1x6": "0.1.2",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "capacitor-0603": "0.2.0"
   },
   "parts": {

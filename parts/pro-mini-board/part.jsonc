@@ -23,7 +23,7 @@
   "uses": {
     "atmega328p-tqfp32": "0.2.9", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.6", "led-0603": "0.2.4",
     "mic5205-sot23-5": "0.1.1", "pin-header-1x12": "0.1.1", "pin-header-1x2": "0.1.1", "pin-header-1x6": "0.1.2",
-    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2",
+    "resistor-0603": "0.2.1", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/light.ino.hex"`

@@ -1,5 +1,5 @@
 {
-  "format": 14, "part": "resistor-0603", "version": "0.2.0", "title": "Resistor, 0603 chip", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "resistor-0603", "version": "0.2.1", "title": "Resistor, 0603 chip", "license": "MIT OR Apache-2.0",
   "summary": "0603 chip resistor, 1.6 x 0.8 mm, 1/10 W. Set its resistance. Lead 1 and lead 2 are the end caps.",
   "tags": ["resistor", "passive", "smd"],
   "docs": { "Yageo RC_L series (PYu-RC_Group_51_RoHS_L)": null },

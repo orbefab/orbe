@@ -29,7 +29,7 @@
     { "seller": "Otronic", "url": "https://www.otronic.nl/en/mini-oled-display-white-0-96-inch-128x64-i2c", "checked": "2026-12-26" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.2", "resistor-0603": "0.2.0",
+    "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.2", "resistor-0603": "0.2.1",
     "ssd1306-oled-128x64": "0.1.6", "xc6206-sot23": "0.1.4",
   },
   "parts": {

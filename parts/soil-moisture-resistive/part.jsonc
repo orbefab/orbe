@@ -25,7 +25,7 @@
     "capacitor-0603": "0.2.0",
     "led-0603": "0.2.4",
     "lm393-soic8": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "soil-moisture-resistive-probe": "0.1.0",
     "trimmer-3362p": "0.2.5",
   },

@@ -18,7 +18,7 @@
   "uses": {
     "microsd-card": "0.1.0",
     "pin-header-1x6": "0.1.2",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "params": {
     // A folder of the project, whose files are on the card at the start of each run. A run never

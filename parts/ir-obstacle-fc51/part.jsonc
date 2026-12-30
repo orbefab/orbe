@@ -21,7 +21,7 @@
     "ir-obstacle-fc51-eyes": "0.1.0",
     "led-0603": "0.2.4",
     "lm393-soic8": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "resistor-internal": "0.1.0",
     "trimmer-3362p": "0.2.5",
   },

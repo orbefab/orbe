@@ -23,8 +23,8 @@
     "capacitor-0603": "0.2.0",
     "ds3231": "0.1.0",
     "led-0603": "0.2.4",
-    "resistor-0603": "0.2.0",
-    "resistor-array-4x0603": "0.2.1",
+    "resistor-0603": "0.2.1",
+    "resistor-array-4x0603": "0.2.2",
   },
   "pins": { "32K": [1], "SQW": [2], "SCL": [3], "SDA": [4], "VCC": [5], "GND": [6] },
   "params": {

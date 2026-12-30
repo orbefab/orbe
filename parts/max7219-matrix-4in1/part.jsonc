@@ -34,7 +34,7 @@
     "capacitor-tantalum-3216": "0.2.6",
     "max7219-8x8": "0.1.3",
     "pin-header-1x5": "0.1.2",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "parts": {
     "hdr_in": { "type": "pin-header-1x5" },

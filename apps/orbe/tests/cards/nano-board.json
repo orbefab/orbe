@@ -700,7 +700,7 @@
     "led-0603": "0.2.4",
     "pin-header-1x15": "0.2.2",
     "pin-header-2x3": "0.2.2",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "resonator-cstce": "0.2.3",
     "tactile-switch-smd": "0.2.2",
     "usb-mini-b": "0.3.3"

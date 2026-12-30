@@ -23,7 +23,7 @@
     "capacitor-0603": "0.2.0",
     "hx711": "0.1.0",
     "hx711-regulator": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "pins": {
     "E_PLUS": [1], "E_MINUS": [2], "A_MINUS": [3], "A_PLUS": [4], "B_MINUS": [5], "B_PLUS": [6],

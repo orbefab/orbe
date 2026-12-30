@@ -19,7 +19,7 @@
     "ESP32 Series Datasheet v5.3": "https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-WROOM-32E-N4", "datasheet": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32-d0wd-v3-qfn48": "0.1.1", "resistor-0603": "0.2.0" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32-d0wd-v3-qfn48": "0.1.1", "resistor-0603": "0.2.1" },
   "params": { "bootloader": {}, "partitions": {}, "app": {} },
   "parts": {
     "u1": { "type": "esp32-d0wd-v3-qfn48", "bootloader": { "param": "bootloader" }, "partitions": { "param": "partitions" }, "app": { "param": "app" } },
