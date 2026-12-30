@@ -111,6 +111,21 @@ describe("a live param", () => {
     expect([unevenStops[0], unevenStops.at(-1)]).toEqual([0, 0.3335]);
   });
 
+  test("a longitude is fine around its start, coarser away from it, and reaches both ends", () => {
+    const longitude: LiveParam = { ref: "@gps.longitude", unit: "deg", min: -180, max: 180, step: 0.0001, start: 8.5653 };
+    const { stops: values } = paramControl(longitude);
+    const at = values.indexOf(8.5653);
+    expect({ near: values.slice(at - 2, at + 3), ends: [values[0], values.at(-1)], few: values.length < 700 }).toEqual({
+      near: [8.5651, 8.5652, 8.5653, 8.5654, 8.5655],
+      ends: [-180, 180],
+      few: true,
+    });
+    const gaps = values.slice(1).map((value, k) => value - (values[k] as number));
+    expect(Math.max(...gaps)).toBeLessThan(20);
+    expect(sayValue(paramControl(longitude), -122.4194)).toBe("-122.4194°");
+    expect(sayValue(paramControl({ ...longitude, unit: "m" }), -28)).toBe("-28 m");
+  });
+
   test("picks toggle for bool params and sends true/false", () => {
     const motion: LiveParam = { ref: "@pir1.motion", unit: "", bool: true, start: 0 };
     const control = paramControl(motion);

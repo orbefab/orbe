@@ -1,0 +1,41 @@
+// A Nano listens to a NEO-6M GPS module, shows the distance to a place on a 16x2 LCD and lights an LED
+// close to it. The Nano straddles the centre channel over columns 1 to 15. The GPS lies above the
+// breadboard, turned so its pins face it, with TX over D4 in column 9. The LCD lies below. The GPS's RX
+// takes 3.3 V only and the sketch sends it nothing, so it stays unwired. The treasure is 0.009
+// degrees north of where the GPS starts.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/treasure-finder.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "gps": { "type": "gy-neo6mv2", "latitude": 47.2852, "longitude": 8.5653, "first_fix": 3 },
+    "lcd": { "type": "lcd1602-i2c" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "gps": { "at": [-15.6, 84, 0], "rotate": [0, 0, 180] },
+    "lcd": { "at": [40, -66, 0] },
+    "r1": { "on": { "a": "bb.g17" } }, // b lands in g21
+    "led1": { "on": { "anode": "bb.h21" } }, // cathode lands in h22
+  },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.W29", "bb.Y29", { "color": "#d12b2b" }],
+    ["bb.X28", "bb.Z28", { "color": "#161616" }],
+    ["bb.Z7", "gps.GND", { "color": "#161616" }],
+    ["bb.j9", "gps.TX", { "color": "#2e9e4f" }], // D4
+    ["bb.Y13", "gps.VCC", { "color": "#d12b2b" }],
+    ["bb.a8", "lcd.SDA", { "color": "#2f7de1" }], // A4
+    ["bb.a9", "lcd.SCL", { "color": "#e8c21a" }], // A5
+    ["bb.X17", "lcd.GND", { "color": "#161616" }],
+    ["bb.W16", "lcd.VCC", { "color": "#d12b2b" }],
+    ["bb.j11", "bb.j17", { "color": "#e8771a" }], // D2 to the LED's resistor
+    ["bb.j22", "bb.Z22", { "color": "#161616" }],
+  ],
+}

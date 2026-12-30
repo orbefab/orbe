@@ -1,0 +1,107 @@
+// The blue NEO-6M GPS board sold as GY-NEO6MV2 and printed GY-GPS6MV2, with its 25 mm antenna. Two
+// schematics drawn from the board agree: TXD1 and RXD1 go straight to the header, a 3.3 V regulator
+// feeds the receiver, and the green LED hangs on TIMEPULSE through 1 kohm. The makers fit
+// several regulators with the same five legs. The catalog's LP2985-33 stands in for them. Pin
+// order is the board's print. The parts' places follow a straight-down photo.
+{
+  "format": 14,
+  "part": "gy-neo6mv2",
+  "version": "0.1.0",
+  "title": "NEO-6M GPS module (GY-NEO6MV2)",
+  "summary": "GPS module with antenna. TX sends place, speed and UTC once a second at 9600 baud. VCC takes 3.3 or 5 V, RX 3.3 V. First fix after 27 s.",
+  "tags": ["neo-6m", "gps", "gy-neo6mv2", "gy-gps6mv2", "neo6m", "ublox", "gnss", "nmea", "location", "position", "tracker", "speedometer", "geocaching", "serial", "uart", "antenna", "module", "breakout"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E": "https://content.u-blox.com/sites/default/files/products/documents/NEO-6_DataSheet_%28GPS.G6-HW-09005%29.pdf",
+    "u-blox 6 Receiver Description, GPS.G6-SW-10018-F": "https://content.u-blox.com/sites/default/files/products/documents/u-blox6_ReceiverDescrProtSpec_%28GPS.G6-SW-10018%29_Public.pdf",
+    "Schematic of the board (MMT Observatory)": "http://kofa.mmto.arizona.edu/electronics/gps/neo-6m/",
+    "Maker Portal NEO-6M GPS module": "https://makersportal.com/shop/neo-6m-gps-module",
+  },
+  "real": { "generic": true, "maker": null, "number": "GY-NEO6MV2", "datasheet": "u-blox NEO-6 Data Sheet, GPS.G6-HW-09005-E" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/neo-6m-gps-module/", "checked": "2026-12-29" },
+    { "seller": "Maker Portal", "url": "https://makersportal.com/shop/neo-6m-gps-module", "checked": "2026-12-29" },
+  ],
+  "uses": {
+    "capacitor-0603": "0.2.0",
+    "capacitor-tantalum-3216": "0.2.6",
+    "led-0603": "0.2.4",
+    "lp2985-sot23-5": "0.2.5",
+    "neo-6m": "0.1.0",
+    "resistor-0603": "0.2.0",
+  },
+  "pins": { "VCC": [1], "RX": [2], "TX": [3], "GND": [4] },
+  "params": {
+    // Degrees north of the equator, south below 0. A step of 0.0001 is 11 m.
+    "latitude": { "default": 47.2852 },
+    // Degrees east of Greenwich, west below 0.
+    "longitude": { "default": 8.5653 },
+    // Over the sea.
+    "altitude": { "default": 500 },
+    // The speed and course it reports. They do not move the place.
+    "speed": { "default": 0 },
+    // Clockwise from north. Under 0.1 m/s the receiver leaves it out.
+    "course": { "default": 0 },
+    // Whether it sees the sky. The place comes `first_fix` after it does, and within 2 s once it had one.
+    "fix": { "default": true },
+    // UTC when the run starts, such as 2026-03-14T09:26:00. The sketch gets it with the first fix.
+    "time": { "default": "2026-01-01T00:00:00" },
+    // From power-up under the sky to the first place. Take 1 s in a test.
+    "first_fix": { "default": 27 },
+  },
+  "parts": {
+    "u1": {
+      "type": "neo-6m",
+      "latitude": { "param": "latitude" },
+      "longitude": { "param": "longitude" },
+      "altitude": { "param": "altitude" },
+      "speed": { "param": "speed" },
+      "course": { "param": "course" },
+      "fix": { "param": "fix" },
+      "time": { "param": "time" },
+      "first_fix": { "param": "first_fix" },
+    },
+    "reg": { "type": "lp2985-sot23-5" },
+    "led": { "type": "led-0603", "color": "green" },
+    "r_led": { "type": "resistor-0603", "resistance": 1000 },
+    "r_cell": { "type": "resistor-0603", "resistance": 1000, "not_simulated": "It charges the cell, and the simulation leaves the cell out." },
+    "r_ant": { "type": "resistor-0603", "resistance": 10, "not_simulated": "It feeds the antenna, and the simulation leaves the radio out." },
+    "c_in": { "type": "capacitor-0603", "capacitance": "1uF", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_out": { "type": "capacitor-0603", "capacitance": "1uF", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_bulk": { "type": "capacitor-tantalum-3216", "capacitance": "10uF", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_chip": { "type": "capacitor-0603", "capacitance": "100nF", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+  },
+  "wires": [
+    ["VCC", "reg.IN", { "kind": "trace" }],
+    ["VCC", "reg.ON_OFF", { "kind": "trace" }],
+    ["GND", "reg.GND", { "kind": "trace" }],
+    ["reg.OUT", "u1.VCC", { "kind": "trace" }],
+    ["GND", "u1.GND", { "kind": "trace" }],
+    ["TX", "u1.TXD1", { "kind": "trace" }],
+    ["RX", "u1.RXD1", { "kind": "trace" }],
+    ["u1.TIMEPULSE", "r_led.a", { "kind": "trace" }],
+    ["r_led.b", "led.anode", { "kind": "trace" }],
+    ["led.cathode", "GND", { "kind": "trace" }],
+  ],
+  "layout": {
+    "u1": { "at": [-0.4, -1.8, 2.4] },
+    "reg": { "at": [-0.55, 10.4, 2.4], "rotate": [0, 0, 90] },
+    "led": { "at": [-12.0, -9.7, 2.4], "rotate": [0, 0, 90] },
+    "r_led": { "at": [-10.4, -9.7, 2.4], "rotate": [0, 0, 90] },
+    "r_cell": { "at": [-6.45, 10.45, 2.4], "rotate": [0, 0, 90] },
+    "r_ant": { "at": [2.1, -10.1, 2.4], "rotate": [0, 0, 90] },
+    "c_in": { "at": [2.7, 10.45, 2.4], "rotate": [0, 0, 90] },
+    "c_out": { "at": [-3.3, 10.45, 2.4], "rotate": [0, 0, 90] },
+    "c_bulk": { "at": [-11.4, 4.2, 2.4], "rotate": [0, 0, 90] },
+    "c_chip": { "at": [-9.6, 4.2, 2.4], "rotate": [0, 0, 90] },
+  },
+  "open": ["RX"],
+  "not_simulated": [
+    { "what": "RX on a 5 V board", "why": "RX goes straight to a chip that takes 3.6 V. Leave it unwired, or bring 5 V down with 1 kohm in line and 2 kohm from RX to GND.", "look": true },
+    { "what": "VCC over 5 V", "why": "Many boards carry a regulator that takes 5.5 V at most. This one takes more, so nothing warns.", "look": true },
+    { "what": "finding the sky", "why": "A real one needs a clear view up and can take minutes, or never find its place indoors. This one takes `first_fix`." },
+    { "what": "errors and satellites", "why": "A real place is some metres off and moves about. This one is exact, and its satellites are made up and never change." },
+    { "what": "settings", "why": "A real one takes another speed or rate over RX. This one stays at 9600 baud and once a second, and warns." },
+    { "what": "the cell and the memory chip", "why": "On its silver cell a real one can find its place again in seconds after a power cut. This one always starts cold." },
+  ],
+}

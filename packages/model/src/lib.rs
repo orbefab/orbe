@@ -10,6 +10,7 @@ mod device;
 mod pages;
 mod pins;
 mod record;
+mod serial;
 mod sha256;
 mod tearing;
 mod time;
@@ -23,6 +24,7 @@ pub use device::{
 pub use pages::HeapPages;
 pub use pins::{Drive, Drives, Levels, Stop};
 pub use record::{Cs, Duty, Lanes, Miso, Pulses, Spi, SpiPhase};
+pub use serial::{SerialIn, SerialOut};
 pub use sha256::Sha256;
 pub use tearing::TearingLine;
 pub use time::Time;

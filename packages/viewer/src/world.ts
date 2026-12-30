@@ -36,13 +36,17 @@ export function nearest(stops: readonly number[], value: number): number {
 /** `value` as the page prints it, to six significant digits. */
 export const formatValue = (value: number) => String(Number(value.toPrecision(6)));
 
+/** An angle, such as a longitude, to the 0.0001 degrees it is set in. */
+export const formatDegrees = (value: number) => `${Number(value.toFixed(4))}°`;
+
 const SAID: Readonly<Record<string, string>> = { degC: "°C", "%RH": "%" };
 
 /** The control's `value` as a person reads it, such as `40 %`, `7 cm` or `on`. */
 export function sayValue({ kind, unit, min, above, max, below }: Control, value: number): string {
   if (kind === "toggle") return value === 0 ? "off" : "on";
   if (unit === "" && (min ?? above) === 0 && (max ?? below) === 1) return `${formatValue(value * 100)} %`;
-  if (unit === "m" && value < 1) return `${formatValue(value * 100)} cm`;
+  if (unit === "m" && Math.abs(value) < 1) return `${formatValue(value * 100)} cm`;
+  if (unit === "deg") return formatDegrees(value);
   if (unit === "Pa") return `${Math.round(value / 100)} hPa`;
   return `${formatValue(value)} ${SAID[unit] ?? unit}`.trimEnd();
 }
@@ -123,12 +127,24 @@ export function stepOf(param: LiveParam): number {
   return lo === undefined || hi === undefined ? 1 : 10 ** Math.floor(Math.log10((hi - lo) / 100));
 }
 
-/** Maximum stops materialized for a slider before coarsening by an integer multiple of `step`. */
+/** The most stops of a slider that all lie one `step` apart. */
 const MAX_STOPS = 10_000;
 
 /** How many steps of a distance one stop of its slider takes, `k` steps up. A hand moves things close
  * by, so the slider is fine there and gets coarser far away. */
 const strideAt = (k: number) => [1, 2, 5, 10, 20].find((stride) => k < 20 * stride) ?? 50;
+
+/** Counts of steps from 0 to `most` that lie ever farther apart, about twenty at each stride. A range
+ * of very many steps, such as a longitude, is fine around its start this way and still reaches its ends. */
+function widening(most: number): number[] {
+  const counts: number[] = [];
+  for (let k = 0, decade = 1; k <= most; ) {
+    counts.push(k);
+    if (k >= 200 * decade) decade *= 10;
+    k += decade * ([1, 2, 5].find((stride) => k < 20 * stride * decade) ?? 10);
+  }
+  return counts;
+}
 
 /** The values a live param's thumb steps through: `0` and `1` for a bool param, its `step` when
  * declared, or a hundredth of its range rounded down to a power of ten, plus the value the scene
@@ -147,11 +163,16 @@ export function paramStops(param: LiveParam): number[] {
   const values = [param.start];
   const first = param.min !== undefined ? lo : clean(lo + baseStep);
   const rawCount = Math.floor((hi - first) / baseStep + 1e-9);
-  const stride = rawCount > MAX_STOPS ? Math.ceil(rawCount / 1000) : 1;
-  const step = clean(baseStep * stride);
-  const count = Math.floor((hi - first) / step + 1e-9);
-  for (let k = 0; k <= count; k += param.unit === "m" ? strideAt(k) : 1) values.push(clean(first + k * step));
-  if (param.max !== undefined && (param.step === undefined || stride > 1 || param.unit === "m")) {
+  const many = rawCount > MAX_STOPS;
+  if (many) {
+    values.push(first);
+    for (const k of widening(rawCount)) {
+      values.push(clean(param.start - k * baseStep), clean(param.start + k * baseStep));
+    }
+  } else {
+    for (let k = 0; k <= rawCount; k += param.unit === "m" ? strideAt(k) : 1) values.push(clean(first + k * baseStep));
+  }
+  if (param.max !== undefined && (param.step === undefined || many || param.unit === "m")) {
     values.push(param.max);
   }
   return [...new Set(values.filter(inside))].sort((a, b) => a - b);

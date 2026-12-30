@@ -756,10 +756,12 @@ pub enum Feature {
     Output32Khz,
     /// The EEPROM beside a `ds3231` on its module.
     ModuleEeprom,
+    /// A setting a sketch sends a `neo6m`.
+    GpsCommand,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 25] = [
+    pub(crate) const ALL: [Feature; 26] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -785,6 +787,7 @@ impl Feature {
         Feature::PowerAccess,
         Feature::Output32Khz,
         Feature::ModuleEeprom,
+        Feature::GpsCommand,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -868,6 +871,9 @@ impl Feature {
             }
             Feature::ModuleEeprom => {
                 "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
+            }
+            Feature::GpsCommand => {
+                "took a setting or a request over its serial port, in UBX or a $PUBX line, which it did not follow. It goes on as it left the factory: 9600 baud, each sentence once a second"
             }
         }
     }
@@ -1532,6 +1538,7 @@ pub enum Diagnostic {
     /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
     /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
     /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
+    /// | `gps_command` | A `neo6m` took a whole UBX message or `$PUBX` line with a right checksum on `RXD`. It keeps its settings and answers nothing. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
