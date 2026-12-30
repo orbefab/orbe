@@ -274,15 +274,38 @@ interface Hit {
  * press. Behind the target, the dial's own part, or nothing, the target keeps it. */
 export function hitOn<T extends Hit>(hits: readonly T[]): T | undefined {
   const [first] = hits;
-  if (first === undefined || !isPickTarget(first.object) || !(first.object instanceof Mesh)) return first;
-  const pick = first.object;
-  let part: Object3D | null = pick.parent;
-  while (part !== null && tagOf(part)?.instance === undefined) part = part.parent;
-  const next = hits.find((hit) => hit.object.visible);
-  if (next === undefined || part === null || within(next.object, part)) return first;
-  const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
-  const at = pick.worldToLocal(next.point.clone());
-  return Math.hypot(at.x, at.z) <= radiusTop && Math.abs(at.y) <= height / 2 ? next : first;
+  if (first === undefined) return undefined;
+  if (isPickTarget(first.object) && first.object instanceof Mesh) {
+    const pick = first.object;
+    let part: Object3D | null = pick.parent;
+    while (part !== null && tagOf(part)?.instance === undefined) part = part.parent;
+    const next = hits.find((hit) => hit.object.visible);
+    if (next === undefined || part === null || within(next.object, part)) return first;
+    const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
+    const at = pick.worldToLocal(next.point.clone());
+    return Math.hypot(at.x, at.z) <= radiusTop && Math.abs(at.y) <= height / 2 ? next : first;
+  }
+  // Thin printed legends on a parent body (such as keycap labels on a remote) sit right over a
+  // pressable child keycap; clicking the legend presses the key directly beneath it.
+  const firstInst = nearestTag(first.object);
+  if (firstInst?.instance?.pressable === false) {
+    const prefix = `${firstInst.ref}.`;
+    const child = hits.slice(1).find((hit) => {
+      if (!hit.object.visible || first.point.distanceTo(hit.point) > 1.0) return false;
+      const tag = nearestTag(hit.object);
+      return tag?.instance?.pressable === true && tag.ref.startsWith(prefix);
+    });
+    if (child !== undefined) return child;
+  }
+  return first;
+}
+
+function nearestTag(object: Object3D): Tag | undefined {
+  for (let at: Object3D | null = object; at !== null; at = at.parent) {
+    const tag = tagOf(at);
+    if (tag?.instance !== undefined) return tag;
+  }
+  return undefined;
 }
 
 /** Whether `object` is `node` or under it. */

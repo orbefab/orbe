@@ -1,5 +1,5 @@
 // Remote-controlled RGB lamp on a Nano using Arduino-IRremote 4.7.1 (MIT).
-// IR receiver S -> D10. RGB LED -> D5 (R), D9 (G), D6 (B), leaving Timer2 pins D3 and D11 free.
+// IR receiver S -> A0. RGB LED -> D5 (R), D9 (G), D6 (B), leaving Timer2 pins D3 and D11 free.
 // Keys (Car mp3 NEC address 0x00):
 //   play (>||): toggle on/off     k0 (0): off
 //   k1..k7: red, green, blue, yellow, cyan, magenta, white
@@ -8,7 +8,7 @@
 #define DECODE_NEC
 #include <IRremote.hpp>
 
-const uint8_t IR_PIN = 10;
+const uint8_t IR_PIN = A0;
 const uint8_t PIN_R = 5;
 const uint8_t PIN_B = 6;
 const uint8_t PIN_G = 9;

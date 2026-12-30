@@ -21,7 +21,7 @@
     "datasheet": "Joy-IT KY-022 Infrared Receiver",
   },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/ir-receiver-module-ky-022/", "checked": "2026-12-30" },
+    { "seller": "Easyelecmodule", "url": "https://easyelecmodule.com/product/infrared-receiver-module/", "checked": "2026-12-30" },
   ],
   "uses": {
     "ir-receiver-1838": "0.1.0",
@@ -59,7 +59,7 @@
     ["led.cathode", "u1.OUT", { "kind": "trace" }],
   ],
   "layout": {
-    "u1": { "at": [-3.0, 0.0, 1.6], "rotate": [0, 0, -90] },
+    "u1": { "at": [-2.2, 0.0, 1.6], "rotate": [0, 0, 90] },
     "r1": { "at": [2.2, 4.4, 1.6] },
     "led": { "at": [2.2, -4.4, 1.6] },
   },

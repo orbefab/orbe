@@ -59,7 +59,7 @@ test("the keys of one part share a line, and the two ways of a stick do", () => 
   expect(button?.name).toBe("Button");
 });
 
-test("a 21-key remote shows printed key labels in three columns", () => {
+test("a 21-key remote shows printed key labels in three compact columns without changing a 16-key pad", () => {
   const keys = [
     ["@remote.ch_minus", "CH-"],
     ["@remote.ch", "CH"],
@@ -70,6 +70,18 @@ test("a 21-key remote shows printed key labels in three columns", () => {
     ["@remote.minus", "-"],
     ["@remote.plus", "+"],
     ["@remote.eq", "EQ"],
+    ["@remote.k0", "0"],
+    ["@remote.k100", "100+"],
+    ["@remote.k200", "200+"],
+    ["@remote.k1", "1"],
+    ["@remote.k2", "2"],
+    ["@remote.k3", "3"],
+    ["@remote.k4", "4"],
+    ["@remote.k5", "5"],
+    ["@remote.k6", "6"],
+    ["@remote.k7", "7"],
+    ["@remote.k8", "8"],
+    ["@remote.k9", "9"],
   ] as const;
   const instances = keys.map(([ref, label], k) => ({
     path: ref.slice(1),
@@ -122,8 +134,11 @@ test("a 21-key remote shows printed key labels in three columns", () => {
   );
   const grid = host.querySelector<HTMLElement>("[data-testid=input] .grid");
   expect(grid?.className).toContain("grid-cols-3");
-  const texts = [...host.querySelectorAll<HTMLElement>("[data-testid=inputs] button")].map((b) => b.textContent);
-  expect(texts).toEqual(["CH-", "CH", "CH+", "|<<", ">>|", ">||", "-", "+", "EQ"]);
+  expect(grid?.className).toContain("gap-0.5");
+  const btns = [...host.querySelectorAll<HTMLElement>("[data-testid=inputs] button")];
+  expect(btns[0]?.className).toContain("h-8");
+  expect(btns.map((b) => b.textContent).slice(0, 9)).toEqual(["CH-", "CH", "CH+", "|<<", ">>|", ">||", "-", "+", "EQ"]);
+  expect(btns).toHaveLength(21);
 });
 
 test("a chip that feels gravity has one Lean, and the air stands last", () => {

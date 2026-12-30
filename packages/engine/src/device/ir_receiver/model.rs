@@ -122,6 +122,12 @@ impl Device for IrReceiver {
         }
     }
 
+    /// Keeps the faded quiescent curve below [`MIN_SUPPLY_V`] so a rail held only by pin leakage
+    /// (such as a supply pin during MCU reset) settles near 0 V instead of floating into brown-out.
+    fn released_draw(&self) -> Draw {
+        self.draw()
+    }
+
     fn supply_released(&mut self) {
         self.powered = false;
         self.out_low = false;

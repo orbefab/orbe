@@ -96,15 +96,23 @@ pub(crate) fn pin_ratings(dev: &IrReceiver) -> Option<PinRatings> {
     let r = dev.ratings.as_ref()?;
     let si = |v: &Option<Value>| v.as_ref().map(|x| x.si.get());
     let (abs_max, margin) = (si(&r.supply_voltage), si(&r.pin_margin));
-    let windows = (margin.is_some() || abs_max.is_some())
-        .then_some(PinWindow {
+    let mut windows = Vec::new();
+    if margin.is_some() || abs_max.is_some() {
+        windows.push(PinWindow {
             pin: IrReceiver::PINS[VCC],
             net: dev.pins[VCC],
             below: margin,
             above: abs_max.map(Ceiling::Fixed),
-        })
-        .into_iter()
-        .collect();
+        });
+    }
+    if margin.is_some() {
+        windows.push(PinWindow {
+            pin: IrReceiver::PINS[OUT],
+            net: dev.pins[OUT],
+            below: margin,
+            above: margin.map(Ceiling::OverSupply),
+        });
+    }
     Some(PinRatings {
         outputs: vec![IrReceiver::PINS[OUT]],
         pin_current: r.pin_current.clone().map(PinCurrent::Each),

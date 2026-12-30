@@ -77,7 +77,7 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
         "wires": [
             ["nano.5V", "ir.VCC"],
             ["nano.GND", "ir.GND"],
-            ["nano.D10", "ir.S"],
+            ["nano.A0", "ir.S"],
         ],
     });
     let mut live = open_scene(
@@ -168,7 +168,7 @@ fn hold_across_step_boundary_and_quick_double_press_work_through_cli() {
         "wires": [
             ["nano.5V", "ir.VCC"],
             ["nano.GND", "ir.GND"],
-            ["nano.D10", "ir.S"],
+            ["nano.A0", "ir.S"],
         ],
     });
     let mut live = open_scene(
@@ -218,7 +218,7 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
         "wires": [
             ["n1.5V", "ir1.VCC"],
             ["n1.GND", "ir1.GND"],
-            ["n1.D10", "ir1.S"],
+            ["n1.A0", "ir1.S"],
             ["n1.5V", "ir2.VCC"],
             ["n1.GND", "ir2.GND"],
         ],
@@ -270,7 +270,7 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
         "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
         "wires": [
             ["nano.5V", "ir.VCC"],
-            ["nano.D10", "ir.S"],
+            ["nano.A0", "ir.S"],
         ],
     });
     let mut live = open_scene(
@@ -299,4 +299,246 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
         false_damage.is_empty(),
         "missing GND on KY-022 must not emit false damage warnings: {false_damage:?}"
     );
+}
+
+#[test]
+fn ir_receiver_signal_over_supply_warns_and_right_wirings_stay_quiet() {
+    // 1. 3.3 V supply with 10k pull-up from S to 5 V lifts S (~4.39 V) past VCC + 0.3 V (3.6 V):
+    //    must warn `rating.voltage` on the receiver's S pin.
+    let over_supply = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/remote-lamp.ino.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+            "r": { "type": "resistor-axial", "resistance": "10k" },
+        },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+        "wires": [
+            ["nano.3V3", "ir.VCC"],
+            ["nano.GND", "ir.GND"],
+            ["nano.A0", "ir.S"],
+            ["r.a", "nano.5V"],
+            ["r.b", "ir.S"],
+        ],
+    });
+    let mut live = open_scene(
+        over_supply,
+        vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
+    );
+    run(&mut live, "step 120ms");
+    let diags = run(&mut live, "snapshot").json()["data"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        diags.iter().any(|d| d["code"] == "rating.voltage"
+            && d["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| x.as_str() == Some("ir.S")))),
+        "3.3 V supply with 10k pull-up to 5 V must warn rating.voltage on ir.S, got {diags:?}"
+    );
+
+    // 2. S and VCC swapped (5 V on S, signal pin on VCC): must warn `rating.voltage` on ir.S.
+    let swapped = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/remote-lamp.ino.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+        },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+        "wires": [
+            ["nano.5V", "ir.S"],
+            ["nano.GND", "ir.GND"],
+            ["nano.A0", "ir.VCC"],
+        ],
+    });
+    let mut live = open_scene(
+        swapped,
+        vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
+    );
+    run(&mut live, "step 120ms");
+    let diags = run(&mut live, "snapshot").json()["data"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        diags.iter().any(|d| d["code"] == "rating.voltage"
+            && d["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| x.as_str() == Some("ir.S")))),
+        "S and VCC swapped must warn rating.voltage on ir.S, got {diags:?}"
+    );
+
+    // 3. Right wirings stay quiet: 5 V on Nano and Uno.
+    for (board, cable) in [
+        ("nano-board", "usb-cable-mini-b"),
+        ("uno-board", "usb-cable-b"),
+    ] {
+        let ok_scene = json!({
+            "format": 4,
+            "parts": {
+                "b": { "type": board, "firmware": "build/remote-lamp.ino.hex" },
+                "usb": { "type": cable },
+                "ir": { "type": "ir-receiver-ky022" },
+                "remote": { "type": "ir-remote-21" },
+            },
+            "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.usb" } },
+            "wires": [
+                ["b.5V", "ir.VCC"],
+                ["b.GND", "ir.GND"],
+                ["b.A0", "ir.S"],
+            ],
+        });
+        let mut live = open_scene(
+            ok_scene,
+            vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
+        );
+        run(&mut live, "step 150ms");
+        run(&mut live, "press @remote.k1");
+        run(&mut live, "step 30ms");
+        run(&mut live, "release @remote.k1");
+        run(&mut live, "step 100ms");
+        run(&mut live, "expect no diagnostics");
+    }
+
+    // 4. Right wirings stay quiet: 3.3 V on ESP32 and ESP32-S3.
+    let esp32_dir = repo().join("blocks/esp32-button-led/build");
+    let esp32_scene = json!({
+        "format": 4,
+        "parts": {
+            "b": {
+                "type": "esp32-devkitc-v4",
+                "bootloader": "bootloader.bin",
+                "partitions": "partitions.bin",
+                "app": "app.bin",
+            },
+            "usb": { "type": "usb-cable-micro-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+            "remote": { "type": "ir-remote-21" },
+        },
+        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.j1" } },
+        "wires": [
+            ["b.3V3", "ir.VCC"],
+            ["b.GND", "ir.GND"],
+            ["b.GPIO4", "ir.S"],
+        ],
+    });
+    let mut live = open_scene(
+        esp32_scene,
+        vec![
+            (
+                "bootloader.bin".into(),
+                std::fs::read(esp32_dir.join("button.ino.bootloader.bin")).unwrap(),
+            ),
+            (
+                "partitions.bin".into(),
+                std::fs::read(esp32_dir.join("button.ino.partitions.bin")).unwrap(),
+            ),
+            (
+                "app.bin".into(),
+                std::fs::read(esp32_dir.join("button.ino.bin")).unwrap(),
+            ),
+        ],
+    );
+    run(&mut live, "step 250ms");
+    run(&mut live, "press @remote.k1");
+    run(&mut live, "step 30ms");
+    run(&mut live, "release @remote.k1");
+    run(&mut live, "step 100ms");
+    run(&mut live, "expect no diagnostics");
+
+    let s3_dir = repo().join("blocks/devkitc-button-led/build");
+    let s3_scene = json!({
+        "format": 4,
+        "parts": {
+            "b": {
+                "type": "esp32s3-devkitc-1",
+                "partitions": "partitions.bin",
+                "app": "app.bin",
+            },
+            "usb": { "type": "usb-cable-micro-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+            "remote": { "type": "ir-remote-21" },
+        },
+        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.j2" } },
+        "wires": [
+            ["b.3V3", "ir.VCC"],
+            ["b.GND", "ir.GND"],
+            ["b.GPIO5", "ir.S"],
+        ],
+    });
+    let mut live = open_scene(
+        s3_scene,
+        vec![
+            (
+                "partitions.bin".into(),
+                std::fs::read(s3_dir.join("button.ino.partitions.bin")).unwrap(),
+            ),
+            (
+                "app.bin".into(),
+                std::fs::read(s3_dir.join("button.ino.bin")).unwrap(),
+            ),
+        ],
+    );
+    run(&mut live, "step 250ms");
+    run(&mut live, "press @remote.k1");
+    run(&mut live, "step 30ms");
+    run(&mut live, "release @remote.k1");
+    run(&mut live, "step 100ms");
+    run(&mut live, "expect no diagnostics");
+
+    // 5. Supply switched off by a pin (VCC held at 0 V by an output pin or switch, S on A0): quiet.
+    let switched_off = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/remote-lamp.ino.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+            "sw": { "type": "slide-switch-ss12d00", "position": "1" },
+        },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+        "wires": [
+            ["nano.GND", "sw.1"],
+            ["nano.5V", "sw.3"],
+            ["sw.2", "ir.VCC"],
+            ["nano.GND", "ir.GND"],
+            ["nano.A0", "ir.S"],
+        ],
+    });
+    let mut live = open_scene(
+        switched_off,
+        vec![("build/remote-lamp.ino.hex".into(), remote_lamp_hex())],
+    );
+    run(&mut live, "step 150ms");
+    run(&mut live, "expect no diagnostics");
+
+    // Supply driven directly by a digital pin held LOW (e.g. D2 in INPUT/LOW or D4 driven LOW).
+    // Here D5 starts high via PWM, then we also verify an output pin driven LOW: `nano.D5` with
+    // `k0` off isn't reachable if IR is off, so use a bare 2-instruction AVR sketch that drives D4
+    // (PD4) OUTPUT LOW (DDRD = 0x10; PORTD = 0x00; rjmp .).
+    let pin_off_hex = concat!(":0A00000000E10AB900E00BB9FFCFE0\n", ":00000001FF\n",)
+        .as_bytes()
+        .to_vec();
+    let pin_switched = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/pin-off.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
+            "ir": { "type": "ir-receiver-ky022" },
+        },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+        "wires": [
+            ["nano.D4", "ir.VCC"],
+            ["nano.GND", "ir.GND"],
+            ["nano.A0", "ir.S"],
+        ],
+    });
+    let mut live = open_scene(
+        pin_switched,
+        vec![("build/pin-off.hex".into(), pin_off_hex)],
+    );
+    run(&mut live, "step 150ms");
+    run(&mut live, "expect no diagnostics");
 }

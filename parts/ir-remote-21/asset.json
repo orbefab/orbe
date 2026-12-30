@@ -2,13 +2,13 @@
   "part": "ir-remote-21",
   "source": {
     "script": "model.py",
-    "sha256": "7ca72557f708c3d3e0afa9751dd596cce8d28865a8a81ad6e3e7f5da80c67c9c",
-    "bytes": 3374
+    "sha256": "fdfed978b6b0f1e77a23a27660d79aea1e61ab5d645a031a8b91095220f510fe",
+    "bytes": 4839
   },
   "files": {
     "ir-remote-21.glb": {
-      "sha256": "0f9c02a3a3bac52c905f8dfef2e582985e0566f19a411b93f671dd41dc943c33",
-      "bytes": 121056
+      "sha256": "54ba4588d6c165d940a7691bc10c11c7e7887c4f9a36e4238ca7f6cc0ae2fcdd",
+      "bytes": 148152
     },
     "ir-remote-21.anchors.json": {
       "sha256": "87ce755b2ec91d0e5975db45132f67462da4b9115a131197a3358400022598ef",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-20, -43.000001, -0.005],
-    "max": [20, 45.1, 6.04]
+    "max": [20, 45.1, 6.57]
   },
   "kept_nodes": [],
-  "draw_calls": 4,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,14 +37,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 25,
-      "primitives_out": 4
+      "primitives_in": 7,
+      "primitives_out": 7
     },
     "composition": {
       "children": 21,
       "lowest_node": "trim",
       "z_mm": -0.005,
-      "draw_calls": 25
+      "draw_calls": 28
     }
   }
 }

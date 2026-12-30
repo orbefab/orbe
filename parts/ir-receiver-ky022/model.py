@@ -21,8 +21,8 @@ from cad.header import SOLDER
 LONG, WIDE, TOP = 18.5, 15.0, 1.6  # verify
 HEADER_X, TIP_X, BEHIND = 7.8, 15.0, 1.9  # verify
 LEG_X = HEADER_X - BEHIND
-RX_X = -3.0  # verify
-HOLES = ((-6.8, 5.2), (-6.8, -5.2))  # verify
+RX_X = -2.2  # verify
+HOLES = ((-7.0, 5.2), (-7.0, -5.2))  # verify
 HOLE_R = 1.1  # verify
 PIN_YS = (header.PITCH, 0.0, -header.PITCH)  # lead 1=S, 2=+, 3=-
 
@@ -80,7 +80,7 @@ def _silk():
         faces += mark.lines(3.8, y, ink, label, 1.3)
     faces += mark.lines(2.2, 6.0, ink, "R1", 1.0)
     faces += mark.lines(2.2, -6.0, ink, "L1", 1.0)
-    faces += mark.lines(-7.0, 0.0, ink, "KY-022", 1.05, 90.0)
+    faces += mark.lines(-7.7, 0.0, ink, "KY-022", 1.0, 90.0)
     return paint(bd.Compound(faces), "silk", _WHITE)
 
 

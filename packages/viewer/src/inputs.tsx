@@ -256,12 +256,13 @@ function keyCols(keys: readonly Ref[], scene: SceneMessage): 3 | 4 {
 /** Buttons to hold, each by its own finger, which share the line evenly. One that is down shows it,
  * whoever pressed it. */
 function Keys({ name, keys, cols, labels, down, send }: { name: string; keys: readonly Ref[]; cols: 3 | 4; labels: ReadonlyMap<Ref, string>; down: (key: Ref) => boolean; send: Send }) {
+  const dense = keys.length > 16;
   const grid = keys.length > 6 ? (cols === 3 ? "grid-cols-3" : "grid-cols-4") : "auto-cols-fr grid-flow-col";
   return (
-    <span className={`col-span-3 mr-2.5 grid min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${grid}`}>
+    <span className={`col-span-3 mr-2.5 grid min-h-9 items-center pointer-coarse:min-h-11 ${dense ? "gap-0.5 py-0" : "gap-1.5 py-0.5"} ${grid}`}>
       {keys.map((ref) => (
         <HoldButton
-          className={`grid h-9 min-w-0 place-items-center rounded-full px-2 font-semibold enabled:hover:brightness-110 ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
+          className={`grid min-w-0 place-items-center rounded-full px-2 font-semibold enabled:hover:brightness-110 ${dense ? "h-8 text-sm" : "h-9"} ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
           key={ref}
           label={keys.length > 1 ? `Press ${ref.slice(1)}` : `Hold to press ${name}`}
           scope={ref}

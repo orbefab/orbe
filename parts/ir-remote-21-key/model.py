@@ -14,14 +14,14 @@ import build123d as bd
 from cad import glb, paint
 from cad.color import plastic
 
-CAP_R = 2.8  # verify
-CAP_H = 0.75  # verify
-_CAP = plastic("#2A2E35", roughness=0.42)
+CAP_R = 3.55  # verify
+CAP_H = 0.55  # verify
+_CAP = plastic("#1E2024", roughness=0.42)
 
 
 def _cap():
     solid = bd.Pos(0.0, 0.0, CAP_H / 2.0) * bd.Cylinder(CAP_R, CAP_H)
-    return bd.chamfer(solid.edges().filter_by(lambda e: e.center().Z > CAP_H - 0.1), 0.25)
+    return bd.chamfer(solid.edges().filter_by(lambda e: e.center().Z > CAP_H - 0.1), 0.18)
 
 
 def ir_remote_21_key_shape():

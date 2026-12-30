@@ -992,7 +992,7 @@ impl Core {
     }
 
     /// Whether this core receives infrared light from the room.
-    fn ir_receiver(&self) -> bool {
+    pub(crate) fn ir_receiver(&self) -> bool {
         match self {
             Core::Device(dev) => dev.ir_receiver(),
             _ => false,
@@ -1313,6 +1313,12 @@ pub(crate) fn stamp(
             sys.conductance(output.pin, output.vcc, 1.0 / ohm);
             sys.conductance(output.pin, output.gnd, 1.0 / ohm);
         }
+        // An IR receiver's internal pull-up is a physical resistor from OUT to VCC, present
+        // whether the chip is powered or pulling OUT low.
+        let passive_pull_up = core.ir_receiver().then_some(output.pull_up).flatten();
+        if let Some(ohm) = passive_pull_up {
+            sys.conductance(output.pin, output.vcc, 1.0 / ohm);
+        }
         if released {
             continue;
         }
@@ -1337,6 +1343,9 @@ pub(crate) fn stamp(
                 sys.current(output.gnd, output.pin, output.low.drop * g * source_scale);
             }
             Drive::PullUp => {
+                if passive_pull_up.is_some() {
+                    continue;
+                }
                 let ohm = if core.pulls_up_strong(n) {
                     output
                         .strong_pull_up

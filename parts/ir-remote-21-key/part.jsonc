@@ -20,12 +20,14 @@
   },
   "params": {
     "color": {
-      "default": "dark",
+      "default": "black",
       "choices": {
-        "dark": { "tint": "#2A2E35" },
-        "blue": { "tint": "#1E66B8" },
-        "green": { "tint": "#2D8A56" },
-        "light": { "tint": "#E4E7EC" },
+        "red": { "tint": "#D6302E" },
+        "sky": { "tint": "#27A0E8" },
+        "green": { "tint": "#26A645" },
+        "blue": { "tint": "#2638D6" },
+        "purple": { "tint": "#7C2EB8" },
+        "black": { "tint": "#1E2024" },
       },
     },
   },
