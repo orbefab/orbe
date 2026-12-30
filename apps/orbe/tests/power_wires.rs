@@ -231,6 +231,80 @@ fn a_rail_with_no_source_at_all_is_a_problem() {
     );
 }
 
+/// Two parts whose ground pins meet on one wire that reaches no ground are named once as a build
+/// problem, first in the verdict, and so is a part whose ground meets only an LED's cathode.
+#[test]
+fn a_shared_forgotten_ground_is_named_once_as_a_problem() {
+    let on_board = |id: &str, board: &str, cut: &str| {
+        let dir = block(id, &[(cut, "")]);
+        let test = format!("open\nstep 20ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        dir
+    };
+    let cases = [
+        (
+            on_board(
+                "nano-ds18b20",
+                "nano",
+                r##"["bb.j12", "bb.Z11", { "color": "#161616" }],"##,
+            ),
+            "`s1.GND` and `s2.GND` share a wire, and that wire does not reach ground",
+        ),
+        (
+            on_board(
+                "devkitc-ds18b20",
+                "board",
+                r##"["bb.j1", "bb.Z1", { "color": "#161616" }],"##,
+            ),
+            "`s1.GND` and `s2.GND` share a wire, and that wire does not reach ground",
+        ),
+        (
+            on_board(
+                "esp32-bmp280-oled",
+                "board",
+                r##"["bb.j6", "bb.Z7", { "color": "#161616" }],"##,
+            ),
+            "`oled.GND` and `mod.GND` share a wire, and that wire does not reach ground",
+        ),
+        (
+            on_board(
+                "nano-relay-led",
+                "nano",
+                r##"["bb.X20", "bb.Z20", { "color": "#161616" }],"##,
+            ),
+            "`relay.GND` is wired, and that wire does not reach ground",
+        ),
+        (
+            on_board(
+                "nano-relay-led",
+                "nano",
+                r##"["bb.a14", "bb.X14", { "color": "#161616" }],"##,
+            ),
+            "`relay.GND` is wired, and that wire does not reach ground",
+        ),
+    ];
+    for (dir, want) in cases {
+        let found = problems(&dir);
+        let unconnected: Vec<&str> = found
+            .iter()
+            .filter(|line| line.starts_with("scene.unconnected:"))
+            .map(String::as_str)
+            .collect();
+        let line = format!("scene.unconnected: {want}");
+        assert_eq!(unconnected, [line.as_str()], "{found:#?}");
+        assert_eq!(found[0], line, "{found:#?}");
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        assert_eq!(
+            lint.stdout.matches("warning[scene.unconnected]").count(),
+            1,
+            "{}",
+            lint.stdout
+        );
+        assert!(lint.stdout.contains(&format!("warning[scene.unconnected]: {want}\n")), "{}", lint.stdout);
+        assert!(lint.stdout.contains("\n1 build problem;"), "{}", lint.stdout);
+    }
+}
+
 /// Modules on a supply wire that nothing feeds are no supply to each other. Each says so before
 /// anything else, however many there are, and whatever else is on the wire.
 #[test]

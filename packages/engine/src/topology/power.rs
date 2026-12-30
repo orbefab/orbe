@@ -410,6 +410,34 @@ pub fn open_power(
                 .any(|&(net, of)| reached.contains(&net) && of != top && grounded[of])
     });
 
+    // Every way a ground's return current could leave a net at all, the dual of `inlets`. An
+    // ungrounded part is no ground to another, so two parts that share a forgotten ground wire
+    // reach no sink through each other.
+    let whole_out = (netlist.parts())
+        .filter(|(_, part)| grounded[parts.number(scene_part(&part.name))])
+        .flat_map(|(_, part)| {
+            let through = Through::of(&part.model);
+            (inlets_of(&part.model).into_iter()).map(move |(from, to)| (from, to, through))
+        });
+    let near_out = (ways.downstream.iter().enumerate())
+        .flat_map(|(net, down)| down.iter().map(move |way| (net, way)))
+        .filter(|(_, way)| way.ohm <= FEED_OHM)
+        .map(|(net, way)| (net, way.to, Through::of(&netlist.part(way.part).model)));
+    let mut outlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
+    for (from, to, through) in whole_out.chain(near_out).filter(|&(from, to, _)| from != to) {
+        outlets[from].push((to, through));
+    }
+    let sinks: BTreeSet<usize> = std::iter::once(ground)
+        .chain(
+            parts
+                .returns
+                .iter()
+                .filter(|&&(_, of)| grounded[of])
+                .map(|&(net, _)| net),
+        )
+        .chain(unknown.iter().copied())
+        .collect();
+
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
     let brings = |net: usize| {
@@ -462,8 +490,12 @@ pub fn open_power(
     }
     for top in (0..parts.tops.len()).filter(|&top| !grounded[top]) {
         let alone = !shared(top, &grounds[top]);
+        let certain = alone
+            || grounds[top]
+                .iter()
+                .all(|&net| supply_side(&outlets, net).is_disjoint(&sinks));
         if alone || !parts.supplies_of(top).any(swapped) {
-            name(top, Lack::Ground, grounds[top].clone(), alone);
+            name(top, Lack::Ground, grounds[top].clone(), certain);
         }
     }
     // The nets of each battery's ends, plus and minus.

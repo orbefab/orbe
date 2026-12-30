@@ -1702,6 +1702,9 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         *tops.next().expect("an engine part sits in a scene part")
     };
     let mut said = BTreeSet::new();
+    // Wired grounds that reach no ground, grouped by their shared net so one missing ground wire
+    // is named once, in scene order.
+    let mut shared_grounds: BTreeMap<usize, Vec<(usize, &Instance, usize, &str)>> = BTreeMap::new();
     for open in open.iter().filter(|open| open.certain == certain) {
         let (instance, id, part) = top(&open.part);
         let name = &instance.name;
@@ -1719,6 +1722,14 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             continue;
         };
         let pin = pins[0];
+        if !bare && wired && certain && open.lack == Lack::Ground {
+            let order = (s.tops.iter().position(|(_, top_id, _)| *top_id == id)).unwrap_or(0);
+            shared_grounds
+                .entry(s.pin_root(id, pin))
+                .or_default()
+                .push((order, instance, id, pin));
+            continue;
+        }
         let (what, to) = match open.lack {
             Lack::Supply => ("supply", "<a supply's pin>"),
             Lack::Ground | Lack::Lead { plus: false } => ("ground", "<part>.GND"),
@@ -1779,6 +1790,38 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             None => hint,
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
+    }
+    for mut group in shared_grounds.into_values() {
+        group.sort_by_key(|&(order, ..)| order);
+        let &(_, first, _, first_pin) = &group[0];
+        let at = format!("[\"{}.{first_pin}\", \"<part>.GND\"]", first.name);
+        let (message, hint) = if group.len() == 1 {
+            (
+                format!(
+                    "`{}.{first_pin}` is wired, and that wire does not reach ground",
+                    first.name
+                ),
+                format!("wire it, as {at}"),
+            )
+        } else {
+            let names: Vec<String> = group
+                .iter()
+                .map(|&(_, instance, _, pin)| format!("`{}.{pin}`", instance.name))
+                .collect();
+            let listed: Vec<&str> = names.iter().map(String::as_str).collect();
+            (
+                format!(
+                    "{} share a wire, and that wire does not reach ground",
+                    and_list(&listed)
+                ),
+                format!("wire one of them to ground, as {at}"),
+            )
+        };
+        let refs: Vec<String> = group
+            .iter()
+            .flat_map(|&(_, _, id, pin)| s.pin_refs(id, pin))
+            .collect();
+        out.push_about(code, first.name_span, message, hint, refs);
     }
     let (nets, engine) = s.apart;
     let on = |net: NetId| {
