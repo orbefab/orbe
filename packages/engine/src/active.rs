@@ -3561,13 +3561,9 @@ impl Actives {
         stopped && plain && !self.partial
     }
 
-    /// Whether the stops at `at` take the cores from the images `now` to `then`.
-    pub(crate) fn turns(&self, at: Time, now: &[Image], then: &[Image]) -> bool {
-        let mut cores = self.ahead.iter().zip(now).zip(then);
-        cores.all(|((ahead, now), then)| match ahead.reach {
-            Reach::Stopped(stop) if stop.at == at => then.is(&ahead.core),
-            _ => now == then,
-        })
+    /// Whether `images` are the cores' in force.
+    pub(crate) fn show(&self, images: &[Image]) -> bool {
+        (self.committed.iter().zip(images)).all(|(core, image)| image.is(core))
     }
 
     /// The slot of each chip whose supply draws for lines it holds as records.

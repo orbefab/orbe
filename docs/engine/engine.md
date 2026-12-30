@@ -62,6 +62,27 @@ A core runs ahead of the accepted time on a copy. The copy is kept when a step l
 
 Every core keeps one contract. A run up to a limit stops at its first stop after where it last reached, or reaches the limit. A run split at any limit is the same run. A clocked core counts time in whole cycles. A clock of `f` Hz runs to cycle `floor(limit_ps * f / 1e12)` for a limit of `limit_ps`, and a stop at cycle `c` is at `ceil(c * 1e12 / f)` ps. Each clock domain counts its cycles from its last frequency change, and power-on is the first. The run checks that each stop falls after where the core reached, and that no sample, input, record or event changes the image. A core that breaks the contract is an engine bug, and the run panics.
 
+## Stops that repeat
+
+A sketch that asks a part questions without a pause moves a chip select, sends a byte or two and moves it back, thousands of times a second. Each time the circuit goes back to a state it was in just before. A state is what every core drives and draws, every chip's state, every level read, and what every capacitor and inductor holds. A stop that goes back to a known state lands on the solution known of it, with no solve. `packages/engine/src/session/repeat.rs` does this for every chip and every part. The landing is a landing like any other. Each core, record, rating, input check, integral, trace row and logic edge gets it at its own time, through the calls a solved landing makes.
+
+A state is known once each of its solutions over the last 1 ms and more came within 5 nV and 5 nA of the first, and stood still from where the state began to where it ended. What a capacitor or an inductor holds also has to move no faster than 5 nV or 5 nA in 1 ms, so a line that drifts while a state lasts is not known. A known state is solved again at least every `max_step_ps`.
+
+A stop is solved as before when:
+
+- the state after it is not known, or a capacitor or an inductor does not hold what it holds there;
+- the state began on the way to its solution, as after a load step;
+- a chip samples there, a frame ends on the air, or a record that is no SPI message ends there;
+- a supply's draw ramps, or a source, a contact, a chip's due time or a declared input falls there.
+
+The run looks at the state after the stop once every core has taken what lands there, so a card whose draw grows as it takes a command is in a new state. An input or a world change forgets every state. Known states depend only on the landings and their order, so a session split anywhere lands the same.
+
+A chip whose supply draws for an LED on `SCK` or `MOSI`, as [avr.md](avr.md#spi-records) says, draws a new share at each stop, which would make each stop a new state. Through a run of traffic of at least 1 ms with no gap over 200 us, its supply draws the mean share of the run. The mean is taken again each `max_step_ps` and changes when it moved by more than 0.005. Where the run ends, 200 us after its last stop, a landing goes back to the share of the next stretch.
+
+Two samples of a level that a line comes back to can differ in the last digit from solve to solve, and with a known solution they do not. So when a warning's highest or lowest reading is such a level, the sample it names as the peak can be another one of them.
+
+[`repeat.rs`](../../packages/engine/src/tran/tests/repeat.rs) runs an ATmega328P that asks an SD card without a pause, with these landings and without them, and holds every log, record, warning and reading of one to the other.
+
 ## I2C targets
 
 A `cst816` is an I2C target at address 0x15. `SDA` and `INT` are open drain into the chip's own `GND`. `SCL` is an input. The part does not hold `SCL`, so a target that clock-stretches is not modelled. It drives `SDA` low to acknowledge and to send a 0, and it releases `SDA` otherwise. It answers its own address and does not answer a general call. The model answers while idle, including on the first transfer after `RST` rises. Auto-sleep, and the time a part needs to start after reset, are not modelled.

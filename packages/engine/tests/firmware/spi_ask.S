@@ -1,8 +1,9 @@
-; An SPI master in mode 0 at fosc/2 asks a card the same question without a pause, as a card
-; reader's library does. It clocks ten bytes with CS, PB2, high, then sends CMD0 and reads the
-; answer, over and over, with CS high for a few cycles between. Each question carries its count.
-; Every 32nd sends the sum of the answers on TXD at 2 Mbaud. While PD2, on its pull-up, reads
-; low, each question toggles PB0.
+; An SPI master in mode 0 at fosc/2 asks a memory card for its status without a pause, as a card
+; reader's library asks its reader. It clocks ten bytes with CS, PB2, high, starts the card with
+; CMD0 and CMD8, and with CMD55 and ACMD41 until it is ready. Then it sends CMD13 and reads the answer,
+; over and over, with CS high for a few cycles between. Every 64th time it reads block 0 instead,
+; for which the card draws more, and toggles PB0 every 64 bytes of it. Every 16th sends the sum of the bytes it read on TXD at 2 Mbaud.
+; While PD2, on its pull-up, reads low, each question toggles PB0.
 ; Data-space addresses, DS40002061B Table 31-1, SPCR and SPSR bits, section 19.5, and UCSR0A to
 ; UCSR0C bits, section 20.11.
 #define PINB 0x23
@@ -47,33 +48,93 @@ ldi r20,10
 rcall xfer
 dec r20
 brne 1b
-ask:
-cbi IO(PORTB),2
-ldi r16,0x40
-rcall xfer
-ldi r16,0x00
-rcall xfer
-rcall xfer
-rcall xfer
-rcall xfer
-ldi r16,0x95
-rcall xfer
+ldi r21,0
+ldi r26,0
+ldi r27,0
+ldi r22,0x95
+ldi r16,0x40            ; CMD0
+rcall ask
+ldi r26,0x01
+ldi r27,0xAA
+ldi r22,0x87
+ldi r16,0x48            ; CMD8
+rcall ask
+ldi r26,0
+ldi r27,0
+1: ldi r21,0
+ldi r16,0x77            ; CMD55
+rcall ask
+ldi r21,0x40            ; HCS
+ldi r16,0x69            ; ACMD41
+rcall ask
+tst r17
+brne 1b
+ldi r21,0
+again:
 mov r16,r18
-ori r16,0x80            ; no start bit
-rcall xfer
-ldi r16,0xFF
-rcall xfer
-in r17,IO(SPDR)
-add r19,r17
-sbi IO(PORTB),2
+andi r16,0x3F
+breq block
+ldi r16,0x4D            ; CMD13
+rcall ask
+next:
 inc r18
 mov r17,r18
-andi r17,0x1F
+andi r17,0x0F
 brne 1f
 sts UDR0,r19
 1: sbis IO(PIND),2
 sbi IO(PINB),0
-rjmp ask
+rjmp again
+; Reads block 0, its token and its CRC.
+block:
+ldi r16,0x51            ; CMD17
+rcall command
+1: rcall read
+cpi r17,0xFE            ; the token
+brne 1b
+ldi r24,0x02            ; 514 bytes
+ldi r25,0x02
+1: rcall read
+mov r16,r24
+andi r16,0x3F
+brne 2f
+sbi IO(PINB),0          ; toggles PB0, eight times in all
+2: subi r24,1
+sbci r25,0
+brne 1b
+sbi IO(PORTB),2
+rjmp next
+; Sends command r16 with the argument bytes r21, 0, r26 and r27 and the CRC r22, and reads R1 into r17 and
+; the byte after it.
+ask:
+rcall command
+rcall read
+rcall read
+mov r23,r17
+rcall read
+mov r17,r23
+sbi IO(PORTB),2
+ret
+command:
+cbi IO(PORTB),2
+rcall xfer
+mov r16,r21
+rcall xfer
+ldi r16,0x00
+rcall xfer
+mov r16,r26
+rcall xfer
+mov r16,r27
+rcall xfer
+mov r16,r22
+rjmp xfer
+; Reads a byte into r17 and adds it to the sum.
+read:
+ldi r16,0xFF
+rcall xfer
+in r17,IO(SPDR)
+add r19,r17
+ret
 ; Sends r16.
 xfer:
 out IO(SPDR),r16

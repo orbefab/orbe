@@ -1,7 +1,7 @@
 //! A stop that brings the circuit back to a known state lands on its solution with no solve. The
 //! run with those landings has every byte, record, edge, warning, picture and reading of the run
-//! without them, whatever keeps them out. `spi_ask.S` asks an SD card one question over and over
-//! on an ATmega328P with an LED on `SCK`.
+//! without them, whatever keeps them out. `spi_ask.S` starts an SD card and asks it one question
+//! over and over on an ATmega328P with an LED on `SCK`, and reads a block every 64 questions.
 
 use orbe_model::Time;
 use serde_json::Value;
@@ -22,7 +22,9 @@ use crate::trace::{ANALOG, ENVELOPE};
 
 const SPI_ASK: &str = include_str!("../../../tests/firmware/spi_ask.hex");
 const MS: u64 = 1_000_000_000;
-const STOP: u64 = 6 * MS;
+const STOP: u64 = 32 * MS;
+/// The card has been ready for 2 ms, and the sketch has read a block.
+const READY: u64 = 24 * MS;
 
 /// `kind` on the supply `vcc` with its chip select on `cs`.
 fn card(name: &str, vcc: &str, cs: &str) -> String {
@@ -77,15 +79,15 @@ fn board(cs: &str, supply: &str, stop: u64, more: &[&str], parts: &[String]) -> 
     ];
     all.extend_from_slice(parts);
     let mcu = atmega("vcc", SPI_ASK, MHZ_16, FUSES);
-    stepped_board(stop, MS, &nets, &all, mcu)
+    stepped_board(stop, stop.min(10 * MS), &nets, &all, mcu)
 }
 
 /// `netlist` run to its stop, with `on` a stop landing on a known state's solution, and `input`
-/// called at 3 ms. Returns what it wrote and how many stops landed so by 3 ms and in all.
+/// called at [`READY`]. Returns what it wrote and how many stops landed so by then and in all.
 fn run(netlist: &Netlist, on: bool, input: impl Fn(&mut Session)) -> (Results, [u64; 2]) {
     let mut session = open(netlist, Vec::new(), BUDGET);
     session.repeats.off = !on;
-    session.advance_to(Time::from_ps(3 * MS).min(transient(netlist).stop));
+    session.advance_to(Time::from_ps(READY).min(transient(netlist).stop));
     input(&mut session);
     let early = session.repeats.count;
     session.advance_to(transient(netlist).stop);
@@ -169,8 +171,14 @@ fn a_question_asked_over_and_over_lands_without_a_solve_and_writes_the_same() {
     let (results, [early, all]) = both(&netlist, |_| {});
     assert!(
         early > 0 && all - early > 500,
-        "{early} by 3 ms, {all} in all"
+        "{early} by 24 ms, {all} in all"
     );
+    // The card draws 65 mA through 1 ohm while it reads a block.
+    let trace = results.trace().unwrap();
+    let vsd = (trace.columns().iter())
+        .position(|column| column.to_string() == "#net.vsd")
+        .unwrap();
+    assert!(trace.column(vsd).iter().any(|&volts| volts < 3.24));
     // The 5 V highs pass the 3.3 V card's input rating, and the warnings say so both ways.
     assert!(!results.diagnostics().is_empty());
 }
@@ -191,7 +199,7 @@ fn a_run_in_pieces_repeats_as_one_in_a_single_call() {
                 1 => landing - 1,
                 2 => landing + 1,
                 3 => now + 1 + rng.below(US),
-                _ => now + 1 + rng.below(STOP / 40),
+                _ => now + 1 + rng.below(STOP / 160),
             };
             session.advance_to(Time::from_ps(to));
             assert!(session.probe().is_ok());
@@ -212,7 +220,7 @@ fn a_press_between_two_questions_reads_the_same() {
         assert!(session.repeats.known_states() <= 1, "a press forgets them");
     };
     let (_, [early, all]) = both(&netlist, press);
-    assert!(early > 0 && all > early, "{early} by 3 ms, {all} in all");
+    assert!(early > 0 && all > early, "{early} by 24 ms, {all} in all");
 }
 
 /// What keeps every stop solved: a chip select that rises slowly, a supply that comes up over
@@ -253,21 +261,41 @@ fn a_slow_line_or_a_supply_that_moves_is_solved_at_every_stop() {
 }
 
 /// Two cards on one chip select that both answer, and a chip select whose high reads as neither
-/// level, write the same.
+/// level, write the same. So does a capacitor beside the card, which the block's draw charges and
+/// discharges across the next stops.
 #[test]
-fn a_second_part_that_answers_and_a_weak_line_write_the_same() {
+fn a_second_part_a_weak_line_and_what_a_capacitor_holds_write_the_same() {
     let second = [card("sd2", "vsd", "pb2")];
     let weak = [
         resistor("rt", "pb2", "cs", 10e3),
         resistor("rb", "cs", "gnd", 5e3),
     ];
-    for netlist in [
-        board("pb2", V3_3, 4 * MS, &[], &second),
-        board("cs", V3_3, 4 * MS, &["cs"], &weak),
+    let charged = [capacitor("cd", "vsd", 1e-6)];
+    for (label, netlist) in [
+        ("a second card", board("pb2", V3_3, READY, &[], &second)),
+        ("a weak line", board("cs", V3_3, READY, &["cs"], &weak)),
+        ("a capacitor", board("pb2", V3_3, STOP, &[], &charged)),
     ] {
         let (_, [_, count]) = both(&netlist, |_| {});
-        assert!(count > 0);
+        assert!(count > 0, "{label}");
     }
+}
+
+/// While `PD2` reads low each question toggles `PB0`, and the 100 ms line on it moves by less than
+/// 5 nV between two questions, up in one and down in the next. It would move on in a state that
+/// lasts, so no stop lands there without a solve.
+#[test]
+fn a_line_that_drifts_within_each_state_is_solved() {
+    let slow = [
+        resistor("rlow", "pd2", "gnd", 0.1),
+        resistor("rtap", "pb0", "tap", 100e3),
+        resistor("rgnd", "tap", "gnd", 0.5),
+        resistor("rslow", "tap", "slow", 10e3),
+        capacitor("cslow", "slow", 10e-6),
+    ];
+    let netlist = board("pb2", V3_3, STOP, &["tap", "slow"], &slow);
+    let (_, [early, all]) = both(&netlist, |_| {});
+    assert!(early > 0 && all == early, "{early} by 24 ms, {all} in all");
 }
 
 /// A follower of a wire's current reads the charge that passed the same both ways, and so do the
@@ -279,7 +307,7 @@ fn a_followed_current_reads_the_same() {
         let mut session = open(&netlist, Vec::new(), BUDGET);
         session.repeats.off = !on;
         assert!(session.follow(&[into("ledl", "l"), into("sd1", "vsd")]));
-        session.advance_to(Time::from_ps(5 * MS + 123));
+        session.advance_to(Time::from_ps(READY + 123));
         assert_eq!(session.repeats.count > 0, on);
         let volts = session.lamp_volts(&Name::new("ledl").unwrap()).unwrap();
         let integrals = [session.probe().unwrap().integrals(), &volts].concat();

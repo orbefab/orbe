@@ -2362,6 +2362,41 @@ impl Session {
             Limit::Chip => self.stats.set_by_chip += 1,
             Limit::Watch => self.stats.set_by_watch += 1,
         }
+        let at = landing.at;
+        self.tally_traffic(at);
+        let circuit = &self.circuit;
+        let released: Vec<_> = (self.actives.i2c_records_at(at))
+            .map(|lines| {
+                let (netlist, cores) = (&circuit.netlist, self.actives.cores());
+                let ohms = (self.edge_check).released(lines, at, netlist, &circuit.actives, cores);
+                (lines, ohms)
+            })
+            .collect();
+        let (driven, stopped) = self.actives.land(
+            circuit,
+            at,
+            &landing.converged.iterate.solution,
+            &accepted.levels,
+            &landing.levels,
+            None,
+        );
+        self.stats.stops += stopped;
+        match self.finish_step(accepted, landing, driven, &released) {
+            Ok(next) => self.solved(next, Some(to)),
+            Err(ended) => *ended,
+        }
+    }
+
+    /// The step accepted at `landing`, which the cores have landed on, with any restart it takes.
+    /// They changed what they drive there when `driven`, and `released` says what each I2C bus
+    /// whose record ends there rises through. A fault ends the session, and the error is that end.
+    fn finish_step(
+        &mut self,
+        accepted: Accepted,
+        landing: Landing,
+        driven: bool,
+        released: &[([crate::netlist::NetId; 2], [Option<f64>; 2])],
+    ) -> Result<Accepted, Box<State>> {
         let Landing {
             h,
             at,
@@ -2377,27 +2412,10 @@ impl Session {
             estimated: _,
             repeats: _,
         } = landing;
-        self.tally_traffic(at);
         let circuit = &self.circuit;
         // A watch cuts the step. A changed stamp, a chip's, an active chip's image, a
         // contact's or a source's, takes a restart solve.
         let chips = circuit.react(&accepted.chips, Some(at), &accepted.levels, &levels);
-        let released: Vec<_> = (self.actives.i2c_records_at(at))
-            .map(|lines| {
-                let (netlist, cores) = (&circuit.netlist, self.actives.cores());
-                let ohms = (self.edge_check).released(lines, at, netlist, &circuit.actives, cores);
-                (lines, ohms)
-            })
-            .collect();
-        let (driven, stopped) = self.actives.land(
-            circuit,
-            at,
-            &converged.iterate.solution,
-            &accepted.levels,
-            &levels,
-            None,
-        );
-        self.stats.stops += stopped;
         for highs in self.actives.passed_highs() {
             self.ratings.passed_highs(&highs);
         }
@@ -2439,7 +2457,7 @@ impl Session {
                     }
                     (restarted.next, restarted.before, restarted.levels)
                 }
-                Err(state) => return *state,
+                Err(ended) => return Err(ended),
             }
         } else {
             if !steady {
@@ -2479,7 +2497,7 @@ impl Session {
                 &[],
                 &chips,
             ) {
-                return self.ended(at, row, End::Fault(fault));
+                return Err(Box::new(self.ended(at, row, End::Fault(fault))));
             }
             let next = Accepted {
                 at,
@@ -2502,7 +2520,7 @@ impl Session {
             (next, accepted.levels, levels)
         };
         // A record this step staged gives its clock's speed before the step's edges are judged.
-        self.note_records(&released);
+        self.note_records(released);
         let circuit = &self.circuit;
         // A flip the chips reacted to is recorded at `at`, even when the restart's
         // solve is back across the threshold. The restart's level is the next step's
@@ -2513,9 +2531,9 @@ impl Session {
         self.log_levels(at, logic, &next.iterate.solution);
         // A core that faulted at this landing ends the run on it.
         if let Some(fault) = self.actives.fault(&self.circuit) {
-            return self.ended(at, next.row, End::Fault(fault));
+            return Err(Box::new(self.ended(at, next.row, End::Fault(fault))));
         }
-        self.solved(next, Some(to))
+        Ok(next)
     }
 
     /// Logs each signal that `logic` moves at `at`, the accepted step that ends on `solution`.

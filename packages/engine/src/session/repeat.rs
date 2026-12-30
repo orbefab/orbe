@@ -18,7 +18,6 @@ use orbe_model::Time;
 
 use crate::active::{Checks, Image};
 use crate::chip;
-use crate::diagnostic::Diagnostic;
 use crate::finite::Finite;
 use crate::flow;
 use crate::logic::Level;
@@ -33,8 +32,13 @@ use crate::watch::Levels;
 /// volts on a net, amperes in an inductor. A thousandth of the ADC bar in `docs/engine/bars.md`.
 const STILL: f64 = 5e-9;
 
-/// How long a state's solution stood still over its returns before a stop lands on it.
+/// How long a state's solution stood still over its returns before a stop lands on it. What a
+/// capacitor or an inductor holds moves no faster than [`STILL`] in this time, so it is within ten
+/// times that at the step limit, however long each return lasts.
 const STEADY_PS: u64 = 1_000_000_000;
+
+/// The least such a move counts, for the last digits of two solves.
+const LAST_DIGITS: f64 = 1e-12;
 
 /// The states kept. A run that meets more forgets them and learns again.
 const KEPT: usize = 16;
@@ -54,6 +58,8 @@ const SHARE_MOVE: f64 = 5e-3;
 /// A state of the circuit and the solution it settles on.
 struct Known {
     images: Vec<Image>,
+    /// The same as the restarts' predictor keys them.
+    key: Vec<u64>,
     chips: Vec<chip::State>,
     levels: Levels,
     logic: Vec<Level>,
@@ -89,8 +95,11 @@ pub(crate) struct Repeats {
     known: Vec<Known>,
     /// The one the last accepted step left the circuit in.
     now: Option<usize>,
-    /// The solution where that state began, when it was solved there.
+    /// When that state began, and the solution there when it was solved.
+    since: Time,
     began: Option<Iterate>,
+    /// Whether it began on the solution known of it, and not on the way there.
+    settled: bool,
     traffic: Vec<Traffic>,
     /// The ratings to sample in the states whose readings are known, or `None` before it is worked
     /// out.
@@ -149,7 +158,9 @@ impl Repeats {
         Repeats {
             known: Vec::new(),
             now: None,
+            since: Time::ZERO,
             began: None,
+            settled: false,
             traffic: holders.into_iter().map(traffic).collect(),
             picked: None,
             stop: None,
@@ -259,13 +270,19 @@ impl Session {
 
     /// The state in force ends at `at` on `end`, whose row is `row`, solved with `plan`.
     pub(crate) fn state_ends(&mut self, at: Time, end: &Iterate, row: &[Finite], plan: Plan) {
-        let Some(k) = self.repeats.now.take() else {
+        let repeats = &mut self.repeats;
+        let Some(k) = repeats.now.take() else {
             return;
         };
-        let known = &mut self.repeats.known[k];
+        let known = &mut repeats.known[k];
         let still = |from: &Iterate| apart(&self.circuit, &self.stores, from, end) <= STILL;
         let same = known.solved.is_some() && still(&known.iterate);
-        let stood = self.repeats.began.as_ref().is_none_or(still);
+        let began = repeats.began.take();
+        let start = began.as_ref().unwrap_or(&known.iterate);
+        let share = (at.as_ps() - repeats.since.as_ps()) as f64 / STEADY_PS as f64;
+        let stood = still(start)
+            && self.stores.apart(&start.solution, &end.solution)
+                <= (STILL * share).max(LAST_DIGITS);
         if !same || !stood {
             known.iterate.clone_from(end);
             known.row.clear();
@@ -294,6 +311,7 @@ impl Session {
             }
             known.push(Known {
                 images,
+                key: self.predictor.image().to_vec(),
                 chips: next.chips.clone(),
                 levels: next.levels.clone(),
                 logic: self.circuit.logic_levels(&next.chips, &next.levels),
@@ -308,18 +326,25 @@ impl Session {
             });
             known.len() - 1
         });
-        self.repeats.now = Some(k);
+        let there = &self.repeats.known[k];
+        self.repeats.settled =
+            apart(&self.circuit, &self.stores, &next.iterate, &there.iterate) <= STILL;
         self.repeats.began = Some(next.iterate.clone());
+        (self.repeats.now, self.repeats.since) = (Some(k), next.at);
     }
 
     /// Lands every stop up to `to` that brings back a known state, from `accepted`.
     pub(crate) fn repeat(&mut self, mut accepted: Accepted, to: Time) -> Repeated {
         let max_step = self.transient.max_step;
         while let Some(k) = self.repeats.now
+            && self.repeats.settled
             && self.repeats.knows(k, accepted.at, max_step)
             && self.stats.landings < self.budget.steps
         {
             let from = accepted.at;
+            if (self.actives.ramp_end_after(&self.circuit, from)).is_some() {
+                break;
+            }
             let bound = Time::from_ps(from.as_ps() + max_step).min(self.bound(&accepted));
             let limit = self.repeats.stop.map_or(bound, |stop| stop.min(bound));
             // No core runs past the first stop, so one that stops there costs no run again.
@@ -335,37 +360,19 @@ impl Session {
             if at == bound || !self.actives.stops_plainly(at) {
                 break;
             }
-            let known = &self.repeats.known;
-            let then = (0..known.len()).find(|&then| {
-                let (now, then) = (&known[k], &known[then]);
-                let react = || {
-                    let (circuit, before) = (&self.circuit, &now.levels);
-                    circuit.react(&now.chips, Some(at), before, &then.levels) == then.chips
-                };
-                now.chips == then.chips
-                    && self.actives.turns(at, &now.images, &then.images)
-                    && (now.chips.is_empty() || react())
-            });
-            // A core that holds a value read from its samples keeps it on the state's solution.
-            let holds = |&then: &usize| {
-                let solution = &self.repeats.known[then].iterate.solution;
-                self.actives.margin(&self.circuit, solution) > 0.0
-            };
-            let known = |&then: &usize| self.repeats.knows(then, at, max_step);
-            let Some(then) = then.filter(known).filter(holds) else {
-                break;
-            };
             if at > to || at == to && self.declared.contains_key(&to) {
                 let landing = self.standing(k, &accepted, at);
                 return Repeated::Next(accepted, landing);
             }
-            if let Err(fault) = self.land_known(&mut accepted, at, k, then) {
-                let ended = self.ended(accepted.at, accepted.row, End::Fault(fault));
-                return Repeated::Ended(Box::new(ended));
+            match self.land_known(accepted, at, k) {
+                Ok(next) => accepted = next,
+                Err(ended) => return Repeated::Ended(ended),
             }
         }
-        if std::mem::take(&mut self.repeats.landed) {
-            self.predictor.sync(self.actives.cores());
+        if std::mem::take(&mut self.repeats.landed)
+            && let Some(k) = self.repeats.now
+        {
+            self.predictor.moved(&self.repeats.known[k].key);
         }
         Repeated::Solve(accepted)
     }
@@ -417,23 +424,43 @@ impl Session {
         }
     }
 
-    /// [`Session::accept`] of the stop at `at` that ends state `k` and begins state `then`, the
-    /// same one when no pin moves.
+    /// The known state that state `k` turned into at `at`, where the cores have landed.
+    fn turned(&self, at: Time, k: usize) -> Option<usize> {
+        let (circuit, known) = (&self.circuit, &self.repeats.known);
+        let now = &known[k];
+        let then = (known.iter())
+            .position(|then| now.chips == then.chips && self.actives.show(&then.images))?;
+        // A chip may answer the edge itself, such as a latch it clocks.
+        let react = circuit.react(&now.chips, Some(at), &now.levels, &known[then].levels);
+        // A supply that ramps draws more or less from step to step.
+        let ramps = self.actives.ramp_end_after(circuit, at).is_some();
+        // An edge leaves each capacitor's voltage and each inductor's current as they are.
+        let (x, then_x) = (&now.iterate.solution, &known[then].iterate.solution);
+        let stores = self.stores.apart(x, then_x) <= STILL;
+        // A core that holds a value read from its samples keeps it on the state's solution.
+        let holds = self.actives.margin(circuit, then_x) > 0.0;
+        let knows = self.repeats.knows(then, at, self.transient.max_step);
+        (react == now.chips && !ramps && stores && holds && knows).then_some(then)
+    }
+
+    /// [`Session::accept`] of the stop at `at` that ends state `k`. Where that begins no state it
+    /// knows, the restart there is solved.
     fn land_known(
         &mut self,
-        accepted: &mut Accepted,
+        mut accepted: Accepted,
         at: Time,
         k: usize,
-        then: usize,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Accepted, Box<State>> {
         let from = accepted.at;
         self.tally_traffic(at);
         self.pick_ratings(at, k);
         let circuit = &self.circuit;
         let mut checks = std::mem::take(&mut self.repeats.known[k].checks);
         let known = &self.repeats.known[k];
-        if let Some(record) = &mut self.record {
-            record.stood(from, at, &known.row)?;
+        if let Some(record) = &mut self.record
+            && let Err(fault) = record.stood(from, at, &known.row)
+        {
+            return Err(Box::new(self.ended(from, accepted.row, End::Fault(fault))));
         }
         let mut rows = Standing {
             from,
@@ -453,7 +480,7 @@ impl Session {
                 Some(&mut rows),
             );
         });
-        let step = super::undriven_step(circuit, &self.actives, accepted, at, &known.row);
+        let step = super::undriven_step(circuit, &self.actives, &accepted, at, &known.row);
         self.inputs.sample(
             &step.now,
             &known.row,
@@ -481,18 +508,28 @@ impl Session {
             Some(&mut checks),
         );
         self.stats.stops += stopped;
-        debug_assert_eq!(
-            turned,
-            k != then,
-            "a stop turns the state it was matched on"
-        );
         self.repeats.known[k].checks = checks;
+        self.repeats.stop = None;
+        // A draw that moves too little for a restart is another state all the same.
+        let same = !turned && self.actives.show(&self.repeats.known[k].images);
+        let then = match same {
+            true => Some(k),
+            false => self.turned(at, k),
+        };
+        let Some(then) = then else {
+            let landing = self.standing(k, &accepted, at);
+            if std::mem::take(&mut self.repeats.landed) {
+                self.predictor.moved(&self.repeats.known[k].key);
+            }
+            (self.repeats.now, self.repeats.began) = (None, None);
+            return self.finish_step(accepted, landing, turned, &[]);
+        };
         (accepted.at, accepted.reach) = (at, accepted.reach.max(at));
         accepted.past = Past::Start;
         accepted.restart_row = None;
         accepted.row.clone_from(&self.repeats.known[k].row);
         if k != then {
-            self.turn(accepted, at, k, then);
+            self.turn(&mut accepted, at, k, then);
         }
         self.estimated = false;
         self.plan = self.repeats.known[then].plan;
@@ -503,17 +540,19 @@ impl Session {
             let logic = self.repeats.known[then].logic.clone();
             self.log_levels(at, logic, &accepted.iterate.solution);
         }
-        debug_assert_eq!(self.actives.images(), self.repeats.known[then].images);
-        (self.repeats.now, self.repeats.stop) = (Some(then), None);
-        self.repeats.began = None;
+        if k != then {
+            (self.repeats.now, self.repeats.began) = (Some(then), None);
+            (self.repeats.since, self.repeats.settled) = (at, true);
+        }
+        debug_assert!(self.actives.show(&self.repeats.known[then].images));
         self.repeats.landed = true;
         #[cfg(test)]
         {
             self.repeats.count += 1;
         }
         match self.actives.fault(&self.circuit) {
-            Some(fault) => Err(fault),
-            None => Ok(()),
+            Some(fault) => Err(Box::new(self.ended(at, accepted.row, End::Fault(fault)))),
+            None => Ok(accepted),
         }
     }
 
