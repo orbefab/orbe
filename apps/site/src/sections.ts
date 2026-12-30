@@ -96,6 +96,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "battery-9v": "Motors, sound and power",
   "battery-aa-4x": "Motors, sound and power",
 
+  "esp32-devkit-v1": "Boards",
   "esp32-devkitc-v4": "Boards",
   "esp32s3-devkitc-1": "Boards",
   "esp32s3-n16r8-board": "Boards",

@@ -414,6 +414,7 @@ fn search_prints_title_matches_before_the_rest() {
     assert!(stdout.starts_with("parts\n"), "{stdout}");
     assert_eq!(names[0], "led-3mm");
     assert!(!names.contains(&"led-0603"), "{stdout}");
+    assert!(!names.contains(&"led-0603-blue"), "{stdout}");
     assert!(!names.contains(&"led-0805"), "{stdout}");
     assert!(!names.contains(&"sk68xxmini-hs"), "{stdout}");
     let led = names.iter().position(|name| *name == "led-5mm").unwrap();
@@ -431,8 +432,10 @@ fn search_prints_title_matches_before_the_rest() {
         [
             "led-3mm-blue",
             "led-5mm-blue",
+            "esp32-devkit-v1",
             "led-5mm-rgb-ca",
             "led-5mm-rgb-cc",
+            "devkit-v1-room-alarm",
             "n16r8-rgb-thermometer",
             "nano-rgb-led",
         ]
@@ -608,7 +611,7 @@ fn unknown_id_suggestions_skip_unlisted_parts() {
     };
 
     // The chip and the module of the same name are parts of the board alone, so neither is here.
-    let hint = "did you mean `esp32-bmp280-oled`, `esp32-button-led`, `esp32-devkitc-v4`, `esp32-ldr-led`, `esp32-wifi-bme280-sleep`, `esp32-wifi-mqtt-relay`?";
+    let hint = "did you mean `esp32-bmp280-oled`, `esp32-button-led`, `esp32-devkit-v1`, `esp32-devkitc-v4`, `esp32-ldr-led`, `esp32-wifi-bme280-sleep`, `esp32-wifi-mqtt-relay`?";
     let (code, stdout, stderr) = run_add(&["add", "esp32"]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
@@ -1172,8 +1175,9 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..8],
+        &names[..9],
         [
+            "esp32-devkit-v1",
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",

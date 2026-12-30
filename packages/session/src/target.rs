@@ -232,7 +232,8 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
 }
 
 /// The catalog's boards with Wi-Fi, as the hint of a part without it names them.
-const WIFI_BOARDS: [&str; 5] = [
+const WIFI_BOARDS: [&str; 6] = [
+    "esp32-devkit-v1",
     "esp32-devkitc-v4",
     "esp32s3-devkitc-1",
     "esp32s3-n16r8-board",

@@ -1,0 +1,33 @@
+// A DHT11 on D4 prints temperature and humidity, and the DevKit V1's blue LED on D2 blinks when
+// the room warms above 28 C. The app is firmware/alarm/alarm.ino.
+// The 30-pin board spans columns 2 to 16 of a half-size breadboard with its right row (3V3..D23)
+// in row b and its left row (VIN..EN) in row j, leaving row a free along the front edge. 3V3 is
+// at b2, GND at b3 and D4 at b6. The DHT11 stands beside the board in row e, columns 24 to 27
+// (VDD, DATA, NC, GND), wired with three jumpers. A USB cable in board.j1 powers the circuit.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32-devkit-v1",
+      "bootloader": "build/alarm.ino.bootloader.bin",
+      "partitions": "build/alarm.ino.partitions.bin",
+      "app": "build/alarm.ino.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j1`
+    "s1": { "type": "dht11" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "3V3": "bb.b2" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j1" },
+    "s1": { "on": { "VDD": "bb.e24" } }, // VDD in e24, DATA in e25, NC in e26, GND in e27
+  },
+  "nets": { "GND": "board.GND" },
+  "world": { "temperature": 22, "humidity": 50 },
+  "wires": [
+    ["bb.a2", "bb.a24", { "color": "#d12b2b" }], // 3V3 to s1.VDD
+    ["bb.a6", "bb.b25", { "color": "#e07b24" }], // D4 to s1.DATA
+    ["bb.a3", "bb.b27", { "color": "#161616" }], // GND to s1.GND
+  ],
+}

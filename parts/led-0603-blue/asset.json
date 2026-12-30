@@ -1,0 +1,44 @@
+{
+  "part": "led-0603-blue",
+  "source": {
+    "script": "model.py",
+    "sha256": "83651962c730eb758f686a4f15d410ad4075046efd190692ac4f77527fcc3d70",
+    "bytes": 1083
+  },
+  "files": {
+    "led-0603-blue.glb": {
+      "sha256": "acce30b524ef79c494853bad61867b16bdde7f815d385a2bbae7a814206ce7ea",
+      "bytes": 10748
+    },
+    "led-0603-blue.anchors.json": {
+      "sha256": "9454ff6b9971228078568e168c2069836feab3b2c0ec697c4fba7ab2911e8227",
+      "bytes": 291
+    }
+  },
+  "box": {
+    "min": [-0.8, -0.4, 0],
+    "max": [0.8, 0.4, 0.78]
+  },
+  "kept_nodes": ["body"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "package",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["body"]
+    },
+    "merge": {
+      "primitives_in": 5,
+      "primitives_out": 4
+    }
+  }
+}

@@ -144,7 +144,7 @@ const MODULE_LIGHTS: [&str; 14] = [
     "water-level-sensor: x.d1",
 ];
 
-const SHOWN: [&str; 46] = [
+const SHOWN: [&str; 47] = [
     "buzzer-12mm: x",
     "dc-motor-rf300fa: x",
     "display-7seg-ca: x.seg_a x.seg_b x.seg_c x.seg_d x.seg_dp x.seg_e x.seg_f x.seg_g",
@@ -156,6 +156,7 @@ const SHOWN: [&str; 46] = [
     "lcd1602-backlight: x",
     "lcd1602-i2c: x",
     "led-0603: x",
+    "led-0603-blue: x",
     "led-0805: x",
     "led-3mm: x",
     "led-3mm-blue: x",

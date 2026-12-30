@@ -81,6 +81,7 @@
     "keypad-4x4-key",
     "lcd1602-backlight",
     "led-0603",
+    "led-0603-blue",
     "led-0805",
     "lesd5d5-sod523",
     "lm393-soic8",

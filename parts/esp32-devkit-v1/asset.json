@@ -1,0 +1,46 @@
+{
+  "part": "esp32-devkit-v1",
+  "source": {
+    "script": "model.py",
+    "sha256": "56d9e8d538dfad3361b92ac081dd6646b04e09ced5455c662676d4fe2db7fcfb",
+    "bytes": 9701
+  },
+  "files": {
+    "esp32-devkit-v1.glb": {
+      "sha256": "18b1d9d00b7fda148b0418d0955769540e9645f4fb605a97198ac9bb0d50711b",
+      "bytes": 234688
+    }
+  },
+  "box": {
+    "min": [-14, -25.75, 2.5],
+    "max": [14, 25.75, 7.28]
+  },
+  "kept_nodes": [],
+  "draw_calls": 8,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "silk",
+      "z_mm": 2.5
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 8,
+      "primitives_out": 8
+    },
+    "composition": {
+      "children": 28,
+      "lowest_node": "silk",
+      "z_mm": 2.5,
+      "draw_calls": 99
+    }
+  }
+}
