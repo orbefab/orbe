@@ -40,7 +40,7 @@
     },
     "dout": {
       "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "CMOS push-pull DOUT high stage modelled as resistance from V+" } } },
-      "high_resistance": { "value": 1000.0, "unit": "ohm", "source": { "closed_form": { "note": "Maxim MAX7219/MAX7221 p. 3: DOUT VOH = V+ - 1 V min at ISOURCE = -1 mA, so 1 V / 1 mA = 1 kohm" } } },
+      "high_resistance": { "value": 250.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no typical, so the high stage is as strong as the low one. Maxim MAX7219/MAX7221 p. 3: Output Data Propagation Delay tDO is 25 ns max into 50 pF for both edges, so DOUT is 415 ohm at most to reach the 3.5 V VIH of the next DIN in time. The 1 kohm of VOH, V+ - 1 V min at ISOURCE = -1 mA, would take 60 ns." } } },
       "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "CMOS push-pull DOUT low stage modelled as resistance to GND" } } },
       "low_resistance": { "value": 250.0, "unit": "ohm", "source": { "closed_form": { "note": "Maxim MAX7219/MAX7221 p. 3: DOUT VOL = 0.4 V max at ISINK = 1.6 mA, so 0.4 V / 1.6 mA = 250 ohm" } } },
     },
