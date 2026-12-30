@@ -155,6 +155,7 @@ pub(crate) fn chip<C: Sheet, const N: usize>(
                 shifts: None,
                 cs_watch: Some(model::WATCH_CS),
                 reset_watch: Some(model::WATCH_RST),
+                edges: false,
             }),
             i2c: None,
             duty: blk,
@@ -182,6 +183,7 @@ fn port(pins: &[NetId]) -> Port {
         data: [D0, D0 + 1, D0 + 2, D0 + 3].map(|k| pins[k]),
         reset: Some(model::WATCH_RST),
         miso: true,
+        clocked: None,
     };
     (spi::Engine::new(bus), duty::Pin)
 }

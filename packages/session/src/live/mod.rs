@@ -101,6 +101,8 @@ struct Open {
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
     contacts: BTreeMap<String, (bool, Vec<(u64, bool)>)>,
+    /// Where a page's last release of a switch landed, which can be after `now`.
+    page_released: Option<Time>,
     /// Each touch controller's finger after its last input, by engine part. A controller starts
     /// with no finger on it.
     fingers: Fingers,
@@ -216,7 +218,7 @@ struct Finger {
 pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// The least time a press made on the page lasts, and the least time from a release to the page's
-/// next press there: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
+/// next press of any switch: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
 /// can take 70 ms and its button's bounce to see a change.
 pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
@@ -508,7 +510,13 @@ impl Live {
                 let at = open.page_time(&touch.target, true);
                 open.touch(&touch.target, Some(touch), at)
             }
-            (Command::Release(r), Some(open)) => open.release(r, open.page_time(r, false)),
+            (Command::Release(r), Some(open)) => {
+                let released = open.release(r, open.page_time(r, false));
+                if let Ok(Data::Landed { landed_ps, .. }) = &released {
+                    open.page_released = Some(Time::from_ps(*landed_ps));
+                }
+                released
+            }
             _ => return self.run(command),
         };
         match result {
@@ -1002,6 +1010,7 @@ impl Open {
             links: None,
             fingers: Fingers::new(),
             contacts,
+            page_released: None,
             playing: false,
             owed: std::time::Duration::ZERO,
             broken_off: None,
@@ -1500,7 +1509,10 @@ impl Open {
 
     /// Where a page's press or release of `r` asks to land: now, or [`PAGE_PRESS`] after the
     /// release or the press before it when that is later and before the session's stop. So quick
-    /// clicks line up one after the other. A finger that moves on the glass moves now.
+    /// clicks line up one after the other. A press of a switch also lands that long after the
+    /// page's last release of any other: a busy device takes both at one moment, and a keypad's
+    /// sketch misses a key that goes down as another comes up. A finger that moves on the glass
+    /// moves now.
     fn page_time(&self, r: &Ref, pressed: bool) -> Time {
         let now = self.engine.now();
         let last = match self.touch_part(r) {
@@ -1511,9 +1523,12 @@ impl Open {
             None => (self.contact_input(r, pressed, now).ok())
                 .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last().copied()),
         };
+        let other = (self.page_released).filter(|_| pressed && self.touch_part(r).is_none());
         let from = last
             .filter(|(_, was)| *was != pressed)
-            .map_or(0, |(at, _)| at.saturating_add(PAGE_PRESS.as_ps()));
+            .map(|(at, _)| at)
+            .max(other.map(Time::as_ps))
+            .map_or(0, |at| at.saturating_add(PAGE_PRESS.as_ps()));
         if from < self.stop_ps {
             now.max(Time::from_ps(from))
         } else {

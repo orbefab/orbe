@@ -47,7 +47,6 @@
   "not_simulated": [
     { "what": "the backlight LEDs", "pins": ["BL"], "why": "The real panel lights from LEDA to LEDK, and this part reads BL as a level, lit while high, and draws no backlight current." },
     { "what": "supply current", "pins": ["VCC"], "why": "The real panel draws current from VDD, and the simulated one draws nothing." },
-    { "what": "bit-banged SPI", "why": "A sketch that clocks the pins itself sends no SPI transfer the panel takes, so the glass stays blank. Use the hardware SPI constructor." },
     { "what": "9-bit SPI and other pixel formats", "why": "The real ST7789V also takes 3-wire 9-bit SPI and 12-bit or 18-bit pixels, and the simulated one drops them and warns." },
     { "what": "reading the panel and scrolling", "why": "The real ST7789V answers reads and scrolls the picture, and the simulated one answers nothing, keeps the picture still and warns." },
     { "what": "partial, idle and refresh order modes", "why": "The real ST7789V runs PTLON, IDMON and MADCTL's ML and MH, and the simulated one warns and leaves the picture as it is." },

@@ -67,6 +67,7 @@ impl<C: Chip> Harness<C> {
             data: lanes(),
             reset: Some(WATCH_RST),
             miso: true,
+            clocked: None,
         };
         Harness {
             native: Native::new(

@@ -115,15 +115,20 @@ function shown({ params = [position("@pot1.position")], start = [0.5], world = [
   };
 }
 
-const pointer = (target: HTMLElement | undefined, type: string, pointerId: number) => act(() => void target?.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId })));
+/** A pointer's event, made `at` ms on the page's clock. */
+const pointer = (target: HTMLElement | undefined, type: string, pointerId: number, at = 0) => {
+  const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId });
+  Object.defineProperty(event, "timeStamp", { value: at });
+  act(() => void target?.dispatchEvent(event));
+};
 
 test("two buttons are held at once, each by its own finger", () => {
   const { sent, buttons } = shown({ switches: ["@red", "@blue"] });
   const [red, blue] = buttons();
   pointer(red, "pointerdown", 1);
   pointer(blue, "pointerdown", 2);
-  pointer(red, "pointerup", 1);
-  pointer(blue, "pointerup", 2);
+  pointer(red, "pointerup", 1, 100);
+  pointer(blue, "pointerup", 2, 100);
   expect(sent).toEqual([{ cmd: "press", ref: "@red" }, { cmd: "press", ref: "@blue" }, { cmd: "release", ref: "@red" }, { cmd: "release", ref: "@blue" }]);
 });
 
