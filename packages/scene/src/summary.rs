@@ -1258,8 +1258,20 @@ fn instance_ratings<'a>(
     ratings(id, tree_of, rated)
 }
 
+/// Whether the part is a resistor or an array of them. The power one stands is its own limit and
+/// says nothing of the module it sits in, so a module's card leaves it out. A run still judges it.
+fn only_resistors(tree: &Node) -> bool {
+    let resistor = |model: &Node| model.get("kind").and_then(Node::str) == Some("resistor");
+    tree.get("model").is_some_and(|model| {
+        resistor(model)
+            || model.props().is_some_and(|bodies| {
+                !bodies.is_empty() && bodies.iter().all(|body| resistor(&body.value))
+            })
+    })
+}
+
 /// Ratings with a number on each direct dependency of `id`, with any param overrides that `id`
-/// sets on its placed children applied, the part id once, in id order.
+/// sets on its placed children applied, the part id once, in id order. Resistors are left out.
 pub fn child_ratings(id: &str, parts: &BTreeMap<String, Folder>) -> Vec<(String, Vec<Rating>)> {
     let mut trees: BTreeMap<&str, Node> = BTreeMap::new();
     for (part_id, files) in parts {
@@ -1290,6 +1302,9 @@ pub fn child_ratings(id: &str, parts: &BTreeMap<String, Folder>) -> Vec<(String,
         .unwrap_or_default();
     let mut out = Vec::new();
     for dep_id in uses {
+        if tree_of(dep_id).is_some_and(only_resistors) {
+            continue;
+        }
         let matching: Vec<&Node> = instances
             .iter()
             .filter(|inst| {
@@ -1341,6 +1356,9 @@ fn shared_ratings<'a>(
         let Some(ty) = inst.value.get("type").and_then(Node::str) else {
             continue;
         };
+        if tree_of(ty).is_some_and(only_resistors) {
+            continue;
+        }
         let child_ratings = instance_ratings(ty, &inst.value, tree, tree_of, rated);
         if !child_ratings.iter().any(|r| r.value.is_some()) {
             continue;
