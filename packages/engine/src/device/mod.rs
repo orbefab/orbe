@@ -14,6 +14,7 @@ pub(crate) mod cst9217;
 pub(crate) mod detent_knob;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
+pub(crate) mod ds3231;
 pub(crate) mod hc595;
 pub(crate) mod hc_sr04;
 pub(crate) mod hc_sr501;
@@ -41,6 +42,7 @@ pub use cst816::Cst816;
 pub use detent_knob::DetentKnob;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use ds3231::Ds3231;
 pub use hc_sr04::HcSr04;
 pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
@@ -77,6 +79,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "bme280" => bmp280::model::Bme280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "ds3231" => ds3231::model::Ds3231::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         "qmi8658" => mpu6050::model::qmi8658::Qmi8658::WORLD,
         "axp2101" => axp2101::model::Axp2101::WORLD,

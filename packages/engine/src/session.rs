@@ -1619,6 +1619,18 @@ impl Session {
                         self.edge_check.recorded_gap(sclk, gap, at, chips);
                     }
                 }
+                // An SPI peripheral's clock is as long high as low.
+                crate::link::RecordKind::Spi {
+                    spi,
+                    nets,
+                    bang: None,
+                    ..
+                } => {
+                    let half = Time::from_ps(500_000_000_000 / u64::from(spi.clock_hz.max(1)));
+                    let at = Time::from_ps(row.record.start.as_ps() + half.as_ps());
+                    let cores = self.actives.cores();
+                    (self.edge_check).recorded_spi(nets, half, at, netlist, chips, cores);
+                }
                 crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
                     let (lines, end) = ([*scl, *sda], row.record.end);
                     let cores = self.actives.cores();
@@ -2279,6 +2291,7 @@ impl Session {
         self.inputs.sample(
             &step.now,
             &landing.row,
+            &landing.converged.iterate.solution,
             &self.circuit.drivers,
             |k, output| self.actives.read(k, output),
             &mut rows,

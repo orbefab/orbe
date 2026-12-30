@@ -46,6 +46,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   dht11: "Sensors",
   dht22: "Sensors",
   ds18b20: "Sensors",
+  "ds3231-module": "Sensors",
   "flame-sensor-ky026": "Sensors",
   "gas-sensor-mq2": "Sensors",
   "gy-bme280": "Sensors",

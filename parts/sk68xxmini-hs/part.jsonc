@@ -160,7 +160,7 @@
     },
     {
       "what": "bit times",
-      "why": "A real LED's bit timing tolerance varies, and the simulated one accepts a 0 high of 220 ns to 400 ns and a 1 high of 580 ns to 1 us."
+      "why": "The real LED's sheet gives a 0 high of 200 to 400 ns. The simulated one takes 150 to 430 ns without a warning, as other pixels measured do."
     },
   ]
 }

@@ -52,7 +52,7 @@ use crate::active::pulse::Relay;
 use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Takes};
 use crate::device::sd_card;
 use crate::diagnostic::{
-    Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
+    Diagnostic, InputKind, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
 };
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
@@ -727,12 +727,10 @@ impl Routing {
                 if self.lights(&sent, other_part) {
                     continue;
                 }
-                if through
-                    && sent.on_spi()
-                    && matches!(part.model, Model::Capacitor(_))
-                    && (self.capacitors[self.line(net)].zip(sent.gap))
-                        .is_some_and(|(held, gap)| held.gap <= gap)
-                {
+                let capacitor = matches!(part.model, Model::Capacitor(_));
+                let held = (self.capacitors[self.line(net)].zip(sent.gap))
+                    .filter(|_| through && sent.on_spi() && capacitor);
+                if held.is_some_and(|(held, gap)| held.gap <= gap) {
                     continue;
                 }
                 return Some(Diagnostic::ChipLinkUnsupported {
@@ -741,6 +739,7 @@ impl Routing {
                     at: sent.at,
                     peripheral: sent.peripheral,
                     kind: sent.kind(),
+                    clock_hz: held.map(|(_, gap)| (0.5 / gap).round() as u32),
                 });
             }
         }
@@ -910,6 +909,7 @@ impl Routing {
                             pin: pin_ref(netlist, part, pin),
                             at: sent.at,
                             volts,
+                            kind: InputKind::Held,
                             low: input.at(vil, span),
                             high: input.at(vih, span),
                             fall: input.low_at(span),

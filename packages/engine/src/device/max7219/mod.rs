@@ -471,7 +471,7 @@ pub struct Max7219 {
     pub pins: [NetId; 7],
     /// Fixed-volt input thresholds above `GND` (`VIL = 0.8 V`, `VIH = 3.5 V`, p. 3).
     pub input_threshold: Threshold,
-    /// `DOUT` push-pull output stage (`VOH >= V+ - 1 V @ -1 mA`, `VOL <= 0.4 V @ 1.6 mA`, p. 3).
+    /// `DOUT` push-pull output stage (`VOL <= 0.4 V @ 1.6 mA`, and `tDO <= 25 ns` into 50 pF, p. 3).
     pub dout: OutputStage,
     /// Matrix LED forward voltage `VLED` (volt), for Table 11 `RSET` to `ISEG` lookup.
     pub led_forward_voltage: Value,

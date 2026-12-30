@@ -95,6 +95,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-dc-motor-mosfet": note("motors", "Desk fan", "a desk fan with a knob for the speed", "potentiometer-wh148"),
   "nano-buzzer": note("motors", "Music box", "a music box that plays when I open the lid", "ldr-5mm"),
   "nano-relay-led": note("motors", "Bathroom fan", "a bathroom fan that turns itself off after ten minutes", "dc-motor-rf300fa"),
+  "nano-plant-light": note("motors", "Fish feeder", "a feeder that feeds my fish at eight every morning", "servo-sg90"),
   "nano-aa-pack": note("motors", "Hands-free bin", "a bin with a lid that opens when my hand is near", "hc-sr04"),
   "nano-9v-regulator": note("motors", "Lantern", "a small lantern that runs on a battery", "led-5mm-white"),
 

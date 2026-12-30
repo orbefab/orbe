@@ -210,13 +210,17 @@ fn sized<const N: usize>(
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
 pub(crate) fn input_bands(dev: &Ws2812) -> Vec<crate::inputs::Band> {
-    crate::inputs::Band::of(
+    let mut bands = crate::inputs::Band::of(
         [DIN].map(|pin| (Ws2812::PINS[pin], dev.pins[pin])),
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
         false,
-    )
+    );
+    for band in &mut bands {
+        band.one = Some(*model::T1H.start());
+    }
+    bands
 }
 
 /// The part's voltage ratings on `VCC` and `DIN`, `None` when it has no `ratings` object.

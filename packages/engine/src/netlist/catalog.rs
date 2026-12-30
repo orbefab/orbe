@@ -524,6 +524,7 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
         "detent_knob" => {
             <crate::device::detent_knob::model::DetentKnob as orbe_model::Device>::INPUTS
         }
+        "ds3231" => <crate::device::ds3231::model::Ds3231 as orbe_model::Device>::INPUTS,
         "mpu6050" | "qmi8658" => &crate::device::mpu6050::model::axes::AXES,
         "axp2101" => <crate::device::axp2101::model::Axp2101 as orbe_model::Device>::INPUTS,
         #[cfg(feature = "test-live")]
@@ -535,9 +536,9 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c,
-        Max7219, Mpu6050, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90, SpiReplay, Ssd1306,
-        St7789, St77916, Ws2812,
+        Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04, Hd44780,
+        Hd44780I2c, Max7219, Mpu6050, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90, SpiReplay,
+        Ssd1306, St7789, St77916, Ws2812,
     };
 
     match chip {
@@ -558,6 +559,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Mpu6050(_) => &Mpu6050::PINS,
         Chip::Qmi8658(_) => &Qmi8658::PINS,
         Chip::Axp2101(_) => &Axp2101::PINS,
+        Chip::Ds3231(_) => &Ds3231::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
         Chip::HcSr04(_) => &HcSr04::PINS,
@@ -593,6 +595,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Mpu6050(part) => &part.pins,
         Chip::Qmi8658(part) => &part.pins,
         Chip::Axp2101(part) => &part.pins,
+        Chip::Ds3231(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::Ahct125(part) => &part.pins,
         Chip::HcSr04(part) => &part.pins,
@@ -763,6 +766,9 @@ define_kinds! {
         Axp2101, "axp2101",
             crate::device::axp2101::WireAxp2101, crate::device::axp2101::resolve_axp2101,
             &crate::device::Axp2101::PINS;
+        Ds3231, "ds3231",
+            crate::device::ds3231::WireDs3231, crate::device::ds3231::resolve_ds3231,
+            &crate::device::Ds3231::PINS;
         Esp32 required crate::mcu::Esp32::REQUIRED, "esp32",
             crate::mcu::esp32::WireEsp32, crate::mcu::esp32::resolve_esp32,
             &crate::mcu::Esp32::PINS;

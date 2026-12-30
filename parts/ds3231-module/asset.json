@@ -1,0 +1,50 @@
+{
+  "part": "ds3231-module",
+  "source": {
+    "script": "model.py",
+    "sha256": "55707db2c7a688d6430e28328d9c6d6152beef85e9c7735eef22cf65efeca955",
+    "bytes": 8206
+  },
+  "files": {
+    "ds3231-module.glb": {
+      "sha256": "5c04e16458e39b6f7969b8ee2d51eab55ebead1713a99a335d1ffd1aecd49529",
+      "bytes": 182692
+    },
+    "ds3231-module.anchors.json": {
+      "sha256": "250688aa08ac6842b9f2c633581c030283328ba7d925c51a6116fdde21a80ec0",
+      "bytes": 825
+    }
+  },
+  "box": {
+    "min": [-26.319999, -11, 0.3],
+    "max": [18.999999, 11, 9.54]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "housing-6", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5", "pin-6"],
+  "draw_calls": 24,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 6,
+      "largest_miss_mm": 0.000001
+    },
+    "seating": {
+      "lowest_node": "hooks",
+      "z_mm": 0.3
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 29,
+      "primitives_out": 24
+    },
+    "composition": {
+      "children": 8,
+      "lowest_node": "hooks",
+      "z_mm": 0.3,
+      "draw_calls": 44
+    }
+  }
+}

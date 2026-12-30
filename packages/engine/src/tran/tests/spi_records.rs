@@ -354,55 +354,89 @@ fn an_led_on_a_divided_cs_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
-/// The burst at 8 MHz into a 5 V `st7789`, with `farads` on its clock and on its data line. With
+/// The burst at 8 MHz into a 5 V `st7789`, with an ohm in series and a farad to ground on its clock
+/// and on its data line, each none at 0. With
 /// `edges` another pin of the chip is on the clock too, which keeps the bus on its edges. How many
 /// edges `SCK` has, and each warning. The burst comes too soon after power-on, in a pixel format
 /// the panel does not take, and it warns of each only when it reads the command and the pixels.
-fn loaded_panel(farads: f64, edges_too: bool) -> (usize, Vec<(&'static str, Vec<Ref>)>) {
+fn loaded_panel(
+    [clock, data]: [(f64, f64); 2],
+    edges_too: bool,
+) -> (usize, Vec<(&'static str, String)>) {
     let panel = r#"{ "name": "lcd1", "kind": "st7789",
           "pins": { "VCC": "vcc", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
                     "DC": "pb1", "RST": "vcc", "BL": "vcc" },
-          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
-                               "high": { "value": 0.7, "unit": "1" } } }"#;
-    let mut parts = vec![panel.to_string()];
-    if farads > 0.0 {
-        parts.push(capacitor("csck", "pb5", farads));
-        parts.push(capacitor("cmosi", "pb3", farads));
+          "input_threshold": { "low": { "value": 0.3, "unit": "1", "typical": { "value": 0.5, "unit": "1" } },
+                               "high": { "value": 0.7, "unit": "1", "typical": { "value": 0.5, "unit": "1" } } } }"#;
+    let mut panel = panel.to_string();
+    let mut parts = Vec::new();
+    let mut nets = Vec::new();
+    for (line, net, pin) in [(clock, "sck", "pb5"), (data, "mosi", "pb3")] {
+        let (ohm, farads) = line;
+        let far = if ohm > 0.0 { net } else { pin };
+        if ohm > 0.0 {
+            panel = panel.replace(&format!("\"{pin}\""), &format!("\"{net}\""));
+            parts.push(resistor(&format!("r{net}"), pin, net, ohm));
+            nets.push(net);
+        }
+        if farads > 0.0 {
+            parts.push(capacitor(&format!("c{net}"), far, farads));
+        }
     }
+    parts.push(panel);
     let mut mcu: serde_json::Value = serde_json::from_str(&rated_atmega()).unwrap();
     if edges_too {
         mcu["pins"]["PD2"] = "pb5".into();
     }
-    let netlist = stepped_board(BURST_STOP, US, &[], &parts, mcu.to_string());
+    let netlist = stepped_board(BURST_STOP, US, &nets, &parts, mcu.to_string());
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session.warnings.clear();
     session.advance_to(Time::from_ps(BURST_STOP));
     let recorded = results(session);
     let trace = recorded.trace().unwrap();
     let warned = (recorded.diagnostics().iter())
-        .map(|d| (d.code(), d.refs()))
+        .map(|d| match d {
+            Diagnostic::ChipInputLevel(_) => (d.code(), d.message_with(&|r| r.to_string())),
+            _ => (d.code(), format!("{:?}", d.refs())),
+        })
         .collect();
     (edges(trace, "PB5").len(), warned)
 }
 
 /// Past a capacitor the line settles through, the panel reads from the records what it reads from
-/// its edges. One too large for a record keeps the edges. 10 nF never lets the clock
-/// reach a level, so the panel reads nothing, as on the bench.
+/// its edges. One too large for a record keeps the edges, and the panel reads those that come
+/// through, 1 nF's without a word. Where the clock or the data line never gets to a level in time,
+/// as on the bench, the panel names that line, how far it came and why.
 #[test]
 fn a_panel_reads_the_same_past_a_capacitor_from_records_and_edges() {
-    let bare = loaded_panel(0.0, false);
+    let bare = loaded_panel([(0.0, 0.0); 2], false);
     assert_eq!(bare.1.len(), 2, "{bare:?}");
     for farads in [0.0, 22e-12, 100e-12] {
-        let (records, edges) = (loaded_panel(farads, false), loaded_panel(farads, true));
+        let (records, edges) = {
+            let lines = [(0.0, farads); 2];
+            (loaded_panel(lines, false), loaded_panel(lines, true))
+        };
         assert!(records.0 <= 1, "{farads} F: the bytes went as records");
         assert_eq!(edges.0, 16 * 12, "{farads} F");
         assert_eq!((&records.1, &edges.1), (&bare.1, &bare.1), "{farads} F");
     }
-    for (farads, reads) in [(1e-9, true), (10e-9, false)] {
-        let (sck, warned) = loaded_panel(farads, false);
-        assert!(sck > 1, "{farads} F: the bus keeps its edges");
-        let want = if reads { &bare.1[..] } else { &[] };
-        assert_eq!(warned, want, "{farads} F");
+    let (sck, warned) = loaded_panel([(0.0, 1e-9); 2], false);
+    assert!(sck > 1, "1 nF: the bus keeps its edges");
+    assert_eq!(warned, bare.1, "1 nF");
+    for slow in [(0.0, 10e-9), (1e3, 100e-12), (100.0, 1e-9)] {
+        for (lines, pin) in [([slow, (0.0, 0.0)], "SCLK"), ([(0.0, 0.0), slow], "DIN")] {
+            let (_, warned) = loaded_panel(lines, false);
+            let levels: Vec<_> = (warned.iter())
+                .filter(|(code, _)| *code == "chip.input_level")
+                .collect();
+            assert_eq!(levels.len(), 1, "{lines:?}: {warned:?}");
+            let said = &levels[0].1;
+            assert!(
+                said.starts_with(&format!("#lcd1.pin.{pin} rose only to "))
+                    && said.contains("too much for this clock"),
+                "{said}"
+            );
+        }
     }
 }
 

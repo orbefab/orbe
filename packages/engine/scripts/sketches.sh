@@ -20,6 +20,7 @@
 # runtime's SPI library. A sketch that includes Adafruit_BMP280.h also links that library,
 # Adafruit BusIO, Adafruit Unified Sensor and the runtime's SPI library. A sketch that includes
 # LiquidCrystal.h or LiquidCrystal_I2C.h also links that library, pinned below. A sketch that
+# includes RTClib.h also links RTClib and Adafruit BusIO, both pinned below. A sketch that
 # includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
 # DallasTemperature, both pinned below. A sketch that includes SD.h also links the Arduino SD
 # library, pinned below, and the runtime's SPI library. A sketch that includes SPI.h with none of the libraries
@@ -56,6 +57,8 @@ st7735_url=https://github.com/adafruit/Adafruit-ST7735-Library/archive/refs/tags
 st7735_sha256=59e1ac75d93c048ace8882e7a8797940a7aec7e09b6fcc18030e6f3a208a886d
 sh110x_url=https://github.com/adafruit/Adafruit_SH110X/archive/refs/tags/2.1.15.tar.gz
 sh110x_sha256=1afefec847303f2a0038feda9b9afcfabb3c0f06a6341df020736a7364f2bda8
+rtclib_url=https://github.com/adafruit/RTClib/archive/refs/tags/2.1.4.tar.gz
+rtclib_sha256=8e930afc89a5a5fa9db6bc7a0b4565973dd13fbb92594fb8cfb5133990128dc7
 lcd_i2c_url=https://github.com/markub3327/LiquidCrystal_I2C/archive/refs/tags/2.0.0.tar.gz
 lcd_i2c_sha256=627b804fae7b078796817b24f8ac83adc19ddaaeb2c6aaa8e1b3937befe08649
 keypad_url=https://github.com/Chris--A/Keypad/archive/refs/tags/3.1.1.tar.gz
@@ -120,6 +123,7 @@ unpack adafruit-gfx-1.13.0 "$gfx_url" "$gfx_sha256"
 unpack adafruit-busio-1.17.4 "$busio_url" "$busio_sha256"
 unpack adafruit-st7735-1.12.0 "$st7735_url" "$st7735_sha256"
 unpack adafruit-sh110x-2.1.15 "$sh110x_url" "$sh110x_sha256"
+unpack adafruit-rtclib-2.1.4 "$rtclib_url" "$rtclib_sha256"
 unpack liquidcrystal-i2c-2.0.0 "$lcd_i2c_url" "$lcd_i2c_sha256"
 unpack arduino-keypad-3.1.1 "$keypad_url" "$keypad_sha256"
 unpack ledcontrol-1.0.6 "$ledcontrol_url" "$ledcontrol_sha256"
@@ -142,6 +146,7 @@ busio=$tools/adafruit-busio-1.17.4/Adafruit_BusIO-1.17.4
 st7735=$tools/adafruit-st7735-1.12.0/Adafruit-ST7735-Library-1.12.0
 sh110x=$tools/adafruit-sh110x-2.1.15/Adafruit_SH110x-2.1.15
 spi=$runtime/libraries/SPI/src
+rtclib=$tools/adafruit-rtclib-2.1.4/RTClib-2.1.4/src
 lcd_i2c=$tools/liquidcrystal-i2c-2.0.0/LiquidCrystal_I2C-2.0.0
 keypad=$tools/arduino-keypad-3.1.1/Keypad-3.1.1/src
 ledcontrol=$tools/ledcontrol-1.0.6/LedControl-1.0.6/src
@@ -312,6 +317,15 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$lcd_i2c/LiquidCrystal_I2C.cpp" -o "$work/$name-lcd-i2c.o"
     library+=("${lcd[@]}")
     archives=("$work/$name-lcd-i2c.o" "${archives[@]}")
+  fi
+  if grep -q '^#include <RTClib.h>' "$dir/$name.ino"; then
+    rtc=(-DARDUINO=10806 -I"$rtclib" -I"$busio" -I"$wire" -I"$spi")
+    for src in "$rtclib/RTClib.cpp" "$rtclib/RTC_DS3231.cpp" "$busio/Adafruit_I2CDevice.cpp"; do
+      obj=$work/$name-$(basename "$src").o
+      "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${rtc[@]}" "$src" -o "$obj"
+      archives+=("$obj")
+    done
+    library+=("${rtc[@]}")
   fi
   if grep -q '^#include <Keypad.h>' "$dir/$name.ino"; then
     kp=(-DARDUINO=10806 -I"$keypad")

@@ -16,15 +16,15 @@ const uint8_t CHOICE[] = { 13, 16, 17, 32 }, P1 = 4, P2 = 18, P3 = 19, SPARE = 2
 #else
 const uint8_t CHOICE[] = { 15, 16, 17, 18 }, P1 = 4, P2 = 5, P3 = 7, SPARE = 6, AN = 1, CS = 10, MO = 11, CK = 12, SD = 8, SC = 9;
 #endif
-enum { PIXELS, TWO_WIRE, HARD_SPI, SHIFT_OUT, ONE_WIRE, PULSE, ANALOG_IN, TURNS, ARM, PANEL, NEIGHBOUR };
+enum { PIXELS, TWO_WIRE, HARD_SPI, SHIFT_OUT, ONE_WIRE, PULSE, ANALOG_IN, TURNS, ARM, PANEL, NEIGHBOUR, FAST_SPI };
 
-void beginSpi() {
+void beginSpi(uint32_t hz = 4000000) {
 #ifdef __AVR__
   SPI.begin();
 #else
   SPI.begin(CK, -1, MO, -1);
 #endif
-  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  SPI.beginTransaction(SPISettings(hz, MSBFIRST, SPI_MODE0));
 }
 
 void pixels() {
@@ -80,11 +80,11 @@ void latched(bool hard, uint8_t reg, uint8_t value) {
   digitalWrite(CS, HIGH);
 }
 
-void registers(bool hard) {
+void registers(bool hard, uint32_t hz = 4000000) {
   pinMode(CS, OUTPUT);
   digitalWrite(CS, HIGH);
   if (hard) {
-    beginSpi();
+    beginSpi(hz);
   } else {
     pinMode(MO, OUTPUT);
     pinMode(CK, OUTPUT);
@@ -218,6 +218,7 @@ void setup() {
     case ARM: servo(); break;
     case PANEL: display(); break;
     case NEIGHBOUR: neighbour(); break;
+    case FAST_SPI: registers(true, 8000000); break;
   }
   Serial.println("done");
 }

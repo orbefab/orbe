@@ -1,0 +1,44 @@
+{
+  "part": "ds3231",
+  "source": {
+    "script": "model.py",
+    "sha256": "ffa44081f7414ce099ec3436cce543904da50c6de3a9b616eeae9936828402ba",
+    "bytes": 1187
+  },
+  "files": {
+    "ds3231.glb": {
+      "sha256": "eb614a3a3312a5f8a654b2be1210ede7279b41bf0c0f5d23b52723c31312f512",
+      "bytes": 36628
+    },
+    "ds3231.anchors.json": {
+      "sha256": "7fd1fa3f16512afdb82fd02017890ef722f395c0e080b33378e6a2452307fb04",
+      "bytes": 1913
+    }
+  },
+  "box": {
+    "min": [-5.15, -5.15, 0],
+    "max": [5.15, 5.15, 2.57]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 16,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.2
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 19,
+      "primitives_out": 4
+    }
+  }
+}

@@ -194,13 +194,18 @@ fn port(pins: &[NetId; 8]) -> Port {
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
 pub(crate) fn input_bands(dev: &St7789) -> Vec<crate::inputs::Band> {
-    crate::inputs::Band::of(
+    let mut bands = crate::inputs::Band::of(
         [CS, SCLK, DIN, DC, RST].map(|pin| (St7789::PINS[pin], dev.pins[pin])),
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
         false,
-    )
+    );
+    let paced = |band: &&mut crate::inputs::Band| matches!(band.pin, "SCLK" | "DIN");
+    for band in bands.iter_mut().filter(paced) {
+        band.bus = Some([dev.pins[CS], dev.pins[SCLK]]);
+    }
+    bands
 }
 
 /// The part's voltage ratings on `VCC` and its logic inputs, `None` when it has no `ratings`

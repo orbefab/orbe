@@ -815,42 +815,21 @@ fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Into 1 nF the pad falls a nanosecond slower than it rises, which takes the sketch's 400 ns
-/// high past the longest a pixel reads as a 0. So the sketch runs on and each pixel it sends
-/// colours to warns, as on an ESP32.
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_with_a_capacitor_on_its_data_line_runs_on_and_warns() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    run(
-        &mut live,
-        project.path(),
-        r#"step --until serial contains "first""#,
-    );
-    let snapshot = Command::parse("snapshot", project.path()).unwrap().unwrap();
-    let text = live.run(&snapshot).text();
-    assert!(!text.contains("error["), "{text}");
-    assert!(
-        text.contains("warning[chip.protocol] stick.px1") && text.contains("broke rule bit"),
-        "{text}"
-    );
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
+        );
+    }
 }
 
 #[test]
@@ -917,6 +896,81 @@ fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer_and
         let text = live.run(&asleep).text();
         assert!(!text.contains("edges"), "asleep: {text}");
         shown(&mut live);
+    }
+}
+
+/// `Serial1` restarts and changes its baud with a line still on its way out, and the sketch runs on.
+/// `end()` turns off the clock of the port's FIFO and not the shifter's, so the byte under way goes
+/// out and the rest does not. The core reset of the next `begin()` drops the byte it finds.
+#[test]
+fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
+    let (project, mut live) = open("esp32s3-stock-serial1");
+    let path = project.path();
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.expect("the port sent").text.replace("\r", "")
+    };
+    // Each byte that `end()` cut is missing, as its line never carried it whole. So is each one that
+    // started after GPIO17 let go. Of the three short words, "UVW", only the second got its "U" out.
+    assert_eq!(
+        sent("UART1"),
+        "a lina lia line at 38400\na line ththe last line\n|U|"
+    );
+    // The line falls for 20 us after the byte on Serial2. That is no start bit, so the byte still
+    // reaches the sketch. What Serial2 then sends has no pin to go out on.
+    assert_eq!(sent("UART2"), "K");
+    assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
+}
+
+/// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as
+/// records and a 74HC595 as edges, and the wires are as slow for the one as for the other.
+#[test]
+fn a_stock_spi_clock_too_slow_for_its_wire_warns_on_records_as_on_edges() {
+    let slow = |part: &str, [clock, data, latch]: [&str; 3], more: &str, length: &str| {
+        let scene = format!(
+            r#"{{
+              "format": 4,
+              "parts": {{
+                "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+                "usb": {{ "type": "usb-cable-micro-b" }},
+                "r1": {{ "type": "resistor-axial", "resistance": "330" }},
+                "r2": {{ "type": "resistor-axial", "resistance": "330" }},
+                "to": {{ "type": "{part}" }}
+              }},
+              "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }} }},
+              "wires": [
+                ["board.GPIO12", "r1.a"],
+                ["r1.b", "to.{clock}", {{ "length": "{length}" }}],
+                ["board.GPIO11", "r2.a"],
+                ["r2.b", "to.{data}", {{ "length": "{length}" }}],
+                ["board.GPIO10", "to.{latch}"],{more}
+                ["board.3V3", "to.VCC"],
+                ["board.GND", "to.GND"]
+              ],
+              "ground": "board.GND"
+            }}"#
+        );
+        let project = project("esp32s3-stock-hspi");
+        let path = project.path();
+        fs::write(path.join("scene.jsonc"), scene).unwrap();
+        let mut live = Live::new("t", Files::disk());
+        run(&mut live, path, "open");
+        run(&mut live, path, r#"step --until serial contains "ready""#);
+        let seen = live.seen(&[]).unwrap();
+        let slow = seen.warnings.iter().filter(|d| d.code == "net.slow_edge");
+        slow.count()
+    };
+    let on = r#"["board.3V3", "to.SRCLR"], ["board.GND", "to.OE"],"#;
+    for (part, pins, more) in [
+        ("max7219-matrix-8x8", ["CLK", "DIN", "CS"], ""),
+        ("hc595-dip16", ["SRCLK", "SER", "RCLK"], on),
+    ] {
+        assert_eq!(slow(part, pins, more, "20cm"), 0, "{part}");
+        assert_eq!(slow(part, pins, more, "2m"), 2, "{part}");
     }
 }
 

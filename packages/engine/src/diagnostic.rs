@@ -316,6 +316,8 @@ pub enum ValueRule {
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A `ds3231` with no cell is given the time it kept before t = 0.
+    NoCell,
     /// A threshold's typical switch point is outside its guaranteed limits, or its typical
     /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
     Typical,
@@ -348,6 +350,7 @@ impl ValueRule {
             ValueRule::Step => "step",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::NoCell => "no_cell",
             ValueRule::Typical => "typical",
         }
     }
@@ -746,10 +749,15 @@ pub enum Feature {
     PowerGauge,
     /// Another register of an `axp2101`, such as its sleep or its watchdog.
     PowerAccess,
+    /// A `ds3231`'s 32.768 kHz output.
+    #[serde(rename = "output_32khz")]
+    Output32Khz,
+    /// The EEPROM beside a `ds3231` on its module.
+    ModuleEeprom,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 22] = [
+    pub(crate) const ALL: [Feature; 24] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -772,6 +780,8 @@ impl Feature {
         Feature::PowerCharger,
         Feature::PowerGauge,
         Feature::PowerAccess,
+        Feature::Output32Khz,
+        Feature::ModuleEeprom,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -846,6 +856,12 @@ impl Feature {
             }
             Feature::PowerAccess => {
                 "was asked for something past its rails, charger, ADC and power key, such as sleep, its watchdog, another power-off voltage or a register its datasheet does not have, so nothing changed"
+            }
+            Feature::Output32Khz => {
+                "had its 32.768 kHz output turned on, so that pin stays high and gives no pulses"
+            }
+            Feature::ModuleEeprom => {
+                "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
             }
         }
     }
@@ -953,7 +969,7 @@ pub enum Diagnostic {
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
     /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
-    /// `no_host`, `square`, or `step`. Resistance must be positive, and its reciprocal must be finite. A
+    /// `no_host`, `square`, `step`, or `no_cell`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
     /// rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position *
     /// resistance` or `(1 - position) * resistance`, that breaks the resistance rules is
@@ -1008,7 +1024,8 @@ pub enum Diagnostic {
     /// breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs
     /// from its width breaks `square` on `glass.height`, and `value` is that height. A round glass
     /// is a circle about its centre, so the two are equal. An `axp2101` rail's `voltage` that the
-    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `detent_knob` `detent_time` at or
+    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `ds3231` with a `time` and no
+    /// cell at the start breaks `no_cell` on `time`. A `detent_knob` `detent_time` at or
     /// under its `low_time` breaks `range`, since the contact must open between two detents, and so
     /// does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref
     /// `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven
@@ -1449,7 +1466,7 @@ pub enum Diagnostic {
     /// | --- | --- |
     /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. |
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
-    /// | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
+    /// | `bit` | A `ws2812` high was in neither the T0H window, 150 ns to 430 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on, 1 s for a DHT11, or within 2 s of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
@@ -1506,6 +1523,8 @@ pub enum Diagnostic {
     /// | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
     /// | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
     /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
+    /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
+    /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -1539,6 +1558,15 @@ pub enum Diagnostic {
     /// 10 ms into the hold. An
     /// input that records reach, such as a bus run as records, warns at the record whose level
     /// sits in the band, by the level the line settles to.
+    ///
+    /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
+    /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
+    /// 50 µs, one is 580 ns or longer, and the line reaches neither `VIH` nor 95% of the level that
+    /// output and the line's resistors would settle at. `t_ps` and `volts` are its highest peak's.
+    ///
+    /// An SPI display that reads its bus by its edges, with `CS` low, also warns when `SCLK` has not
+    /// reached the switch point of the level it is driven to by the time it is driven back, or
+    /// `DIN` by the rise of `SCLK` that takes its bit. `t_ps` and `volts` are the line's then.
     ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
@@ -1642,7 +1670,7 @@ pub enum Diagnostic {
     /// takes that record.
     ///
     /// `data` holds `kind` (`"spi"` or `"pulses"`) and `peripheral`, the peripheral that sent the
-    /// record. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
+    /// record, and `clock_hz`, its SPI clock, where `other` is a capacitor too large for it. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
     /// pin and every net that net reaches through resistors, stopping at ground and fixed supply
     /// rails. The line may hold only the sender's pin, parts that take that record kind on that
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
@@ -1662,6 +1690,7 @@ pub enum Diagnostic {
         at: Time,
         peripheral: &'static str,
         kind: LinkKind,
+        clock_hz: Option<u32>,
     },
     /// A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other`
     /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
@@ -1930,7 +1959,7 @@ pub enum Diagnostic {
     ///   bit, or changed the APB clock rate while an operation ran.
     /// - `hw_flow`, `sw_flow`, `sw_rts`, `sw_dtr`, `rs485`, `irda`, `autobaud`, `break`,
     ///   `power_down`, `glitch`, `stop_bits`, `fifo_size`, `high_speed`, `divider`, `clock`,
-    ///   `sclk_frac`, `clock_off`, `mem_clock`, `reset_while_sending`, `invert_while_sending` and
+    ///   `sclk_frac`, `clock_off`, `mem_clock`, `invert_while_sending` and
     ///   `clock_change_while_sending`, with `peripheral` `UART0`, `UART1` or `UART2`: the store set
     ///   hardware or software flow control (except `UART_SW_FLOW_CON_EN` with `UART_FORCE_XOFF`
     ///   alone, which ESP-IDF's light sleep writes before `RTC_CNTL_SLEEP_EN`, unless a TX FIFO
@@ -1941,11 +1970,11 @@ pub enum Diagnostic {
     ///   selected a baud clock other than APB or the crystal, wrote a nonzero `sclk_div_a` or
     ///   `sclk_div_b`, wrote the TX FIFO while the baud clock was off and the module clock still
     ///   ran, read or wrote the FIFO or would start a frame while the module was running and
-    ///   `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear, reset the baud core while a frame was
-    ///   shifting, changed an inversion or loopback while a frame was shifting, or changed the APB
-    ///   rate while an APB-clocked port was shifting. A module clock that is off, or a peripheral
-    ///   reset that holds the port, does not end the run. The access completes and the shifter
-    ///   stops, as [esp32s3.md](esp32s3.md#what-it-models) says.
+    ///   `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear, changed an inversion or loopback while
+    ///   a frame was shifting, or changed the APB rate while an APB-clocked port was shifting. A
+    ///   module clock that is off, or a peripheral reset that holds the port, does not end the run.
+    ///   The access completes and no further byte is sent, as
+    ///   [esp32s3.md](esp32s3.md#what-it-models) says.
     /// - `fifo_pointers`, with `peripheral` `UART0`, `UART1` or `UART2`: the store wrote the TX
     ///   FIFO, or the load read the RX FIFO, after a peripheral or core reset of that port that
     ///   came after a byte entered that FIFO, with no reset bit for that FIFO since: `txfifo_rst`
@@ -3378,6 +3407,7 @@ pub struct InputLevel {
     pub at: Time,
     /// Volt over the chip's ground.
     pub volts: f64,
+    pub kind: InputKind,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -3386,6 +3416,20 @@ pub struct InputLevel {
     pub fall: f64,
     /// Where the typical part reads high, above, in volts there.
     pub rise: f64,
+}
+
+/// What [`InputLevel::volts`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    /// A level that held.
+    Held,
+    /// The highest a train of pulses rose to.
+    Train,
+    /// Where a line that a clock paces was when its clock moved on, too low for the high it was
+    /// driven to.
+    Rise,
+    /// The same, too high for the low it was driven to.
+    Fall,
 }
 
 impl InputLevel {
@@ -4299,6 +4343,9 @@ impl Diagnostic {
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
                     ),
+                    ValueRule::NoCell => format!(
+                        "{part} {field} is {value}, and its cell is out, so nothing kept that time before the run; put the cell in, or leave the time out"
+                    ),
                     ValueRule::Typical => format!(
                         "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
                     ),
@@ -4776,9 +4823,27 @@ impl Diagnostic {
                         }
                         limit
                     });
+                let at = time(level.at.as_ps());
+                let slow = match level.kind {
+                    InputKind::Held => None,
+                    InputKind::Train => Some(format!(
+                        "rose only to {volts} V at {at}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further"
+                    )),
+                    InputKind::Rise => Some(format!(
+                        "rose only to {volts} V by {at}, under its guaranteed high of {high} V, before the clock moved on, so its bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it rise in time"
+                    )),
+                    InputKind::Fall => Some(format!(
+                        "fell only to {volts} V by {at}, over its guaranteed low of {low} V, before the clock moved on, so its bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it fall in time"
+                    )),
+                };
+                if let Some(slow) = slow {
+                    return format!(
+                        "{pin} {slow}. orbe runs a typical part, switching near {rise} V rising and {fall} V falling"
+                    );
+                }
                 format!(
                     "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
-                    time(level.at.as_ps()),
+                    at,
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4975,9 +5040,17 @@ impl Diagnostic {
                 at,
                 peripheral,
                 kind,
+                clock_hz,
             } => {
                 let pin = namer(pin);
                 let other = namer(other);
+                if let Some(hz) = clock_hz {
+                    return format!(
+                        "{pin} sent an SPI record from {peripheral} at {} with its clock at {} MHz, and the capacitor at {other} is too large for that clock; the model sends {peripheral} output there as records rather than pin edges, so the line has to settle well inside each half of the clock; this is orbe's limit, not a fault it found in the build; it runs with a smaller capacitor or a slower clock, but ask the maker before you change the build",
+                        time(at.as_ps()),
+                        significant(f64::from(*hz) / 1e6),
+                    );
+                }
                 match kind {
                     LinkKind::Spi => format!(
                         "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output there as records rather than pin edges; this is orbe's limit, not a fault it found in the build; it runs without {other} on that net, but ask the maker before you change the build",
@@ -5778,9 +5851,16 @@ impl Diagnostic {
                 serde_json::json!({ "sender": sender.as_str() })
             }
             Diagnostic::ChipLinkUnsupported {
-                peripheral, kind, ..
+                peripheral,
+                kind,
+                clock_hz,
+                ..
             } => {
-                serde_json::json!({ "kind": kind, "peripheral": peripheral })
+                let mut data = serde_json::json!({ "kind": kind, "peripheral": peripheral });
+                if let Some(hz) = clock_hz {
+                    data["clock_hz"] = (*hz).into();
+                }
+                data
             }
             Diagnostic::ChipLinkLevels(levels) => serde_json::json!({
                 "kind": levels.kind,
