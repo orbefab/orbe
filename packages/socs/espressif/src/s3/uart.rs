@@ -27,8 +27,9 @@
 //! either.
 //!
 //! Turning the baud clock off drops a frame that has not finished, and that byte is
-//! not logged. Nor is one whose pad lets go of TXD before its stop bit, as `Serial1.end()` makes it
-//! do. A peripheral reset returns the port to power-on, apart from the FIFO pointers.
+//! not logged. Nor is one that no pad drives from its start bit to its stop bit, as the last ones
+//! before `Serial1.end()`, or each one of a port with no TX pin. A peripheral reset returns the
+//! port to power-on, apart from the FIFO pointers.
 //! Neither it nor a core reset moves them, as a board capture on 2026-11-18 showed for UART0's
 //! TX pointers (RX takes the same resets and is treated the same): only
 //! `txfifo_rst` and `rxfifo_rst` zero them. So after a reset that followed traffic, a TX FIFO
@@ -178,7 +179,8 @@ struct Tx {
     bits: Bits,
     /// Wire levels that differ from the level already driven, in time order.
     edges: VecDeque<(Tick, bool)>,
-    /// Its pad let go of TXD before the stop bit, so the line never carried the whole byte.
+    /// No pad drove TXD at some moment from the start bit to the stop bit, so no line carried the
+    /// whole byte, and it is not logged.
     cut: bool,
 }
 
@@ -248,6 +250,8 @@ struct Port {
     /// A frame that would run on a clock or divider the model does not shift.
     refused: Option<(&'static str, Tick)>,
     sent: VecDeque<Sent>,
+    /// A pad drives TXD, as of the last look before a byte could start.
+    on_pad: bool,
     /// Recent start ticks whose falling edge waited for a `Moved` halt. A receive that starts
     /// on one, including after the host feeds the pad back, shares that edge with the sent byte.
     moved_starts: VecDeque<Tick>,
@@ -305,6 +309,7 @@ impl Port {
             rx_stale: false,
             refused: None,
             sent: VecDeque::new(),
+            on_pad: true,
             moved_starts: VecDeque::new(),
             runs: true,
             mem_clk: true,
@@ -600,7 +605,7 @@ impl Port {
             start_moved: false,
             bits: times,
             edges,
-            cut: false,
+            cut: !self.on_pad,
         }
     }
 
@@ -1101,6 +1106,10 @@ impl Uarts {
         apb: u64,
     ) -> Result<(), &'static str> {
         self.settle_port(index, now, gpio, apb);
+        if offset == FIFO && self.ports[index].tx.is_none() {
+            self.drive(index, gpio);
+            self.ports[index].on_pad = gpio.carried(SIGNAL[index]);
+        }
         self.ports[index].write(now, offset, value, apb)?;
         self.drive(index, gpio);
         self.note(index, now, gpio, apb);
@@ -1168,18 +1177,15 @@ impl Uarts {
         port.tout_at = None;
     }
 
-    /// The ports whose byte under way is on a pad.
-    pub(crate) fn on_pads(&self, gpio: &Gpio) -> [bool; 3] {
-        std::array::from_fn(|index| {
-            self.ports[index].tx.is_some() && gpio.routed(SIGNAL[index]).is_some()
-        })
-    }
-
-    /// No pad carries port `index`'s TXD from `now` on. A byte that has not reached its stop bit is
-    /// cut there.
-    pub(crate) fn let_go(&mut self, index: usize, now: Tick) {
-        if let Some(tx) = self.ports[index].tx.as_mut() {
-            tx.cut |= now < tx.bits.stop_start();
+    /// Follows a store that may have moved a pad at `now`. A byte whose TXD lost its pad before the
+    /// stop bit is cut.
+    pub(crate) fn note_pads(&mut self, now: Tick, gpio: &Gpio) {
+        for (port, signal) in self.ports.iter_mut().zip(SIGNAL) {
+            if let Some(tx) = &mut port.tx
+                && now < tx.bits.stop_start()
+            {
+                tx.cut |= !gpio.carried(signal);
+            }
         }
     }
 
@@ -1327,7 +1333,11 @@ impl Uarts {
 
     fn settle_port(&mut self, index: usize, now: Tick, gpio: &Gpio, apb: u64) {
         self.note(index, now, gpio, apb);
-        self.ports[index].settle(now, apb);
+        let port = &mut self.ports[index];
+        if !port.tx_fifo.is_empty() && port.tx.as_ref().is_none_or(|tx| tx.bits.end() <= now) {
+            port.on_pad = gpio.carried(SIGNAL[index]);
+        }
+        port.settle(now, apb);
     }
 
     pub(crate) fn note_pins(&mut self, at: Tick, gpio: &Gpio, apb: u64) {

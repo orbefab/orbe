@@ -3736,8 +3736,6 @@ impl Soc {
         let uart_due = self.uart.next_event(now);
         let usb_due = (base == USB_SERIAL_JTAG).then(|| self.usb.due(now));
         let before = self.image();
-        // A UART store moves no pad away from TXD.
-        let sending = (!uart).then(|| self.uart.on_pads(&self.gpio));
         let carried = compared.then(|| self.ledc_pads());
         self.write_kept(now, word, value);
         self.claim_spi_streamed(step.core);
@@ -3755,10 +3753,9 @@ impl Soc {
         if self.image() != before {
             self.changed = Some(now);
         }
-        for index in (0..3).filter(|&index| sending.is_some_and(|on| on[index])) {
-            if self.gpio.routed(uart::SIGNAL[index]).is_none() {
-                self.uart.let_go(index, now);
-            }
+        // A UART store moves no pad.
+        if !uart {
+            self.uart.note_pads(now, &self.gpio);
         }
         if let Some(due) = rmt_due {
             let after = self.rmt.next_event();

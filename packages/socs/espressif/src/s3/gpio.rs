@@ -759,6 +759,11 @@ impl Gpio {
             .map(|pad| pad as u8)
     }
 
+    /// Whether a pad drives output `signal`. One that is held or that the RTC has does not.
+    pub(crate) fn carried(&self, signal: u16) -> bool {
+        (0..PADS).any(|pad| self.carries(pad).is_some_and(|(on, _)| on == signal))
+    }
+
     /// Whether the matrix puts output `signal` on a pad, also one the SoC does not drive.
     pub(crate) fn selected(&self, signal: u16) -> bool {
         (0..PADS)

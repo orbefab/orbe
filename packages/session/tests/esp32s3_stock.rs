@@ -935,13 +935,14 @@ fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
         let port = snapshot.serial.iter().find(|port| port.port == usart);
         port.expect("the port sent").text.replace("\r", "")
     };
-    // Each byte that `end()` cut is missing, as its line never carried it whole.
+    // Each byte that `end()` cut is missing, as its line never carried it whole. So is each one that
+    // started after GPIO17 let go. Of the three short words, "UVW", only the second got its "U" out.
     assert_eq!(
         sent("UART1"),
-        "a lina lia line at 38400\na line ththe last line"
+        "a lina lia line at 38400\na line ththe last line\n|U|"
     );
     // The line falls for 20 us after the byte on Serial2. That is no start bit, so the byte still
-    // reaches the sketch.
+    // reaches the sketch. What Serial2 then sends has no pin to go out on.
     assert_eq!(sent("UART2"), "K");
     assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
 }

@@ -262,4 +262,4 @@ pin48        packages/scene/tests/fixtures/esp32s3-pin48
 wiresupply   packages/scene/tests/fixtures/two-buses
              app 300720 34ba6ce5945bc1cb7a0e37be15e83f2fe62bbbfd355062f7b9c050b2992a789e
 serial1      packages/scene/tests/fixtures/esp32s3-stock-serial1
-             app 302416 982cddceb5bfcf88b3b260f4377fe79b541ff3163407df2074e2b25a518bf9fe
+             app 302768 7fe2075e3219ad04ab7a80329f1815dd4210ca7f44ac57a9bad3359cc75ef3c2
