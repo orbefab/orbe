@@ -467,25 +467,68 @@ impl Past {
         if points.is_empty() {
             return None;
         }
-        let mut back = [0.0; MAX_ORDER + 1];
-        for (k, back) in back.iter_mut().enumerate().take(points.len() + 1) {
-            *back = self.since(at, h, k);
-        }
-        let back = &back[..=points.len()];
-        let weight = |i: usize| {
-            let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
-            others.fold(1.0, |product, (_, other)| {
-                product * other / (other - back[i])
-            })
-        };
-        let own = weight(0);
-        let mut predicted: Vec<f64> = last.components().iter().map(|x| own * x).collect();
-        for (k, (_, point)) in points.iter().enumerate() {
-            let weight = weight(k + 1);
-            for (predicted, x) in predicted.iter_mut().zip(point.components()) {
-                *predicted += weight * x;
+        let base = last.components();
+        // Since Lagrange weights sum to 1, `sum(w_i * x_i) = x_0 + sum_{i>=1} w_i * (x_i - x_0)`,
+        // which preserves a constant solution bit-for-bit without cancellation.
+        let predicted: Vec<f64> = match points {
+            [(_, p1)] => {
+                let b0 = seconds(h);
+                let b1 = self.since(at, h, 1);
+                let w1 = b0 / (b0 - b1);
+                base.iter()
+                    .zip(p1.components())
+                    .map(|(&x0, &x1)| x0 + w1 * (x1 - x0))
+                    .collect()
             }
-        }
+            [(_, p1), (_, p2)] => {
+                let [b0, b1, b2] = [seconds(h), self.since(at, h, 1), self.since(at, h, 2)];
+                let w1 = (b0 / (b0 - b1)) * (b2 / (b2 - b1));
+                let w2 = (b0 / (b0 - b2)) * (b1 / (b1 - b2));
+                base.iter()
+                    .zip(p1.components())
+                    .zip(p2.components())
+                    .map(|((&x0, &x1), &x2)| x0 + w1 * (x1 - x0) + w2 * (x2 - x0))
+                    .collect()
+            }
+            _ => {
+                let mut back = [0.0; MAX_ORDER + 1];
+                for (k, back) in back.iter_mut().enumerate().take(points.len() + 1) {
+                    *back = self.since(at, h, k);
+                }
+                let back = &back[..=points.len()];
+                let weight = |i: usize| {
+                    let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
+                    others.fold(1.0, |product, (_, other)| {
+                        product * other / (other - back[i])
+                    })
+                };
+                match points {
+                    [(_, p1), (_, p2), (_, p3)] => {
+                        let [w1, w2, w3] = [weight(1), weight(2), weight(3)];
+                        base.iter()
+                            .zip(p1.components())
+                            .zip(p2.components())
+                            .zip(p3.components())
+                            .map(|(((&x0, &x1), &x2), &x3)| {
+                                x0 + w1 * (x1 - x0) + w2 * (x2 - x0) + w3 * (x3 - x0)
+                            })
+                            .collect()
+                    }
+                    _ => {
+                        let mut predicted = base.to_vec();
+                        for (k, (_, point)) in points.iter().enumerate() {
+                            let w = weight(k + 1);
+                            for ((out, &x0), &xk) in
+                                predicted.iter_mut().zip(base).zip(point.components())
+                            {
+                                *out += w * (xk - x0);
+                            }
+                        }
+                        predicted
+                    }
+                }
+            }
+        };
         Some(Solution::from(predicted))
     }
 
@@ -499,18 +542,33 @@ impl Past {
         h_ps: u64,
     ) -> Integration<'p> {
         let mut coefficients = [0.0; MAX_ORDER + 1];
-        let h = seconds(h_ps);
-        let mut back = [0.0; MAX_ORDER];
-        for (k, back) in back.iter_mut().enumerate().take(self.order) {
-            *back = self.since(at, h_ps, k);
-        }
-        let back = &back[..self.order];
-        for (i, &own) in back.iter().enumerate() {
-            coefficients[0] += h / own;
-            let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
-            coefficients[i + 1] = others.fold(-h / own, |product, (_, &other)| {
-                product * other / (other - own)
-            });
+        match self.order {
+            1 => {
+                coefficients[0] = 1.0;
+                coefficients[1] = -1.0;
+            }
+            2 => {
+                let b0 = seconds(h_ps);
+                let b1 = self.since(at, h_ps, 1);
+                coefficients[0] = 1.0 + b0 / b1;
+                coefficients[1] = -b1 / (b1 - b0);
+                coefficients[2] = (-b0 / b1) * (b0 / (b0 - b1));
+            }
+            order => {
+                let h = seconds(h_ps);
+                let mut back = [0.0; MAX_ORDER];
+                for (k, back) in back.iter_mut().enumerate().take(order) {
+                    *back = self.since(at, h_ps, k);
+                }
+                let back = &back[..order];
+                for (i, &own) in back.iter().enumerate() {
+                    coefficients[0] += h / own;
+                    let others = (back.iter().enumerate()).filter(|&(j, _)| j != i);
+                    coefficients[i + 1] = others.fold(-h / own, |product, (_, &other)| {
+                        product * other / (other - own)
+                    });
+                }
+            }
         }
         Integration {
             h_ps,
@@ -671,10 +729,27 @@ impl Estimate {
 
     /// How far a store whose state is `x` at the step's end is from the predictor. `share` of it
     /// is the formula's error.
+    #[inline]
     fn departure(&self, store: &Store, past: &Past, last: &Solution, x: f64) -> f64 {
         let mut predicted = self.weights[0] * store.state(last);
-        for ((_, point), weight) in past.points.iter().zip(&self.weights[1..]).take(self.order) {
-            predicted += weight * store.state(point);
+        let used = self.order.min(past.points.len());
+        match &past.points[..used] {
+            [] => {}
+            [(_, p1)] => predicted += self.weights[1] * store.state(p1),
+            [(_, p1), (_, p2)] => {
+                predicted += self.weights[1] * store.state(p1);
+                predicted += self.weights[2] * store.state(p2);
+            }
+            [(_, p1), (_, p2), (_, p3)] => {
+                predicted += self.weights[1] * store.state(p1);
+                predicted += self.weights[2] * store.state(p2);
+                predicted += self.weights[3] * store.state(p3);
+            }
+            points => {
+                for ((_, point), weight) in points.iter().zip(&self.weights[1..]) {
+                    predicted += weight * store.state(point);
+                }
+            }
         }
         if self.slope != 0.0 {
             let start = past.points.last().map_or(last, |(_, start)| start);

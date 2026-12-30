@@ -912,6 +912,12 @@ impl Kind for HBridge {
         }
         Update::whole(limited, worst)
     }
+    fn linearise(&self, probe: &Probe<'_>, _prior: &[f64], next: &mut [f64]) {
+        for (k, ends) in HBridge::ENDS.iter().enumerate() {
+            let [from, to] = ends.map(|pin| probe.v(self.pins[pin]));
+            next[k] = from - to;
+        }
+    }
     /// A stage off its knee stamps the same line wherever it is.
     fn stamp_settled(
         &self,

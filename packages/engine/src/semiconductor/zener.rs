@@ -32,6 +32,18 @@ fn breakdown(zener: &Zener) -> Shockley {
     zener.laws[1]
 }
 
+/// Limits each solved junction voltage against its own prior without checking currents.
+#[inline]
+pub(crate) fn linearise(zener: &Zener, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+    let jf = forward(zener);
+    let jb = breakdown(zener);
+    let cathode = zener.pins[1];
+    let solved_f = probe.internal(0) - probe.v(cathode);
+    let solved_b = probe.internal(1) - probe.internal(0);
+    next[0] = pnjlim(solved_f, prior[0], jf.nvt, jf.vcrit).0;
+    next[1] = pnjlim(solved_b, prior[1], jb.nvt, jb.vcrit).0;
+}
+
 /// Limits each solved junction voltage against its own prior and its own `vcrit`.
 pub(crate) fn update(zener: &Zener, probe: &Probe<'_>, prior: &[f64]) -> ([f64; 2], Update) {
     let jf = forward(zener);
@@ -39,6 +51,15 @@ pub(crate) fn update(zener: &Zener, probe: &Probe<'_>, prior: &[f64]) -> ([f64; 
     let cathode = zener.pins[1];
     let solved_f = probe.internal(0) - probe.v(cathode);
     let solved_b = probe.internal(1) - probe.internal(0);
+    if solved_f == prior[0]
+        && solved_b == prior[1]
+        && solved_f.is_finite()
+        && solved_b.is_finite()
+        && !jf.is_capped(solved_f)
+        && !jb.is_capped(solved_b)
+    {
+        return ([solved_f, solved_b], Update::whole(false, 0.0));
+    }
     let (next_f, limited_f) = pnjlim(solved_f, prior[0], jf.nvt, jf.vcrit);
     let (next_b, limited_b) = pnjlim(solved_b, prior[1], jb.nvt, jb.vcrit);
     let (mismatch_f, clamped_f) = junction_mismatch(&jf, prior[0], solved_f);
@@ -502,6 +523,9 @@ impl Kind for Zener {
         let (limited, update) = update(self, probe, prior);
         next[..2].copy_from_slice(&limited);
         update
+    }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        linearise(self, probe, prior, next);
     }
     fn stamp_settled(
         &self,

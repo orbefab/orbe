@@ -554,13 +554,18 @@ impl<'h> Integration<'h> {
     /// read from a solution by `state`: its slope times `size` at the step's end is
     /// `g * x + rhs`, as `(g, rhs)`. That is a capacitor's current from its voltage, and an
     /// inductor's voltage from its current.
+    #[inline]
     pub(crate) fn companion(&self, size: f64, state: impl Fn(&Solution) -> f64) -> (f64, f64) {
-        let [c0, c1, older @ ..] = &self.coefficients;
+        let [c0, c1, c2, c3, c4] = self.coefficients;
         let k = size / self.h();
-        let mut held = c1 * state(self.previous);
-        for (c, (_, point)) in older.iter().zip(self.before) {
-            held += c * state(point);
-        }
+        let held = match self.before {
+            [] => c1 * state(self.previous),
+            [(_, p1)] => c1 * state(self.previous) + c2 * state(p1),
+            [(_, p1), (_, p2)] => c1 * state(self.previous) + c2 * state(p1) + c3 * state(p2),
+            [(_, p1), (_, p2), (_, p3), ..] => {
+                c1 * state(self.previous) + c2 * state(p1) + c3 * state(p2) + c4 * state(p3)
+            }
+        };
         (k * c0, k * held)
     }
 }
@@ -947,13 +952,26 @@ fn linearised_at(
             x: &solution,
             chips: conditions.chips,
         };
-        circuit.netlist.part(id).model.update(
-            &probe,
-            conditions.at,
-            conditions.side(),
-            &last[slots.clone()],
-            &mut junctions[slots],
-        );
+        let model = &circuit.netlist.part(id).model;
+        model.linearise(&probe, &last[slots.clone()], &mut junctions[slots.clone()]);
+        #[cfg(debug_assertions)]
+        {
+            let mut exact = vec![0.0; slots.len()];
+            let _ = model.update(
+                &probe,
+                conditions.at,
+                conditions.side(),
+                &last[slots.clone()],
+                &mut exact,
+            );
+            for (&fast, &want) in junctions[slots].iter().zip(&exact) {
+                assert_eq!(
+                    fast.to_bits(),
+                    want.to_bits(),
+                    "linearise must match update's junctions"
+                );
+            }
+        }
     }
     Iterate {
         solution,

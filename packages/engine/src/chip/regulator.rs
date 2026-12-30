@@ -1129,6 +1129,11 @@ impl Kind for LinearRegulator {
             ..junction
         }
     }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        if let Some(diode) = &self.reverse_diode {
+            diode.linearise(probe, prior, next);
+        }
+    }
     fn stamp_settled(
         &self,
         before: &Probe<'_>,

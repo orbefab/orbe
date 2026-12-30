@@ -73,6 +73,12 @@ impl Shockley {
         )
     }
 
+    /// Whether `vj` exceeds the exponent cap.
+    #[inline]
+    pub(crate) fn is_capped(&self, vj: f64) -> bool {
+        vj / self.nvt > self.cap
+    }
+
     /// ngspice-42's junction law, `dioload` with no breakdown voltage and each junction of
     /// `bjtload`. Below `-3 * nvt` the current is `-Is * (1 + (3 * nvt / (e * vj))^3)`, which
     /// meets the exponential there in current and slope. Returns what `exponential` does.
@@ -120,11 +126,22 @@ fn shockley(junction: &Junction) -> Shockley {
     junction.law
 }
 
+/// Limits the solved junction voltage against `prior` without checking currents.
+#[inline]
+pub(crate) fn linearise(junction: &Junction, probe: &Probe<'_>, prior: f64) -> f64 {
+    let params = shockley(junction);
+    let solved = probe.internal(0) - probe.v(junction.pins[1]);
+    pnjlim(solved, prior, params.nvt, params.vcrit).0
+}
+
 /// Limits the solved junction voltage against `prior` and checks the
 /// linearised current against the device equation at the solved voltage.
 pub(crate) fn update(junction: &Junction, probe: &Probe<'_>, prior: f64) -> (f64, Update) {
     let params = shockley(junction);
     let solved = probe.internal(0) - probe.v(junction.pins[1]);
+    if solved == prior && solved.is_finite() && !params.is_capped(prior) {
+        return (solved, Update::whole(false, 0.0));
+    }
     let (next, mut limited) = pnjlim(solved, prior, params.nvt, params.vcrit);
     let (id, gd, cap_prior, voltage) = params.evaluate(prior);
     let linear = id + gd * (solved - voltage);
@@ -850,6 +867,9 @@ impl Kind for Junction {
         let (limited, update) = update(self, probe, prior[0]);
         next[0] = limited;
         update
+    }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        next[0] = linearise(self, probe, prior[0]);
     }
     fn stamp_settled(
         &self,
