@@ -1218,8 +1218,7 @@ fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
         .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
     debug_assert!(
         chip.outputs.iter().all(|other| {
-            other.gnd == gnd
-                && (chip.draw.is_some() || other.vcc == vcc || other.vcc == gnd)
+            other.gnd == gnd && (chip.draw.is_some() || other.vcc == vcc || other.vcc == gnd)
         }),
         "a chip's outputs share its ground, and its supply unless `draw` names the gated rail"
     );

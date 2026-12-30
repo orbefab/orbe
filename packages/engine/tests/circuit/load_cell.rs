@@ -49,9 +49,18 @@ fn op_bridge(vexc: f64, weight: f64, zero_balance: f64, max_v: Option<f64>) -> S
 
 #[test]
 fn load_cell_bridge_matches_closed_form_for_positive_zero_and_negative_weights() {
-    for (weight, zero, vexc) in [(0.0, 0.0, 4.3), (2.5, 0.0, 4.3), (5.0, 0.0, 5.0), (-1.5, 0.0001, 4.3)] {
+    for (weight, zero, vexc) in [
+        (0.0, 0.0, 4.3),
+        (2.5, 0.0, 4.3),
+        (5.0, 0.0, 5.0),
+        (-1.5, 0.0001, 4.3),
+    ] {
         let results = simulate(&op_bridge(vexc, weight, zero, Some(10.0)));
-        assert!(results.diagnostics().is_empty(), "{:?}", results.diagnostics());
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
         let ap = op_val(&results, "#net.ap");
         let am = op_val(&results, "#net.am");
         let diff = ap - am;
@@ -68,12 +77,21 @@ fn load_cell_bridge_matches_closed_form_for_positive_zero_and_negative_weights()
 fn load_cell_warns_above_10v_excitation_in_either_polarity() {
     for vexc in [10.0, -10.0] {
         let results = simulate(&op_bridge(vexc, 1.0, 0.0, Some(10.0)));
-        assert!(results.diagnostics().is_empty(), "{vexc} V: {:?}", results.diagnostics());
+        assert!(
+            results.diagnostics().is_empty(),
+            "{vexc} V: {:?}",
+            results.diagnostics()
+        );
     }
     for vexc in [10.5, -10.5] {
         let results = simulate(&op_bridge(vexc, 1.0, 0.0, Some(10.0)));
         let codes: Vec<_> = results.diagnostics().iter().map(|d| d.code()).collect();
-        assert_eq!(codes, ["rating.voltage"], "{vexc} V: {:?}", results.diagnostics());
+        assert_eq!(
+            codes,
+            ["rating.voltage"],
+            "{vexc} V: {:?}",
+            results.diagnostics()
+        );
     }
 }
 
@@ -100,7 +118,11 @@ fn load_cell_with_loose_e_plus_pulls_both_outputs_to_e_minus() {
       ]
     }"#,
     );
-    assert!(results.diagnostics().is_empty(), "{:?}", results.diagnostics());
+    assert!(
+        results.diagnostics().is_empty(),
+        "{:?}",
+        results.diagnostics()
+    );
     assert!(op_val(&results, "#net.ap").abs() <= 1e-12);
     assert!(op_val(&results, "#net.am").abs() <= 1e-12);
 }
@@ -155,7 +177,11 @@ fn load_cell_live_weight_moves_differential_voltage_in_session() {
     assert_eq!(applied.at, Time::from_ps(1));
     assert_eq!(session.advance_to(Time::from_ps(2)), Status::Running);
     let expect = 4.3 * 0.001 * 2.5 / 5.0;
-    assert!((diff(&session) - expect).abs() <= 1e-9, "{} vs {expect}", diff(&session));
+    assert!(
+        (diff(&session) - expect).abs() <= 1e-9,
+        "{} vs {expect}",
+        diff(&session)
+    );
 }
 
 #[test]
@@ -239,7 +265,11 @@ fn hx711_unpowered_at_zero_stays_silent_and_powers_up_cleanly() {
     }"#;
     let results = simulate(text);
     // Clean power-up ramp stays silent; 50 ms after 5 ms power-up (55 ms) DOUT goes low (ready).
-    assert!(results.diagnostics().is_empty(), "{:?}", results.diagnostics());
+    assert!(
+        results.diagnostics().is_empty(),
+        "{:?}",
+        results.diagnostics()
+    );
     let trace = results.trace().unwrap();
     let dout_col = trace
         .columns()
@@ -250,7 +280,11 @@ fn hx711_unpowered_at_zero_stays_silent_and_powers_up_cleanly() {
     // At t = 0 (unpowered): DOUT is pulled to 0 V by rdout, drives nothing.
     assert!(dout[0].abs() < 0.01);
     // At t = 20 ms (powered, settling): DOUT is driven high (~5 V).
-    let at_20ms = trace.time().iter().position(|t| t.as_ps() >= 20_000_000_000).unwrap();
+    let at_20ms = trace
+        .time()
+        .iter()
+        .position(|t| t.as_ps() >= 20_000_000_000)
+        .unwrap();
     assert!(dout[at_20ms] > 4.5, "at 20 ms: {}", dout[at_20ms]);
     // At t = 60 ms (past 5 ms + 50 ms settling): DOUT is low (reading ready).
     let last = dout.len() - 1;

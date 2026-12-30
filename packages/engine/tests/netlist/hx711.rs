@@ -73,6 +73,8 @@ fn rejects_supply_min_at_or_above_supply_max() {
     );
     assert_eq!(
         errors(&text),
-        [r##""netlist.value" ["#u1"] {"field":"ratings.supply_min","rule":"above_high","value":5.5}"##]
+        [
+            r##""netlist.value" ["#u1"] {"field":"ratings.supply_min","rule":"above_high","value":5.5}"##
+        ]
     );
 }

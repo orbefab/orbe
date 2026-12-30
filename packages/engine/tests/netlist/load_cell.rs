@@ -27,7 +27,13 @@ fn value(number: &str, unit: &str) -> String {
     format!(r#"{{ "value": {number}, "unit": "{unit}" }}"#)
 }
 
-fn cell(resistance: &str, rated_output: &str, zero_balance: &str, capacity: &str, weight: &str) -> String {
+fn cell(
+    resistance: &str,
+    rated_output: &str,
+    zero_balance: &str,
+    capacity: &str,
+    weight: &str,
+) -> String {
     document(&format!(
         r#""pins": {{ "e_plus": "ep", "e_minus": "gnd", "a_plus": "ap", "a_minus": "am" }},
         "resistance": {resistance},
@@ -55,7 +61,10 @@ fn parses_a_load_cell_with_every_field_and_rating() {
     );
     let parsed = netlist::parse(text.as_bytes()).unwrap();
     let part = parsed.parts().next().unwrap().1;
-    assert_eq!(part.model.pin_names(), &["e_plus", "e_minus", "a_plus", "a_minus"]);
+    assert_eq!(
+        part.model.pin_names(),
+        &["e_plus", "e_minus", "a_plus", "a_minus"]
+    );
     assert!(part.model.quantities().is_empty());
     let Model::LoadCell(lc) = &part.model else {
         panic!("not a load_cell");

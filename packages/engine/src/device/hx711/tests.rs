@@ -293,7 +293,9 @@ fn re_powering_with_clock_high_does_not_restore_a_choice_from_before_power_loss(
     bench.run(MS);
     bench.powered = true;
     let high = bench.levels(true);
-    bench.dev.input(&mut Bench::cx(), Time::from_ps(bench.now), high);
+    bench
+        .dev
+        .input(&mut Bench::cx(), Time::from_ps(bench.now), high);
     bench.dev.supply_powered(high);
     bench.run(60 * US);
     assert!(!bench.feeds());
