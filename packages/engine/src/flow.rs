@@ -87,6 +87,9 @@ pub(crate) struct Flow {
     at: Time,
     /// Each sum just after `at`.
     left: Vec<f64>,
+    /// Whether `left` is the sum at `at`, and not the stand-in read from the next landing when
+    /// following started.
+    left_known: bool,
     /// The sums before `at`.
     averaged: Averaged<f64>,
     lows: Lows,
@@ -232,6 +235,7 @@ impl Flow {
         Some(Flow {
             out: vec![Followed::default(); sums.len()],
             left: vec![0.0; sums.len()],
+            left_known: false,
             averaged: Averaged::default(),
             lows: Lows::default(),
             sums,
@@ -355,8 +359,11 @@ impl Flow {
                 out.square += h * (line + (a + b) * bend + 1.2 * bend * bend);
             },
         );
-        self.averaged
-            .passed(self.at, std::mem::take(&mut self.left));
+        if self.left_known {
+            self.averaged
+                .passed(self.at, std::mem::take(&mut self.left));
+        }
+        self.left_known = true;
         self.at = to;
         self.stands(landed);
     }
@@ -364,6 +371,7 @@ impl Flow {
     /// Each sum just after a restart moved it.
     pub(crate) fn restarted(&mut self, now: Vec<f64>) {
         self.averaged.restarted();
+        self.left_known = true;
         self.stands(now);
     }
 
