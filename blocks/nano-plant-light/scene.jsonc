@@ -1,0 +1,47 @@
+// A Nano reads the time from a DS3231 module, shows it on a 16x2 LCD and switches a lamp by a relay.
+// The Nano straddles the centre channel over columns 1 to 15. A4 (SDA) is column 8 and A5 (SCL)
+// column 9, and both modules on the I2C bus lie below the breadboard. The relay lies above it, and
+// an LED stands in for the lamp. The clock starts five seconds before the light's hour.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/plant-light.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "clock": { "type": "ds3231-module", "time": "2026-03-14T06:59:55" },
+    "lcd": { "type": "lcd1602-i2c" },
+    "relay": { "type": "relay-module-1ch" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "clock": { "at": [-27.94, -74, 0], "rotate": [0, 0, 270] },
+    "lcd": { "at": [64, -66, 0] },
+    "relay": { "at": [10, 56, 0], "rotate": [0, 0, 270] },
+    "r1": { "on": { "a": "bb.g17" } }, // b lands in g21
+    "led1": { "on": { "anode": "bb.h21" } }, // cathode lands in h22
+  },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.W29", "bb.Y29", { "color": "#d12b2b" }],
+    ["bb.X28", "bb.Z28", { "color": "#161616" }],
+    ["bb.X2", "clock.GND", { "color": "#161616" }],
+    ["bb.W3", "clock.VCC", { "color": "#d12b2b" }],
+    ["bb.a8", "clock.SDA", { "color": "#2f7de1" }], // A4
+    ["bb.a9", "clock.SCL", { "color": "#e8c21a" }], // A5
+    ["bb.b8", "lcd.SDA", { "color": "#2f7de1" }],
+    ["bb.b9", "lcd.SCL", { "color": "#e8c21a" }],
+    ["bb.X23", "lcd.GND", { "color": "#161616" }],
+    ["bb.W22", "lcd.VCC", { "color": "#d12b2b" }],
+    ["bb.j11", "relay.IN", { "color": "#2e9e4f" }], // D2
+    ["bb.Y13", "relay.VCC", { "color": "#d12b2b" }],
+    ["bb.Z14", "relay.GND", { "color": "#161616" }],
+    ["bb.Y16", "relay.COM", { "color": "#d12b2b" }],
+    ["relay.NO", "bb.j17", { "color": "#e8771a" }],
+    ["bb.j22", "bb.Z22", { "color": "#161616" }],
+  ],
+}

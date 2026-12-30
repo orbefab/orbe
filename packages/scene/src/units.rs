@@ -14,6 +14,9 @@ pub(crate) enum Unit {
     G,
     DegPerSec,
     One,
+    /// A date and a time of day, `2026-03-14T09:26:00`, which the engine takes as seconds from
+    /// 1970-01-01 00:00:00 of the same clock. No other value of this unit is one.
+    Date,
 }
 
 impl Unit {
@@ -31,6 +34,7 @@ impl Unit {
             "g" => Unit::G,
             "deg/s" => Unit::DegPerSec,
             "1" => Unit::One,
+            "date" => Unit::Date,
             _ => return None,
         })
     }
@@ -49,6 +53,7 @@ impl Unit {
             Unit::G => "g",
             Unit::DegPerSec => "deg/s",
             Unit::One => "1",
+            Unit::Date => "date",
         }
     }
 
@@ -65,7 +70,7 @@ impl Unit {
             Unit::Meter => &["m"],
             Unit::G => &["g"],
             Unit::DegPerSec => &["deg/s"],
-            Unit::One => &[],
+            Unit::One | Unit::Date => &[],
         }
     }
 
@@ -84,6 +89,7 @@ impl Unit {
             Unit::G => "\"1\" or \"0.5g\"",
             Unit::DegPerSec => "\"90\" or \"45deg/s\"",
             Unit::One => "3",
+            Unit::Date => "\"2026-03-14T09:26:00\"",
         }
     }
 }

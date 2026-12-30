@@ -72,6 +72,7 @@ An `I2cTarget` is a device on an I2C bus. The engine runs the bus: it watches `S
 | `read(cx, at)` | The next byte the master reads. |
 | `master_ack(cx, at, more)` | The master's ACK or NACK after a read byte. |
 | `stop(cx, at)` | A STOP. |
+| `talked_beside(cx, at)` | The master called the address the host was told belongs to a part beside this one that no model runs. Nothing answers it. Does nothing, unless the device says otherwise. |
 
 [engine.md](engine.md#i2c-targets) gives the order of the calls on the bus.
 

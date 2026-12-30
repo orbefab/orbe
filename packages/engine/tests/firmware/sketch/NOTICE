@@ -37,6 +37,10 @@ link OneWire 2.3.8 and (for the first two) DallasTemperature 4.0.4, both under t
 Their notices are in LICENSE-onewire and LICENSE-dallastemperature in this directory.
 `packages/engine/scripts/sketches.sh` pins both archives.
 
+`rtc_alarm.hex` also links RTClib 2.1.4 and Adafruit BusIO 1.17.4, both under the MIT license. Their
+notices are in the `nano-plant-light` Block, `blocks/nano-plant-light/firmware/LICENSE-rtclib` and
+`LICENSE-busio`. `packages/engine/scripts/sketches.sh` pins both archives.
+
 `every_board.hex` also links the runtime's SPI library, from the same archive and under the same
 license, Adafruit NeoPixel 1.15.5, under the GNU Lesser General Public License, version 3 or any
 later version, whose text is in `blocks/nano-neopixel-stick/firmware/LICENSE-neopixel`, OneWire

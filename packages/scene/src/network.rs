@@ -348,14 +348,18 @@ fn whole(node: &Node) -> Option<i64> {
 
 /// `YYYY-MM-DDTHH:MM:SSZ` as seconds from 1970-01-01T00:00:00Z.
 fn epoch(text: &str) -> Option<u64> {
+    civil_seconds(text.strip_suffix('Z')?)
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` as seconds from 1970-01-01T00:00:00 on the same clock.
+pub(crate) fn civil_seconds(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
-    if bytes.len() != 20
+    if bytes.len() != 19
         || bytes[4] != b'-'
         || bytes[7] != b'-'
         || bytes[10] != b'T'
         || bytes[13] != b':'
         || bytes[16] != b':'
-        || bytes[19] != b'Z'
     {
         return None;
     }

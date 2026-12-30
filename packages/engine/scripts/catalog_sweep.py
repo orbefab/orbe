@@ -51,6 +51,7 @@ EXCLUSIONS = {
     "bmp280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "cst816s-qfn20": "digital I2C touch controller behavioral model, not an analog SPICE device",
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",
+    "ds3231": "digital I2C clock behavioral model, not an analog SPICE device",
     "mpu6050": "digital I2C motion sensor behavioral model, not an analog SPICE device",
     "dht11": "digital single-wire sensor behavioral model, not an analog SPICE device",
     "dht22": "digital single-wire sensor behavioral model, not an analog SPICE device",

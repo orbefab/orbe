@@ -1,0 +1,19 @@
+# The clock starts at 06:59:55, and the lamp comes on at 07:00:00.
+open
+step 2s
+expect @lcd.backlight lit
+expect @lcd.text line 0 "06:59:56"
+expect @lcd.text line 1 "Light off"
+expect @relay open
+expect @relay.led off
+expect @led1 off
+step --until @relay closed --timeout 4s
+step 100ms
+expect @lcd.text line 0 "07:00:00"
+expect @lcd.text line 1 "Light on"
+expect @relay.led lit
+expect @led1 lit
+step 2s
+expect @lcd.text line 0 "07:00:02"
+expect @led1 lit
+expect no diagnostics

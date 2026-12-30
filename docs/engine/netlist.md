@@ -1781,6 +1781,36 @@ The chip does not limit the current from `VBUS`, does not add the battery's to i
 
 A part file cannot name this kind yet.
 
+### DS3231
+
+`kind` is `ds3231`, a Maxim DS3231 real-time clock, 19-5170 Rev 10, 3/15. It is an active chip whose clock the netlist never sees and an I2C target at address 0x68. Pins are `VCC`, `GND`, `SCL`, `SDA` and `INT`, the sheet's `INT/SQW`. Every pin is required. `SDA` and `INT` are open drain into `GND` behind `low_resistance`, and the pull-ups are not part of this kind. The part reads `SCL` and `SDA` through `input_threshold`, fractions of `VCC`. It reads the netlist's `temperature`, which the netlist's `world` must declare.
+
+The cell behind the sheet's `VBAT` is a live input, `cell`, and no pin: 1 with a good cell in and 0 without. A session's `set` moves it while the run goes on.
+
+`time` is what the clock says at t = 0, in whole seconds from 1970-01-01 00:00:00 on the clock itself, which knows no zone. The part has then been counting on its cell since before the run. Without `time` it is new: it starts at 2000-01-01 00:00:00 when `VCC` first comes up, with `OSF` set.
+
+- The time registers count seconds to years in 12 or 24-hour mode, with the 29th of February each fourth year. A START, and the register pointer's step from 0x12 to 0x00, copies them for the master, so a read crosses no second. A write of the seconds starts the second again.
+- Each alarm is compared as a second begins, by its mask bits and `DY/DT`, and sets `A1F` or `A2F`. With `INTCN` set, `INT` pulls low while a flag and its enable bit are both set. With `INTCN` clear it is the square wave, at 1 Hz, 1.024 kHz, 4.096 kHz or 8.192 kHz, and at 1 Hz it falls as the second begins.
+- The flags in the status register take only a 0.
+- The thermometer reads the world in 0.25 °C steps 2 s after the chip starts, then each 64 s, and when `CONV` is set. A conversion takes 125 ms. A part with `time` has its first reading at t = 0.
+- The part runs on `VCC` from 2.3 V, and off it below 2.07 V. The sheet gives no level for that, so the 10 % band is a guess. On the cell alone it counts, compares and measures, and does not answer on I2C. The sheet lets a chip answer there while its bus is pulled up. Below 2.575 V, the power-fail voltage, `INT` lets go unless `BBSQW` is set. `EOSC` stops the clock on the cell alone, which sets `OSF`. With neither supply it loses every register.
+- `VCC` draws 100 µA into `GND`, between the sheet's typical 85 µA at 3.3 V and 120 µA at 5 V.
+
+The clock is exact, so the aging register is kept and changes nothing. The 32 kHz output, `RST` and the drain on the cell are not modelled. A write that turns the 32 kHz output on again is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `output_32khz`. `eeprom` says that an EEPROM sits beside the chip on its module, at address 0x57. Nothing answers there, and the first call to it is one warning, feature `module_eeprom`.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `time` | `s` | a whole number of the years 2000 to 2099, else rule `range`, and with no cell at t = 0 rule `no_cell`; optional |
+| `cell` | `1` | 0 or 1, a value object or a `steps` waveform |
+| `eeprom` | | true or false, false by default |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+`ratings.supply_voltage` is the ceiling on every pin over `GND`, whatever `VCC` is, and `ratings.pin_margin` how far one may sit below `GND`. `parts/ds3231` carries the sheet's 6 V and 0.3 V, its 2.3 V to 5.5 V supply and the DS3231SN's -40 to 85 degC. A `ds3231` has no `i`, `v`, or `p`. Its logic signals are `SCL` and `SDA`.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -2081,6 +2111,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `ds3231` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `temperature` | `VCC`, `SCL`, `SDA` and `INT` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
