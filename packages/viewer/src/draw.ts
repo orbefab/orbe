@@ -291,7 +291,7 @@ export function hitOn<T extends Hit>(hits: readonly T[]): T | undefined {
   if (firstInst?.instance?.pressable === false) {
     const prefix = `${firstInst.ref}.`;
     const child = hits.slice(1).find((hit) => {
-      if (!hit.object.visible || first.point.distanceTo(hit.point) > 1.0) return false;
+      if (!hit.object.visible || first.point.distanceTo(hit.point) > 0.5) return false;
       const tag = nearestTag(hit.object);
       return tag?.instance?.pressable === true && tag.ref.startsWith(prefix);
     });
