@@ -3289,7 +3289,13 @@ impl Soc {
     /// Resumes the digital domain when the sleep `asleep` ends at `wake` for `sources`: advances
     /// the paused CPU clock, shifts every clock-gated timer and RNG forward across the sleep,
     /// restores GPIO and radio state, and latches the RTC wakeup cause and raw interrupt flags.
-    pub(crate) fn wake_from_sleep(&mut self, asleep: &Sleeping, wake: Tick, sources: u32) {
+    pub(crate) fn wake_from_sleep(
+        &mut self,
+        asleep: &Sleeping,
+        wake: Tick,
+        sources: u32,
+        sense_now: bool,
+    ) {
         let entered = asleep.entered;
         debug_assert!(wake >= entered, "wake {wake:?} before entry {entered:?}");
         let delta = wake.0 - entered.0;
@@ -3301,7 +3307,7 @@ impl Soc {
             self.gpio.wake(wake);
             self.usb.drop_received(wake);
         } else {
-            self.gpio.wake_from_sleep(wake);
+            self.gpio.wake_from_sleep(wake, sense_now);
         }
         self.sleep.finish_wake(sources, asleep.deep);
         if let Some(radio) = self.radio.as_mut() {

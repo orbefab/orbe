@@ -67,11 +67,9 @@ const SLP_SEL: u32 = 1 << 1;
 const MCU_WPD: u32 = 1 << 2;
 const MCU_WPU: u32 = 1 << 3;
 const MCU_IE: u32 = 1 << 4;
-const MCU_DRV: u32 = 0x3 << 5;
 const FUN_WPD: u32 = 1 << 7;
 const FUN_WPU: u32 = 1 << 8;
 pub(crate) const FUN_IE: u32 = 1 << 9;
-const FUN_DRV: u32 = 0x3 << 10;
 const MCU_SEL_SHIFT: u32 = 12;
 pub(crate) const MCU_SEL: u32 = 0x7 << MCU_SEL_SHIFT;
 pub(crate) const FUNCTION_4: u32 = 4 << MCU_SEL_SHIFT;
@@ -142,6 +140,9 @@ pub(crate) struct Gpio {
     held: Held<PADS>,
     /// Current sleep state of the pads.
     asleep: SleepState,
+    /// Deferred edge sense after a light-sleep wake that moved a netted pad's drive, so the first
+    /// post-wake look sees the restored circuit levels together.
+    wake_sense_pending: bool,
     /// The pads GPIO has no say in.
     away: u64,
     /// Bitmask of netted pads (`pads[pad].is_some()`).
@@ -279,6 +280,7 @@ impl Gpio {
             rtc: RtcIo::new(),
             held: Held::none(),
             asleep: SleepState::Awake,
+            wake_sense_pending: false,
             away: 0,
             netted_mask,
             prev_off: 0,
@@ -368,8 +370,7 @@ impl Gpio {
     fn active_mux(&self, pad: usize) -> u32 {
         let word = self.io_mux[pad];
         if self.asleep == SleepState::Light && word & SLP_SEL != 0 {
-            (word & !(FUN_WPD | FUN_WPU | FUN_IE | FUN_DRV))
-                | ((word & (MCU_WPD | MCU_WPU | MCU_IE | MCU_DRV)) << 5)
+            (word & !(FUN_WPD | FUN_WPU | FUN_IE)) | ((word & (MCU_WPD | MCU_WPU | MCU_IE)) << 5)
         } else {
             word
         }
@@ -380,6 +381,7 @@ impl Gpio {
     /// 6.52-6.55, pp. 514, 521-524).
     pub(crate) fn enter_light_sleep(&mut self, now: Tick) {
         self.asleep = SleepState::Light;
+        self.wake_sense_pending = false;
         self.sync_off_drives(now);
     }
 
@@ -388,6 +390,7 @@ impl Gpio {
         // A hold begins while the pads still have their power.
         self.hold(true);
         self.asleep = SleepState::Deep(rtc_powered);
+        self.wake_sense_pending = false;
         self.settle_pads(now);
     }
 
@@ -395,6 +398,7 @@ impl Gpio {
     /// bit still set holds its pad on as the sleep did, or as the reset leaves it.
     pub(crate) fn wake(&mut self, now: Tick) {
         self.asleep = SleepState::Awake;
+        self.wake_sense_pending = false;
         self.away = self.held.pads() | self.rtc.has();
         self.settle_pads(now);
     }
@@ -747,11 +751,40 @@ impl Gpio {
 
     /// The level a pad with a net reads from now on. A pad with no net reads no level, so a
     /// host that sets one breaks the contract, in every build.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_pad(&mut self, gpio: u8, level: bool) {
+        self.set_pad_raw(gpio, level);
+        self.finish_input(true);
+    }
+
+    /// Updates a netted pad's external level without sensing yet, so a batch of pads moving on
+    /// the same tick can be sensed together via [`Gpio::finish_input`].
+    pub(crate) fn set_pad_raw(&mut self, gpio: u8, level: bool) {
         let pad = &mut self.pads[usize::from(gpio)];
         assert!(pad.is_some(), "GPIO{gpio} has a net");
         *pad = Some(level);
-        self.sense();
+    }
+
+    /// Senses all pads once after a batch of [`Gpio::set_pad_raw`] updates or a deferred
+    /// light-sleep wake.
+    pub(crate) fn finish_input(&mut self, any: bool) {
+        if any || self.wake_sense_pending {
+            self.wake_sense_pending = false;
+            self.sense();
+        }
+    }
+
+    /// Runs a deferred light-sleep wake sense before a core runs or reads interrupts, returning
+    /// whether a deferred sense ran.
+    #[inline]
+    pub(crate) fn flush_wake_sense(&mut self) -> bool {
+        if self.wake_sense_pending {
+            self.wake_sense_pending = false;
+            self.sense();
+            true
+        } else {
+            false
+        }
     }
 
     /// Updates a netted pad's external level while digital GPIO clocks are gated in light sleep,
@@ -762,14 +795,19 @@ impl Gpio {
         *pad = Some(level);
     }
 
-    /// Senses the pads again when light sleep ends. The edge detector compares the level it held
-    /// before the sleep with the level at the wake, so a level that changed across the sleep
-    /// latches its edge once, and a pulse that fell and rose inside the sleep latches nothing.
+    /// Restores awake pad settings when light sleep ends. When `sense_now` is true, senses the
+    /// pads immediately; when false, defers the first post-wake sense until the circuit delivers
+    /// the restored pad levels for the wake tick (or before a core runs if no level changed).
     /// Measured on a DevKitC-1: a falling-edge pin pulled low in a light sleep and still low at
     /// the wake runs its handler once, 8 us before `esp_light_sleep_start` returns.
-    pub(crate) fn wake_from_sleep(&mut self, now: Tick) {
+    pub(crate) fn wake_from_sleep(&mut self, now: Tick, sense_now: bool) {
         self.asleep = SleepState::Awake;
-        self.sense();
+        if sense_now {
+            self.wake_sense_pending = false;
+            self.sense();
+        } else {
+            self.wake_sense_pending = true;
+        }
         self.sync_off_drives(now);
     }
 
@@ -1518,7 +1556,7 @@ mod tests {
                 gpio.set_pad_sleeping(4, true);
             }
             assert_eq!(gpio.pending(), 0, "type {trigger}, pulse {pulse}: asleep");
-            gpio.wake_from_sleep(Tick(0));
+            gpio.wake_from_sleep(Tick(0), true);
             assert_eq!(
                 gpio.pending() != 0,
                 pending,
@@ -1691,7 +1729,7 @@ mod tests {
         );
         assert!(gpio.listens(9)[1], "RTC SLP_IE=1 enables input asleep");
 
-        gpio.wake_from_sleep(Tick(200));
+        gpio.wake_from_sleep(Tick(200), true);
         assert_eq!(gpio.drive(4), PadDrive::High);
         assert_eq!(gpio.drive(5), PadDrive::Off);
         assert_eq!(gpio.drive(6), PadDrive::PullUp);

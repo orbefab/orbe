@@ -1038,6 +1038,9 @@ impl Esp32s3 {
                 self.sleep_through(asleep, limit);
                 continue;
             }
+            if self.soc.gpio.flush_wake_sense() {
+                self.soc.note_pins(self.now());
+            }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
             let pwm = [
@@ -1307,15 +1310,20 @@ impl Esp32s3 {
     fn wake(&mut self, asleep: Sleeping, at: Tick, sources: u32) {
         let before = self.soc.image();
         self.sleeping = None;
-        self.soc.wake_from_sleep(&asleep, at, sources);
         if asleep.deep {
+            self.soc.wake_from_sleep(&asleep, at, sources, true);
             self.booted = at;
             self.dog = None;
             if self.soc.image() != self.shown {
                 self.changed = Some(at);
             }
-        } else if self.soc.image() != before {
-            self.changed = Some(at);
+        } else {
+            self.soc.wake_from_sleep(&asleep, at, sources, false);
+            if self.soc.image() != before {
+                self.changed = Some(at);
+            } else {
+                self.soc.gpio.flush_wake_sense();
+            }
         }
         self.cores.recounted(&self.soc);
         self.note_load(at);
@@ -1927,9 +1935,12 @@ impl Esp32s3 {
         // Each return from a run unparks both cores. A change that keeps one parked must rouse
         // it here.
         debug_assert!(!self.cores.parked(), "an input at {at:?} met a parked core");
+        let mut any = false;
         for (gpio, level) in pads {
-            self.soc.gpio.set_pad(gpio, level);
+            self.soc.gpio.set_pad_raw(gpio, level);
+            any = true;
         }
+        self.soc.gpio.finish_input(any);
         for bus in &mut self.soc.i2c {
             bus.input(at, &self.soc.gpio);
         }
@@ -5753,6 +5764,206 @@ mod tests {
             chip.load_word(SAVE + 4),
             Ok(0),
             "sleep should enter and wake by GPIO, not reject"
+        );
+    }
+
+    /// On light-sleep wake that moves a netted pad's drive (`SLP_SEL`), edge sensing waits until
+    /// the circuit delivers the restored levels for that tick (all pins together), so fast pins
+    /// whose sleep pull-down brought them low and awake pull-up restores high latch no edges,
+    /// while a slow pin still low at wake latches its falling edge and later its rising edge —
+    /// even when the circuit reports no level change on the wake tick. Nothing latches on entry.
+    #[test]
+    fn light_sleep_slp_sel_wake_senses_after_restored_inputs_without_spurious_edges() {
+        const SAVE: u32 = 0x3fc9_0040;
+        let wake_ena = crate::sleep::TIMER << 15;
+        let timer_2ms: u32 = 272;
+        // Awake: GPIO func 1, FUN_IE | FUN_WPU. Asleep: SLP_SEL | MCU_WPD (and optional MCU_IE).
+        let slp_in = (1 << 12) | (1 << 9) | (1 << 8) | (1 << 4) | (1 << 2) | (1 << 1);
+        let slp_dis = (1 << 12) | (1 << 9) | (1 << 8) | (1 << 2) | (1 << 1);
+
+        // Part A: GPIO4 (Fall), GPIO5 (Rise), GPIO6 (Any), GPIO7 (Any, MCU_IE=0) all bounce back
+        // high together at wake; slow GPIO8 (Any) stays low past wake, then rises later.
+        let mut program = Program::new(&[
+            IO_MUX + 4 + 4 * 4,
+            slp_in,
+            IO_MUX + 4 + 4 * 5,
+            slp_in,
+            IO_MUX + 4 + 4 * 6,
+            slp_in,
+            IO_MUX + 4 + 4 * 7,
+            slp_dis,
+            IO_MUX + 4 + 4 * 8,
+            slp_in,
+            GPIO + 0x74 + 4 * 4,
+            2 << 7, // FALL
+            GPIO + 0x74 + 4 * 5,
+            1 << 7, // RISE
+            GPIO + 0x74 + 4 * 6,
+            3 << 7, // ANY
+            GPIO + 0x74 + 4 * 7,
+            3 << 7, // ANY
+            GPIO + 0x74 + 4 * 8,
+            3 << 7, // ANY
+            GPIO + 0x4c,
+            0x1f0, // clear GPIO_STATUS bits 4..=8 before sleep
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            wake_ena,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8,
+            RTC_CNTL + sleep::SLP_TIMER0,
+            timer_2ms,
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x44, // GPIO_STATUS_REG
+            SAVE,
+        ]);
+        for pair in 0..16 {
+            program
+                .l32r(2, pair * 2)
+                .l32r(3, pair * 2 + 1)
+                .rri8(6, 3, 2, 0);
+        }
+        // After wake, read GPIO_STATUS_REG into SAVE.
+        program
+            .l32r(2, 32)
+            .rri8(2, 4, 2, 0)
+            .l32r(5, 33)
+            .rri8(6, 4, 5, 0)
+            .raw(&LOOP);
+
+        let image = program.image();
+        let mut chip = Esp32s3::new(
+            &[4, 5, 6, 7, 8],
+            program.entry(),
+            [(program.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.input(
+            Tick(0),
+            [(4, true), (5, true), (6, true), (7, true), (8, true)],
+        );
+
+        let limit = Tick(4_800_000);
+        let mut entered = None;
+        while let Some(halt) = chip.run_until(limit) {
+            if chip.sleeping.is_some() {
+                entered = Some(halt.at());
+                for pad in 4..=8 {
+                    assert_eq!(chip.drive(pad), PadDrive::PullDown, "pad {pad} asleep");
+                }
+                chip.input(
+                    halt.at(),
+                    [(4, false), (5, false), (6, false), (7, false), (8, false)],
+                );
+                assert_eq!(
+                    chip.load_word(GPIO + 0x44).unwrap() & 0x1f0,
+                    0,
+                    "sleep entry must latch no edge"
+                );
+                break;
+            }
+        }
+        let entered = entered.expect("expected sleep entry halt");
+
+        let wake = chip
+            .run_until(Tick(entered.0 + 4_800_000))
+            .expect("expected wake halt");
+        assert!(matches!(wake, Halt::Change { image: true, .. }));
+        assert!(chip.sleeping.is_none());
+        // Fast pins 4..=7 all come back high together; slow pin 8 stays low past wake.
+        chip.input(wake.at(), [(4, true), (5, true), (6, true), (7, true)]);
+        assert_eq!(chip.run_until(Tick(wake.at().0 + 10_000)), None);
+        assert_eq!(
+            chip.load_word(SAVE).unwrap() & 0x1f0,
+            1 << 8,
+            "fast pins 4..=7 latch nothing; slow pin 8 latches its falling edge"
+        );
+        // Clear GPIO8 status, then bring slow pin 8 back high -> latches its rising edge.
+        chip.soc.gpio.write(0x4c, 1 << 8).unwrap();
+        assert_eq!(chip.load_word(GPIO + 0x44).unwrap() & (1 << 8), 0);
+        chip.input(Tick(wake.at().0 + 20_000), [(8, true)]);
+        assert_eq!(
+            chip.load_word(GPIO + 0x44).unwrap() & (1 << 8),
+            1 << 8,
+            "slow pin 8 latches its rising edge when its net comes up"
+        );
+
+        // Part B: single slow pin stays low at wake, so the circuit calls NO chip.input() on wake.
+        // The deferred wake sense must still run before the core reads GPIO_STATUS / GPIO_PCPU_INT.
+        let mut slow_only = Program::new(&[
+            IO_MUX + 4 + 4 * 4,
+            slp_in,
+            GPIO + 0x74 + 4 * 4,
+            (2 << 7) | (1 << 13), // FALL | INT_ENA bit 0
+            GPIO + 0x4c,
+            1 << 4,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            wake_ena,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8,
+            RTC_CNTL + sleep::SLP_TIMER0,
+            timer_2ms,
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x44, // GPIO_STATUS_REG
+            GPIO + 0x5c, // GPIO_PCPU_INT_REG
+            SAVE,
+        ]);
+        for pair in 0..8 {
+            slow_only
+                .l32r(2, pair * 2)
+                .l32r(3, pair * 2 + 1)
+                .rri8(6, 3, 2, 0);
+        }
+        slow_only
+            .l32r(2, 16)
+            .rri8(2, 4, 2, 0)
+            .l32r(5, 18)
+            .rri8(6, 4, 5, 0)
+            .l32r(2, 17)
+            .rri8(2, 4, 2, 0)
+            .rri8(6, 4, 5, 4)
+            .raw(&LOOP);
+
+        let image = slow_only.image();
+        let mut chip = Esp32s3::new(
+            &[4],
+            slow_only.entry(),
+            [(slow_only.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.input(Tick(0), [(4, true)]);
+        let mut entered = None;
+        while let Some(halt) = chip.run_until(limit) {
+            if chip.sleeping.is_some() {
+                entered = Some(halt.at());
+                chip.input(halt.at(), [(4, false)]);
+                assert_eq!(chip.load_word(GPIO + 0x44).unwrap() & (1 << 4), 0);
+                break;
+            }
+        }
+        let entered = entered.expect("expected sleep entry halt");
+        let wake = chip
+            .run_until(Tick(entered.0 + 4_800_000))
+            .expect("expected wake halt");
+        assert!(matches!(wake, Halt::Change { image: true, .. }));
+        // Intentionally call NO chip.input() here (circuit reported no level change on wake).
+        assert_eq!(chip.run_until(Tick(wake.at().0 + 10_000)), None);
+        assert_eq!(
+            chip.load_word(SAVE).unwrap() & (1 << 4),
+            1 << 4,
+            "deferred sense must latch GPIO4 falling edge before core reads GPIO_STATUS"
+        );
+        assert_eq!(
+            chip.load_word(SAVE + 4).unwrap() & (1 << 4),
+            1 << 4,
+            "deferred sense must raise GPIO4 in GPIO_PCPU_INT before core runs"
         );
     }
 
