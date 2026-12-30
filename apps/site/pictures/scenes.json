@@ -16,32 +16,32 @@
     0.272
   ],
   "devkitc-lcd-st7789": [
-    0.2882,
+    0.2865,
     0.272
   ],
   "devkitc-oled-sh1106": [
-    0.2746,
+    0.2734,
     0.272
   ],
   "devkitc-rotary-encoder": [
-    0.3024,
-    0.272
+    0.32,
+    0.2717
   ],
   "devkitc-wifi-bmp280-poster": [
     0.295,
     0.272
   ],
   "devkitc-wifi-mqtt-relay": [
-    0.2847,
+    0.2518,
     0.272
   ],
   "devkitc-wifi-ntp-clock": [
     0.3618,
-    0.2717
+    0.2715
   ],
   "esp32-bmp280-oled": [
-    0.3529,
-    0.2714
+    0.3538,
+    0.272
   ],
   "esp32-button-led": [
     0.276,
@@ -56,7 +56,7 @@
     0.2712
   ],
   "esp32-wifi-mqtt-relay": [
-    0.2752,
+    0.2738,
     0.272
   ],
   "knob-dial": [
@@ -84,7 +84,7 @@
     0.272
   ],
   "nano-buzzer": [
-    0.2916,
+    0.2982,
     0.272
   ],
   "nano-dc-motor-mosfet": [
@@ -96,15 +96,15 @@
     0.272
   ],
   "nano-joystick": [
-    0.3412,
-    0.2714
+    0.3178,
+    0.272
   ],
   "nano-keypad": [
-    0.32,
-    0.2715
+    0.3243,
+    0.2719
   ],
   "nano-lcd-st7789": [
-    0.286,
+    0.2771,
     0.272
   ],
   "nano-lcd1602": [
@@ -124,7 +124,7 @@
     0.272
   ],
   "nano-max7219-matrix": [
-    0.1979,
+    0.198,
     0.272
   ],
   "nano-max7219-scroll": [
@@ -132,31 +132,39 @@
     0.272
   ],
   "nano-mpu6050": [
-    0.2918,
+    0.2925,
     0.272
   ],
   "nano-neopixel-ring": [
-    0.3564,
-    0.2715
+    0.3627,
+    0.2719
   ],
   "nano-neopixel-stick": [
     0.466,
     0.2713
   ],
   "nano-oled": [
-    0.3364,
-    0.2719
+    0.3404,
+    0.2715
   ],
   "nano-oled-sh1106": [
-    0.3627,
-    0.2718
+    0.3881,
+    0.2715
   ],
   "nano-pir": [
-    0.279,
+    0.2791,
+    0.272
+  ],
+  "nano-plant-light": [
+    0.3029,
+    0.272
+  ],
+  "nano-plant-monitor": [
+    0.2691,
     0.272
   ],
   "nano-relay-led": [
-    0.2791,
+    0.2777,
     0.272
   ],
   "nano-rgb-led": [
@@ -164,7 +172,11 @@
     0.272
   ],
   "nano-rotary-encoder": [
-    0.2941,
+    0.3176,
+    0.272
+  ],
+  "nano-sd-logger": [
+    0.2891,
     0.272
   ],
   "nano-servo-sweep": [
@@ -183,8 +195,16 @@
     0.2944,
     0.272
   ],
+  "nano-treasure-finder": [
+    0.4472,
+    0.2717
+  ],
   "nano-ultrasonic": [
     0.2929,
+    0.272
+  ],
+  "nano-water-alarm": [
+    0.2171,
     0.272
   ],
   "promini-cupboard-light": [
