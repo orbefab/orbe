@@ -655,7 +655,7 @@ impl Esp32s3 {
         self.start_over(After::DeepSleep(old, was.entered));
         self.dog = dog;
         self.soc.enter_sleep(Tick(0));
-        self.sleeping = Some(self.soc.sleep.asleep(Tick(0), true, was.takes));
+        self.sleeping = Some(self.soc.sleep.asleep(Tick(0), true, was.takes, None));
         self.drawn = self.load_at(Tick(0));
     }
 
@@ -1172,7 +1172,11 @@ impl Esp32s3 {
                 // and after the tick `try_enter_sleep` checked and settled every peripheral through.
                 let entered = asleep.entered.max(self.now()).max(self.closed);
                 if entered != asleep.entered {
-                    asleep = self.soc.sleep.asleep(entered, asleep.deep, asleep.takes);
+                    let wifi_wake = self.soc.wifi_wake();
+                    asleep = self
+                        .soc
+                        .sleep
+                        .asleep(entered, asleep.deep, asleep.takes, wifi_wake);
                 }
                 if asleep.deep {
                     self.down = Some(Down::Asleep(asleep));
@@ -4401,7 +4405,8 @@ mod tests {
             (0x00, false, 0, false),
             (0x24, false, 0, false),
             (0x28, true, 1 << 2, false),
-            (0x28, true, 1 << 10, true),
+            (0x28, true, 4 << 7 | 1 << 10, false),
+            (0x28, true, 1 << 11, true),
             (0xdc, true, 5 << 27, false),
             (0x80, false, 0, true),
         ] {
@@ -5147,9 +5152,9 @@ mod tests {
             (
                 "wakeup_source",
                 RTC_CNTL + sleep::WAKEUP_STATE,
-                (1 << 3 | 1 << 5) << 15,
+                (1 << 3 | 1 << 10) << 15,
                 "RTC_CNTL",
-                "wakeup_wifi",
+                "wakeup_bluetooth",
             ),
         ];
         for &(label, reg, val, block, setting) in cases {
@@ -5213,6 +5218,413 @@ mod tests {
             ),
             "active UART during sleep: got {halt:?}"
         );
+    }
+
+    /// `esp_sleep_enable_gpio_wakeup()` sets `RTC_GPIO_TRIG_EN` (`0x4`, TRM v1.8 Table 10.4-3,
+    /// p. 580; Register 10.13, p. 594). A configured digital or RTC pad wakes light sleep at its
+    /// level, rejects light sleep when already at that level with `LIGHT_SLP_REJECT_EN` (TRM v1.8
+    /// §10.4.5, p. 581; Register 10.24, p. 606), and deep sleep with `GPIO` stays refused.
+    #[test]
+    fn light_sleep_wakes_on_gpio_level_and_rejects_when_already_active() {
+        let gpio_wake = crate::sleep::GPIO << 15;
+        // 1. Digital-only GPIO38 (LOW_LEVEL) wakes light sleep when pulled low.
+        let mut program = Program::new(&[
+            IO_MUX + 4 + 4 * 38,
+            1 << 12 | 1 << 9, // GPIO function, FUN_IE
+            GPIO + 0x74 + 4 * 38,
+            4 << 7 | 1 << 10, // LOW_LEVEL | WAKEUP_ENABLE
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            gpio_wake,
+            RTC_CNTL + sleep::TIMER1,
+            0, // zero XTL/CK8M wait so wake is WAKEUP_DELAY_CYCLES
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8, // MIN_SLP_VAL = 2 slow cycles
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x04,
+            1 << 4, // mark wake on GPIO4
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13)] {
+            program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        program.raw(&LOOP);
+        let image = program.image();
+        let mut chip = Esp32s3::new(
+            &[4, 38],
+            program.entry(),
+            [(program.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.gpio.write(0x20, 1 << 4).unwrap();
+        chip.input(Tick(0), [(4, false), (38, true)]);
+        // Enter sleep and stay asleep while GPIO38 stays high.
+        let asleep_at = Tick(100_000);
+        assert_eq!(chip.run_until(asleep_at), None);
+        assert!(chip.sleeping.is_some(), "should still be in light sleep");
+        // Pull GPIO38 low -> wakes chip with SLP_WAKEUP_CAUSE == GPIO (0x4).
+        chip.input(asleep_at, [(38, false)]);
+        let halt = chip.run_until(Tick(asleep_at.0 + 200_000));
+        assert!(
+            matches!(halt, Some(Halt::Change { image: true, .. })),
+            "expected wake marker on GPIO4, got {halt:?}"
+        );
+        assert!(chip.sleeping.is_none());
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
+            Ok(crate::sleep::GPIO)
+        );
+
+        // 2. Reject light sleep immediately when GPIO38 is already low and reject is enabled.
+        let mut reject_prog = Program::new(&[
+            IO_MUX + 4 + 4 * 38,
+            1 << 12 | 1 << 9,
+            GPIO + 0x74 + 4 * 38,
+            4 << 7 | 1 << 10,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            gpio_wake,
+            RTC_CNTL + sleep::SLP_REJECT_CONF,
+            (1 << 30) | (crate::sleep::GPIO << 12),
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)] {
+            reject_prog.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        reject_prog.raw(&LOOP);
+        let image = reject_prog.image();
+        let mut chip = Esp32s3::new(
+            &[38],
+            reject_prog.entry(),
+            [(reject_prog.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.input(Tick(0), [(38, false)]);
+        assert_eq!(chip.run_until(c(500)), None);
+        assert!(chip.sleeping.is_none(), "sleep should have been rejected");
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_REJECT_CAUSE),
+            Ok(crate::sleep::GPIO)
+        );
+
+        // 3. RTC GPIO7 (HIGH_LEVEL) via RTC_GPIO_PIN7 wakes light sleep when pulled high.
+        let mut rtc_prog = Program::new(&[
+            RTC_CNTL + 0x484 + 4 * 7,
+            1 << 19 | 1 << 13, // MUX_SEL | FUN_IE
+            RTC_CNTL + 0x428 + 4 * 7,
+            5 << 7 | 1 << 10, // HIGH_LEVEL | WAKEUP_ENABLE
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            gpio_wake,
+            RTC_CNTL + sleep::TIMER1,
+            0,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x04,
+            1 << 4,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13)] {
+            rtc_prog.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        rtc_prog.raw(&LOOP);
+        let image = rtc_prog.image();
+        let mut chip = Esp32s3::new(
+            &[4, 7],
+            rtc_prog.entry(),
+            [(rtc_prog.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.gpio.write(0x20, 1 << 4).unwrap();
+        chip.input(Tick(0), [(4, false), (7, false)]);
+        assert_eq!(chip.run_until(asleep_at), None);
+        assert!(chip.sleeping.is_some());
+        chip.input(asleep_at, [(7, true)]);
+        let halt = chip.run_until(Tick(asleep_at.0 + 200_000));
+        assert!(matches!(halt, Some(Halt::Change { image: true, .. })));
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
+            Ok(crate::sleep::GPIO)
+        );
+
+        // 4. Deep sleep with GPIO wakeup stays refused as wakeup_gpio.
+        let mut deep_prog = Program::new(&[
+            RTC_CNTL + sleep::DIG_PWC,
+            1 << 31,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            gpio_wake,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5)] {
+            deep_prog.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        deep_prog.raw(&LOOP);
+        let mut chip = deep_prog.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.boots_again = true;
+        let halt = chip.run_until(c(500));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("RTC_CNTL", "wakeup_gpio"), _)
+                ))
+            ),
+            "deep sleep GPIO wakeup should be refused, got {halt:?}"
+        );
+    }
+
+    /// `esp_sleep_enable_wifi_wakeup()` sets `RTC_WIFI_TRIG_EN` (`0x20`, TRM v1.8 Table 10.4-3,
+    /// p. 580). In light sleep without an armed TBTT SoC wakeup, Wi-Fi never wakes the chip and
+    /// the timer wakes it; when TBTT 0 is armed with `TBTT_SOC_WAKEUP` (`0x6003_5028` bit 29),
+    /// TBTT wakes the chip with cause `0x20`. Deep sleep with `WIFI` stays refused.
+    #[test]
+    fn light_sleep_with_wifi_wakeup_sleeps_until_timer_or_tbtt_and_refuses_deep_sleep() {
+        const WIFI_WAKE: u32 = 1 << 5;
+        // 1. No Wi-Fi associated / no radio: light sleep with WIFI | TIMER wakes by timer.
+        let mut program = Program::new(&[
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            (crate::sleep::TIMER | WIFI_WAKE) << 15,
+            RTC_CNTL + sleep::TIMER1,
+            0,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8,
+            RTC_CNTL + sleep::SLP_TIMER0,
+            20,
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x04,
+            1 << 4,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13)] {
+            program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        program.raw(&LOOP);
+        let image = program.image();
+        let mut chip = Esp32s3::new(
+            &[4],
+            program.entry(),
+            [(program.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.gpio.write(0x20, 1 << 4).unwrap();
+        let halt = chip.run_until(Tick(500_000));
+        assert!(
+            matches!(halt, Some(Halt::Change { image: true, .. })),
+            "expected timer wake marker on GPIO4, got {halt:?}"
+        );
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
+            Ok(crate::sleep::TIMER)
+        );
+
+        // 2. Armed TBTT 0 with TBTT_SOC_WAKEUP wakes light sleep before a distant timer.
+        let mut tbtt_prog = Program::new(&[
+            0x6003_5020, // TBTT start = 0
+            0,
+            0x6003_500c, // latch TBTT 0 start
+            1 << 8,
+            0x6003_5030, // interval = 1 TU (1024 us), ahead = 24 us -> TBTT at 1000 us
+            1 | (24 << 16),
+            0x6003_5028, // TSF0_ON | TBTT_SOC_WAKEUP | TSF0_MODE | TBTT_ON
+            1 << 31 | 1 << 29 | 3 << 27 | 1 << 26,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            (crate::sleep::TIMER | WIFI_WAKE) << 15,
+            RTC_CNTL + sleep::TIMER1,
+            0,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8,
+            RTC_CNTL + sleep::SLP_TIMER0,
+            13_600, // ~100 ms (much later than 1 ms TBTT)
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+            GPIO + 0x04,
+            1 << 4,
+        ]);
+        for k in (0..22).step_by(2) {
+            tbtt_prog.l32r(2, k).l32r(3, k + 1).rri8(6, 3, 2, 0);
+        }
+        tbtt_prog.raw(&LOOP);
+        let image = tbtt_prog.image();
+        let mut chip = Esp32s3::new(
+            &[4],
+            tbtt_prog.entry(),
+            [(tbtt_prog.base, image.as_slice())],
+            None,
+        );
+        chip.use_radio();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.gpio.write(0x20, 1 << 4).unwrap();
+        let halt = chip.run_until(Tick(2_000_000)); // ~4.2 ms
+        assert!(
+            matches!(halt, Some(Halt::Change { image: true, .. })),
+            "expected Wi-Fi TBTT wake marker on GPIO4, got {halt:?}"
+        );
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
+            Ok(WIFI_WAKE)
+        );
+
+        // 3. Deep sleep with WIFI wakeup stays refused as wakeup_wifi (TRM v1.8 Table 10.4-3).
+        let mut deep_prog = Program::new(&[
+            RTC_CNTL + sleep::DIG_PWC,
+            1 << 31,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            WIFI_WAKE << 15,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5)] {
+            deep_prog.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        deep_prog.raw(&LOOP);
+        let mut chip = deep_prog.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.boots_again = true;
+        let halt = chip.run_until(c(500));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("RTC_CNTL", "wakeup_wifi"), _)
+                ))
+            ),
+            "deep sleep WIFI wakeup should be refused, got {halt:?}"
+        );
+    }
+
+    /// While `SYSTEM_UART2_RST` holds UART2 in reset (TRM v1.8 §17.3.5, p. 826; Register 17.7,
+    /// p. 834), stores to UART2 registers stay ignored. In particular, an IDF light-sleep
+    /// `suspend_uarts`/`resume_uarts` sequence that writes `UART_FLOW_CONF_REG` around an
+    /// intervening `SYSTEM_PERIP_RST_EN1_REG` write must not trip `UART2 sw_flow`.
+    #[test]
+    fn uart2_held_in_reset_ignores_light_sleep_flow_writes_after_rst_en1_write() {
+        const UART2_FLOW: u32 = 0x6002_e034;
+        let mut program = Program::new(&[
+            SYSTEM + 0x1c, // CLK_EN1: clear UART2_CLK_EN (bit 9)
+            1 << 10,
+            SYSTEM + 0x24, // RST_EN1: hold UART2_RST (bit 9)
+            1 << 9,
+            SYSTEM + 0x18, // CLK_EN0: enable RMT_CLK_EN (bit 9)
+            0xf9c1_e06f | 1 << 9,
+            UART2_FLOW, // uart_ll_force_xoff: write 0, then 9 (SW_FLOW_CON_EN | FORCE_XOFF)
+            0,
+            9,
+            1 << 9, // wake writes RST_EN1 while UART2_RST stays set
+            4,      // uart_ll_force_xon: clears FORCE_XOFF (0), sets FORCE_XON (4), clears (0)
+        ]);
+        // Configure gates: UART2 unclocked & held in reset, RMT clocked.
+        program.l32r(2, 0).l32r(3, 1).rri8(6, 3, 2, 0);
+        program.l32r(2, 2).l32r(3, 3).rri8(6, 3, 2, 0);
+        program.l32r(2, 4).l32r(3, 5).rri8(6, 3, 2, 0);
+        // suspend_uarts -> uart_ll_force_xoff(2)
+        program.l32r(2, 6).l32r(3, 7).rri8(6, 3, 2, 0);
+        program.l32r(3, 8).rri8(6, 3, 2, 0);
+        // wake writes RST_EN1 with UART2_RST still set
+        program.l32r(2, 2).l32r(3, 9).rri8(6, 3, 2, 0);
+        // resume_uarts -> uart_ll_force_xon(2): reads 0, writes 0, writes 4, writes 0
+        program.l32r(2, 6).l32r(3, 7).rri8(6, 3, 2, 0);
+        program.l32r(3, 10).rri8(6, 3, 2, 0);
+        program.l32r(3, 7).rri8(6, 3, 2, 0);
+        program.raw(&LOOP);
+        let mut chip = program.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        assert_eq!(chip.run_until(c(500)), None);
+        assert_eq!(chip.load_word(UART2_FLOW), Ok(0));
+    }
+
+    /// A 100 us low pulse wakes light sleep by `GPIO` level (TRM v1.8 Register 6.18, p. 507;
+    /// Register 6.51, p. 520; Table 10.4-3, p. 580). Because wakeup waits `XTL_BUF_WAIT` +
+    /// `CK8M_WAIT` + `WAKEUP_DELAY_CYCLES` on `RC_SLOW_CLK` (Register 10.8, p. 591), the pulse
+    /// ends before the CPU resumes, so `GPIO_IN_REG` (live input, §6.4.4 p. 476; Register 6.16,
+    /// p. 506) reads high right after wake, whereas a held low level still reads low.
+    #[test]
+    fn short_low_pulse_wakes_light_sleep_and_reads_high_after_wake() {
+        const SAVE: u32 = 0x3fcb_0000;
+        let run_case = |hold_low: bool| -> (u32, u32) {
+            let mut program = Program::new(&[
+                IO_MUX + 4 + 4 * 7,
+                1 << 12 | 1 << 9 | 1 << 8, // GPIO function, FUN_IE | FUN_WPU
+                GPIO + 0x74 + 4 * 7,
+                4 << 7 | 1 << 10, // LOW_LEVEL | WAKEUP_ENABLE
+                RTC_CNTL + 0x428 + 4 * 7,
+                4 << 7 | 1 << 10, // RTC_GPIO_PIN7 LOW_LEVEL | WAKEUP_ENABLE
+                RTC_CNTL + sleep::WAKEUP_STATE,
+                crate::sleep::GPIO << 15,
+                RTC_CNTL + sleep::TIMER5,
+                2 << 8, // MIN_SLP_VAL = 2 slow cycles (~15 us)
+                RTC_CNTL + sleep::STATE0,
+                1 << 31, // default TIMER1: XTL_BUF_WAIT=80, CK8M_WAIT=16 -> ~735 us wake latency
+                GPIO + 0x3c, // GPIO_IN_REG
+                SAVE,
+                GPIO + 0x04, // mark wake on GPIO4
+                1 << 4,
+            ]);
+            for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11)] {
+                program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+            }
+            // Immediately after wake: read GPIO_IN_REG into SAVE, then drive GPIO4 high.
+            program
+                .l32r(2, 12)
+                .rri8(2, 4, 2, 0)
+                .l32r(5, 13)
+                .rri8(6, 4, 5, 0)
+                .l32r(2, 14)
+                .l32r(3, 15)
+                .rri8(6, 3, 2, 0)
+                .raw(&LOOP);
+            let image = program.image();
+            let mut chip = Esp32s3::new(
+                &[4, 7],
+                program.entry(),
+                [(program.base, image.as_slice())],
+                None,
+            );
+            chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+            chip.soc.gpio.write(0x20, 1 << 4).unwrap();
+            chip.input(Tick(0), [(4, false), (7, true)]);
+            let t_low = Tick(48_000); // 100 us (past MIN_SLP_VAL)
+            // Enabling `FUN_WPU` on netted GPIO7 emits one drive-image change before sleep.
+            assert!(matches!(
+                chip.run_until(t_low),
+                Some(Halt::Change { image: true, .. })
+            ));
+            assert_eq!(chip.run_until(t_low), None);
+            assert!(chip.sleeping.is_some());
+            chip.input(t_low, [(7, false)]);
+            let t_high = Tick(t_low.0 + 48_000); // 100 us pulse width
+            if !hold_low {
+                assert_eq!(chip.run_until(t_high), None);
+                assert!(
+                    chip.sleeping.is_some(),
+                    "still waiting on XTL/CK8M wake delay"
+                );
+                chip.input(t_high, [(7, true)]);
+            }
+            let halt = chip.run_until(Tick(t_low.0 + 960_000)); // +2 ms
+            assert!(
+                matches!(halt, Some(Halt::Change { at, image: true, .. }) if at > t_high),
+                "expected wake after pulse ended, got {halt:?}"
+            );
+            assert_eq!(chip.unmodeled().count(), 0);
+            let cause = chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE).unwrap();
+            let gpio_in = chip.load_word(SAVE).unwrap();
+            (cause, (gpio_in >> 7) & 1)
+        };
+        // Short 100 us pulse: wakes by GPIO, reads HIGH (1) when CPU resumes ~735 us later.
+        assert_eq!(run_case(false), (crate::sleep::GPIO, 1));
+        // Held low level: wakes by GPIO, reads LOW (0) when CPU resumes.
+        assert_eq!(run_case(true), (crate::sleep::GPIO, 0));
     }
 
     #[test]

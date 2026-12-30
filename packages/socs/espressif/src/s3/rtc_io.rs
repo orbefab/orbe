@@ -44,6 +44,10 @@ pub(crate) const PINS: std::ops::Range<u32> = 0x428..0x480;
 pub(crate) const WORDS: std::ops::Range<u32> = 0x484..0x4dc;
 const BITS_SHIFT: u32 = 10;
 const PAD_DRIVER: u32 = 1 << 2;
+/// `RTC_GPIO_PINn_INT_TYPE` (`[9:7]`) and `RTC_GPIO_PINn_WAKEUP_ENABLE` (bit 10) for light-sleep
+/// GPIO wakeup (ESP32-S3 TRM v1.8, Register 6.51, p. 520).
+const INT_TYPE: u32 = 0x7 << 7;
+const WAKEUP_ENABLE: u32 = 1 << 10;
 const DRV: u32 = 0x3 << 29;
 const PULL_DOWN: u32 = 1 << 28;
 const PULL_UP: u32 = 1 << 27;
@@ -52,7 +56,7 @@ const FUN_SEL: u32 = 0x3 << 17;
 const FUN_IE: u32 = 1 << 13;
 /// The bits of a pad's word that the model runs. `DRV` has the strength it has on the digital side.
 pub(crate) const WORD_RUN: u32 = DRV | PULL_DOWN | PULL_UP | MUX_SEL | FUN_IE;
-pub(crate) const PIN_RUN: u32 = PAD_DRIVER;
+pub(crate) const PIN_RUN: u32 = PAD_DRIVER | INT_TYPE | WAKEUP_ENABLE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RtcIo {
@@ -168,6 +172,11 @@ impl RtcIo {
     /// Whether the RTC reads `pad`, which it has.
     pub(crate) fn listens(&self, pad: usize) -> bool {
         self.words[pad] & FUN_IE != 0
+    }
+
+    /// `RTC_GPIO_PINn_REG` for RTC pad `pad` (`0..22`).
+    pub(crate) fn pin(&self, pad: usize) -> u32 {
+        self.pins[pad]
     }
 
     /// The pad `RTC_IO_EXT_WAKEUP0_REG` picks for `ext0`.

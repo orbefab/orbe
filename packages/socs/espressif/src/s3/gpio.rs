@@ -417,13 +417,46 @@ impl Gpio {
         select & if high { inputs } else { !inputs }
     }
 
-    /// The chip falls asleep at `now` and wakes by the RTC pads of `select`, and with `ext0` by its
-    /// pad, which reads each of them from there on.
-    pub(crate) fn watched_asleep(&mut self, now: Tick, ext0: bool, select: u32) {
+    /// Whether any pad stands at the level that `GPIO_PINn_REG` (ESP32-S3 TRM v1.8, Register 6.18,
+    /// p. 507) or `RTC_GPIO_PINn_REG` (Register 6.51, p. 520) configured to wake the chip from
+    /// light sleep.
+    pub(crate) fn wakes_light_sleep(&self) -> bool {
+        let stands = |word: u32, pad: usize, on: bool| {
+            let high = on && self.level(pad);
+            word & WAKEUP_ENABLE != 0
+                && match word >> INT_TYPE_SHIFT & 0x7 {
+                    4 => !high,
+                    5 => high,
+                    _ => false,
+                }
+        };
+        (0..PADS).any(|pad| {
+            let on = self.listens(pad) != [false; 2];
+            stands(self.pin[pad], pad, on) || (pad < 22 && stands(self.rtc.pin(pad), pad, on))
+        })
+    }
+
+    /// The pads configured for level-triggered light-sleep GPIO wakeup, one bit each.
+    fn gpio_wakeup_pads(&self) -> u64 {
+        let armed =
+            |word: u32| word & WAKEUP_ENABLE != 0 && matches!(word >> INT_TYPE_SHIFT & 0x7, 4 | 5);
+        (0..PADS)
+            .filter(|&pad| armed(self.pin[pad]) || (pad < 22 && armed(self.rtc.pin(pad))))
+            .fold(0, |bits, pad| bits | 1 << pad)
+    }
+
+    /// The chip falls asleep at `now` and wakes by the RTC pads of `select`, with `ext0` by its
+    /// pad, and with `gpio` by any pad armed for light-sleep GPIO wakeup, which reads each of them
+    /// from there on.
+    pub(crate) fn watched_asleep(&mut self, now: Tick, ext0: bool, select: u32, gpio: bool) {
         let ext0 = if ext0 { 1 << self.rtc.ext0() } else { 0 };
-        for pad in 0..22 {
-            let watched = (u64::from(select) | ext0) & self.prev_off;
-            if watched >> pad & 1 != 0 && self.off_reads[pad].is_none() {
+        let wake_gpio = if gpio { self.gpio_wakeup_pads() } else { 0 };
+        let watched = (u64::from(select) | ext0 | wake_gpio) & self.prev_off;
+        let mut pads = watched;
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as usize;
+            pads &= pads - 1;
+            if self.off_reads[pad].is_none() {
                 self.off_reads[pad] = Some(now);
             }
         }
@@ -620,9 +653,8 @@ impl Gpio {
                 if Trigger::of(value).is_none() {
                     return Err("pin_int_type");
                 }
-                if value & WAKEUP_ENABLE != 0 {
-                    return Err("pin_wakeup");
-                }
+                // `GPIO_PINn_WAKEUP_ENABLE` (bit 10, TRM v1.8, Register 6.18, p. 507) stays in
+                // `PIN_BITS` and wakes the chip from light sleep when `RTC_GPIO_TRIG_EN` is set.
                 self.pin[n] = value & PIN_BITS;
                 let bit = 1 << n;
                 self.enabled = (self.enabled & !bit) | u64::from(value >> INT_ENA_SHIFT & 1) << n;
