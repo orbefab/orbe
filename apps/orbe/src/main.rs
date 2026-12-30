@@ -709,7 +709,7 @@ pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Fl
         "--edges" => name == "step" || name == "pause",
         "--art" => name == "get",
         "--out" => name == "get" || name == "step",
-        "--screen" => name == "step",
+        "--screen" | "--chip-time" => name == "step",
         _ => {
             flag.starts_with("--session=")
                 || (name == "step" || name == "pause") && flag.starts_with("--edges=")

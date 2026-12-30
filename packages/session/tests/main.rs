@@ -7,6 +7,7 @@
 
 mod buzzer;
 mod catalog_roles;
+mod chip_time;
 mod currents;
 mod declared_inputs;
 mod ds3231;
