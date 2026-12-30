@@ -868,7 +868,6 @@ impl Soc {
                 match offset {
                     pins::STRAP => Some(self.pins.latch_straps()?),
                     pins::IN | pins::IN1 => {
-                        self.pins.looked(now, offset == pins::IN1);
                         let [buses, sends] = [
                             self.buses.hidden(&self.pins, now),
                             self.outputs.hidden(&self.pins),
@@ -1765,5 +1764,41 @@ impl Bus for CoreBus<'_> {
             return !self.soc.flash.is_busy(self.soc.tick(now));
         }
         matches!(memory::place(addr), Some(Place::Sram(_))) || memory::ROM.contains(&addr)
+    }
+
+    #[inline]
+    fn tracks_load(&self, addr: u32) -> bool {
+        blocks::register(addr).is_some_and(|r| {
+            let w = r & !3;
+            (w == pins::GPIO + pins::IN || w == pins::GPIO + pins::IN1)
+                && self.soc.pins.has_unread(w == pins::GPIO + pins::IN1)
+        })
+    }
+
+    fn note_kept(&mut self, now: Cycle, addr: u32, kept: u32) {
+        if let Some(r) = blocks::register(addr) {
+            let tick = self.soc.stamp(now);
+            self.soc
+                .pins
+                .looked(tick, (r & !3) == pins::GPIO + pins::IN1, kept);
+        }
+    }
+
+    fn peek_word(&self, addr: u32) -> Option<u32> {
+        if let Some(place) = memory::place(addr) {
+            return Some(self.soc.memory.read(place, Width::Word));
+        }
+        if memory::ROM.contains(&addr) {
+            return self.soc.memory.rom_code(addr);
+        }
+        if let Some(word) = self.soc.memory.rom(self.step.core, addr, Width::Word) {
+            return Some(word);
+        }
+        if (flash::DATA.contains(&addr) || flash::CODE.contains(&addr))
+            && self.soc.dport.reads_flash(self.step.core, addr)
+        {
+            return self.soc.flash.word(self.step.core, addr);
+        }
+        None
     }
 }

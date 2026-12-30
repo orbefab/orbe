@@ -204,4 +204,20 @@ pub trait Bus {
     fn take_wait_cycles(&mut self) -> u64 {
         0
     }
+
+    /// Whether a load from `addr` should report which bits of its aligned word the following
+    /// instructions keep via [`Bus::note_kept`]. The default is `false`.
+    #[inline]
+    fn tracks_load(&self, _addr: u32) -> bool {
+        false
+    }
+
+    /// Reports which bits of the aligned word containing `addr` were kept by instructions
+    /// following a load at `now`.
+    fn note_kept(&mut self, _now: Cycle, _addr: u32, _kept: u32) {}
+
+    /// Side-effect-free read of the aligned word at `addr`, for instruction and literal look-ahead.
+    fn peek_word(&self, addr: u32) -> Option<u32> {
+        self.ram_word(addr)
+    }
 }

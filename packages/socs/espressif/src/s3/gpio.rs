@@ -468,22 +468,30 @@ impl Gpio {
         })
     }
 
-    /// The GPIO block register at `offset`, a multiple of 4, or `None` for one not kept.
-    /// Records reads of `GPIO_IN` and `GPIO_IN1` on netted floating inputs at `now`.
-    pub(crate) fn read_at(&mut self, now: Tick, offset: u32) -> Option<u32> {
-        let value = self.read(offset)?;
-        if let Some(Reg::In(k)) = Self::reg(offset) {
-            let bank = (u64::from(u32::MAX) << (32 * k)) & ((1u64 << PADS) - 1);
-            let mut pads = self.prev_off & bank;
-            while pads != 0 {
-                let pad = pads.trailing_zeros() as usize;
-                pads &= pads - 1;
-                if self.io_mux[pad] & FUN_IE != 0 && self.off_reads[pad].is_none() {
-                    self.off_reads[pad] = Some(now);
-                }
+    /// Whether any netted pad in bank `bank` (0 = 0..32, 1 = 32..PADS) is off, listening, and not
+    /// yet marked read in this stretch.
+    pub(crate) fn has_unread(&self, bank: usize) -> bool {
+        let mut pads = self.prev_off & ((u64::from(u32::MAX) << (32 * bank)) & BITS);
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as usize;
+            pads &= pads - 1;
+            if self.io_mux[pad] & FUN_IE != 0 && self.off_reads[pad].is_none() {
+                return true;
             }
         }
-        Some(value)
+        false
+    }
+
+    /// Marks the off, listening netted pads of bank `bank` selected by `kept` as read at `now`.
+    pub(crate) fn note_in_read(&mut self, now: Tick, bank: usize, kept: u32) {
+        let mut pads = self.prev_off & ((u64::from(kept) << (32 * bank)) & BITS);
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as usize;
+            pads &= pads - 1;
+            if self.io_mux[pad] & FUN_IE != 0 && self.off_reads[pad].is_none() {
+                self.off_reads[pad] = Some(now);
+            }
+        }
     }
 
     /// Writes a GPIO block register at `now`, updating floating-input read tracking.
@@ -1497,24 +1505,32 @@ mod tests {
         let mut gpio = Gpio::new(&[4, 40]);
 
         // With FUN_IE off at reset, reading GPIO_IN / GPIO_IN1 does not record a floating read.
-        assert_eq!(gpio.read_at(Tick(10), 0x3c), Some(GPIO0_UP));
-        assert_eq!(gpio.read_at(Tick(11), 0x40), Some(0));
+        assert!(!gpio.has_unread(0));
+        assert!(!gpio.has_unread(1));
+        gpio.note_in_read(Tick(10), 0, u32::MAX);
+        gpio.note_in_read(Tick(11), 1, u32::MAX);
         assert_eq!(gpio.off_read(4), None);
         assert_eq!(gpio.off_read(40), None);
 
         // Enable FUN_IE on GPIO4 with pull-up enabled -> reading GPIO_IN does not count.
         gpio.write_io_mux_at(Tick(20), 0x4 + 4 * 4, GPIO_FUNC | FUN_IE | FUN_WPU)
             .unwrap();
-        assert_eq!(gpio.read_at(Tick(25), 0x3c), Some(GPIO0_UP));
+        assert!(!gpio.has_unread(0));
+        gpio.note_in_read(Tick(25), 0, u32::MAX);
         assert_eq!(gpio.off_read(4), None);
 
-        // Drop pull-up -> pad turns Off; first GPIO_IN read records Tick(40).
+        // Drop pull-up -> pad turns Off; reading another bit leaves GPIO4 unread; reading GPIO4
+        // records Tick(40).
         gpio.write_io_mux_at(Tick(30), 0x4 + 4 * 4, GPIO_FUNC | FUN_IE)
             .unwrap();
-        assert_eq!(gpio.read_at(Tick(40), 0x3c), Some(GPIO0_UP));
+        assert!(gpio.has_unread(0));
+        gpio.note_in_read(Tick(35), 0, 1 << 5);
+        assert_eq!(gpio.off_read(4), None);
+        gpio.note_in_read(Tick(40), 0, 1 << 4);
         assert_eq!(gpio.off_read(4), Some(Tick(40)));
+        assert!(!gpio.has_unread(0));
         // Later read in the same Off stretch keeps the first tick.
-        assert_eq!(gpio.read_at(Tick(50), 0x3c), Some(GPIO0_UP));
+        gpio.note_in_read(Tick(50), 0, u32::MAX);
         assert_eq!(gpio.off_read(4), Some(Tick(40)));
 
         // Driving the pad keeps the read from the stretch that just ended.
@@ -1524,13 +1540,14 @@ mod tests {
         // Returning to Off clears the old stretch's read until a new read occurs.
         gpio.write_at(Tick(70), 0x28, 1 << 4).unwrap();
         assert_eq!(gpio.off_read(4), None);
-        assert_eq!(gpio.read_at(Tick(80), 0x3c), Some(GPIO0_UP));
+        gpio.note_in_read(Tick(80), 0, 1 << 4);
         assert_eq!(gpio.off_read(4), Some(Tick(80)));
 
         // High bank GPIO40 (GPIO_IN1 at 0x40) tracks independently.
         gpio.write_io_mux_at(Tick(90), 0x4 + 4 * 40, GPIO_FUNC | FUN_IE)
             .unwrap();
-        assert_eq!(gpio.read_at(Tick(95), 0x40), Some(0));
+        assert!(gpio.has_unread(1));
+        gpio.note_in_read(Tick(95), 1, 1 << (40 - 32));
         assert_eq!(gpio.off_read(40), Some(Tick(95)));
     }
 }

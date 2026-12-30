@@ -10,6 +10,7 @@ use crate::decode::{Decoded, Insn, Op};
 use crate::special::{Access, CCOMPARE, EPC, EPS, Sr};
 
 mod decodes;
+mod keeps;
 mod options;
 mod pass;
 mod ram;
@@ -1454,35 +1455,26 @@ impl<C: Config> Core<C> {
                 self.refetch = true;
             }
 
-            Op::L8UI => {
-                let value =
-                    self.load(bus, insn.op, self.a(f[1]).wrapping_add(f[2]), Width::Byte)?;
-                self.set_a(f[0], value);
-            }
-            Op::L16UI => {
-                let value =
-                    self.load(bus, insn.op, self.a(f[1]).wrapping_add(f[2]), Width::Half)?;
-                self.set_a(f[0], value);
-            }
-            Op::L16SI => {
-                let value =
-                    self.load(bus, insn.op, self.a(f[1]).wrapping_add(f[2]), Width::Half)?;
-                self.set_a(f[0], value as i16 as u32);
-            }
             // Both chips' `core-isa.h` set `XCHAL_UNALIGNED_LOAD_HW` and `XCHAL_UNALIGNED_STORE_HW`
             // (classic lines 173-174, S3 lines 204-205). That Hardware Alignment Option builds on
             // the Unaligned Exception Option and does not list `l32e` or `s32e` among the ops that
             // may still raise `LoadStoreAlignmentCause` (4.6, p 168), so they split as `l32i` and
             // `s32i` do.
-            Op::L32I | Op::L32I_N | Op::L32E => {
-                let value =
-                    self.load(bus, insn.op, self.a(f[1]).wrapping_add(f[2]), Width::Word)?;
+            Op::L8UI | Op::L16UI | Op::L16SI | Op::L32I | Op::L32I_N | Op::L32E | Op::L32AI => {
+                let width = match insn.op {
+                    Op::L8UI => Width::Byte,
+                    Op::L16UI | Op::L16SI => Width::Half,
+                    _ => Width::Word,
+                };
+                let addr = self.a(f[1]).wrapping_add(f[2]);
+                let value = self.load(bus, insn.op, addr, width)?;
+                let value = if insn.op == Op::L16SI {
+                    value as i16 as u32
+                } else {
+                    value
+                };
                 self.set_a(f[0], value);
-            }
-            Op::L32AI => {
-                let value =
-                    self.load(bus, insn.op, self.a(f[1]).wrapping_add(f[2]), Width::Word)?;
-                self.set_a(f[0], value);
+                self.note_load(bus, addr, width, insn.op == Op::L16SI, f[0], next);
             }
             Op::L32R => {
                 if self.sr[Sr::Litbase as usize] & 1 != 0 {

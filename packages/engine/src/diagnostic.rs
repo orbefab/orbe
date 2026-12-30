@@ -1852,8 +1852,10 @@ pub enum Diagnostic {
     ///   is off and its digital input is on and the instructions after it keep the pin's bit, and
     ///   for as long as an enabled `INTn` or pin-change interrupt watches it with its drive off. A pin
     ///   whose digital input is off, `PC6` while it is `RESET` or a pin `DIDR0` turns off, is not
-    ///   read. On an ESP32 or an ESP32-S3 a load of `GPIO_IN_REG` counts for every pad of its bank
-    ///   that is off, whatever the firmware keeps. A chip on the [contract](mcu.md) that says
+    ///   read. On an ESP32 or an ESP32-S3 a load of `GPIO_IN_REG` or `GPIO_IN1_REG` counts for
+    ///   the off, input-enabled pads whose bits the following instructions keep, or every pad of
+    ///   its bank when the look-ahead does not settle which bits are kept. A chip on the
+    ///   [contract](mcu.md) that says
     ///   nothing reads no pin. The engine asks the
     ///   copy of the core it runs ahead, which has always reached the step, since a landing commits
     ///   only a core that stops there. That copy is past no change of its drive but the one at its
