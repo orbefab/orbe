@@ -3189,6 +3189,10 @@ impl DiodeLoad {
         change: Option<Time>,
         clamp: &FloorClamp,
     ) -> bool {
+        // Above its floor on both ends a clamp has no charge to add and none to drop.
+        if !under && !self.under && step.last.is_some() {
+            return false;
+        }
         let amps = match clamp {
             FloorClamp::None => return under,
             FloorClamp::Diode { .. } => package_diode::amps(volts),
