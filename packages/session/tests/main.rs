@@ -16,6 +16,7 @@ mod esp32s3;
 mod esp32s3_devkit;
 mod esp32s3_stock;
 mod files;
+mod gps;
 mod kit_keypad;
 mod kit_rgb_ring_joystick;
 mod kit_tmp36;

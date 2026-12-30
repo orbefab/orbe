@@ -241,7 +241,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
 }
 
 #[test]
-fn gate3_refuses_out_of_range_off_step_and_bad_syntax_with_codes() {
+fn gate3_refuses_out_of_range_and_bad_syntax_with_codes() {
     let mut live = opened();
     let refused = |live: &mut Live, line: &str| {
         let reply = live.run(&command(line));
@@ -260,12 +260,8 @@ fn gate3_refuses_out_of_range_off_step_and_bad_syntax_with_codes() {
     assert_eq!(code, Code::Value);
     assert!(msg.contains("at least 0.02 m and at most 4 m"), "{msg}");
 
-    let (code, msg) = refused(&mut live, "set @sensor.distance 0.025");
-    assert_eq!(code, Code::Value);
-    assert!(
-        msg.contains("moves in steps of 0.01 m from 0.02 m"),
-        "{msg}"
-    );
+    // Its `step` of 1 cm is the slider's, so a value between two of them is taken.
+    ok(&mut live, "set @sensor.distance 0.025");
 
     let (code, _) = refused(&mut live, "set @sensor.distance far");
     assert_eq!(code, Code::Usage);
@@ -327,10 +323,15 @@ fn reads_and_viewer_scene_order_by_device_inputs_and_deduplicate_composites() {
     let frame = &feed.now(&live, None)[0];
     assert_eq!(frame["params"], json!([0.5, 0.0, 0.5, 0.0, 2.0, 1.0]));
 
-    // Viewer off-step refusal returns `value` code.
-    let (reply, msg) = viewer::answer(
+    // A value between two of the slider's steps is taken, and one out of range is refused.
+    let (reply, _) = viewer::answer(
         &mut live,
         r#"{"id": 3, "cmd": "set", "ref": "@wrap.distance", "value": 2.005}"#,
+    );
+    assert!(reply.ok(), "{}", reply.text());
+    let (reply, msg) = viewer::answer(
+        &mut live,
+        r#"{"id": 4, "cmd": "set", "ref": "@wrap.distance", "value": 5}"#,
     );
     assert!(!reply.ok());
     assert_eq!(msg["reply"]["error"]["code"], "value");

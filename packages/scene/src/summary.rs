@@ -635,8 +635,9 @@ fn base_unit(value: f64, unit: &str) -> (f64, &str) {
 }
 
 pub fn si_amount(value: f64, unit: &str) -> String {
-    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
-    if unit.contains(['*', '/', '^']) || unit == "1" {
+    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit, and no one says
+    // `mdeg`.
+    if unit.contains(['*', '/', '^']) || matches!(unit, "1" | "deg") {
         let plain = if value == 0.0 || (1e-3..1e4).contains(&value.abs()) {
             let digits = 3 - libm::log10(value.abs()).floor().max(-4.0) as i32;
             let text = format!("{:.*}", digits.max(0) as usize, value);
@@ -742,7 +743,15 @@ pub fn param_sentence(param: &Param) -> String {
             text.push_str(&format!("{joint} below {}", below.sentence(None)));
         }
         if let Some(step) = &param.step {
-            text.push_str(&format!(", step {}", step.sentence(param.unit.as_deref())));
+            // Only a count is held to its step. A quantity takes any value, and a slider the step.
+            let what = match param.unit.as_deref() {
+                Some("1") | None => "step",
+                Some(_) => "slider step",
+            };
+            text.push_str(&format!(
+                ", {what} {}",
+                step.sentence(param.unit.as_deref())
+            ));
         }
         text
     };
