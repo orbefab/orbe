@@ -21,6 +21,7 @@ use crate::name::{Name, Ref};
 
 use crate::run_folder::Observations;
 use crate::serial::{Serial as Delivered, SerialByte};
+use repeat::Repeated;
 
 use crate::RunStats;
 use crate::active::native::Hosted;
@@ -41,6 +42,7 @@ use crate::watch::{self, Levels};
 
 mod input;
 pub(crate) mod predict;
+pub(crate) mod repeat;
 
 #[cfg(test)]
 pub(crate) use input::NetworkSendRejected;
@@ -199,6 +201,8 @@ pub(crate) struct Landing {
     /// The step was the first of a segment a chip's or a core's edge started, planned from its
     /// stores' slopes.
     estimated: bool,
+    /// The step was not solved, since the stop at `at` lands as [`repeat`] says.
+    repeats: bool,
 }
 
 /// A landing that restarts, as its restart reads it.
@@ -459,6 +463,8 @@ pub struct Session {
     undriven: crate::inputs::UndrivenMemo,
     /// The start of each restart's solve, learned from the restarts before it.
     pub(crate) predictor: predict::Predictor,
+    /// The states the circuit comes back to, which a stop lands on with no solve.
+    pub(crate) repeats: repeat::Repeats,
     /// Where each input [`Session::declare`] declared will land, with how many land there,
     /// until they do. Each time is a breakpoint, and a call that ends on one holds the step
     /// landing there.
@@ -767,6 +773,7 @@ impl Session {
         };
         let leaders = Leaders::new(&stores);
         let predictor = predict::Predictor::new(actives.cores());
+        let repeats = repeat::Repeats::new(actives.holders());
         warnings.extend(surges);
         let joined = Arc::new(
             (actives.network())
@@ -819,6 +826,7 @@ impl Session {
             unheld,
             undriven: Default::default(),
             predictor,
+            repeats,
             declared: BTreeMap::new(),
             state: State::TAKEN,
             flow: None,
@@ -1085,7 +1093,10 @@ impl Session {
                             && (!self.declared.contains_key(&to)
                                 || self.actives.frame_ends(to)) =>
                 {
-                    self.accept(accepted, next, to)
+                    match next.repeats {
+                        true => self.solved(accepted, Some(to)),
+                        false => self.accept(accepted, next, to),
+                    }
                 }
                 _ => break,
             };
@@ -1510,6 +1521,7 @@ impl Session {
     /// circuit lacks, or when the session has ended. It changes no step.
     pub fn follow(&mut self, sums: &[Vec<Entering>]) -> bool {
         self.flow = None;
+        self.repeats.unfollow();
         let State::Running { accepted, next, .. } = &self.state else {
             return false;
         };
@@ -1972,6 +1984,20 @@ impl Session {
     /// when that step fails. `to` is the target of the call that landed `accepted`, or `None`
     /// when `accepted` already ends a call, as at power-on and after an input.
     fn solved(&mut self, accepted: Accepted, to: Option<Time>) -> State {
+        if to.is_none() {
+            self.repeats.forget();
+        }
+        let accepted = match self.repeat(accepted, to.unwrap_or(Time::ZERO)) {
+            Repeated::Next(accepted, next) => {
+                return State::Running {
+                    now: accepted.at,
+                    accepted,
+                    next,
+                };
+            }
+            Repeated::Solve(accepted) => accepted,
+            Repeated::Ended(state) => return *state,
+        };
         let end = if accepted.at == self.transient.stop {
             End::Stop
         } else {
@@ -2039,7 +2065,6 @@ impl Session {
                 limit: self.budget.steps,
             });
         }
-        let circuit = &self.circuit;
         let mut plan = self.plan;
         // Newton iterations over every stalled attempt since the last accepted step. An attempt
         // rejected for its error converged, and does not count.
@@ -2057,21 +2082,16 @@ impl Session {
                     limit: self.budget.work,
                 });
             }
-            let breakpoint = self.breakpoints.next_after(&circuit.netlist, from.at);
-            let breakpoint = self
-                .actives
-                .ramp_end_after(circuit, from.at)
-                .map_or(breakpoint, |end| end.min(breakpoint));
-            let breakpoint = (from.chips.iter())
-                .filter_map(|state| state.next_due())
-                .fold(breakpoint, Time::min);
-            let declared = self
-                .declared
-                .range(Time::from_ps(from.at.as_ps() + 1)..)
-                .next()
-                .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
-            let clipped = plan.clip(from.at, declared);
+            let bound = self.bound(from);
+            let circuit = &self.circuit;
+            let clipped = plan.clip(from.at, bound);
             let limit = Time::from_ps(from.at.as_ps() + clipped);
+            // A core that ran here once already goes no further than it did.
+            let limit = self
+                .repeats
+                .stop
+                .take()
+                .map_or(limit, |stop| stop.min(limit));
             let near = std::mem::take(&mut first)
                 && to.is_none_or(|to| {
                     to < self.transient.stop && limit.as_ps().saturating_add(max_step) > to.as_ps()
@@ -2206,6 +2226,7 @@ impl Session {
                         euler,
                         limit: if cut { Limit::Watch } else { limit },
                         estimated: self.estimated,
+                        repeats: false,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -2251,6 +2272,20 @@ impl Session {
             };
             return Err(fault);
         }
+    }
+
+    /// The latest time a step from `from` may land: the next edge of a source or a contact, the
+    /// end of a supply's ramp, a chip's due time, a declared input, or the end of a run of traffic.
+    fn bound(&mut self, from: &Accepted) -> Time {
+        let edge = (self.breakpoints).next_after(&self.circuit.netlist, from.at);
+        let ramp = self.actives.ramp_end_after(&self.circuit, from.at);
+        let due = from.chips.iter().filter_map(|state| state.next_due());
+        let mut declared = self.declared.range(Time::from_ps(from.at.as_ps() + 1)..);
+        let declared = declared.next().map(|(&at, _)| at);
+        (ramp.into_iter().chain(due))
+            .chain(declared)
+            .chain(self.repeats.run_ends())
+            .fold(edge, Time::min)
     }
 
     /// Records `landing`, takes its chip events and any restart, and solves the step after it
@@ -2341,6 +2376,41 @@ impl Session {
             Limit::Chip => self.stats.set_by_chip += 1,
             Limit::Watch => self.stats.set_by_watch += 1,
         }
+        let at = landing.at;
+        self.tally_traffic(at);
+        let circuit = &self.circuit;
+        let released: Vec<_> = (self.actives.i2c_records_at(at))
+            .map(|lines| {
+                let (netlist, cores) = (&circuit.netlist, self.actives.cores());
+                let ohms = (self.edge_check).released(lines, at, netlist, &circuit.actives, cores);
+                (lines, ohms)
+            })
+            .collect();
+        let (driven, stopped) = self.actives.land(
+            circuit,
+            at,
+            &landing.converged.iterate.solution,
+            &accepted.levels,
+            &landing.levels,
+            None,
+        );
+        self.stats.stops += stopped;
+        match self.finish_step(accepted, landing, driven, &released) {
+            Ok(next) => self.solved(next, Some(to)),
+            Err(ended) => *ended,
+        }
+    }
+
+    /// The step accepted at `landing`, which the cores have landed on, with any restart it takes.
+    /// They changed what they drive there when `driven`, and `released` says what each I2C bus
+    /// whose record ends there rises through. A fault ends the session, and the error is that end.
+    fn finish_step(
+        &mut self,
+        accepted: Accepted,
+        landing: Landing,
+        driven: bool,
+        released: &[([crate::netlist::NetId; 2], [Option<f64>; 2])],
+    ) -> Result<Accepted, Box<State>> {
         let Landing {
             h,
             at,
@@ -2354,28 +2424,12 @@ impl Session {
             euler,
             limit: _,
             estimated: _,
+            repeats: _,
         } = landing;
         let circuit = &self.circuit;
-        let stores = &self.stores;
-        let transient = &self.transient;
         // A watch cuts the step. A changed stamp, a chip's, an active chip's image, a
         // contact's or a source's, takes a restart solve.
         let chips = circuit.react(&accepted.chips, Some(at), &accepted.levels, &levels);
-        let released: Vec<_> = (self.actives.i2c_records_at(at))
-            .map(|lines| {
-                let (netlist, cores) = (&circuit.netlist, self.actives.cores());
-                let ohms = (self.edge_check).released(lines, at, netlist, &circuit.actives, cores);
-                (lines, ohms)
-            })
-            .collect();
-        let (driven, stopped) = self.actives.land(
-            circuit,
-            at,
-            &converged.iterate.solution,
-            &accepted.levels,
-            &levels,
-        );
-        self.stats.stops += stopped;
         for highs in self.actives.passed_highs() {
             self.ratings.passed_highs(&highs);
         }
@@ -2384,11 +2438,15 @@ impl Session {
             self.actives
                 .apply_gate_switches(circuit, at, &switched_on_landing);
         }
+        let driven = self.hold_traffic(at) | driven;
+        let (circuit, stores, transient) = (&self.circuit, &self.stores, &self.transient);
         let scheduled = self.breakpoints.is_edge(at);
         let same = chip::State::same_stamps(&accepted.chips, &chips);
         let restart = (scheduled || !same || driven) && at < transient.stop;
         let ranges = accepted.ranges.with(stores, &converged.iterate.solution);
+        let steady = levels == accepted.levels && !euler;
         let (next, before, levels) = if restart {
+            self.state_ends(at, &converged.iterate, &row, plan);
             let landing = Restarting {
                 at,
                 converged,
@@ -2405,11 +2463,16 @@ impl Session {
                 euler,
                 reach,
             };
-            match self.restart(accepted, landing) {
-                Ok(restarted) => (restarted.next, restarted.before, restarted.levels),
-                Err(state) => return *state,
+            let restarted = self.restart(accepted, landing)?;
+            match scheduled || !steady {
+                true => self.repeats.forget(),
+                false => self.state_begins(&restarted.next),
             }
+            (restarted.next, restarted.before, restarted.levels)
         } else {
+            if !steady {
+                self.repeats.forget();
+            }
             let landed = at.as_ps() - accepted.at.as_ps();
             // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
             // started from is dropped from the past when the next step would be more than twice the
@@ -2444,7 +2507,7 @@ impl Session {
                 &[],
                 &chips,
             ) {
-                return self.ended(at, row, End::Fault(fault));
+                return Err(Box::new(self.ended(at, row, End::Fault(fault))));
             }
             let next = Accepted {
                 at,
@@ -2467,7 +2530,7 @@ impl Session {
             (next, accepted.levels, levels)
         };
         // A record this step staged gives its clock's speed before the step's edges are judged.
-        self.note_records(&released);
+        self.note_records(released);
         let circuit = &self.circuit;
         // A flip the chips reacted to is recorded at `at`, even when the restart's
         // solve is back across the threshold. The restart's level is the next step's
@@ -2475,6 +2538,16 @@ impl Session {
         let recorded = next.levels.with_flips(&before, &levels);
         (self.unheld).clock(at, &circuit.netlist, self.actives.cores());
         let logic = circuit.logic_levels(&next.chips, &recorded);
+        self.log_levels(at, logic, &next.iterate.solution);
+        // A core that faulted at this landing ends the run on it.
+        if let Some(fault) = self.actives.fault(&self.circuit) {
+            return Err(Box::new(self.ended(at, next.row, End::Fault(fault))));
+        }
+        Ok(next)
+    }
+
+    /// Logs each signal that `logic` moves at `at`, the accepted step that ends on `solution`.
+    fn log_levels(&mut self, at: Time, logic: Vec<Level>, solution: &Solution) {
         debug_assert_eq!(logic.len(), self.logic.len());
         let changed: Vec<usize> = (self.logic.iter().zip(&logic).enumerate())
             .filter(|(_, (was, is))| was != is)
@@ -2484,34 +2557,25 @@ impl Session {
             self.edge_check.changed(
                 at,
                 &changed,
-                &circuit.netlist,
-                &circuit.actives,
+                &self.circuit.netlist,
+                &self.circuit.actives,
                 self.actives.cores(),
-                &next.iterate.solution,
+                solution,
             );
         }
-        if self.record.is_none() {
-            for (signal, (&was, &is)) in self.logic.iter().zip(&logic).enumerate() {
-                if was != is {
-                    self.edges.push(Change {
-                        at,
-                        signal,
-                        level: is,
-                    });
-                }
-            }
-        }
         self.logic = logic;
-        if let Some(record) = &mut self.record {
-            // Logic::set merges a same-time change, which would move a count cursor.
-            debug_assert!(record.changes().last().is_none_or(|change| change.at < at));
-            record.logic(at, &self.logic);
+        match &mut self.record {
+            Some(record) => {
+                // Logic::set merges a same-time change, which would move a count cursor.
+                debug_assert!(record.changes().last().is_none_or(|change| change.at < at));
+                record.logic(at, &self.logic);
+            }
+            None => self.edges.extend(changed.iter().map(|&signal| Change {
+                at,
+                signal,
+                level: self.logic[signal],
+            })),
         }
-        // A core that faulted at this landing ends the run on it.
-        if let Some(fault) = self.actives.fault(circuit) {
-            return self.ended(at, next.row, End::Fault(fault));
-        }
-        self.solved(next, Some(to))
     }
 
     /// The restart at `landing`, a step from `accepted`: its solve and the segment that starts

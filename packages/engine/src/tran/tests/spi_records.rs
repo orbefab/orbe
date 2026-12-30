@@ -139,7 +139,7 @@ fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
 }
 
 /// An LED from `anode` to `cathode`, as the Nano's L LED is.
-fn led(name: &str, anode: &str, cathode: &str) -> String {
+pub(super) fn led(name: &str, anode: &str, cathode: &str) -> String {
     format!(
         r#"{{ "name": "{name}", "kind": "led", "pins": {{ "anode": "{anode}", "cathode": "{cathode}" }},
           "saturation_current": {{ "value": 6.711e-10, "unit": "A" }},

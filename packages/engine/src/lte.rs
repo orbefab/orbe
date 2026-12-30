@@ -290,6 +290,12 @@ impl Stores {
         self.stores[k].part
     }
 
+    /// The furthest a store's state is apart on `a` and `b`.
+    pub(crate) fn apart(&self, a: &Solution, b: &Solution) -> f64 {
+        let apart = |store: &Store| (store.state(a) - store.state(b)).abs();
+        self.stores.iter().map(apart).fold(0.0, f64::max)
+    }
+
     /// Whether a restart solve `held` left every store's slope where the step `step` put it,
     /// within Newton's tolerance on a capacitor's current or an inductor's voltage. The states
     /// are held across a restart, so then the points before it still lie on one smooth curve,

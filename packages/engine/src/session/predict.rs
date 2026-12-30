@@ -170,6 +170,17 @@ impl Predictor {
         std::mem::swap(&mut self.image, &mut self.next);
     }
 
+    /// The cores' image after the last restart.
+    pub(crate) fn image(&self) -> &[u64] {
+        &self.image
+    }
+
+    /// Restarts it did not see left the cores at `image`.
+    pub(crate) fn moved(&mut self, image: &[u64]) {
+        self.image.clear();
+        self.image.extend_from_slice(image);
+    }
+
     /// Updates the kept cores' image when a supply gate switched during a restart.
     pub(crate) fn sync(&mut self, cores: &[active::Core]) {
         self.image.clear();

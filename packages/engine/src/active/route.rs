@@ -142,6 +142,55 @@ pub(crate) type TakerLevel = (NetId, LinkLevel, PartId, usize);
 /// Each level a taker would not read, or its rating would not take, with the input it reaches.
 pub(crate) type LevelWarnings = Vec<(TakerLevel, Diagnostic)>;
 
+impl Landed<'_> {
+    /// Whether every `CS` stood still through `record`, a sent SPI message, but for its first
+    /// clock.
+    pub(crate) fn framed(&self, record: &Record) -> bool {
+        let sampled = first_clock_end(record);
+        let still = |moved: &Option<CsMove>| moved.is_none_or(|moved| moved.at.as_ps() <= sampled);
+        sampled > 0 && self.cs_moved.iter().all(still)
+    }
+}
+
+/// When the first clock of `record`, an SPI message, ends, in ps, and 0 for any other.
+fn first_clock_end(record: &Record) -> u64 {
+    let RecordKind::Spi { spi, .. } = &record.kind else {
+        return 0;
+    };
+    let clock = 1_000_000_000_000 / u64::from(spi.clock_hz.max(1));
+    record.start.as_ps().saturating_add(clock)
+}
+
+/// Whether [`Routing::check`] finds the same of two records of one sender that end on one
+/// solution: they differ only in when they ran and in what their bytes hold.
+pub(crate) fn checks_alike(a: &Record, b: &Record) -> bool {
+    let (
+        RecordKind::Spi {
+            spi: x,
+            nets: x_nets,
+            pins: x_pins,
+            bang: x_bang,
+        },
+        RecordKind::Spi {
+            spi: y,
+            nets: y_nets,
+            pins: y_pins,
+            bang: y_bang,
+        },
+    ) = (&a.kind, &b.kind)
+    else {
+        return false;
+    };
+    let lanes = |spi: &orbe_model::Spi| spi.phases.iter().map(|phase| phase.lanes.count()).max();
+    let none = |miso: Miso| miso == Miso::None;
+    (a.peripheral, a.pin) == (b.peripheral, b.pin)
+        && (x_nets, x_pins) == (y_nets, y_pins)
+        && (x.clock_hz, x.lanes, x.cs) == (y.clock_hz, y.lanes, y.cs)
+        && none(x.miso) == none(y.miso)
+        && lanes(x) == lanes(y)
+        && x_bang.is_some() == y_bang.is_some()
+}
+
 /// What [`Routing::check`] found on a record's lines.
 #[derive(Default)]
 pub(crate) struct Checked {
@@ -411,16 +460,12 @@ impl Routing {
         landed: Landed<'_>,
         checked: &mut Checked,
     ) {
-        let RecordKind::Spi {
-            nets, pins, spi, ..
-        } = &record.kind
-        else {
+        let RecordKind::Spi { nets, pins, .. } = &record.kind else {
             return;
         };
         // A record starts with its first clock, after any time the host holds for `CS`. A `CS`
         // that falls within that clock, as its edge ends, is still set up in time.
-        let first = 1_000_000_000_000 / u64::from(spi.clock_hz.max(1));
-        let sampled = record.start.as_ps().saturating_add(first);
+        let sampled = first_clock_end(record);
         let (Some(sclk), Some(sclk_pin)) = (nets.sclk, pins.sclk) else {
             return;
         };

@@ -8,7 +8,7 @@ use crate::name::Name;
 use crate::session::BUDGET;
 use crate::{Entering, Following};
 
-fn into(part: &str, net: &str) -> Vec<Entering> {
+pub(super) fn into(part: &str, net: &str) -> Vec<Entering> {
     vec![Entering {
         part: Name::new(part).unwrap(),
         net: Name::new(net).unwrap(),

@@ -680,6 +680,14 @@ impl Core {
         }
     }
 
+    /// Whether a commit at `at` leaves [`Core::held_level`] as it is.
+    fn keeps_held(&self, at: Time) -> bool {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.keeps_held(at),
+            _ => true,
+        }
+    }
+
     /// At a commit at `at`, sets [`Core::held_level`] to the mean share of each held line from
     /// `at` to its next stop, which a copy run on from here finds, or to [`HELD_LOOK_PS`] past
     /// `at` when it stops no sooner. The steps up to that stop then draw what each byte's edges
@@ -1385,6 +1393,50 @@ pub(crate) fn draw_settled(
     (linear - new_i).abs() <= 1e-11 * i_scale + 1e-15
         && (new_g - old_g).abs() <= 1e-5 * g_scale + 1e-12
 }
+
+/// Everything of a core the circuit stamps.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Image {
+    drive: Vec<Drive>,
+    pulled_down: Vec<bool>,
+    strong_pull_up: Vec<bool>,
+    weaker: Vec<u8>,
+    draw: Draw,
+    load: u8,
+    held: [f64; 2],
+    lows: [f64; 2],
+}
+
+impl Image {
+    fn of(core: &Core) -> Image {
+        Image {
+            drive: core.drive().to_vec(),
+            pulled_down: core.pulled_down().to_vec(),
+            strong_pull_up: core.strong_pull_up().to_vec(),
+            weaker: core.weaker().to_vec(),
+            draw: core.draw(),
+            load: core.load(),
+            held: core.held_level(),
+            lows: core.lows(),
+        }
+    }
+
+    /// Whether `core` has this image.
+    fn is(&self, core: &Core) -> bool {
+        self.drive == core.drive()
+            && self.pulled_down == core.pulled_down()
+            && self.strong_pull_up == core.strong_pull_up()
+            && self.weaker == core.weaker()
+            && self.draw == core.draw()
+            && self.load == core.load()
+            && self.held == core.held_level()
+            && self.lows == core.lows()
+    }
+}
+
+/// What [`route::Routing::check`] found of the records that ended on one solution, so a record
+/// like one of them there is not checked again. Its warnings are out by then.
+pub(crate) type Checks = Vec<(usize, Record, route::Checked)>;
 
 /// Every active chip's core in the loop. `committed` is in force: every solve stamps its image.
 /// `ahead` is each committed core run on with the same inputs, never behind the accepted time.
@@ -2527,6 +2579,7 @@ impl Actives {
         x: &Solution,
         before: &Levels,
         after: &Levels,
+        checks: Option<&mut Checks>,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
         let landed = route::Landed {
@@ -2534,7 +2587,8 @@ impl Actives {
             levels: after,
             cs_moved: &self.cs_moved,
         };
-        let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, landed);
+        let (mut incoming, mut answers, routing_fault, levels) =
+            self.incoming(circuit, at, landed, checks);
         (self.routing).note_cs(&mut self.cs_moved, at, x, before, after);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
@@ -3373,12 +3427,14 @@ impl Actives {
     /// answer for each SPI record that reads, plus the first routing fault if any record cannot
     /// reach its net faithfully, and each level a taker would not read or its rating would not
     /// take. A taker that would read a level wrong does not take that record. Reads only: no
-    /// rewind, no commit, no cursor and no reach moves.
+    /// rewind, no commit, no cursor and no reach moves. With `checks`, those of the records that
+    /// ended on the same solution, a record like one of them is not checked again.
     fn incoming(
         &self,
         circuit: &Circuit,
         at: Time,
         landed: route::Landed<'_>,
+        mut checks: Option<&mut Checks>,
     ) -> (
         Vec<Vec<LinkRow>>,
         Answers,
@@ -3420,9 +3476,27 @@ impl Actives {
                     record.end > after && record.end == at,
                     "a held record ends at its sender's stop"
                 );
-                let mut checked =
-                    self.routing
-                        .check(&circuit.netlist, sender_part, record, at, Some(landed));
+                // A `CS` that moved inside the transfer is that record's own.
+                let known = (checks.as_deref_mut())
+                    .filter(|_| landed.framed(record))
+                    .map(|checks| {
+                        let like = |(from, seen, _): &(usize, Record, _)| {
+                            *from == slot && route::checks_alike(seen, record)
+                        };
+                        let k = checks.iter().position(like).unwrap_or_else(|| {
+                            let (netlist, landed) = (&circuit.netlist, Some(landed));
+                            let found =
+                                (self.routing).check(netlist, sender_part, record, at, landed);
+                            checks.push((slot, record.clone(), found));
+                            checks.len() - 1
+                        });
+                        &mut checks[k].2
+                    });
+                let mut fresh = None;
+                let checked = known.unwrap_or_else(|| {
+                    let (netlist, landed) = (&circuit.netlist, Some(landed));
+                    fresh.insert((self.routing).check(netlist, sender_part, record, at, landed))
+                });
                 if let Some(fault) = checked.fault.take() {
                     let key = (sender_name, record.seq);
                     if routing_fault.as_ref().is_none_or(|(best, _)| key < *best) {
@@ -3525,6 +3599,82 @@ impl Actives {
             }
             ahead.input(env(circuit, k), committed, at, levels, &mut self.staged);
         }
+    }
+
+    /// Each core's image in force.
+    pub(crate) fn images(&self) -> Vec<Image> {
+        self.committed.iter().map(Image::of).collect()
+    }
+
+    /// Whether the cores' stops at `at`, one at least, take nothing from the solution there: no
+    /// sample, no frame on the air, and of records only an SPI bus's.
+    pub(crate) fn stops_plainly(&self, at: Time) -> bool {
+        let mut stopped = false;
+        let plain = self.ahead.iter().all(|ahead| match ahead.reach {
+            Reach::Stopped(stop) if stop.at == at => {
+                stopped = true;
+                let records = || ahead.core.records();
+                let spi = |record: &Record| matches!(record.kind, RecordKind::Spi { .. });
+                !stop.sample
+                    && (!stop.record || !records().is_empty() && records().iter().all(spi))
+                    && ahead.core.keeps_held(at)
+            }
+            _ => true,
+        });
+        stopped && plain && !self.partial
+    }
+
+    /// Whether `images` are the cores' in force.
+    pub(crate) fn show(&self, images: &[Image]) -> bool {
+        (self.committed.iter().zip(images)).all(|(core, image)| image.is(core))
+    }
+
+    /// The slot of each chip whose supply draws for lines it holds as records.
+    pub(crate) fn holders(&self) -> Vec<usize> {
+        let holds = |slot: &usize| matches!(&self.committed[*slot], Core::Mcu(mcu) if mcu.holds());
+        (0..self.committed.len()).filter(holds).collect()
+    }
+
+    /// What the chip in `slot` held of each line from its last stop, at `from`, to the one it is
+    /// at now, `at`, and whether its pins change there. `None` when it does not stop there.
+    pub(crate) fn held_since(&self, slot: usize, from: Time, at: Time) -> Option<([f64; 2], bool)> {
+        let ahead = &self.ahead[slot];
+        match (&ahead.core, ahead.reach) {
+            (Core::Mcu(mcu), Reach::Stopped(stop)) if stop.at == at => Some((
+                mcu.held_shares(from, at),
+                mcu.drive() != self.committed[slot].drive(),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Has the supply of the chip in `slot` draw `shares` from `at`, where it was committed, until
+    /// [`Self::settle`]. Returns whether that changes its image.
+    pub(crate) fn hold(&mut self, slot: usize, at: Time, shares: [f64; 2]) -> bool {
+        let before = self.committed[slot].held_level();
+        assert!(
+            matches!(self.ahead[slot].reach, Reach::Twin(twin) if twin == at),
+            "a draw is held from a commit"
+        );
+        for core in [&mut self.committed[slot], &mut self.ahead[slot].core] {
+            if let Core::Mcu(mcu) = core {
+                mcu.hold(shares);
+            }
+        }
+        before != shares
+    }
+
+    /// Ends a [`Self::hold`] at `at`: the supply of the chip in `slot` draws what it holds up to
+    /// its next stop. Returns whether that changes its image.
+    pub(crate) fn settle(&mut self, circuit: &Circuit, slot: usize, at: Time) -> bool {
+        let (committed, ahead) = (&mut self.committed[slot], &mut self.ahead[slot]);
+        let before = committed.held_level();
+        ahead.rewind(env(circuit, slot), committed, at);
+        if let Core::Mcu(mcu) = &mut ahead.core {
+            mcu.let_go(at);
+        }
+        ahead.commit(committed, &mut self.staged);
+        committed.held_level() != before
     }
 
     /// Delivers each copy through `through`, which every copy has done everything up to. Returns

@@ -399,8 +399,8 @@ impl Trace {
 const FORMAT: u64 = 0;
 const INDEX: &str = "index.json";
 const TIME: &str = "time.u64";
-const ANALOG: &str = "analog.f64";
-const ENVELOPE: &str = "envelope.f64";
+pub(crate) const ANALOG: &str = "analog.f64";
+pub(crate) const ENVELOPE: &str = "envelope.f64";
 const VCD: &str = "logic.vcd";
 const SERIAL: &str = "serial.csv";
 const I2C: &str = "i2c.csv";
