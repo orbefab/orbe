@@ -295,31 +295,23 @@ fn hx711_unpowered_at_zero_stays_silent_and_powers_up_cleanly() {
 fn hx711_warns_undriven_only_on_the_converted_channel() {
     use orbe_engine::diagnostic::{Diagnostic, UndrivenRule};
 
-    let run = |a_plus: &str, a_minus: &str, b_plus: &str, b_minus: &str, read_b: bool| {
-        // At 80 Hz (`fast: true`), the first conversion finishes at 50 ms. When `read_b` is true,
-        // send 26 pulses on PD_SCK at 55 ms to select channel B (settling finishes at ~105 ms),
-        // then run to 140 ms (past multiple conversions to ensure each pin warns only once).
-        let sck_events = if read_b {
-            let mut events = Vec::new();
-            for i in 0..26u64 {
-                let rise = 55_000_000_000 + i * 20_000_000;
-                let fall = rise + 10_000_000;
-                events.push(format!(
-                    r#"{{ "t_ps": {rise}, "level": {{ "value": 5.0, "unit": "V" }} }}"#
-                ));
-                events.push(format!(
-                    r#"{{ "t_ps": {fall}, "level": {{ "value": 0.0, "unit": "V" }} }}"#
-                ));
-            }
-            events.join(",\n")
-        } else {
-            String::new()
-        };
-        let stop_ps: u64 = if read_b {
-            140_000_000_000
-        } else {
-            80_000_000_000
-        };
+    let run = |a_plus: &str, a_minus: &str, b_plus: &str, b_minus: &str, pulses: u64| {
+        // At 80 Hz (`fast: true`), the default power-on conversion finishes at 50 ms. Send
+        // `pulses` (0 = never chosen, 25 = channel A, 26 = channel B) at 55 ms, then run past
+        // multiple subsequent conversions to 140 ms so each open pin warns at most once.
+        let mut events = Vec::new();
+        for i in 0..pulses {
+            let rise = 55_000_000_000 + i * 20_000_000;
+            let fall = rise + 10_000_000;
+            events.push(format!(
+                r#"{{ "t_ps": {rise}, "level": {{ "value": 5.0, "unit": "V" }} }}"#
+            ));
+            events.push(format!(
+                r#"{{ "t_ps": {fall}, "level": {{ "value": 0.0, "unit": "V" }} }}"#
+            ));
+        }
+        let sck_events = events.join(",\n");
+        let stop_ps: u64 = 140_000_000_000;
         let mut nets = vec![
             "gnd", "vcc", "base", "avdd", "ap", "am", "bp", "bm", "inpa", "inpb", "sck", "dout",
         ];
@@ -401,30 +393,41 @@ fn hx711_warns_undriven_only_on_the_converted_channel() {
         undriven
     };
 
-    // Channel B unwired while only Channel A converts stays quiet.
+    // Unread default power-on conversion stays silent even with A open.
     assert_eq!(
-        run("ap", "am", "bp_open", "bm_open", false),
+        run("ap_open", "am_open", "bp", "bm", 0),
         Vec::<String>::new()
     );
-    // Channel A: one wire left off or both left off each warn once per open input.
+    // Channel B unwired while only Channel A is chosen stays quiet.
     assert_eq!(
-        run("ap_open", "am", "bp_open", "bm_open", false),
-        vec!["#u1.pin.INPA"]
+        run("ap", "am", "bp_open", "bm_open", 25),
+        Vec::<String>::new()
+    );
+    // Channel A chosen: one wire left off or both left off each warn once, naming the outer pin
+    // behind the series resistor (`ra.a`) for INPA and `u1.INNA` directly.
+    assert_eq!(
+        run("ap_open", "am", "bp_open", "bm_open", 25),
+        vec!["#ra.pin.a"]
     );
     assert_eq!(
-        run("ap", "am_open", "bp_open", "bm_open", false),
+        run("ap", "am_open", "bp_open", "bm_open", 25),
         vec!["#u1.pin.INNA"]
     );
     assert_eq!(
-        run("ap_open", "am_open", "bp_open", "bm_open", false),
-        vec!["#u1.pin.INNA", "#u1.pin.INPA"]
+        run("ap_open", "am_open", "bp_open", "bm_open", 25),
+        vec!["#ra.pin.a", "#u1.pin.INNA"]
     );
-    // Channel B: switching to B catches B+ open, B- open, or both open, each once.
-    assert_eq!(run("ap", "am", "bp", "bm", true), Vec::<String>::new());
-    assert_eq!(run("ap", "am", "bp_open", "bm", true), vec!["#u1.pin.INPB"]);
-    assert_eq!(run("ap", "am", "bp", "bm_open", true), vec!["#u1.pin.INNB"]);
+    // Only channel B wired (A open): choosing channel B stays completely quiet.
     assert_eq!(
-        run("ap", "am", "bp_open", "bm_open", true),
-        vec!["#u1.pin.INNB", "#u1.pin.INPB"]
+        run("ap_open", "am_open", "bp", "bm", 26),
+        Vec::<String>::new()
+    );
+    // Channel B chosen: B+ open names `#rb.pin.a`, B- open names `#u1.pin.INNB`, both name both.
+    assert_eq!(run("ap", "am", "bp", "bm", 26), Vec::<String>::new());
+    assert_eq!(run("ap", "am", "bp_open", "bm", 26), vec!["#rb.pin.a"]);
+    assert_eq!(run("ap", "am", "bp", "bm_open", 26), vec!["#u1.pin.INNB"]);
+    assert_eq!(
+        run("ap", "am", "bp_open", "bm_open", 26),
+        vec!["#rb.pin.a", "#u1.pin.INNB"]
     );
 }

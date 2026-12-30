@@ -261,6 +261,10 @@ fn a_reading_nobody_takes_gives_way_to_the_next() {
 fn an_input_near_a_rail_breaks_the_common_mode_range() {
     let mut bench = Bench::new(false, 0.002, 0.0);
     bench.volts[1] = 1.1;
+    // The default power-on conversion on channel A does not warn before a sketch chooses it.
+    bench.read(25);
+    assert_eq!(bench.rules(), [""; 0]);
+    // Once chosen with 25 pulses, the next conversion warns.
     bench.read(25);
     assert_eq!(bench.rules(), ["common_mode"]);
 
@@ -268,6 +272,21 @@ fn an_input_near_a_rail_breaks_the_common_mode_range() {
     let mut bench = Bench::new(false, 0.002, 0.0);
     bench.volts[2..4].fill(0.0);
     bench.read(25);
+    bench.read(25);
+    assert_eq!(bench.rules(), [""; 0]);
+
+    // Channel B only: unwired A (at 0 V) stays silent when the first read picks B, and after
+    // a supply cut resets the chip.
+    let mut bench = Bench::new(false, 0.0, -0.003);
+    bench.volts[0..2].fill(0.0);
+    bench.read(26);
+    assert_eq!(bench.read(26), counts(-0.003, 32.0));
+    assert_eq!(bench.rules(), [""; 0]);
+    bench.power(false);
+    bench.run(MS);
+    bench.power(true);
+    bench.read(26);
+    assert_eq!(bench.read(26), counts(-0.003, 32.0));
     assert_eq!(bench.rules(), [""; 0]);
 }
 

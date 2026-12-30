@@ -113,8 +113,11 @@ pub struct Hx711 {
     /// When it would end had no pulse made another choice.
     steady: Time,
     choice: Choice,
-    /// `choice` before the last pulse.
+    /// Whether the sketch has chosen a channel with 25 to 27 pulses since power-on.
+    chosen: bool,
+    /// `choice` and `chosen` before the last pulse.
     before: Choice,
+    before_chosen: bool,
     /// The choice the last reading was made with.
     converted: Choice,
     /// The reading that `DOUT` shifts out.
@@ -159,6 +162,7 @@ impl Hx711 {
     /// The pulse that rose at `at`.
     fn pulse(&mut self, at: Time) {
         self.before = self.choice;
+        self.before_chosen = self.chosen;
         if !self.ready && self.pulses == 0 {
             self.early = self.early.saturating_add(1);
             return;
@@ -175,6 +179,7 @@ impl Hx711 {
         if let Some(choice) = Choice::after(self.pulses) {
             self.ready = false;
             self.choice = choice;
+            self.chosen = true;
             self.ends = Some(if choice == self.converted {
                 self.steady
             } else {
@@ -234,7 +239,9 @@ impl Device for Hx711 {
             ends: None,
             steady: Time::ZERO,
             choice: Choice::A128,
+            chosen: false,
             before: Choice::A128,
+            before_chosen: false,
             converted: Choice::A128,
             bits: 0,
             ready: false,
@@ -274,6 +281,7 @@ impl Device for Hx711 {
         } else if powers_down.is_some_and(|down| down <= at) {
             self.restart();
             self.choice = self.before;
+            self.chosen = self.before_chosen;
             self.off = true;
         } else {
             if let Some((_, level)) = self.turns.take_if(|&mut (turn, _)| turn <= at) {
@@ -317,7 +325,9 @@ impl Device for Hx711 {
         self.gated = false;
         self.supplied = None;
         self.choice = Choice::A128;
+        self.chosen = false;
         self.before = Choice::A128;
+        self.before_chosen = false;
         self.converted = Choice::A128;
     }
 
@@ -325,6 +335,7 @@ impl Device for Hx711 {
         self.gated = true;
         self.sck = levels.high(WATCH_SCK);
         self.before = self.choice;
+        self.before_chosen = self.chosen;
     }
 
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
@@ -362,7 +373,7 @@ impl Device for Hx711 {
         };
         let supply = volts[AVDD];
         let common = COMMON_LOW_V..=supply - COMMON_HIGH_V;
-        if !(common.contains(&plus) && common.contains(&minus)) {
+        if self.chosen && !(common.contains(&plus) && common.contains(&minus)) {
             cx.broke("common_mode", at);
         }
         self.bits = convert(plus - minus, gain, supply).cast_unsigned() & 0xFF_FFFF;
@@ -370,6 +381,9 @@ impl Device for Hx711 {
     }
 
     fn sampling(&self) -> u32 {
+        if !self.chosen {
+            return 0;
+        }
         match self.choice {
             Choice::A128 | Choice::A64 => (1 << INPA) | (1 << INNA),
             Choice::B32 => (1 << INPB) | (1 << INNB),
