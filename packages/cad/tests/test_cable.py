@@ -2,7 +2,6 @@
 """Each USB plug sits on its socket's mouth, fits inside the socket, and builds the same bytes twice."""
 
 import importlib.util
-import math
 import subprocess
 import sys
 import textwrap
@@ -181,7 +180,8 @@ def test_lowest_plug_sweeps_whole(kind):
     assert bends and min(bends) >= CABLE_D / 2.0, (kind, height, bends)
     cable = node(usb_cable_shape(kind, height), "cable")
     assert cable.is_valid
-    expected = math.pi * (CABLE_D / 2.0) ** 2 * path.length
+    twelve_sided = 3.0 * (CABLE_D / 2.0) ** 2
+    expected = twelve_sided * path.length
     assert abs(cable.volume - expected) < 0.01 * expected, (kind, cable.volume, expected)
 
 

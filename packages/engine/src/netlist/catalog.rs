@@ -508,11 +508,12 @@ pub fn pair_limits(kind: &str) -> Vec<PairLimit> {
 
 /// The fields of every part of `kind` that a session's input changes while it runs, the ones
 /// [`Model::level`] holds: a potentiometer's or a changeover switch's `position`, a switch's
-/// `closed`, and any live inputs a device kind declares. A source has a settable level only on a `steps` waveform, so it has none here.
+/// `closed`, a load cell's `weight`, and any live inputs a device kind declares. A source has a settable level only on a `steps` waveform, so it has none here.
 /// Empty for a kind no input changes this way.
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "load_cell" => &[crate::passive::LoadCell::LEVEL],
         "switch" => &[crate::passive::Switch::LEVEL],
         "changeover_switch" => &[crate::passive::ChangeoverSwitch::LEVEL],
         "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
@@ -538,7 +539,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
         Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04, Hd44780,
-        Hd44780I2c, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90,
+        Hd44780I2c, Hx711, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90,
         SpiReplay, Ssd1306, St7789, St77916, Ws2812,
     };
 
@@ -561,6 +562,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Qmi8658(_) => &Qmi8658::PINS,
         Chip::Axp2101(_) => &Axp2101::PINS,
         Chip::Ds3231(_) => &Ds3231::PINS,
+        Chip::Hx711(_) => &Hx711::PINS,
         Chip::Neo6m(_) => &Neo6m::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
@@ -598,6 +600,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Qmi8658(part) => &part.pins,
         Chip::Axp2101(part) => &part.pins,
         Chip::Ds3231(part) => &part.pins,
+        Chip::Hx711(part) => &part.pins,
         Chip::Neo6m(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::Ahct125(part) => &part.pins,
@@ -701,6 +704,11 @@ define_kinds! {
         HBridge(crate::chip::HBridge), "h_bridge",
             crate::chip::h_bridge::WireHBridge, crate::chip::h_bridge::resolve_h_bridge,
             &crate::chip::HBridge::PINS;
+        #[doc = "A bridge of four strain gauges on a bar. See [`LoadCell`](crate::passive::LoadCell)."]
+        LoadCell(crate::passive::LoadCell), "load_cell",
+            crate::passive::load_cell::WireLoadCell,
+            crate::passive::load_cell::resolve_load_cell,
+            &crate::passive::LoadCell::PINS;
     }
     chip {
         Ne555, "ne555",
@@ -772,6 +780,9 @@ define_kinds! {
         Ds3231, "ds3231",
             crate::device::ds3231::WireDs3231, crate::device::ds3231::resolve_ds3231,
             &crate::device::Ds3231::PINS;
+        Hx711, "hx711",
+            crate::device::hx711::WireHx711, crate::device::hx711::resolve_hx711,
+            &crate::device::Hx711::PINS;
         Neo6m, "neo6m",
             crate::device::neo6m::WireNeo6m, crate::device::neo6m::resolve_neo6m,
             &crate::device::Neo6m::PINS;

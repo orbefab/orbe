@@ -1179,7 +1179,7 @@ fn unrated_power_pins(model: &Model) -> Option<PowerPins> {
             .collect()
     };
     let &(_, ground) = on(GROUND_PINS).first()?;
-    let supplies: Vec<_> = on(&["VCC", "VDD", "VDDIO", "VLOGIC", "vcc"])
+    let supplies: Vec<_> = on(&["VCC", "VDD", "VDDIO", "VLOGIC", "DVDD", "vcc"])
         .into_iter()
         .filter(|&(_, net)| net != ground)
         .map(|(name, net)| (name, net, ground))
@@ -1211,7 +1211,7 @@ pub fn power_refs(netlist: &Netlist) -> [BTreeSet<String>; 2] {
 }
 
 /// The names a chip kind gives its ground pin.
-const GROUND_PINS: &[&str] = &["GND", "VSS", "GND_8", "gnd"];
+const GROUND_PINS: &[&str] = &["GND", "VSS", "GND_8", "AGND", "gnd"];
 
 /// Whether a part of `kind` answers for its own power: it has a ground pin, or it is a source.
 /// [`power_pins`] finds those of the first.
@@ -1977,6 +1977,18 @@ impl Ratings {
                         windows.push(Window::new(
                             Ref::Quantity(part.name.clone(), Quantity::V),
                             [columns.net(pot.pins[2]), ground, ground],
+                            Some(limit),
+                            Some(Ceiling::Fixed(limit)),
+                        ));
+                    }
+                }
+                Model::LoadCell(cell) => {
+                    if let Some(max) = &cell.max_voltage {
+                        let limit = max.si.get();
+                        let ground = columns.net(cell.pins[1]);
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(cell.pins[0]), ground, ground],
                             Some(limit),
                             Some(Ceiling::Fixed(limit)),
                         ));

@@ -834,6 +834,7 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
         "linear_regulator",
         &["current", "power", "input_voltage", "reverse_voltage"],
     ),
+    ("load_cell", &["voltage"]),
     (
         "max7219",
         &[
@@ -894,6 +895,7 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
     "dht22",
     "hc_sr04",
     "hc_sr501",
+    "hx711",
     "inductor",
     "st77916",
 ];
