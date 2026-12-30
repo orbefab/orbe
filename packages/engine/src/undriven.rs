@@ -252,6 +252,28 @@ impl Undriven {
                     }
                 }
             }
+            if let Model::Chip(Chip::Hx711(_)) = model {
+                for (sample, signal) in chip.samples.iter().take(4).enumerate() {
+                    let Some(&(node, _)) = signal.terms.first() else {
+                        continue;
+                    };
+                    let mut pins = model.pins().iter().enumerate();
+                    let Some((k, &net)) = pins.find(|&(_, &net)| Node::from(net) == node) else {
+                        continue;
+                    };
+                    let (target_id, target_pin, target_net) =
+                        behind_resistor(netlist, id, net).unwrap_or((id, k, net));
+                    if let Some(net) = watch(target_net, None) {
+                        undriven.analog.push(Analog {
+                            rule: UndrivenRule::AnalogInput,
+                            net,
+                            active,
+                            sample,
+                            pin: pin(target_id, target_pin),
+                        });
+                    }
+                }
+            }
         }
         undriven
     }
@@ -524,4 +546,36 @@ fn clock_drivers(netlist: &Netlist, actives: &[active::Chip], clock: NetId) -> V
 
 fn named(netlist: &Netlist, net: NetId) -> Ref {
     Ref::Net(netlist.net_name(net).clone())
+}
+
+/// If `net` connects `chip_id` (and at most capacitors) to a single series resistor whose other
+/// end sits on another net, returns that resistor's outer pin and net. A module's input resistor
+/// then lets the warning name the module's own pin rather than the chip pin behind it.
+fn behind_resistor(
+    netlist: &Netlist,
+    chip_id: PartId,
+    net: NetId,
+) -> Option<(PartId, usize, NetId)> {
+    let mut found = None;
+    for (other, part) in netlist.parts() {
+        if other == chip_id || matches!(part.model, Model::Capacitor(_)) {
+            continue;
+        }
+        if !part.model.pins().contains(&net) {
+            continue;
+        }
+        let Model::Resistor(res) = &part.model else {
+            return None;
+        };
+        if found.is_some() || res.pins[0] == res.pins[1] {
+            return None;
+        }
+        let (end, outer) = if res.pins[0] == net {
+            (1, res.pins[1])
+        } else {
+            (0, res.pins[0])
+        };
+        found = Some((other, end, outer));
+    }
+    found
 }

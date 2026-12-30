@@ -361,6 +361,8 @@ const HIDDEN: &[&str] = &[
     "flame-sensor-ky026-eye",
     "gas-sensor-mq2-element",
     "hd44780-1602",
+    "hx711",
+    "hx711-regulator",
     "inductor-0805",
     "ir-obstacle-fc51-eyes",
     "joystick-ky023-pot",

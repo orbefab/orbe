@@ -1,0 +1,46 @@
+// A Nano weighs a 5 kg load cell through an HX711 amplifier, shows grams on a 16x2 I2C LCD and
+// zeroes on a tare button. The Nano straddles the centre channel over columns 1 to 15: D4 (SCK) is
+// column 9, D3 (DT) column 10 and D2 (tare, INPUT_PULLUP) column 11 on the f-j side; A4 (SDA) is
+// column 8 and A5 (SCL) column 9 on the a-e side. The HX711 and load cell sit above the breadboard
+// with straight parallel wires; the LCD sits below it.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/kitchen-scale.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "tare": { "type": "tactile-switch-6mm" },
+    "lcd": { "type": "lcd1602-i2c" },
+    "amp": { "type": "hx711-module" },
+    "bar": { "type": "load-cell-5kg" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "tare": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] },
+    "lcd": { "at": [64, -66, 0] },
+    "amp": { "at": [-15.24, 62, 0], "rotate": [0, 0, 270] },
+    "bar": { "at": [-12.7, 152, 0], "rotate": [0, 0, 270] },
+  },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to bottom + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to bottom - rail
+    ["bb.W29", "bb.Y29", { "color": "#d12b2b" }], // bottom + rail to top + rail
+    ["bb.X28", "bb.Z28", { "color": "#161616" }], // bottom - rail to top - rail
+    ["bb.Y8", "amp.VCC", { "color": "#d12b2b" }],
+    ["bb.j9", "amp.SCK", { "color": "#e8771a" }], // D4
+    ["bb.j10", "amp.DT", { "color": "#2e9e4f" }], // D3
+    ["bb.Z11", "amp.GND", { "color": "#161616" }],
+    ["bar.E_PLUS", "amp.E_PLUS", { "color": "#d12b2b" }], // red
+    ["bar.E_MINUS", "amp.E_MINUS", { "color": "#161616" }], // black
+    ["bar.A_MINUS", "amp.A_MINUS", { "color": "#ecece8" }], // white
+    ["bar.A_PLUS", "amp.A_PLUS", { "color": "#2e9e4f" }], // green
+    ["bb.j11", "bb.j22", { "color": "#8e44ad" }], // D2 to tare button
+    ["bb.a20", "bb.X20", { "color": "#161616" }], // tare button to GND
+    ["bb.a8", "lcd.SDA", { "color": "#2f7de1" }], // A4
+    ["bb.a9", "lcd.SCL", { "color": "#e8c21a" }], // A5
+    ["bb.W22", "lcd.VCC", { "color": "#d12b2b" }],
+    ["bb.X23", "lcd.GND", { "color": "#161616" }],
+  ],
+}

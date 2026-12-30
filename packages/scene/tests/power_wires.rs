@@ -87,6 +87,9 @@ const CASES: &[Case] = &[
     case("hc595-dip16", 5.0, VCC, GND),
     case("hd44780-1602", 5.0, &["VDD"], &["VSS"]),
     case("hd44780-1602-i2c", 5.0, VCC, GND),
+    case("hx711", 5.0, &["DVDD"], &["AGND"]),
+    case("hx711-module", 5.0, VCC, GND),
+    case("hx711-regulator", 5.0, &["IN"], GND),
     case("ir-obstacle-fc51", 5.0, VCC, GND),
     either_way(case("joystick-ky023", 5.0, VCC, GND)),
     either_way(case("ky-040", 5.0, VCC, GND)),
@@ -210,9 +213,9 @@ const NOT_CASES: &[(&str, &str)] = &[
 ];
 
 /// Pins that hold no signal to pull: a chip's own outputs of power, or no connection.
-const BARE: [&str; 14] = [
+const BARE: [&str; 16] = [
     "OUT", "VOUT", "V3", "NC", "RESV", "CPOUT", "REGOUT", "BYPASS", "ISET", "VCC", "VBAT", "VCOMH",
-    "COM", "IREF",
+    "COM", "IREF", "E_PLUS", "E_MINUS",
 ];
 
 /// Each of `id`'s pins by name, from its file.
@@ -403,7 +406,12 @@ fn a_supply_or_ground_wire_left_out_names_that_pin() {
             };
             check(None, Vec::new());
             for pin in case.supplies.iter().chain(case.grounds) {
-                check(Some(pin), vec![format!("`u` has no wire on {pin}")]);
+                let want = if case.id == "hx711-module" && *pin == "GND" {
+                    "`u` has no wire on E_MINUS or GND".to_string()
+                } else {
+                    format!("`u` has no wire on {pin}")
+                };
+                check(Some(pin), vec![want]);
             }
             wrong
         },

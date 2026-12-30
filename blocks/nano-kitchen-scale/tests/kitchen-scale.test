@@ -1,0 +1,28 @@
+# Put a bowl on, press tare, add flour, read the grams, and take everything off.
+open
+step 1400ms
+expect @lcd.backlight lit
+expect @lcd.text line 0 "Kitchen scale"
+expect @lcd.text line 1 "0 g"
+
+# Put a 180 g bowl on the scale.
+set @bar.weight 180g
+step 250ms
+expect @lcd.text line 1 "180 g"
+
+# Press tare to zero the bowl.
+press @tare
+step 250ms
+release @tare
+expect @lcd.text line 1 "0 g"
+
+# Add 250 g of flour (430 g total on the bar).
+set @bar.weight 430g
+step 250ms
+expect @lcd.text line 1 "250 g"
+
+# Take everything off the scale.
+set @bar.weight 0g
+step 250ms
+expect @lcd.text line 1 "-180 g"
+expect no diagnostics
