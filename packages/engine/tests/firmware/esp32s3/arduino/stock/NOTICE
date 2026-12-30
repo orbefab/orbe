@@ -265,3 +265,6 @@ wiresupply   packages/scene/tests/fixtures/two-buses
 serial1      packages/scene/tests/fixtures/esp32s3-stock-serial1
              app 302768 7fe2075e3219ad04ab7a80329f1815dd4210ca7f44ac57a9bad3359cc75ef3c2
              esp32 272816 5417850197f4098ecfedbe6d4e4d5ba45c45baa629e088a38db73e9c9b2fe6b4
+seriallines  packages/scene/tests/fixtures/esp32s3-stock-seriallines
+             app 306416 e47be58d409422186ad1d41dc69249385ade5a26a11e35d5cb43f3f8b8ae13eb
+             esp32 276272 2201a7bc8983a681f9e8c4accce89ee4774938e271923389880f9e2d7d75c40a
