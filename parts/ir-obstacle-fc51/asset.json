@@ -42,9 +42,9 @@
     },
     "composition": {
       "children": 12,
-      "lowest_node": "pcb",
+      "lowest_node": "eyes/(unnamed)",
       "z_mm": 0,
-      "draw_calls": 47
+      "draw_calls": 45
     }
   }
 }

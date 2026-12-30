@@ -26,8 +26,8 @@
     "resistor-0603": "0.2.1",
   },
   "pins": {
-    "E_PLUS": [1], "E_MINUS": [2], "A_MINUS": [3], "A_PLUS": [4], "B_MINUS": [5], "B_PLUS": [6],
     "GND": [7], "DT": [8], "SCK": [9], "VCC": [10],
+    "E_PLUS": [1], "E_MINUS": [2], "A_MINUS": [3], "A_PLUS": [4], "B_MINUS": [5], "B_PLUS": [6],
   },
   "params": {
     // Output data rate: "10" (default, 10 Hz, 400 ms settling) or "80" (80 Hz, 50 ms settling).

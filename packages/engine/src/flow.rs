@@ -15,6 +15,7 @@ use orbe_model::Time;
 
 use crate::active::route::NetLines;
 use crate::active::{self, Chip};
+use crate::curve::Averaged;
 use crate::element;
 use crate::mna::{Node, Parallel, Probe, Solution, Stamp, System};
 use crate::name::Name;
@@ -86,6 +87,11 @@ pub(crate) struct Flow {
     at: Time,
     /// Each sum just after `at`.
     left: Vec<f64>,
+    /// Whether `left` is the sum at `at`, and not the stand-in read from the next landing when
+    /// following started.
+    left_known: bool,
+    /// The sums before `at`.
+    averaged: Averaged<f64>,
     lows: Lows,
     out: Vec<Followed>,
 }
@@ -229,6 +235,8 @@ impl Flow {
         Some(Flow {
             out: vec![Followed::default(); sums.len()],
             left: vec![0.0; sums.len()],
+            left_known: false,
+            averaged: Averaged::default(),
             lows: Lows::default(),
             sums,
             system: System::new(&circuit.layout),
@@ -388,15 +396,34 @@ impl Flow {
     /// Adds the step that ends at `to` with the sums `landed`.
     pub(crate) fn step(&mut self, to: Time, landed: Vec<f64>) {
         let h = (to.as_ps() - self.at.as_ps()) as f64;
-        for ((out, &a), &b) in self.out.iter_mut().zip(&self.left).zip(&landed) {
-            out.integral += h * 0.5 * (a + b);
-            out.square += h * (a * a + a * b + b * b) / 3.0;
+        self.averaged.add(
+            &mut self.out,
+            (self.at, &self.left),
+            (to, &landed),
+            |out, a, b, bend| {
+                out.integral += h * (0.5 * (a + b) + bend);
+                // The square of the line plus the parabola over it that has the same average.
+                let line = (a * a + a * b + b * b) / 3.0;
+                out.square += h * (line + (a + b) * bend + 1.2 * bend * bend);
+            },
+        );
+        if self.left_known {
+            self.averaged
+                .passed(self.at, std::mem::take(&mut self.left));
         }
+        self.left_known = true;
         self.at = to;
         self.stands(landed);
     }
 
-    /// Each sum just after the last step, where following began or a restart moved it.
+    /// Each sum just after a restart moved it.
+    pub(crate) fn restarted(&mut self, now: Vec<f64>) {
+        self.averaged.restarted();
+        self.left_known = true;
+        self.stands(now);
+    }
+
+    /// Each sum just after the last step.
     pub(crate) fn stands(&mut self, now: Vec<f64>) {
         for (out, &now) in self.out.iter_mut().zip(&now) {
             out.now = now;
