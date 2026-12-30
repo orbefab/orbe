@@ -18,14 +18,12 @@ import build123d as bd
 
 from cad import glb, paint, tht
 from cad.color import nickel, plastic, tin
-from cad.mark import text
 
 PINS = ("gate", "drain", "source")  # from -X, seen from the face
-MARK = ("IRF9540N",)
+MARK = "IRF9540N"
 
 _BODY = plastic("#1B1B1D")
 _TAB = nickel("#C9CCD1")
-_PRINT = plastic("#E8E8E8")
 _TIN = tin()
 
 
@@ -45,11 +43,7 @@ def to220_irf9540n_shape():
     body, tab, leads = tht.to220(PINS)
     children = [paint(body, "body", _BODY), paint(tab, "tab", _TAB)]
     children += [paint(lead, f"lead-{n}", _TIN) for n, lead in enumerate(leads.values(), 1)]
-    y_face = body.bounding_box().min.Y
-    face = bd.Pos(0, y_face, 0) * bd.Rot(90, 0, 0)
-    # Eight letters. 1.0 keeps the line inside the 10 mm face; 1.2 is the shorter IRF520 mark.
-    for k, line in enumerate(MARK):
-        children.append(paint(face * text(0, 6.5 - k * 1.8, 0, line, 1.0), f"mark{k + 1}", _PRINT))
+    children += tht.to220_face(body.bounding_box().min.Y, MARK)
     return bd.Compound(children=children, label="to220_irf9540n")
 
 

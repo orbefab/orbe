@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-plant-light` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-plant-light",
+  "version": "0.1.0",
+  "title": "Plant light on a clock",
+  "summary": "An Arduino Nano reads the time from a DS3231 clock module, shows it on a 16 x 2 LCD and switches a lamp through a relay from 07:00 to 21:00. The clock keeps its time through a power cut.",
+  "board": "nano-board",
+  "tags": ["clock", "rtc", "ds3231", "timer", "plant", "grow light", "alarm", "schedule", "relay", "lcd", "i2c", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

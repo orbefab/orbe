@@ -17,7 +17,8 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import board, glb, paint
+from cad import glb, paint
+from cad.chip import DIE, pixel_dies
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z
 
@@ -25,6 +26,8 @@ BODY = (5.0, 5.0, 1.42)  # above pads (1.57 total with 0.15 pad thickness)
 PAD_T = 0.15
 PAD = (0.9, 0.9)
 LENS_R = 1.85  # 3.7 mm glowing emitter cup inside 4.0 mm recess
+# The driver (x, y, long, wide), the three emitters and their radius, in the window.  # verify
+_DIES = ((-0.55, 0.0, 0.95, 1.2), ((0.75, -0.55), (0.75, 0.0), (0.75, 0.55)), 0.17)
 # (lead, x, y) per p2 Back View: outer X = 5.4 -> center +-2.25; outer Y = 4.2 -> center +-1.65.
 PADS = (
     (1, -2.25, 1.65),  # VDD
@@ -36,12 +39,6 @@ PADS = (
 _WHITE = plastic("#ECEAE4")
 _LENS = plastic("#D8D4C8")
 _TIN = tin()
-_CHIP = plastic("#4A4238")
-
-
-def _chip(z):
-    emitters = [board.disc(0.75, y, z, 0.17, 6) for y in (-0.55, 0.0, 0.55)]
-    return bd.Compound([board.rect(-0.55, 0.0, z, 0.95, 1.2), *emitters])
 
 
 def ws2812b_5050_shape():
@@ -56,7 +53,7 @@ def ws2812b_5050_shape():
     children = [
         paint(body, "body", _WHITE),
         paint(cyl_z(0, 0, top - 0.45, top, LENS_R), "lens", _LENS),
-        paint(_chip(top + 0.01), "chip", _CHIP),
+        paint(pixel_dies(top + 0.01, *_DIES), "chip", DIE),
     ]
     for lead, x, y in PADS:
         children.append(paint(box(x, y, PAD_T / 2.0, px, py, PAD_T), f"lead-{lead}", _TIN))

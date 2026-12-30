@@ -189,7 +189,7 @@ describe("the search over every Block", () => {
     expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 2 for ESP32 and ESP32-S3, which have it.");
     expect(line("touchscreen", "arduino")).toBe("There is one for ESP32-S3, on a device with everything built in.");
     expect(line("bme280", "arduino")).toBe("There are 3 for ESP32 and ESP32-S3. Your agent can adapt one to your board.");
-    expect(line("clock", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
+    expect(line("ntp", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
     expect(line("rotary encoder", "esp32")).toBe("There is one for Arduino and ESP32-S3. Your agent can adapt it to your board.");
     expect(line("keypad", "esp32-s3")).toBe("There is one for Arduino. Your agent can adapt it to your board.");
   });

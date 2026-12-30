@@ -16,8 +16,8 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint, tht
-from cad.color import plastic, tin
+from cad import glb, tht
+from cad.color import plastic
 
 Z_LENGTH = 4.1
 Z_DIA = 2.6
@@ -27,11 +27,7 @@ Z_BELOW = 8.0
 
 _BODY = plastic("#C4622D")
 _BAND = plastic("#1A1A1A")
-_TIN = tin()
-
-
-def _segment(x0, x1):
-    return bd.Pos((x0 + x1) / 2.0, 0, Z_DIA / 2.0) * bd.Rot(0, 90, 0) * bd.Cylinder(Z_DIA / 2.0, x1 - x0)
+_INK = plastic("#1A1A1A")
 
 
 def zener_1n4733a_anchors():
@@ -40,16 +36,7 @@ def zener_1n4733a_anchors():
 
 
 def zener_1n4733a_shape():
-    end = Z_LENGTH / 2.0
-    w, inset = Z_BAND
-    b0, b1 = end - inset - w, end - inset
-    children = [
-        paint(_segment(-end, b0), "body", _BODY),
-        paint(_segment(b0, b1), "band-cathode", _BAND),
-        paint(_segment(b1, end), "body-end", _BODY),
-    ]
-    anode, cathode = tht.axial_leads(Z_LENGTH, Z_DIA, Z_LEAD_D, below=Z_BELOW)
-    children += [paint(anode, "lead-1", _TIN), paint(cathode, "lead-2", _TIN)]
+    children = tht.diode(Z_LENGTH, Z_DIA, Z_LEAD_D, Z_BAND, _BODY, _BAND, "1N4733A", 0.65, _INK, Z_BELOW)
     return bd.Compound(children=children, label="zener_1n4733a")
 
 

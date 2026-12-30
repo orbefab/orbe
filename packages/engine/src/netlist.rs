@@ -408,12 +408,16 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Cst9217(_)
             | Chip::Dht22(_)
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
             | Chip::Bmp280(_)
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
+            | Chip::Qmi8658(_)
+            | Chip::Axp2101(_)
+            | Chip::Ds3231(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
             | Chip::HcSr04(_)
@@ -438,6 +442,7 @@ impl Model {
         let no_inputs = &crate::device::NO_INPUTS;
         match chip {
             Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events, no_inputs)),
+            Chip::Cst9217(dev) => Some((&crate::device::cst9217::ROW, &dev.events, no_inputs)),
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
             Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, no_events, &dev.inputs)),
@@ -445,6 +450,9 @@ impl Model {
                 Some((&crate::device::bmp280::ROW, no_events, no_inputs))
             }
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
+            Chip::Qmi8658(dev) => Some((&crate::device::qmi8658::ROW, no_events, &dev.inputs)),
+            Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, no_events, &dev.inputs)),
+            Chip::Ds3231(dev) => Some((&crate::device::ds3231::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::Ahct125(_) => Some((&crate::device::ahct125::ROW, no_events, no_inputs)),
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
@@ -487,7 +495,7 @@ impl Model {
             return None;
         };
         match chip {
-            Chip::Cst816(dev) => Some(&mut dev.events),
+            Chip::Cst816(dev) | Chip::Cst9217(dev) => Some(&mut dev.events),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
@@ -507,6 +515,9 @@ impl Model {
             | Chip::Bmp280(_)
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
+            | Chip::Qmi8658(_)
+            | Chip::Axp2101(_)
+            | Chip::Ds3231(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
             | Chip::HcSr04(_)
@@ -539,6 +550,9 @@ impl Model {
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, &mut dev.inputs)),
             Chip::SdCard(card) => Some((&crate::device::sd_card::ROW, &mut card.inputs)),
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, &mut dev.inputs)),
+            Chip::Qmi8658(dev) => Some((&crate::device::qmi8658::ROW, &mut dev.inputs)),
+            Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, &mut dev.inputs)),
+            Chip::Ds3231(dev) => Some((&crate::device::ds3231::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
@@ -553,6 +567,7 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Cst9217(_)
             | Chip::Dht22(_)
             | Chip::Bmp280(_)
             | Chip::Bme280(_)
@@ -765,6 +780,8 @@ pub enum Chip {
     Hd44780I2c(Box<Hd44780I2c>),
     Hd44780(Box<Hd44780>),
     Cst816(Box<Cst816>),
+    /// A CST9217, which has a CST816's pins and fields.
+    Cst9217(Box<Cst816>),
     Dht22(Box<Dht22>),
     Ds18b20(Box<Ds18b20>),
     HcSr501(Box<crate::device::HcSr501>),
@@ -772,6 +789,9 @@ pub enum Chip {
     /// A BME280, which has a BMP280's pins and fields.
     Bme280(Box<Bmp280>),
     Mpu6050(Box<Mpu6050>),
+    Qmi8658(Box<crate::device::Qmi8658>),
+    Axp2101(Box<crate::device::Axp2101>),
+    Ds3231(Box<crate::device::Ds3231>),
     Hc595(Box<crate::device::Hc595>),
     Ahct125(Box<crate::device::Ahct125>),
     HcSr04(Box<HcSr04>),

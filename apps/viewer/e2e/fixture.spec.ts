@@ -1012,12 +1012,13 @@ test.describe("viewer page", () => {
     });
 
     test("hover on a not-simulated pin shows its reason", async () => {
-      await lookAt(page, "@header", "housing-1", 45);
-      const pin = await hoverUntil(page, await pointOn(page, "@header", "housing-1"), "@header.1");
+      // The plastic is one mesh, so its middle is pin 2, which the viewer finds by where it is.
+      await lookAt(page, "@header", "housing", 45);
+      const pin = await hoverUntil(page, await pointOn(page, "@header", "housing"), "@header.2");
       const text = await label(page);
       expect({ pin: pin !== null, text }).toEqual({
         pin: true,
-        text: "@header.1\nnot simulated: Nothing in the circuit is wired to it.",
+        text: "@header.2\nnot simulated: Nothing in the circuit is wired to it.",
       });
       await shot(page, "hover-header");
     });

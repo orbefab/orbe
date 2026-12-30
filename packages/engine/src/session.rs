@@ -707,6 +707,7 @@ impl Session {
             &circuit,
             &columns,
             &start.iterate.solution,
+            &start.chips,
             Time::ZERO,
             Side::Before,
         )
@@ -1625,15 +1626,32 @@ impl Session {
                         self.edge_check.recorded_gap(sclk, gap, at, chips);
                     }
                 }
+                // An SPI peripheral's clock is as long high as low.
+                crate::link::RecordKind::Spi {
+                    spi,
+                    nets,
+                    bang: None,
+                    ..
+                } => {
+                    let half = Time::from_ps(500_000_000_000 / u64::from(spi.clock_hz.max(1)));
+                    let at = Time::from_ps(row.record.start.as_ps() + half.as_ps());
+                    let cores = self.actives.cores();
+                    (self.edge_check).recorded_spi(nets, half, at, netlist, chips, cores);
+                }
                 crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
                     let (lines, end) = ([*scl, *sda], row.record.end);
                     let cores = self.actives.cores();
-                    let before = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
+                    let rises = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
                         || (self.edge_check).released(lines, end, netlist, chips, cores),
                         |&(_, ohms)| ohms,
                     );
-                    let edges = (&i2c.edges[..], end);
-                    (self.edge_check).recorded(edges, lines, before, netlist, chips, cores);
+                    // A reset lets the lines go at any moment of a bit, which is no clock edge.
+                    let reset = matches!(
+                        i2c.ops.last(),
+                        Some(orbe_mcu::I2cOp::Cut { reset: true, .. })
+                    );
+                    let edges = i2c.edges.iter().filter(|edge| !reset || edge.at < end);
+                    (self.edge_check).recorded(edges, lines, rises, chips, cores);
                 }
                 _ => {}
             }
@@ -2036,6 +2054,9 @@ impl Session {
                 .actives
                 .ramp_end_after(circuit, from.at)
                 .map_or(breakpoint, |end| end.min(breakpoint));
+            let breakpoint = (from.chips.iter())
+                .filter_map(|state| state.next_due())
+                .fold(breakpoint, Time::min);
             let declared = self
                 .declared
                 .range(Time::from_ps(from.at.as_ps() + 1)..)
@@ -2160,6 +2181,7 @@ impl Session {
                         circuit,
                         &self.columns,
                         &converged.iterate.solution,
+                        &from.chips,
                         at,
                         Side::Before,
                     )?;
@@ -2276,6 +2298,7 @@ impl Session {
         self.inputs.sample(
             &step.now,
             &landing.row,
+            &landing.converged.iterate.solution,
             &self.circuit.drivers,
             |k, output| self.actives.read(k, output),
             &mut rows,
@@ -2329,7 +2352,7 @@ impl Session {
         let transient = &self.transient;
         // A watch cuts the step. A changed stamp, a chip's, an active chip's image, a
         // contact's or a source's, takes a restart solve.
-        let chips = circuit.react(&accepted.chips, &accepted.levels, &levels);
+        let chips = circuit.react(&accepted.chips, Some(at), &accepted.levels, &levels);
         let released: Vec<_> = (self.actives.i2c_records_at(at))
             .map(|lines| {
                 let (netlist, cores) = (&circuit.netlist, self.actives.cores());
@@ -2354,7 +2377,8 @@ impl Session {
                 .apply_gate_switches(circuit, at, &switched_on_landing);
         }
         let scheduled = self.breakpoints.is_edge(at);
-        let restart = (scheduled || chips != accepted.chips || driven) && at < transient.stop;
+        let same = chip::State::same_stamps(&accepted.chips, &chips);
+        let restart = (scheduled || !same || driven) && at < transient.stop;
         let ranges = accepted.ranges.with(stores, &converged.iterate.solution);
         let (next, before, levels) = if restart {
             let landing = Restarting {
@@ -2555,6 +2579,7 @@ impl Session {
                 circuit,
                 &self.columns,
                 &held.iterate.solution,
+                &held.chips,
                 at,
                 Side::After,
             )?;
@@ -2569,7 +2594,9 @@ impl Session {
         self.stats.guessed += u64::from(held.guessed);
         // A restart whose chips settled elsewhere teaches nothing about the chips it
         // started with.
-        if !held.image_changed && restarted_chips.is_some_and(|chips| chips == held.chips) {
+        if !held.image_changed
+            && restarted_chips.is_some_and(|chips| chip::State::same_stamps(&chips, &held.chips))
+        {
             self.predictor.learn(&converged.iterate, &held.iterate);
         }
         if !held.switched.is_empty() {
@@ -2831,6 +2858,7 @@ impl Span<'_> {
                     self.circuit,
                     self.columns,
                     &converged.iterate.solution,
+                    &self.from.chips,
                     at,
                     Side::Before,
                 )

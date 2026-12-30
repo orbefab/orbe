@@ -26,7 +26,7 @@ DIP_BELOW = 3.3
 
 
 def _parts():
-    return ic.dip(16, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW)
+    return ic.dip(16, DIP_BODY, DIP_STANDOFF, below=DIP_BELOW, words=("SN74HC595N",))
 
 
 def hc595_dip16_shape():

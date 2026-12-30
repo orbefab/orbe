@@ -12,11 +12,12 @@ from its partner rail, red for + and blue for −. A rail hole lines up with a
 column and takes its number, so X20 sits beside a20; every sixth column has
 no rail hole.
 
-Every hole is a socket, lead n, cut into the body with no node of its own,
-its anchor at the hole's mouth on the top face, axis +Z (out of the hole).
-So the merge keeps no node for a hole, and a breadboard is one mesh per
-material, five draw calls however many holes it has. The asset step checks
-that each socket has a vertex of the model within 1 mm of its mouth.
+Every hole is a socket, lead n, with no node of its own, its anchor at the
+hole's mouth on the top face, axis +Z (out of the hole). So the merge keeps no
+node for a hole, and a breadboard is one mesh per material, six draw calls
+however many holes it has. The asset step checks that each socket has a vertex
+of the model within 1 mm of its mouth. A hole is drawn flat, as a dark
+square, which counts more easily than a bevelled one and takes a fraction of a sunk one's bytes.
 Leads are numbered:
 
 - terminal hole at row r and column c: n = (index of r in a–j) × columns + c,
@@ -39,20 +40,22 @@ RAIL_INNER = 21.59  # verify
 RAIL_OUTER = 24.13  # verify
 # name, side (-Y or +Y), |y|, polarity
 RAILS = (("W", -1, RAIL_OUTER, "+"), ("X", -1, RAIL_INNER, "-"), ("Y", 1, RAIL_INNER, "+"), ("Z", 1, RAIL_OUTER, "-"))
-HOLE = 1.0  # square opening  # verify
-HOLE_DEPTH = 8.0  # how far a leg goes in  # verify
+HOLE = 1.1  # square opening  # verify
 GROOVE = (2.6, 1.5)  # centre channel wide, deep  # verify
 SEAM = (18.3, 0.22)  # |y| and width of the line where a rail strip clips onto the middle  # verify
-LAP = 0.01  # how far a piece of the top runs under its neighbour, so no gap shows between them
 STRIPE = 0.6  # wide
-PRINT_SIZE = 1.6  # the numbers and signs
-LETTER_SIZE = 1.45
+NUMBER_SIZE = 2.2  # the column numbers, turned to read along the board's short side
+NUMBER_LONG = 3.2  # how long a number may be, between its holes and the seam
+NUMBER_OFF = 2.6  # from row a or j to a number's middle
+LETTER_SIZE = 1.9  # the most that stays on the board and clear of the end holes
+SIGN_SIZE = 2.0
 
 _WHITE = plastic("#F2F1EC")
 _RED = plastic("#D0342A")
 _BLUE = plastic("#2F5FD0")
 _PRINT = plastic("#3A3A3A")
-_WELL = plastic("#A09E97")
+_SEAM = plastic("#C4C2BA")
+_HOLE = plastic("#222220")
 
 
 def terminal_xy(columns, column, row):
@@ -108,56 +111,30 @@ def _walls(top, bottom):
     return [_face(bottom[k - 1], bottom[k], top[k], top[k - 1]) for k in range(len(top))]
 
 
-def top(columns, rail_groups, length, width, height):
-    """The top face round the holes and the channel, as rectangles. One face with every hole cut
-    out of it would draw each breadboard with three times the triangles."""
-    half = HOLE / 2.0
-    rows = {}
-    for _, _, x, y in holes(columns, rail_groups):
-        rows.setdefault(y, []).append(x)
-    rows = sorted(rows.items())
-    groove = GROOVE[0] / 2.0
-    mouth = length / 2.0 - 3.0
-
-    def piece(x0, x1, y0, y1):
-        return _face(*_square((x0 + x1) / 2.0, (y0 + y1) / 2.0, height, x1 - x0, y1 - y0))
-
-    faces, under = [], -width / 2.0
-    for y, xs in rows:
-        low = y - half
-        if under < -groove < groove < low:  # the gap between rows e and f, with the channel in it
-            faces += [piece(-length / 2.0, length / 2.0, under - LAP, -groove)]
-            faces += [piece(-length / 2.0, -mouth, -groove - LAP, groove + LAP)]
-            faces += [piece(mouth, length / 2.0, -groove - LAP, groove + LAP)]
-            under = groove
-        faces.append(piece(-length / 2.0, length / 2.0, max(under - LAP, -width / 2.0), low + LAP))
-        edges = [-length / 2.0, *(edge for x in sorted(xs) for edge in (x - half, x + half)), length / 2.0]
-        faces += [piece(x0, x1, low, y + half) for x0, x1 in zip(edges[::2], edges[1::2], strict=True)]
-        under = y + half
-    faces.append(piece(-length / 2.0, length / 2.0, under - LAP, width / 2.0))
-    return faces
-
-
-def body(columns, rail_groups, length, width, height):
-    """(shell, wells): the faces of the plastic, its top open at each hole, and the inside of
-    the holes. A hole is four walls that meet at its bottom, which looks like a deep square
-    one from any side and draws a third of its triangles."""
+def body(length, width, height):
+    """The faces of the plastic: the top either side of the centre channel and past its ends, the
+    channel, the sides and the underside."""
     gw, gd = GROOVE
     above, bottom = _square(0, 0, height, length, width), _square(0, 0, 0.0, length, width)
     mouth, floor = (_square(0, 0, z, length - 6.0, gw) for z in (height, height - gd))
-    shell = [*top(columns, rail_groups, length, width, height), _face(*reversed(bottom)), _face(*floor)]
-    shell += _walls(above, bottom) + _walls(floor, mouth)
-    wells = []
-    for _, _, x, y in holes(columns, rail_groups):
-        rim = _square(x, y, height, HOLE, HOLE)
-        wells += [_face(rim[k], rim[k - 1], (x, y, height - HOLE_DEPTH)) for k in range(4)]
-    return shell, wells
+    side, end = width / 2.0 - gw / 2.0, (length - (length - 6.0)) / 2.0
+    top = [_face(*_square(0, s * (gw + side) / 2.0, height, length, side)) for s in (-1, 1)]
+    top += [_face(*_square(s * (length - end) / 2.0, 0, height, end, gw)) for s in (-1, 1)]
+    return [*top, _face(*reversed(bottom)), _face(*floor), *_walls(above, bottom), *_walls(floor, mouth)]
+
+
+def holes_drawn(columns, rail_groups, height):
+    """The dark square of each hole."""
+    spots = [(x, y) for _, _, x, y in holes(columns, rail_groups)]
+    return [_face(*_square(x, y, height + mark.PRINT_T, HOLE, HOLE)) for x, y in spots]
 
 
 def shape(columns, rail_groups, size, label):
-    """The painted breadboard: white body, red and blue rails, grey print."""
+    """The painted breadboard: white body, red and blue rails, grey print. Column 1 and each
+    fifth column are numbered."""
     length, width, height = size
-    shell, wells = body(columns, rail_groups, length, width, height)
+    shell = body(length, width, height)
+    openings = holes_drawn(columns, rail_groups, height)
     ink = {"+": [], "-": []}
     rail = rail_columns(columns, rail_groups)
     first, _ = terminal_xy(columns, rail[0], "a")
@@ -169,22 +146,25 @@ def shape(columns, rail_groups, size, label):
         ink[polarity].append(_face(*_square(middle, side * (y + away), height + mark.PRINT_T, span, STRIPE)))
         for end in (-1, 1):
             x = middle + end * (span / 2.0 + 1.6)
-            ink[polarity] += mark.lines(x, side * y, height, polarity, PRINT_SIZE)
+            ink[polarity] += mark.lines(x, side * y, height, polarity, SIGN_SIZE)
     y, wide = SEAM
     seams = [_face(*_square(0, side * y, height + mark.PRINT_T, length, wide)) for side in (-1, 1)]
     print_ = []
-    letter_x = (columns + 1) / 2.0 * PITCH + 0.4
+    # g and j hang below their line, toward +X, so the two ends stand differently off their holes.
+    end_column = (columns - 1) / 2.0 * PITCH
+    ends = ((-1, end_column + 2.62), (1, min(end_column + 2.6, length / 2.0 - 1.8)))
     for r in ROWS:
         _, y = terminal_xy(columns, 1, r)
-        for end in (-1, 1):
-            print_ += mark.lines(end * letter_x, y, height, r, LETTER_SIZE)
+        for end, x in ends:
+            print_ += mark.lines(end * x, y, height, r, LETTER_SIZE, rotation=90)
     for c in [1, *range(5, columns + 1, 5)]:
         for side, r in ((-1, "a"), (1, "j")):
             x, y = terminal_xy(columns, c, r)
-            print_ += mark.lines(x, y + side * 2.3, height, str(c), PRINT_SIZE)
+            print_ += mark.lines(x, y + side * NUMBER_OFF, height, str(c), NUMBER_SIZE, rotation=90, fit=NUMBER_LONG)
     painted = (
         (shell, "body", _WHITE),
-        ([*wells, *seams], "wells", _WELL),
+        (seams, "seams", _SEAM),
+        (openings, "holes", _HOLE),
         (ink["+"], "plus", _RED),
         (ink["-"], "minus", _BLUE),
         (print_, "print", _PRINT),

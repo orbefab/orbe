@@ -647,7 +647,8 @@ fn a_lead_of_a_part_that_is_not_simulated_takes_a_reason_only_from_the_scene_s_p
         [BuiltLead {
             nodes: vec!["body".into()],
             r#ref: "@led.a".into(),
-            why: None
+            why: None,
+            at: None
         }]
     );
     scene.view.not_simulated = vec![PinWhy {
@@ -657,6 +658,30 @@ fn a_lead_of_a_part_that_is_not_simulated_takes_a_reason_only_from_the_scene_s_p
     assert_eq!(
         lead(&scene)[0].why.as_deref(),
         Some("Its net reaches no simulated pin.")
+    );
+}
+
+#[test]
+fn leads_that_share_a_node_carry_where_they_are_and_name_no_node() {
+    let mut header = part("lamp.glb");
+    let pin = |lead: u64, x: f64| json!({ "lead": lead, "node": "body", "also": ["glass"], "at": [x, 0, 0], "axis": [0, 0, -1], "kind": "leg" });
+    header.anchors = vec![pin(1, -1.27), pin(2, 1.27)];
+    header.leads.insert("a".into(), vec![1]);
+    header.leads.insert("b".into(), vec![2]);
+    let built = Scene::new(vec![inst("j1", "header", json!({}))])
+        .part("header", header)
+        .build();
+    let found: Vec<_> = built.instances[0]
+        .leads
+        .iter()
+        .map(|lead| (lead.r#ref.as_str(), lead.nodes.len(), lead.at))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("@j1.a", 0, Some([-1.27, 0.0, 0.0])),
+            ("@j1.b", 0, Some([1.27, 0.0, 0.0]))
+        ]
     );
 }
 

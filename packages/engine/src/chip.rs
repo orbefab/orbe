@@ -1,7 +1,7 @@
 //! Behavioural models of packaged parts, and the questions the loop asks a `Chip`.
 //!
-//! A file in this directory is one packaged part. `ne555` is a `Chip`. `relay`, `regulator` and
-//! `op_amp` are their own `Model` variants, so none adds a `Passive` variant.
+//! A file in this directory is one packaged part. `ne555` is a `Chip`. The others are their own
+//! `Model` variants. Of those `relay` and `h_bridge` have a state, so each is a `Passive` too.
 //!
 //! This file is the dispatch. `kind` says whether a netlist `Chip` is passive or active, and
 //! every `Chip` answers `unknowns` and `dc_paths` here. A passive `Chip` adds a `Passive`
@@ -9,21 +9,23 @@
 //! `Passive`. An active kind adds an `Active` variant and its arm in `active::chip`. A device in
 //! `device/` builds an `active::Core::Device` and adds its row to `Model::device`. A
 //! microcontroller builds an `active::Core::Mcu` and adds its row to the table in `mcu/mod.rs`.
-//! The relay answers `unknowns` and `dc_paths` as an element.
+//! The relay and the bridge answer `unknowns` and `dc_paths` as elements.
 
 use crate::device::{
-    Ahct125, Bmp280, Co5300, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780,
-    Hd44780I2c, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306,
-    St7789, St77916, Ws2812,
+    Ahct125, Axp2101, Bmp280, Co5300, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04,
+    Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90,
+    SpiReplay, Ssd1306, St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
+use orbe_model::Time;
 
 use crate::netlist::Chip;
 use crate::netlist::Model;
 
 pub(crate) mod analog_temp_sensor;
 pub(crate) mod dc_motor;
+pub(crate) mod h_bridge;
 pub(crate) mod ne555;
 pub(crate) mod op_amp;
 pub(crate) mod regulator;
@@ -31,6 +33,7 @@ pub(crate) mod relay;
 
 pub use analog_temp_sensor::AnalogTempSensor;
 pub use dc_motor::DcMotor;
+pub use h_bridge::HBridge;
 pub use ne555::{Discharge, Ne555};
 pub use op_amp::{InputsInRange, OpAmp};
 pub use regulator::LinearRegulator;
@@ -63,24 +66,40 @@ use crate::mna::{Layout, Stamp, Unknowns};
 use crate::watch::Watch;
 
 /// A passive chip's discrete state, or an active chip's supply gate. A value, replaced at an
-/// accepted time and never mutated. The loop restarts whenever a state changes, so it holds only
-/// what the stamp reads. A chip with memory that leaves its drive alone is an active chip,
-/// `active::Chip`, whose restart compares only its drive image.
+/// accepted time and never mutated. The loop restarts whenever what the stamp reads of a state
+/// changes, which [`State::code`] tells. A chip with memory that leaves its drive alone is an
+/// active chip, `active::Chip`, whose restart compares only its drive image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Ne555(ne555::State),
     Relay(relay::State),
+    HBridge(h_bridge::State),
     /// Whether an active chip's supply powers its outputs, which its stamp reads.
     Supply(SupplyGate),
 }
 
 impl State {
-    /// A number that tells this state from every other.
+    /// A number that tells what the stamp reads of this state from every other. Two states of one
+    /// chip with one code stamp the same.
     pub(crate) fn code(self) -> u64 {
         match self {
             State::Ne555(state) => u64::from(state.latch == Level::High),
             State::Relay(state) => 2 + u64::from(state.contact == crate::netlist::Contact::Closed),
             State::Supply(gate) => 4 + u64::from(gate.on) + 2 * u64::from(gate.loads),
+            State::HBridge(state) => 8 + state.code(),
+        }
+    }
+
+    /// Whether the stamps of `before` and `after` are the same, chip by chip.
+    pub(crate) fn same_stamps(before: &[State], after: &[State]) -> bool {
+        (before.iter().zip(after)).all(|(before, after)| before.code() == after.code())
+    }
+
+    /// When it changes by itself next, with no watch flipping.
+    pub(crate) fn next_due(self) -> Option<Time> {
+        match self {
+            State::HBridge(state) => state.next_due(),
+            State::Ne555(_) | State::Relay(_) | State::Supply(_) => None,
         }
     }
 }
@@ -90,11 +109,12 @@ pub(crate) enum Kind<'n> {
     Active(Active<'n>),
 }
 
-/// A chip whose whole state is what its stamp reads.
+/// A chip whose state changes only where the loop lands: where a watch flips, or a due time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Passive<'n> {
     Ne555(&'n Ne555),
     Relay(&'n Relay),
+    HBridge(&'n HBridge),
 }
 
 /// A chip whose core runs on the circuit's clock, as an `active::Chip`.
@@ -116,6 +136,8 @@ pub(crate) enum Active<'n> {
     Hd44780I2c(&'n Hd44780I2c),
     Hd44780(&'n Hd44780),
     Cst816(&'n Cst816),
+    /// A `cst9217`, whose part has a `cst816`'s fields.
+    Cst9217(&'n Cst816),
     Dht22(&'n Dht22),
     Ds18b20(&'n Ds18b20),
     HcSr501(&'n crate::device::HcSr501),
@@ -123,6 +145,9 @@ pub(crate) enum Active<'n> {
     /// A BME280, which has a BMP280's pins and fields.
     Bme280(&'n Bmp280),
     Mpu6050(&'n Mpu6050),
+    Qmi8658(&'n Qmi8658),
+    Axp2101(&'n Axp2101),
+    Ds3231(&'n Ds3231),
     Hc595(&'n Hc595),
     Ahct125(&'n Ahct125),
     HcSr04(&'n HcSr04),
@@ -154,12 +179,16 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Hd44780I2c(panel) => Kind::Active(Active::Hd44780I2c(panel)),
         Chip::Hd44780(panel) => Kind::Active(Active::Hd44780(panel)),
         Chip::Cst816(dev) => Kind::Active(Active::Cst816(dev)),
+        Chip::Cst9217(dev) => Kind::Active(Active::Cst9217(dev)),
         Chip::Dht22(dev) => Kind::Active(Active::Dht22(dev)),
         Chip::Ds18b20(dev) => Kind::Active(Active::Ds18b20(dev)),
         Chip::HcSr501(dev) => Kind::Active(Active::HcSr501(dev)),
         Chip::Bmp280(dev) => Kind::Active(Active::Bmp280(dev)),
         Chip::Bme280(dev) => Kind::Active(Active::Bme280(dev)),
         Chip::Mpu6050(dev) => Kind::Active(Active::Mpu6050(dev)),
+        Chip::Qmi8658(dev) => Kind::Active(Active::Qmi8658(dev)),
+        Chip::Axp2101(dev) => Kind::Active(Active::Axp2101(dev)),
+        Chip::Ds3231(dev) => Kind::Active(Active::Ds3231(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
         Chip::Ahct125(dev) => Kind::Active(Active::Ahct125(dev)),
         Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
@@ -176,7 +205,8 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
     }
 }
 
-/// The passive chip a part is, a passive `Chip` or a relay. The layout gives each one a slot.
+/// The passive chip a part is, a passive `Chip`, a relay or a bridge. The layout gives each one a
+/// slot.
 pub(crate) fn passive(model: &Model) -> Option<Passive<'_>> {
     match model {
         Model::Chip(chip) => match kind(chip) {
@@ -184,6 +214,7 @@ pub(crate) fn passive(model: &Model) -> Option<Passive<'_>> {
             Kind::Active(_) => None,
         },
         Model::Relay(relay) => Some(Passive::Relay(relay)),
+        Model::HBridge(bridge) => Some(Passive::HBridge(bridge)),
         _ => None,
     }
 }
@@ -209,12 +240,16 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
         | Chip::Bmp280(_)
         | Chip::Bme280(_)
         | Chip::Mpu6050(_)
+        | Chip::Qmi8658(_)
+        | Chip::Axp2101(_)
+        | Chip::Ds3231(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
@@ -249,12 +284,16 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
         | Chip::Bmp280(_)
         | Chip::Bme280(_)
         | Chip::Mpu6050(_)
+        | Chip::Qmi8658(_)
+        | Chip::Axp2101(_)
+        | Chip::Ds3231(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
@@ -276,6 +315,7 @@ pub(crate) fn power_on(chip: Passive<'_>) -> State {
     match chip {
         Passive::Ne555(_) => State::Ne555(ne555::POWER_ON),
         Passive::Relay(_) => State::Relay(relay::POWER_ON),
+        Passive::HBridge(_) => State::HBridge(h_bridge::POWER_ON),
     }
 }
 
@@ -284,6 +324,7 @@ pub(crate) fn watches(chip: Passive<'_>, part: PartId, layout: &Layout) -> Vec<W
     match chip {
         Passive::Ne555(ne555) => ne555::watches(ne555, layout.internal(part, 0)),
         Passive::Relay(relay) => relay::watches(relay, layout.internal(part, 0)),
+        Passive::HBridge(bridge) => h_bridge::watches(bridge),
     }
 }
 
@@ -291,23 +332,32 @@ pub(crate) fn stamp(chip: Passive<'_>, state: State, stamp: &mut Stamp<'_>) {
     match (chip, state) {
         (Passive::Ne555(ne555), State::Ne555(state)) => ne555::stamp(ne555, state, stamp),
         (Passive::Relay(relay), State::Relay(state)) => relay::stamp(relay, state, stamp),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(bridge), State::HBridge(state)) => {
+            h_bridge::stamp(bridge, &state, stamp);
+        }
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
 }
 
-/// The next state from its watches' levels just before and just after one time. Pure.
-/// `before` is there for an edge-triggered chip. The 555 reads only `after`.
-pub(crate) fn react(chip: Passive<'_>, state: &State, _before: &[bool], after: &[bool]) -> State {
+/// The next state from its watches' levels just before and just after `at`, which is `None` at
+/// the operating point, where every delay has passed. Pure. Only a bridge reads `at` and
+/// `before`.
+pub(crate) fn react(
+    chip: Passive<'_>,
+    state: &State,
+    at: Option<Time>,
+    before: &[bool],
+    after: &[bool],
+) -> State {
     match (chip, state) {
         (Passive::Ne555(_), State::Ne555(state)) => State::Ne555(ne555::react(*state, after)),
         (Passive::Relay(_), State::Relay(_)) => State::Relay(relay::react(after)),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(bridge), State::HBridge(state)) => {
+            State::HBridge(h_bridge::react(bridge, *state, at, before, after))
+        }
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
@@ -318,6 +368,7 @@ pub(crate) fn signals(chip: Passive<'_>) -> &'static [&'static str] {
     match chip {
         Passive::Ne555(_) => &ne555::SIGNALS,
         Passive::Relay(_) => &relay::SIGNALS,
+        Passive::HBridge(_) => &h_bridge::SIGNALS,
     }
 }
 
@@ -326,9 +377,8 @@ pub(crate) fn levels(chip: Passive<'_>, state: &State, watched: &[bool]) -> Vec<
     match (chip, state) {
         (Passive::Ne555(_), State::Ne555(state)) => ne555::levels(*state, watched).to_vec(),
         (Passive::Relay(_), State::Relay(state)) => relay::levels(*state).to_vec(),
-        (Passive::Ne555(_), State::Relay(_))
-        | (Passive::Relay(_), State::Ne555(_))
-        | (Passive::Ne555(_) | Passive::Relay(_), State::Supply(_)) => {
+        (Passive::HBridge(_), State::HBridge(_)) => h_bridge::levels(watched).to_vec(),
+        (Passive::Ne555(_) | Passive::Relay(_) | Passive::HBridge(_), _) => {
             unreachable!("a chip's state is its own kind's")
         }
     }
@@ -349,11 +399,15 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
         Chip::Hd44780(_) => &crate::device::hd44780::DC_PATHS,
         Chip::Cst816(_) => &crate::device::cst816::DC_PATHS,
+        Chip::Cst9217(_) => &crate::device::cst9217::DC_PATHS,
         Chip::Dht22(_) => &crate::device::dht22::DC_PATHS,
         Chip::Ds18b20(_) => &crate::device::ds18b20::DC_PATHS,
         Chip::HcSr501(_) => &crate::device::hc_sr501::DC_PATHS,
         Chip::Bmp280(_) | Chip::Bme280(_) => &crate::device::bmp280::DC_PATHS,
         Chip::Mpu6050(_) => &crate::device::mpu6050::DC_PATHS,
+        Chip::Qmi8658(_) => &crate::device::qmi8658::DC_PATHS,
+        Chip::Axp2101(_) => &crate::device::axp2101::DC_PATHS,
+        Chip::Ds3231(_) => &crate::device::ds3231::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
         Chip::Ahct125(_) => &crate::device::ahct125::DC_PATHS,
         Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
@@ -382,6 +436,9 @@ pub(crate) fn temperature_rating(
             Some((dev.ratings.temperature.as_ref()?, dev.supplies()))
         }
         Chip::Mpu6050(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
+        Chip::Qmi8658(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
+        Chip::Axp2101(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
+        Chip::Ds3231(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
         Chip::Atmega328p(_)
         | Chip::Esp32(_)
         | Chip::Esp32s3(_)
@@ -399,6 +456,7 @@ pub(crate) fn temperature_rating(
         | Chip::QuadratureEncoder(_)
         | Chip::DetentKnob(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::St7789(_)
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
@@ -421,6 +479,8 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
     match chip {
         Chip::Bmp280(dev) | Chip::Bme280(dev) => device::bmp280::input_bands(dev),
         Chip::Mpu6050(dev) => device::mpu6050::input_bands(dev),
+        Chip::Qmi8658(dev) => device::qmi8658::input_bands(dev),
+        Chip::Ds3231(dev) => device::ds3231::input_bands(dev),
         Chip::Hc595(dev) => device::hc595::input_bands(dev),
         Chip::Ahct125(dev) => device::ahct125::input_bands(dev),
         Chip::HcSr04(dev) => device::hc_sr04::input_bands(dev),
@@ -432,7 +492,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         Chip::Dht22(dev) => device::dht22::input_bands(dev),
         Chip::Ds18b20(dev) => device::ds18b20::input_bands(dev),
         Chip::Sg90(dev) => device::sg90::input_bands(dev),
-        Chip::Cst816(dev) => device::cst816::input_bands(dev),
+        Chip::Cst816(dev) | Chip::Cst9217(dev) => device::cst816::input_bands(dev),
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             device::tft::input_bands(panel)
         }
@@ -443,6 +503,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
+        | Chip::Axp2101(_)
         | Chip::QuadratureEncoder(_)
         | Chip::DetentKnob(_)
         | Chip::Ne555(_)
@@ -467,6 +528,9 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Esp32s3(mcu) => mcu.pin_ratings(),
         Chip::Bmp280(dev) | Chip::Bme280(dev) => crate::device::bmp280::pin_ratings(dev),
         Chip::Mpu6050(dev) => crate::device::mpu6050::pin_ratings(dev),
+        Chip::Qmi8658(dev) => crate::device::qmi8658::pin_ratings(dev),
+        Chip::Axp2101(dev) => crate::device::axp2101::pin_ratings(dev),
+        Chip::Ds3231(dev) => crate::device::ds3231::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
         Chip::Ahct125(dev) => crate::device::ahct125::pin_ratings(dev),
         Chip::HcSr04(dev) => crate::device::hc_sr04::pin_ratings(dev),
@@ -481,7 +545,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Sg90(dev) => crate::device::sg90::pin_ratings(dev),
         Chip::QuadratureEncoder(dev) => crate::device::quadrature_encoder::pin_ratings(dev),
         Chip::DetentKnob(dev) => crate::device::detent_knob::pin_ratings(dev),
-        Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
+        Chip::Cst816(dev) | Chip::Cst9217(dev) => crate::device::cst816::pin_ratings(dev),
         Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
             crate::device::tft::pin_ratings(panel)
         }

@@ -1,10 +1,9 @@
 //! The ESP32-S3 on the `orbe-mcu` contract. Each GPIO the host wires becomes an output and a
 //! watch around [`Esp32s3`], its console is the `USB_SERIAL_JTAG` USART and each UART byte is
-//! `UART0`, `UART1` or `UART2`, each SPI2 transfer is a
-//! `Spi` record, each LEDC update is a `Duty` record on each of its wired pads, each RMT
-//! transmission is a `Pulses` record on each of its wired pads, each Wi-Fi frame of a chip built
-//! with its radio goes on the air, and its 480 MHz tick converts between picoseconds and its
-//! timeline.
+//! `UART0`, `UART1` or `UART2`, each SPI2 transfer its lines take whole is a `Spi` record, each
+//! LEDC update is a `Duty` record on each of its wired pads, each RMT transmission its lines take
+//! whole is a `Pulses` record on each of its wired pads, each Wi-Fi frame of a chip built with its
+//! radio goes on the air, and its 480 MHz tick converts between picoseconds and its timeline.
 //!
 //! An LEDC update that moves its pad's drive moves it 1 ps after its record's end, a stop of its
 //! own, so the record and the drive change never land together.
@@ -23,6 +22,7 @@ use orbe_mcu::{self as mcu, Frame, I2cWatches, Mcu, Note, Phase, Sent, SentKind,
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
+use super::gpio::Whole;
 use super::i2c::Out as I2cOut;
 use super::{
     Duty, Esp32s3, Fault, Halt, InFlight, Load, PadDrive, Refused, ResetCause, Tick, Touch, Train,
@@ -52,7 +52,7 @@ pub struct Bridge {
     /// The GPIO of each sample.
     sampled: Vec<u8>,
     /// Host-to-chip USB Serial/JTAG console schedule, kept behind an `Arc` so future sends are
-    /// re-queued after a `CHIP_PU` restart.
+    /// re-queued each time the chip starts again.
     console: Arc<[(Time, Box<[u8]>)]>,
     image: Vec<Drive>,
     /// Whether each output pulls down, beside its drive in `image`.
@@ -66,9 +66,10 @@ pub struct Bridge {
     i2c_watches: (usize, Vec<I2cWatches>),
     /// The outputs whose drive takes the armed I2C buses to their pads for good, one bit each.
     i2c_inputs: u64,
-    /// Completed serial frames from before a `CHIP_PU` reset that `deliver` has not drained yet.
+    /// Completed serial frames from before the chip last turned off that `deliver` has not
+    /// drained yet.
     archived_frames: VecDeque<Frame>,
-    /// Notes recorded before a `CHIP_PU` reset.
+    /// Notes recorded before the chip last turned off.
     archived_notes: Vec<(Time, Note)>,
     /// The I2C records that a reset or a lost supply cut short, up to the stop that releases the
     /// pads.
@@ -85,12 +86,14 @@ pub struct Bridge {
     power: Power,
     /// What it draws from its supply, as [`Load::index`], from the last stop on.
     load: u8,
-    /// `CHIP_PU` released and the boot strap on GPIO0 not read yet. The first run after the
-    /// release reads it, once the power-on pull-up has landed.
+    /// The chip starts again and has not read the boot strap on GPIO0 yet. The first run after
+    /// the start reads it, once the power-on pull-up has landed.
     strap_pending: bool,
+    /// Its brown-out detector, set to reset the chip by itself, holds it off.
+    browned: bool,
     /// When the flash ends the program or erase that `CHIP_PU` cut the chip off from.
     flash_free: Option<Time>,
-    /// Its program had started before the last `CHIP_PU` reset or supply loss.
+    /// Its program had started before the chip last turned off.
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
     drove: Drove,
@@ -123,6 +126,7 @@ impl Clone for Bridge {
             power: self.power,
             load: self.load,
             strap_pending: self.strap_pending,
+            browned: self.browned,
             flash_free: self.flash_free,
             ran: self.ran,
             drove: self.drove,
@@ -152,6 +156,7 @@ impl Clone for Bridge {
             power,
             load,
             strap_pending,
+            browned,
             flash_free,
             ran,
             drove,
@@ -177,6 +182,7 @@ impl Clone for Bridge {
         *power = source.power;
         *load = source.load;
         *strap_pending = source.strap_pending;
+        *browned = source.browned;
         *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
@@ -190,18 +196,11 @@ enum Power {
     Init,
     /// Started unpowered at t = 0 and has never been powered yet.
     Waiting,
-    /// Powered and held in chip reset by `CHIP_PU` low.
-    ResetHeld {
-        has_booted: bool,
-        origin: Time,
-        held_at: Time,
-    },
+    /// Its supply is gone, or `CHIP_PU` is low. The chip is already the one that starts when both
+    /// are back, and `origin` is where its tick 0 was before.
+    Off { origin: Time },
     /// Powered and running, with chip tick 0 anchored at `origin`.
     On { origin: Time },
-    /// Was powered and lost supply at `lost_at`. Does nothing while unpowered.
-    Lost { origin: Time, lost_at: Time },
-    /// Supply returned after `Lost`; a `PowerOnRestart` fault is pending or reported.
-    Restarted { origin: Time, lost_at: Time },
 }
 
 /// What a held stop does.
@@ -268,6 +267,7 @@ impl Bridge {
             power: Power::Init,
             load: 0,
             strap_pending: false,
+            browned: false,
             flash_free: None,
             ran: false,
             drove: Drove::default(),
@@ -290,10 +290,7 @@ impl Bridge {
 
     fn origin(&self) -> Time {
         match self.power {
-            Power::On { origin }
-            | Power::ResetHeld { origin, .. }
-            | Power::Lost { origin, .. }
-            | Power::Restarted { origin, .. } => origin,
+            Power::On { origin } | Power::Off { origin } => origin,
             Power::Init | Power::Waiting => Time::ZERO,
         }
     }
@@ -308,17 +305,13 @@ impl Bridge {
         Time::from_ps(self.origin().as_ps().saturating_add(time(t).as_ps()))
     }
 
-    /// What it draws in its supply state: the chip's row while it has power, and the
-    /// power-off row while it waits for its supply, while `CHIP_PU` holds it in reset, after it
-    /// lost its supply, and after the supply came back. ESP32-S3 Series Datasheet v2.2 Table 5-10
-    /// measures the power-off row with `CHIP_PU` low.
+    /// What it draws in its supply state: the chip's row while it runs, and the power-off row
+    /// without its supply and while `CHIP_PU` holds it in reset. ESP32-S3 Series Datasheet v2.2
+    /// Table 5-10 measures the power-off row with `CHIP_PU` low.
     fn drawn(&self) -> Load {
         match self.power {
             Power::Init | Power::On { .. } => self.chip.load(),
-            Power::Waiting
-            | Power::ResetHeld { .. }
-            | Power::Lost { .. }
-            | Power::Restarted { .. } => Load::Off,
+            Power::Waiting | Power::Off { .. } => Load::Off,
         }
     }
 
@@ -333,6 +326,13 @@ impl Bridge {
         if self.chip.follows_load() && self.held.is_none() && self.drawn().index() != self.load {
             self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Load));
         }
+    }
+
+    /// Gives the chip each of its GPIOs' `levels` that moved, from `now` on.
+    fn take_changed(&mut self, now: Tick, levels: &[bool]) {
+        let all = self.gpios.iter().zip(levels).enumerate();
+        let changed = all.filter(|&(k, (_, level))| self.levels.get(k) != Some(level));
+        (self.chip).input(now, changed.map(|(_, (&gpio, &level))| (gpio, level)));
     }
 
     /// Forgets the start that waits for the flash.
@@ -400,7 +400,8 @@ impl Bridge {
         }
     }
 
-    /// Collects notes from `self.chip` at or before `bound`, using the current `origin`.
+    /// Collects notes from `self.chip` at or before `bound`, using the current `origin`. An access
+    /// the program also made before the chip last turned off was noted then.
     fn collect_chip_notes(&self, bound: Time) -> Vec<(Time, Note)> {
         let unmodeled = self
             .chip
@@ -415,7 +416,8 @@ impl Bridge {
                     kept: touch.kept,
                 };
                 (self.tick_time(touch.at), note)
-            });
+            })
+            .filter(|(_, note)| !self.archived_notes.iter().any(|(_, was)| was == note));
         let restart = self
             .chip
             .restart()
@@ -430,8 +432,7 @@ impl Bridge {
         unmodeled.chain(restart).chain(crashes).collect()
     }
 
-    /// Saves completed serial frames and notes up to `at` before resetting `self.chip` for
-    /// `CHIP_PU` low.
+    /// Saves completed serial frames and notes up to `at` before `self.chip` turns off.
     fn archive_before_reset(&mut self, at: Time) {
         let mut drained = Vec::new();
         let through = self.to_tick(at);
@@ -489,18 +490,19 @@ impl Bridge {
         })
     }
 
-    /// Starts the chip after `CHIP_PU` held it in reset, with its tick 0 at `at` and its GPIOs at
-    /// `levels`, in watch order.
+    /// Starts the chip after it was off, with its tick 0 at `at` and its GPIOs at `levels`, in
+    /// watch order.
     fn boot(&mut self, at: Time, levels: &[bool]) {
         self.queue_console(at);
+        self.rebase_i2c_moves(at);
         self.power = Power::On { origin: at };
         self.strap_pending = self.output(0).is_some();
         let all = self.gpios.iter().copied().zip(levels.iter().copied());
         self.chip.input(Tick(0), all);
     }
 
-    /// After a `CHIP_PU` release, reads the boot strap on GPIO0 before the chip runs, by then
-    /// with its power-on weak pull-up applied. GPIO0 low selects the ROM's joint download boot
+    /// As the chip starts again, reads the boot strap on GPIO0 before it runs, by then with its
+    /// power-on weak pull-up applied. GPIO0 low selects the ROM's joint download boot
     /// (ESP32-S3 Series Datasheet v2.2 Table 3-1 and Table 3-3), which the model does not run, so
     /// the run ends there, 1 ps after the last time served.
     fn read_strap(&mut self, limit: Time) -> Option<Stop> {
@@ -533,10 +535,7 @@ impl Bridge {
             return Some(stop);
         }
         match self.power {
-            Power::Waiting
-            | Power::ResetHeld { .. }
-            | Power::Lost { .. }
-            | Power::Restarted { .. } => return None,
+            Power::Waiting | Power::Off { .. } => return None,
             Power::On { origin } if limit < origin => return None,
             Power::Init | Power::On { .. } => {}
         }
@@ -559,6 +558,10 @@ impl Bridge {
                 self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
                 return self.take_held(limit);
             }
+            Halt::Down(_) => {
+                self.go_down(at);
+                return self.take_held(limit);
+            }
             Halt::Fault(_, fault) => {
                 // A Moved landing of this tick is already 1 ps later, and the input there can
                 // refuse a pulse. The refusal stays on the tick, so its stop is the next
@@ -579,6 +582,23 @@ impl Bridge {
     /// The output on `pad`, when the host wired it.
     fn output(&self, pad: u8) -> Option<usize> {
         self.gpios.iter().position(|&gpio| gpio == pad)
+    }
+
+    /// Has what SPI and RMT send go whole to the outputs in `takes`, and by its edges to any other.
+    pub fn tell(&mut self, takes: Whole) {
+        let pads = |takes: u64| {
+            let others = self.gpios.iter().enumerate();
+            let others = others.filter(|(output, _)| takes >> output & 1 == 0);
+            others.fold(u64::MAX, |pads, (_, gpio)| pads & !(1 << gpio))
+        };
+        self.chip.soc.gpio.whole = Whole {
+            cs: pads(takes.cs),
+            clock: pads(takes.clock),
+            data: pads(takes.data),
+            miso: pads(takes.miso),
+            pulses: pads(takes.pulses),
+            only: !pads(!takes.only),
+        };
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
@@ -613,6 +633,17 @@ impl Bridge {
         if let Some(armed) = self.chip.soc.i2c_armed.as_mut() {
             armed.moves.retain(|other| other.end > window.start);
             armed.moves.push(window);
+        }
+    }
+
+    /// Counts the armed buses' windows from the chip's new tick 0 at `at`.
+    fn rebase_i2c_moves(&mut self, at: Time) {
+        let Tick(since) = self.to_tick(at);
+        if let Some(armed) = self.chip.soc.i2c_armed.as_mut() {
+            for window in &mut armed.moves {
+                let from = |t: Tick| Tick(t.0.saturating_sub(since));
+                *window = from(window.start)..from(window.end);
+            }
         }
     }
 
@@ -670,7 +701,7 @@ impl Bridge {
             let after = match halt {
                 Halt::Change { .. } => false,
                 Halt::Moved(tick) => self.tick_time(tick) == at,
-                Halt::Fault(..) => true,
+                Halt::Down(_) | Halt::Fault(..) => true,
             };
             assert!(after, "a cut at {at:?} meets {halt:?}, a stop by then");
         }
@@ -835,13 +866,55 @@ impl Bridge {
         }
     }
 
-    /// Ends a run of its program as it loses its supply or `CHIP_PU` goes low.
-    fn end_run(&mut self) {
+    /// Turns the chip off at `at`, as its supply goes or `CHIP_PU` goes low: it keeps what the
+    /// host has yet to take, forgets all but its flash, and lets go of its pads 1 ps later.
+    fn turn_off(&mut self, at: Time) {
         self.ran = self.started();
         self.drove = Drove {
             since_reset: 0,
             ..self.drove_by_now()
         };
+        self.archive_before_reset(at);
+        self.cut_i2c(at);
+        let busy = self.chip.flash_busy_until(self.to_tick(at));
+        self.flash_free = busy.map(|until| self.tick_time(until));
+        self.reset(at);
+        self.drove.boot = self.chip.booted();
+        self.fault = None;
+        self.strap_pending = false;
+    }
+
+    /// The chip's digital core goes down at `at`, its tick 0 from there on, for a deep sleep or a
+    /// reset, as [`Bridge::turn_off`] has it. 1 ps later the pads do what they do from there.
+    fn go_down(&mut self, at: Time) {
+        self.ran = self.started();
+        self.drove = Drove {
+            since_reset: 0,
+            boot: Tick(0),
+            ..self.drove_by_now()
+        };
+        self.archive_before_reset(at);
+        self.cut_i2c(at);
+        self.chip.go_down();
+        self.queue_console(at);
+        self.rebase_i2c_moves(at);
+        self.power = Power::On { origin: at };
+        self.served = Some(at);
+        self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+    }
+
+    /// Puts the chip back to the one that starts at a power-on, off from `at` on.
+    fn reset(&mut self, at: Time) {
+        let origin = self.origin();
+        self.chip.reset_chip_pu();
+        self.power = Power::Off { origin };
+        self.let_go(at);
+    }
+
+    /// Has the pads let go 1 ps after `at`, where one drives or an I2C record was cut.
+    fn let_go(&mut self, at: Time) {
+        self.held = (self.any_driven() || !self.cut_i2c.is_empty())
+            .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
     }
 
     /// Whether its program runs, past the system start-up after the last reset, as
@@ -851,7 +924,9 @@ impl Bridge {
             let booted = self.tick_time(self.chip.booted());
             at.as_ps().saturating_sub(booted.as_ps()) >= START_UP
         });
-        matches!(self.power, Power::On { .. }) && (up || self.chip.os_ticks())
+        matches!(self.power, Power::On { .. })
+            && !self.chip.sleeps_deep()
+            && (up || self.chip.os_ticks())
     }
 }
 
@@ -940,124 +1015,46 @@ impl Mcu for Bridge {
 
     /// Its GPIOs' levels, in watch order, followed by the optional supply watch (high once
     /// `VCC - GND` reaches [`OPERATING_SUPPLY_MIN_V`](super::OPERATING_SUPPLY_MIN_V), low at or
-    /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)) and optional `CHIP_PU` watch (high above
+    /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)), the brown-out detector's (low at or below
+    /// [`BROWN_OUT_V`](super::BROWN_OUT_V)) and the optional `CHIP_PU` watch (high above
     /// `0.75 * VDD`, low below `0.25 * VDD`), then the [`I2cWatches`].
     fn input(&mut self, at: Time, levels: &[bool]) {
         let own = levels.len().min(self.i2c_watches.0);
         debug_assert!(
-            own >= self.gpios.len() && own <= self.gpios.len() + 2,
-            "expected one watch per GPIO plus optional supply and CHIP_PU watches"
+            own >= self.gpios.len() && own <= self.gpios.len() + 3,
+            "expected one watch per GPIO plus optional supply, brown-out and CHIP_PU watches"
         );
         let own = &levels[..own];
-        let powered = own.get(self.gpios.len()).copied().unwrap_or(true);
-        let chip_pu = own.get(self.gpios.len() + 1).copied().unwrap_or(true);
+        let power = |k: usize| own.get(self.gpios.len() + k).copied().unwrap_or(true);
+        let (supplied, over, chip_pu) = (power(0), power(1), power(2));
+        // A detector that resets the chip by itself holds it off, as a lost supply does.
+        self.browned = !over && (self.browned || self.chip.brown_out_resets());
+        let powered = supplied && !self.browned;
         let gpio_levels = &levels[..self.gpios.len()];
-        match (self.power, powered, chip_pu) {
-            (Power::Init, true, true) => {
+        let on = powered && chip_pu;
+        match self.power {
+            Power::Init if on => {
                 self.power = Power::On { origin: Time::ZERO };
-                let changed = gpio_levels
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, level)| self.levels.get(k) != Some(level))
-                    .map(|(k, &level)| (self.gpios[k], level));
-                self.chip.input(tick(at), changed);
+                self.take_changed(Tick(0), gpio_levels);
             }
-            (Power::Init, false, _) => {
+            Power::Init if !powered => {
                 self.power = Power::Waiting;
-                self.held = self
-                    .any_driven()
-                    .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
+                self.let_go(at);
             }
-            (Power::Init, true, false) => {
-                self.chip.reset_chip_pu();
-                self.power = Power::ResetHeld {
-                    has_booted: false,
-                    origin: Time::ZERO,
-                    held_at: at,
-                };
-                self.held = self
-                    .any_driven()
-                    .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
-            }
-            (Power::Waiting, false, _) => {}
-            (Power::Waiting, true, false) => {
-                self.chip.reset_chip_pu();
-                self.power = Power::ResetHeld {
-                    has_booted: false,
-                    origin: at,
-                    held_at: at,
-                };
-            }
-            (Power::Waiting, true, true) => {
+            Power::Waiting if !powered => {}
+            Power::Waiting if on => {
                 let has_drive = self.has_power_on_drive();
                 self.chip.clear_console();
-                self.queue_console(at);
-                self.power = Power::On { origin: at };
-                let all = gpio_levels
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &level)| (self.gpios[k], level));
-                self.chip.input(Tick(0), all);
+                self.boot(at, gpio_levels);
+                // Its state is a sketch's at its first line, past the strap.
+                self.strap_pending = false;
                 self.held = has_drive.then_some((Time::from_ps(at.as_ps() + 1), Held::Moved));
             }
-            (Power::On { .. }, true, true) => {
-                let changed = gpio_levels
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, level)| self.levels.get(k) != Some(level))
-                    .map(|(k, &level)| (self.gpios[k], level));
-                self.chip.input(self.to_tick(at), changed);
-            }
-            (Power::On { origin }, false, _) => {
-                self.end_run();
-                self.cut_i2c(at);
-                self.power = Power::Lost {
-                    origin,
-                    lost_at: at,
-                };
-                self.held = (self.any_driven() || !self.cut_i2c.is_empty())
-                    .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
-            }
-            (Power::On { origin }, true, false) => {
-                self.end_run();
-                self.archive_before_reset(at);
-                self.cut_i2c(at);
-                let busy = self.chip.flash_busy_until(self.to_tick(at));
-                self.flash_free = busy.map(|until| self.tick_time(until));
-                self.chip.reset_chip_pu();
-                self.drove.boot = self.chip.booted();
-                self.power = Power::ResetHeld {
-                    has_booted: true,
-                    origin,
-                    held_at: at,
-                };
-                self.fault = None;
-                self.held = (self.any_driven() || !self.cut_i2c.is_empty())
-                    .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
-            }
-            (Power::ResetHeld { .. }, true, false) => self.drop_boot(),
-            (
-                Power::ResetHeld {
-                    has_booted,
-                    origin,
-                    held_at,
-                },
-                false,
-                _,
-            ) => {
-                // The flash loses its supply too, and what it was in the middle of.
-                self.flash_free = None;
-                self.drop_boot();
-                self.power = if has_booted {
-                    Power::Lost {
-                        origin,
-                        lost_at: held_at,
-                    }
-                } else {
-                    Power::Waiting
-                };
-            }
-            (Power::ResetHeld { .. }, true, true) => {
+            Power::Init | Power::Waiting => self.reset(at),
+            Power::On { .. } if on => self.take_changed(self.to_tick(at), gpio_levels),
+            Power::On { .. } => self.turn_off(at),
+            Power::Off { .. } if !on => self.drop_boot(),
+            Power::Off { .. } => {
                 // The flash has no reset pin and answers nothing until it is done, so the ROM
                 // finds no program before then.
                 if let Some(free) = self.flash_free.filter(|&free| free > at) {
@@ -1068,15 +1065,13 @@ impl Mcu for Bridge {
                     self.held = has_drive.then_some((Time::from_ps(at.as_ps() + 1), Held::Moved));
                 }
             }
-            (Power::Lost { .. }, false, _) => {}
-            (Power::Lost { origin, lost_at }, true, _) => {
-                self.power = Power::Restarted { origin, lost_at };
-                self.held = Some((
-                    Time::from_ps(at.as_ps() + 1),
-                    Held::Fault(Fault::PowerOnRestart),
-                ));
-            }
-            (Power::Restarted { .. }, _, _) => {}
+        }
+        if !powered {
+            // The flash loses its supply too, and what it was in the middle of.
+            self.flash_free = None;
+        }
+        if matches!(self.power, Power::On { .. }) {
+            self.chip.supply(!over);
         }
         self.hold_load(at);
         for (k, watches) in self.i2c_watches.1.iter().enumerate() {
@@ -1104,20 +1099,8 @@ impl Mcu for Bridge {
             sent(frame);
         }
         let through = match self.power {
-            Power::Init | Power::Waiting | Power::ResetHeld { .. } => return,
-            Power::On { origin } => {
-                if through < origin {
-                    return;
-                }
-                self.to_tick(through)
-            }
-            Power::Lost { origin, lost_at } | Power::Restarted { origin, lost_at } => {
-                let bound = through.min(lost_at);
-                if bound < origin {
-                    return;
-                }
-                self.to_tick(bound)
-            }
+            Power::On { origin } if origin <= through => self.to_tick(through),
+            _ => return,
         };
         self.drain_chip_frames(through, sent);
     }
@@ -1131,9 +1114,9 @@ impl Mcu for Bridge {
         for (port, scl, sda, out) in self.chip.take_i2c() {
             sent(self.i2c(port, [scl, sda], out));
         }
-        if !matches!(self.held, Some((_, Held::PowerDown))) {
-            self.cut_i2c.drain(..).for_each(&mut sent);
-        }
+        let served = self.served.unwrap_or(Time::ZERO);
+        let cut = self.cut_i2c.extract_if(.., |cut| cut.end <= served);
+        cut.for_each(&mut sent);
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {
             sent(self.duty(duty));
@@ -1265,7 +1248,6 @@ impl Mcu for Bridge {
                 },
                 pc: pc(p),
             },
-            Fault::PowerOnRestart => mcu::Fault::PowerOnRestart,
             Fault::UnmappedLoad { address, pc: p } => {
                 mcu::Fault::UnmappedLoad { address, pc: pc(p) }
             }
@@ -1284,10 +1266,7 @@ impl Mcu for Bridge {
     }
 
     fn read(&self, output: usize) -> Option<Time> {
-        if !matches!(
-            self.power,
-            Power::On { .. } | Power::Lost { .. } | Power::Restarted { .. }
-        ) {
+        if !matches!(self.power, Power::On { .. }) {
             return None;
         }
         let gpio = *self.gpios.get(output)?;
@@ -1303,12 +1282,9 @@ impl Mcu for Bridge {
             .filter(|&&(at, _)| at <= through)
             .cloned()
             .collect();
-        let bound = match self.power {
-            Power::Init | Power::Waiting | Power::ResetHeld { .. } => return fold_crashes(out),
-            Power::On { .. } => through,
-            Power::Lost { lost_at, .. } | Power::Restarted { lost_at, .. } => through.min(lost_at),
-        };
-        out.extend(self.collect_chip_notes(bound));
+        if matches!(self.power, Power::On { .. }) {
+            out.extend(self.collect_chip_notes(through));
+        }
         fold_crashes(out)
     }
 }
@@ -1536,7 +1512,7 @@ mod tests {
         let mut rebased = chip(&[], &[]);
         rebased.receive(tick_at_or_after(us(5)), b"b");
         assert_eq!(
-            usb(&[true, false]),
+            usb(&[true, true, false]),
             rebased.soc.usb,
             "CHIP_PU released at 10 us"
         );
@@ -1809,11 +1785,10 @@ mod tests {
         );
     }
 
-    /// A chip that drives GPIO0 high, loses supply, and then has supply return:
-    /// while unpowered it releases GPIO0 to Off and stops running; when supply returns it faults
-    /// with `PowerOnRestart` 1 ps later.
+    /// A chip that drives GPIO0 high loses its supply twice. While unpowered it releases GPIO0 and
+    /// runs nothing, and each return starts its program again after a power-on reset.
     #[test]
-    fn supply_loss_releases_drives_and_return_faults_power_on_restart() {
+    fn supply_loss_releases_drives_and_each_return_starts_the_chip_again() {
         const GPIO: u32 = 0x6000_4000;
         const IO_MUX: u32 = 0x6000_9000;
         // Route GPIO0 as output and drive it high, then spin.
@@ -1821,15 +1796,18 @@ mod tests {
         let mut core = bridge(&[0], &stores);
         // Powered at t = 0 (GPIO0 low, supply high).
         core.input(Time::ZERO, &[false, true]);
-        let mut drove_high = false;
+        let mut drove_high = None;
         while let Some(stop) = core.run_until(Time::from_ps(5_000_000)) {
             if core.drive()[0] == Drive::High {
-                drove_high = true;
+                drove_high = Some(stop.at);
                 break;
             }
             assert!(stop.at < Time::from_ps(5_000_000));
         }
-        assert!(drove_high, "GPIO0 should drive high while powered");
+        assert!(
+            drove_high.is_some(),
+            "GPIO0 should drive high while powered"
+        );
         assert_eq!(core.run_until(Time::from_ps(5_000_000)), None);
 
         // Drop supply at 5 us: `input` must not change drive immediately.
@@ -1849,25 +1827,71 @@ mod tests {
         assert_eq!(core.run_until(Time::from_ps(50_000_000)), None);
         assert!(core.fault().is_none());
 
-        // Supply returns at 50 us: `input` leaves fault clear until the stop 1 ps later.
-        let return_at = Time::from_ps(50_000_000);
-        core.input(return_at, &[false, true]);
-        assert!(core.fault().is_none());
-        let restart = core
-            .run_until(Time::from_ps(60_000_000))
-            .expect("power-on restart fault stop");
-        assert_eq!(restart.at, Time::from_ps(return_at.as_ps() + 1));
-        assert_eq!(
-            core.fault(),
-            Some((
-                Time::from_ps(return_at.as_ps() + 1),
-                mcu::Fault::PowerOnRestart
-            ))
-        );
+        let us = |us: u64| Time::from_ps(us * 1_000_000);
+        for back in [us(50), us(70)] {
+            core.input(back, &[false, true]);
+            let start = core.run_until(us(100)).expect("the power-on drives");
+            assert_eq!(start.at.as_ps(), back.as_ps() + 1);
+            assert_eq!(core.drive()[0], Drive::PullUp);
+            core.input(start.at, &[true, true]);
+            let mut at = start.at;
+            while core.drive()[0] != Drive::High {
+                at = core.run_until(us(100)).expect("the program's store").at;
+            }
+            // As long after the return as after t = 0.
+            assert_eq!(at.as_ps() - back.as_ps(), drove_high.unwrap().as_ps());
+            let state = super::super::RTC_CNTL_RESET_STATE_REG;
+            assert_eq!(core.chip.load_word(state).unwrap() & 0xfff, 0x041);
+            let gone = Time::from_ps(back.as_ps() + 10_000_000);
+            assert_eq!(core.run_until(gone), None);
+            core.input(gone, &[true, false]);
+            let release = core.run_until(us(100)).expect("release stop");
+            assert_eq!(release.at.as_ps(), gone.as_ps() + 1);
+            assert_eq!(core.drive()[0], Drive::Off);
+        }
+        assert_eq!(core.fault(), None);
     }
 
-    /// A chip that starts unpowered at t = 0 and powers on once runs normally without faulting,
-    /// and faults only if it loses power again and power returns a second time.
+    /// A return that lasts less than the boot strap's reading leaves no strap to read while the
+    /// chip is off again, when every pin reads low.
+    #[test]
+    fn a_supply_that_returns_for_a_moment_reads_no_strap_while_off() {
+        let mut core = bridge(&[0], &[]);
+        core.input(Time::ZERO, &[true, true]);
+        for (at, supplied) in [(5, false), (10, true)] {
+            assert_eq!(core.run_until(Time::from_ps(at)), None);
+            core.input(Time::from_ps(at), &[false, supplied]);
+            let moved = core.run_until(Time::from_ps(at + 1)).expect("the pads");
+            core.input(moved.at, &[false, supplied && at != 10]);
+        }
+        while core.run_until(Time::from_ps(1_000_000)).is_some() {}
+        assert_eq!(core.fault(), None);
+        assert_eq!(core.drive()[0], Drive::Off);
+    }
+
+    /// The windows in which a bus runs on its pads stay at their times through each start, whose
+    /// tick 0 is a new one.
+    #[test]
+    fn the_windows_of_an_i2c_bus_stay_at_their_times_as_the_chip_starts_again() {
+        let us = |us: u64| Time::from_ps(us * 1_000_000);
+        let mut core = i2c_bridge();
+        let hold = mcu::I2cHold {
+            min_low_ps: 300_001,
+            target_hold_ps: 300_000,
+        };
+        core.hold_i2c(&[(0, 1)], hold, 3, Vec::new(), &[us(50)..us(60)], &[]);
+        for (at, supplied) in [(0, false), (5, true), (10, false), (20, true)] {
+            core.input(us(at), &[true, true, supplied]);
+            while core.run_until(us(at + 1)).is_some() {}
+        }
+        let moves = &core.chip.soc.i2c_armed.as_ref().expect("armed").moves;
+        let times = moves
+            .iter()
+            .map(|w| core.tick_time(w.start)..core.tick_time(w.end));
+        assert_eq!(times.collect::<Vec<_>>(), [us(50)..us(60)]);
+    }
+
+    /// A chip that starts unpowered at t = 0 runs normally once its supply first comes.
     #[test]
     fn starting_unpowered_then_powering_once_runs_normally() {
         const GPIO: u32 = 0x6000_4000;
@@ -2426,7 +2450,7 @@ mod tests {
         let mut core = bridge(&[0, 20], &stores);
 
         // Powered and CHIP_PU high at t = 0: GPIO0 drives high, GPIO20 holds USB D+ pull-up.
-        core.input(Time::ZERO, &[false, true, true, true]);
+        core.input(Time::ZERO, &[false, true, true, true, true]);
         let mut drove_high = false;
         while let Some(stop) = core.run_until(Time::from_ps(5_000_000)) {
             if core.drive()[0] == Drive::High {
@@ -2442,7 +2466,7 @@ mod tests {
 
         // Pull CHIP_PU low at 5 us: `input` leaves drives unchanged; 1 ps later all pads go Off.
         let fall_at = Time::from_ps(5_000_000);
-        core.input(fall_at, &[true, true, true, false]);
+        core.input(fall_at, &[true, true, true, true, false]);
         assert_eq!(core.drive()[0], Drive::High, "input leaves drive unchanged");
         let release = core
             .run_until(Time::from_ps(55_000_000))
@@ -2461,7 +2485,7 @@ mod tests {
         // Release CHIP_PU high at 55 us: restores power-on drives 1 ps later, restarts firmware,
         // and sets RTC_CNTL_RESET_STATE_REG to POWERON_RESET (0x01) for both cores.
         let rise_at = Time::from_ps(55_000_000);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         assert_eq!(core.drive(), &[Drive::Off, Drive::Off]);
         let power_on = core
             .run_until(Time::from_ps(65_000_000))
@@ -2470,7 +2494,7 @@ mod tests {
         assert_eq!(core.drive(), &[Drive::PullUp, Drive::PullUp]);
         assert!(core.strong_pull_up()[1]);
         // The pull-ups raise both pads, and GPIO0 straps the app's SPI boot.
-        core.input(power_on.at, &[true, true, true, true]);
+        core.input(power_on.at, &[true, true, true, true, true]);
 
         let mut drove_high_again = false;
         while let Some(stop) = core.run_until(Time::from_ps(65_000_000)) {
@@ -2509,8 +2533,8 @@ mod tests {
         const IO_MUX: u32 = 0x6000_9000;
         let us = |us: u64| Time::from_ps(us * 1_000_000);
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
-        let on = [true, true, true, true];
-        let off = [false, false, true, false];
+        let on = [true, true, true, true, true];
+        let off = [false, false, true, true, false];
         let mut held = bridge(&[0, 20], &stores);
         held.input(Time::ZERO, &on);
         while held.run_until(us(5)).is_some() {}
@@ -2520,12 +2544,12 @@ mod tests {
 
         for step in [1000, 7] {
             let mut core = held.clone();
-            core.input(us(55), &[false, false, true, true]);
+            core.input(us(55), &[false, false, true, true, true]);
             // A second pulse while it waits changes nothing.
             assert_eq!(core.run_until(us(60)), None);
             core.input(us(60), &off);
             assert_eq!(core.run_until(us(70)), None);
-            core.input(us(70), &[false, false, true, true]);
+            core.input(us(70), &[false, false, true, true, true]);
             let mut stops = Vec::new();
             let mut at = 70;
             while at < 200 {
@@ -2543,14 +2567,17 @@ mod tests {
         // The erase ends before the release.
         let mut core = held.clone();
         assert_eq!(core.run_until(us(120)), None);
-        core.input(us(120), &[false, false, true, true]);
+        core.input(us(120), &[false, false, true, true, true]);
         let stop = core.run_until(us(130)).expect("the power-on drives");
         assert_eq!(stop.at.as_ps(), us(120).as_ps() + 1);
 
         let mut core = held.clone();
-        core.input(us(55), &[false, false, true, true]);
-        core.input(us(56), &[false, false, false, false]);
-        assert_eq!(core.run_until(us(200)), None, "no start without a supply");
+        core.input(us(55), &[false, false, true, true, true]);
+        core.input(us(56), &[false, false, false, false, false]);
+        assert_eq!(core.run_until(us(80)), None, "no start without a supply");
+        core.input(us(80), &[false, false, true, true, true]);
+        let stop = core.run_until(us(130)).expect("the power-on drives");
+        assert_eq!(stop.at.as_ps(), us(80).as_ps() + 1);
     }
 
     /// Starting with `CHIP_PU` low at t = 0 keeps the chip held in reset with all pads Off until
@@ -2562,18 +2589,18 @@ mod tests {
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
         let mut core = bridge(&[0, 20], &stores);
 
-        core.input(Time::ZERO, &[false, false, true, false]);
+        core.input(Time::ZERO, &[false, false, true, true, false]);
         let release = core.run_until(Time::from_ps(10_000_000)).expect("release");
         assert_eq!(release.at, Time::from_ps(1));
         assert_eq!(core.drive(), &[Drive::Off, Drive::Off]);
         assert_eq!(core.run_until(Time::from_ps(10_000_000)), None);
 
         let rise_at = Time::from_ps(10_000_000);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         let restore = core.run_until(Time::from_ps(20_000_000)).expect("restore");
         assert_eq!(restore.at, Time::from_ps(rise_at.as_ps() + 1));
         assert_eq!(core.drive(), &[Drive::PullUp, Drive::PullUp]);
-        core.input(restore.at, &[true, true, true, true]);
+        core.input(restore.at, &[true, true, true, true, true]);
         let mut drove_high = false;
         while core.run_until(Time::from_ps(20_000_000)).is_some() {
             if core.drive()[0] == Drive::High {
@@ -2601,18 +2628,18 @@ mod tests {
         let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
         let mut core = bridge(&[0, 20], &stores);
 
-        core.input(Time::ZERO, &[false, false, true, false]);
+        core.input(Time::ZERO, &[false, false, true, true, false]);
         assert_eq!(
             core.run_until(Time::from_ps(1)).map(|s| s.at),
             Some(Time::from_ps(1))
         );
         let rise_at = Time::from_ps(10_000_000);
         assert_eq!(core.run_until(rise_at), None);
-        core.input(rise_at, &[false, false, true, true]);
+        core.input(rise_at, &[false, false, true, true, true]);
         let restore = core.run_until(Time::from_ps(20_000_000)).expect("restore");
         assert_eq!(restore.at, Time::from_ps(rise_at.as_ps() + 1));
         // A button holds GPIO0 low against the pull-up; GPIO20 rises.
-        core.input(restore.at, &[false, true, true, true]);
+        core.input(restore.at, &[false, true, true, true, true]);
         let refused = core.run_until(Time::from_ps(20_000_000)).expect("refusal");
         assert_eq!(refused.at, Time::from_ps(rise_at.as_ps() + 2));
         let Some((
@@ -2641,13 +2668,13 @@ mod tests {
         let mut chip = chip(&[2], &[]);
         chip.follow_load();
         let mut core = Bridge::new(chip, vec![2], []);
-        core.input(Time::ZERO, &[false, true, true]);
+        core.input(Time::ZERO, &[false, true, true, true]);
         let running = core.load();
         assert_ne!(running, Load::Off.index());
 
         let fall = Time::from_ps(10_000_000);
         assert_eq!(core.run_until(fall), None);
-        core.input(fall, &[false, true, false]);
+        core.input(fall, &[false, true, true, false]);
         let held = core
             .run_until(Time::from_ps(20_000_000))
             .expect("held stop");
@@ -2657,7 +2684,7 @@ mod tests {
 
         let rise = Time::from_ps(20_000_000);
         assert_eq!(core.run_until(rise), None);
-        core.input(rise, &[false, true, true]);
+        core.input(rise, &[false, true, true, true]);
         let released = core
             .run_until(Time::from_ps(30_000_000))
             .expect("release stop");
@@ -2690,7 +2717,7 @@ mod tests {
 
         let run_with_splits = |splits: &[Time], rewind_at: Option<Time>| {
             let mut core = build();
-            core.input(Time::ZERO, &[true, true, true]);
+            core.input(Time::ZERO, &[true, true, true, true]);
             let mut stops = Vec::new();
             let mut frames = Vec::new();
             let mut checkpoints = vec![Time::ZERO];
@@ -2716,9 +2743,9 @@ mod tests {
                     |_| {},
                 );
                 if limit == fall {
-                    core.input(fall, &[true, true, false]);
+                    core.input(fall, &[true, true, true, false]);
                 } else if limit == rise {
-                    core.input(rise, &[false, true, true]);
+                    core.input(rise, &[false, true, true, true]);
                 }
                 if rewind_at == Some(limit)
                     && let Some((_, snap)) = saved.take()
@@ -2740,9 +2767,9 @@ mod tests {
                         |_| {},
                     );
                     if limit == fall {
-                        core.input(fall, &[true, true, false]);
+                        core.input(fall, &[true, true, true, false]);
                     } else if limit == rise {
-                        core.input(rise, &[false, true, true]);
+                        core.input(rise, &[false, true, true, true]);
                     }
                 }
                 i += 1;
@@ -2819,7 +2846,7 @@ mod tests {
                 [0, 1].map(|output| bridge.drove_since_reset(output)),
             ]
         };
-        bridge.input(Time::ZERO, &[false, false, true, true]);
+        bridge.input(Time::ZERO, &[false, false, true, true, true]);
         for (to, chip_pu, want) in [
             (1, false, [[false, true], [false, true]]),
             (2, true, [[false, true], [false, false]]),
@@ -2827,7 +2854,7 @@ mod tests {
         ] {
             while bridge.run_until(ms(to)).is_some() {}
             assert_eq!(drove(&bridge), want, "at {to} ms");
-            bridge.input(ms(to), &[false, false, true, chip_pu]);
+            bridge.input(ms(to), &[false, false, true, true, chip_pu]);
         }
     }
 

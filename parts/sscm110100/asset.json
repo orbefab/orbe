@@ -2,13 +2,13 @@
   "part": "sscm110100",
   "source": {
     "script": "model.py",
-    "sha256": "4cc2ee7314024bc8e386d5bd47653ad47ccdc4d3818d9fd1e7f45c8464334e86",
-    "bytes": 2468
+    "sha256": "dcf3c781bb300d5cca0593e65de7b49720f35781b948d2021a8e7cf0a47bc722",
+    "bytes": 2480
   },
   "files": {
     "sscm110100.glb": {
-      "sha256": "42c855203da9d27027f746203a29b055a4f3fe2bfcdfd7a1e6a3a5d2b066362c",
-      "bytes": 7056
+      "sha256": "1ada6a673eff06f2f908dc78e186ed2d7e30d7c0966daf70091d289c05a1a06d",
+      "bytes": 7044
     },
     "sscm110100.anchors.json": {
       "sha256": "859019681492d2b0ad90e5c06facd5afc184809e85585630ed8cf428c71be260",

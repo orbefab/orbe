@@ -21,6 +21,7 @@ use super::aes::{self, Aes};
 use super::analog::Analog;
 use super::app::{self, AppControl, Hold, Move, Steer};
 use super::blocks;
+use super::boot;
 use super::calibration::{self, Calibration};
 use super::clock::{CpuClock, Source, Tick};
 use super::code::Code;
@@ -44,6 +45,7 @@ use super::rmt::{self, Rmt};
 use super::rng::{self, Rng};
 use super::rom;
 use super::rsa::{self, Rsa};
+use super::rtc_io;
 use super::sar::{self, Sar};
 use super::sha::{self, Sha};
 use super::sleep::{self, RtcSleep};
@@ -55,7 +57,9 @@ use super::uart::{self, Uarts};
 use super::usb::{self, UsbSerialJtag};
 use super::wifi::{self, Radio, Store};
 use super::{Duty, Pc, RAM, Refused, ResetCause, Touch};
+use crate::ahead::{Chip, Stretch, part};
 use crate::host::recorded_cause;
+use crate::sleep::{EXT0, Sleeping};
 
 pub(crate) const SRAM: usize = 512 * 1024;
 /// RTC fast memory, on both buses at one address.
@@ -144,13 +148,13 @@ pub(crate) struct Edge {
 
 /// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, the
 /// physical PSRAM ranges of its buffers in external RAM, the same in the order sent with each
-/// one's place in the data, and when its link started with its burst size.
+/// one's place in the data, and the channel.
 #[derive(Default)]
 struct Read {
     sram: Vec<Range<u32>>,
     psram: Vec<Range<u32>>,
     segments: Vec<psram::Segment>,
-    link: Option<(Tick, u32)>,
+    channel: Option<usize>,
 }
 
 /// What GDMA reads a buffer in external RAM through: the MMU, the PSRAM array behind it, and the
@@ -306,6 +310,8 @@ pub(crate) struct Soc {
     /// The physical PSRAM ranges of the buffers the last SPI2 or SPI3 transfer read through
     /// GDMA, which a write into PSRAM may not reach while it runs.
     in_flight_psram: [Vec<Range<u32>>; 2],
+    /// The GDMA channel the last SPI2 or SPI3 transfer sent from.
+    sent_from: [Option<usize>; 2],
     /// A store changed a netted pad's drive at this tick, so the next fetch stops the core.
     pub(crate) changed: Option<Tick>,
     /// A store started an ADC conversion that samples its pad at this tick, so the next fetch
@@ -351,9 +357,8 @@ pub(crate) struct Soc {
     pub(crate) redrawn: Option<Tick>,
     /// Whether the run follows what the chip draws, so [`Soc::redraw`] keeps a tick.
     pub(crate) draws: bool,
-    /// A store requested light sleep, so the next fetch stops the core and the run enters sleep
-    /// until `wake`.
-    pub(crate) sleep_request: Option<SleepRequest>,
+    /// A store requested a sleep, so the next fetch stops the core and the run enters it.
+    pub(crate) sleep_request: Option<Sleeping>,
     /// A store ended the run, and stopped the core.
     pub(crate) ending: Option<Ending>,
     app: AppControl,
@@ -383,6 +388,8 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
+    /// The other core's wake while it is parked, past every cycle otherwise.
+    pub(crate) other_wakes: Cycle,
     /// The SRAM word offset the other core spins on while it is parked there. A store to it, or
     /// one that moves the code version, wakes that core.
     pub(crate) watched: Option<u32>,
@@ -414,13 +421,6 @@ impl<'a> CoreBus<'a> {
     }
 }
 
-/// A validated light-sleep request waiting for [`Esp32s3::run_until`] to suspend the chip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SleepRequest {
-    pub(crate) wake: Tick,
-    pub(crate) cause: u32,
-}
-
 /// Why a store ended the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ending {
@@ -432,9 +432,10 @@ pub(crate) enum Ending {
     FlashCommand(FlashRefusal),
     /// It took this pad of the flash for another use.
     FlashPin(u8),
-    /// It reset the whole chip, or the PRO CPU of a chip not booted from flash, from
-    /// `esp_restart` when the cause is `None`.
+    /// It reset a chip not booted from flash, from `esp_restart` when the cause is `None`.
     Restart(Option<ResetCause>),
+    /// It reset the digital core, so the chip boots again with what the RTC keeps.
+    CoreReset,
     /// Both CPUs were reset, so the chip boots again.
     Reboot,
     /// It set something the model does not run.
@@ -448,7 +449,7 @@ pub(crate) enum Ending {
 }
 
 /// `RTC_CNTL_OPTIONS0_REG`, and its bit that resets the whole chip.
-const OPTIONS0: u32 = 0x0;
+pub(crate) const OPTIONS0: u32 = 0x0;
 const SYS_RST: u32 = 1 << 31;
 /// `RTC_CNTL_STORE6_REG`, where ESP-IDF records why it resets the chip. IDF v5.5.5,
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`.
@@ -456,8 +457,8 @@ const STORE6: u32 = 0xc8;
 
 /// An access whose effect on a pin, a clock or a reading is nil with Wi-Fi and Bluetooth off.
 /// A read returns 0 and a store is dropped, and the run does not list it. Any other address
-/// is still listed. `value` is the stored word, and it is 0 for a load.
-fn quiet(word: u32, write: bool, value: u32) -> bool {
+/// is still listed.
+fn quiet(word: u32) -> bool {
     match word {
         // `rtc_sleep_pu` clears the baseband FFT and DC-estimator force-up. Wi-Fi is off, so neither runs.
         0x6001_d054 => true,
@@ -469,11 +470,6 @@ fn quiet(word: u32, write: bool, value: u32) -> bool {
         0x6000_50f0 => true,
         // `call_start_cpu1` enables the APP CPU's debug trace. The trace moves no pin, clock or reading.
         0x600c_e0d8 | 0x600c_e0dc => true,
-        // `gpio_config` calls `rtc_gpio_deinit`, which clears `MUX_SEL` on RTC pads GPIO0 to
-        // GPIO21 (`RTC_IO_TOUCH_PAD0_REG` through `RTC_IO_RTC_PAD21_REG`, `RTCIO+0x84..=0xd8`),
-        // reading 0 and writing 0 back. Any non-zero store (`MUX_SEL`, `RUE`, `RDE`, `DRV`,
-        // `FUN_IE`, `SLP_*`, touch bits) is still listed so nothing is silently dropped.
-        0x6000_8484..=0x6000_84d8 if !write || value == 0 => true,
         _ => false,
     }
 }
@@ -486,6 +482,8 @@ enum Effect {
     /// The write ends the run when it gives this pad of the flash another IO_MUX function, or turns
     /// its input off, unless the flash runs on without that.
     FlashPad(u8),
+    /// The write ends the run when it takes a PSRAM's CS off IO_MUX function 0.
+    PsramCs,
     /// The write ends the run when it takes this pad of a PSRAM off IO_MUX function 4.
     PsramPad,
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
@@ -500,22 +498,15 @@ fn effect(addr: u32) -> Option<Effect> {
     let (base, offset) = (addr & !(BLOCK - 1), addr & (BLOCK - 1));
     let interrupt = |peripheral| Ending::Refused(Refused::Interrupt(peripheral));
     let dma = |setting| Ending::Refused(Refused::Register("GDMA", setting));
-    let pin_hold = Ending::Refused(Refused::Register("RTC_CNTL", "pin_hold"));
-    let psram_cs = Ending::FlashCommand(FlashRefusal::Pads);
     Some(match (base, offset) {
         (RTC_CNTL, 0x74) => Effect::Report(!(tsens::CLK_CONF_RUN | sleep::CLK_CONF_RUN)),
-        // `RTC_CNTL_PAD_FORCE_HOLD` (bit 21), `RTC_CNTL_DG_PAD_FORCE_HOLD` (bit 15) and
-        // `RTC_CNTL_DG_PAD_AUTOHOLD_EN` (bit 11), `RTC_CNTL_PAD_HOLD_REG` (bits 0..=21), and
-        // `RTC_CNTL_DIG_PAD_HOLD_REG` (bits 0..=31).
-        (RTC_CNTL, 0x88) => Effect::Refuse(1 << 21, pin_hold),
-        (RTC_CNTL, 0x94) => Effect::Refuse(1 << 15 | 1 << 11, pin_hold),
-        (RTC_CNTL, 0xd8) => Effect::Refuse(0x3f_ffff, pin_hold),
-        (RTC_CNTL, 0xdc) => Effect::Refuse(u32::MAX, pin_hold),
+        (RTC_CNTL, _) if rtc_io::PINS.contains(&offset) => Effect::Report(!rtc_io::PIN_RUN),
+        (RTC_CNTL, _) if rtc_io::WORDS.contains(&offset) => Effect::Report(!rtc_io::WORD_RUN),
         (RTC_CNTL, sar::INT_ENA) => Effect::Refuse(sar::INT_BITS, interrupt("SENS")),
         (RTC_CNTL, _)
             if offset == sar::SENS + sar::CLK_GATE || offset == sar::SENS + sar::RESET_CONF =>
         {
-            Effect::Report(!(sar::SARADC_BIT | sar::TSENS_BIT))
+            Effect::Report(!(sar::SARADC_BIT | sar::TSENS_BIT | sar::IOMUX_CLK_EN))
         }
         (RTC_CNTL, _) if offset == sar::SENS + 0x40 => Effect::Report(sar::SLAVE_ADDRS),
         (SPI2, 0x34) => Effect::Refuse(!spi2::TRANS_DONE, interrupt("SPI2")),
@@ -560,7 +551,7 @@ fn effect(addr: u32) -> Option<Effect> {
         // GPIO26, a PSRAM's CS, and the flash's pads, GPIO27 to GPIO32, are SPI0's and SPI1's on
         // IO_MUX function 0. The GPIO output enables and the matrix reach a pad only on the GPIO
         // function, so a write of theirs takes none of these.
-        (IO_MUX, 0x6c) => Effect::Refuse(gpio::MCU_SEL, psram_cs),
+        (IO_MUX, 0x6c) => Effect::PsramCs,
         (IO_MUX, 0x70..=0x84) => Effect::FlashPad((27 + (offset - 0x70) / 4) as u8),
         // GPIO33 to GPIO37, `SPIIO4` to `SPIIO7` and `SPIDQS` on function 4 (ESP32-S3 TRM v1.8,
         // Table 6.12-1), which an octal PSRAM needs once ESP-IDF has started it.
@@ -637,6 +628,7 @@ impl Soc {
             pending: None,
             in_flight: [Vec::new(), Vec::new()],
             in_flight_psram: [Vec::new(), Vec::new()],
+            sent_from: [None; 2],
             changed: None,
             sampled: None,
             rearmed: false,
@@ -665,6 +657,9 @@ impl Soc {
         soc.plain.insert(RTC_CNTL + sleep::PWC, 0);
         soc.plain.insert(RTC_CNTL + sleep::DIG_PWC, 0);
         soc.plain.insert(RTC_CNTL + app::SW_CPU_STALL, 0);
+        for (offset, _) in rtc_io::HOLDS {
+            soc.plain.insert(RTC_CNTL + offset, 0);
+        }
         for port in 0..2 {
             soc.idle_spi(port);
             soc.idle_i2c(port);
@@ -694,6 +689,7 @@ impl Soc {
                     pad: pad as u8,
                     netted: self.netted(pad as u8),
                     inverted,
+                    whole: self.gpio.whole.pulses >> pad & 1 != 0,
                 })
             })
             .collect()
@@ -1135,18 +1131,6 @@ impl Soc {
         }
     }
 
-    /// Whether a store of `value` over `kept` at `word`, on a chip built with its radio, only sets
-    /// `SENS_IOMUX_CLK_EN` among the gate bits the model does not run. The PHY sets it when it
-    /// reads the temperature sensor. The model runs RTC IO as if that clock were on, so setting it
-    /// is not listed. Clearing it still is.
-    fn radio_clocks_rtc_io(&self, word: u32, kept: Option<u32>, value: u32) -> bool {
-        let unrun = !(sar::SARADC_BIT | sar::TSENS_BIT);
-        self.radio.is_some()
-            && word == RTC_CNTL + sar::SENS + sar::CLK_GATE
-            && kept.is_some_and(|kept| (kept ^ value) & unrun == sar::IOMUX_CLK_EN)
-            && value & sar::IOMUX_CLK_EN != 0
-    }
-
     /// The pad of each ADC conversion that waits for its sample.
     pub(crate) fn sampling(&self) -> impl Iterator<Item = u8> {
         self.sar.sampling()
@@ -1197,8 +1181,37 @@ impl Soc {
     }
 
     /// Updates PCNT's input synchronizers and glitch filters from the current GPIO matrix levels.
-    pub(crate) fn note_pcnt_pins(&mut self, at: Tick) {
+    pub(crate) fn note_pins(&mut self, at: Tick) {
         self.pcnt.note_pins(at, &self.gpio, self.clock.source.apb());
+        for spi in &mut self.spi {
+            spi.note_miso(at, &self.gpio);
+        }
+    }
+
+    /// The next tick an SPI transfer or an RMT transmission that goes out by its edges may move
+    /// its pads.
+    pub(crate) fn next_edge(&self) -> Option<Tick> {
+        let spi = self.spi.iter().filter_map(Spi::next_edge);
+        spi.chain(self.rmt.next_edge()).min()
+    }
+
+    /// Takes the moves of those pads at `at`, which [`Self::next_edge`] gave: each signal that
+    /// changes, with its level.
+    pub(crate) fn take_edges(&mut self, at: Tick) -> Vec<(u16, bool)> {
+        let mut moved = Vec::new();
+        for spi in (self.spi.iter_mut()).filter(|spi| spi.next_edge() == Some(at)) {
+            let before = spi.levels();
+            spi.take_edge(at);
+            let after = spi.levels().into_iter().zip(before);
+            moved.extend(after.filter(|(now, was)| now != was).map(|(now, _)| now));
+        }
+        if self.rmt.next_edge() == Some(at) {
+            let before = self.rmt.level();
+            self.rmt.take_edges(at);
+            let level = self.rmt.level();
+            moved.extend((level != before).then_some((rmt::SIGNAL, level)));
+        }
+        moved
     }
 
     /// Adds the ROM and the flash, as a chip booted from flash has them.
@@ -1211,6 +1224,12 @@ impl Soc {
     pub(crate) fn attach_flash(&mut self, flash: Flash) {
         self.flash = Some(flash);
         self.code.moved();
+    }
+
+    /// The JEDEC ID and the size of a flash a 24-bit address does not reach the end of.
+    pub(crate) fn flash_past_24_bits(&self) -> Option<[u32; 2]> {
+        let flash = self.flash.as_ref().filter(|f| f.passes_24_bits())?;
+        Some([spi1::rom_device_id(flash), flash.len() as u32])
     }
 
     /// Takes the external flash out of this SoC, preserving any programmed or erased sectors
@@ -1250,6 +1269,7 @@ impl Soc {
                 paired: false,
                 app_released: None,
                 other_sleeps: false,
+                other_wakes: Cycle(u64::MAX),
                 watched: None,
             },
         )
@@ -1315,6 +1335,10 @@ impl Soc {
             if let Err(setting) = self.sar.sync_pwdet(now, preempt, self.clock.source.apb()) {
                 self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
             }
+        }
+        if rtc_io::HOLDS.iter().any(|&(at, _)| addr == RTC_CNTL + at) {
+            let holds = rtc_io::HOLDS.map(|(at, _)| self.word_kept(RTC_CNTL + at));
+            self.gpio.take_holds(now, holds);
         }
         if addr == RTC_CNTL + OPTIONS0 {
             self.stall.0 = value;
@@ -1409,7 +1433,7 @@ impl Soc {
         gates: &Gates,
         external: &External<'_>,
         peripheral: u32,
-        bytes: usize,
+        bytes: Option<usize>,
         read: &mut Read,
     ) -> Result<Vec<u8>, Setting> {
         if !gates.clocked(Block::Gdma) {
@@ -1420,9 +1444,9 @@ impl Soc {
             sram: offsets,
             psram: ranges,
             segments,
-            link,
+            channel,
         } = read;
-        *link = gdma.out_link(peripheral);
+        *channel = gdma.feeding(peripheral);
         gdma.send(
             peripheral,
             bytes,
@@ -1480,13 +1504,13 @@ impl Soc {
         hit
     }
 
-    /// Starts the GDMA stream that feeds the transfer SPI2 or SPI3 (`port`) started at `now`
-    /// from the PSRAM `read` lists.
-    fn stream_psram(&mut self, port: usize, now: Tick, read: &mut Read) {
-        let transfer = self.spi[port].running(now).last().expect("just started");
-        let (start, end, total) = (transfer.start, transfer.end, transfer.data.len() as u32);
+    /// Starts the GDMA stream that feeds the transfer SPI2 or SPI3 (`port`) just started from the
+    /// PSRAM `read` lists.
+    fn stream_psram(&mut self, port: usize, read: &mut Read) {
         let wire = self.spi[port].wire().expect("just started");
-        let (linked, block) = read.link.expect("a started OUT link");
+        let (start, end, total) = (wire.start, wire.end, wire.bytes);
+        let channel = read.channel.expect("a started OUT channel");
+        let (linked, block) = self.gdma.link(channel);
         let clock = self.clock;
         let plan = psram::StreamPlan {
             port,
@@ -1639,6 +1663,19 @@ impl Soc {
         self.plain.insert(SYSTEM + CPU_PER_CONF, 0xc);
     }
 
+    /// The plain word at `addr`, or 0 for a register that is none.
+    pub(crate) fn word_kept(&self, addr: u32) -> u32 {
+        self.plain.get(&addr).copied().unwrap_or(0)
+    }
+
+    /// `word` for the register at `addr` with the bits that hold pads or set up a sleep as they are.
+    pub(crate) fn holding(&self, addr: u32, word: u32) -> u32 {
+        let kept = rtc_io::HOLDS.iter().chain(&sleep::SETUP);
+        let kept = kept.filter(|(at, _)| addr == RTC_CNTL + at);
+        let bits = kept.fold(0, |all, (_, bits)| all | bits);
+        word & !bits | self.word_kept(addr) & bits
+    }
+
     /// The clock gate word at `addr` in SYSTEM.
     pub(crate) fn clock_gates(&self, addr: u32) -> u32 {
         self.gates.read(addr - SYSTEM)
@@ -1729,7 +1766,7 @@ impl Soc {
             SYSTEM if gates::OFFSETS.contains(&offset) => {
                 self.gates.write(offset, value).for_each(drop);
                 self.sync_timg(now);
-                self.sync_uart_gates();
+                self.sync_uart_gates(now);
                 self.sync_pcnt_gates(now);
                 self.sync_rsa_power(now);
             }
@@ -1831,6 +1868,7 @@ impl Soc {
                 self.tsens.read(offset - sar::SENS)
             }
             RTC_CNTL if offset >= sar::SENS => self.sar.read(now, offset - sar::SENS),
+            RTC_CNTL if rtc_io::BLOCK.contains(&offset) => self.gpio.read_rtc(offset),
             RTC_CNTL => self
                 .watchdogs
                 .read_rtc(offset)
@@ -1849,6 +1887,18 @@ impl Soc {
             }
             GDMA => {
                 self.settle_aes(now);
+                if let Some(channel) = Gdma::fifo_status_of(offset) {
+                    let from = Some(channel);
+                    if (0..2).any(|port| self.sent_from[port] == from && self.spi[port].busy(now)) {
+                        return None;
+                    }
+                    let (linked, block) = self.gdma.link(channel);
+                    let [linked, now] = [linked, now].map(|at| self.clock.cycle_after(at).0);
+                    let landed = self.psram.as_deref();
+                    let landed = landed.map_or(0, |psram| psram.landed(linked, block, now));
+                    let byte = |addr| Self::dma_byte(&self.sram, &mut Vec::new(), addr);
+                    return Some(self.gdma.fifo_status(channel, landed, byte));
+                }
                 self.gdma.read(offset)
             }
             SHA => {
@@ -1995,6 +2045,13 @@ impl Soc {
                 }
                 true
             }
+            RTC_CNTL if rtc_io::BLOCK.contains(&offset) => self
+                .gpio
+                .write_rtc(now, offset, value)
+                .unwrap_or_else(|setting| {
+                    self.ending = Some(Ending::Refused(Refused::Register("RTCIO", setting)));
+                    true
+                }),
             RTC_CNTL => match self.watchdogs.write_rtc(now, offset, value) {
                 Ok(true) => true,
                 Ok(false) => match self.sleep.write(now, offset, value) {
@@ -2071,15 +2128,15 @@ impl Soc {
                 let mut read = Read::default();
                 let dma = |bytes| {
                     let external = Self::external_of(flash, psram, plain, spi1, now);
-                    Self::feed(
-                        gdma,
-                        sram,
-                        gates,
-                        &external,
-                        sha::PERIPHERAL,
-                        bytes,
-                        &mut read,
-                    )
+                    let peripheral = sha::PERIPHERAL;
+                    let bytes = Some(bytes);
+                    let sent =
+                        Self::feed(gdma, sram, gates, &external, peripheral, bytes, &mut read)?;
+                    // A list longer than the message is not SHA's to share.
+                    match gdma.feeding(peripheral) {
+                        Some(_) => Err(Setting::DmaLength),
+                        None => Ok(sent),
+                    }
                 };
                 self.sha
                     .write(now, apb, offset, value, dma)
@@ -2344,9 +2401,9 @@ impl Soc {
                     self.reset(now, block);
                 }
                 self.sync_timg(now);
-                // A gated UART keeps its registers. A frame that was shifting stops, and a later
-                // FIFO write completes without leaving the port.
-                self.sync_uart_gates();
+                // A gated UART keeps its registers, and a later FIFO write completes without
+                // leaving the port.
+                self.sync_uart_gates(now);
                 self.sync_pcnt_gates(now);
                 self.sync_rsa_power(now);
                 true
@@ -2478,10 +2535,14 @@ impl Soc {
                 match self.spi[port].write(now, cpu, offset, value, &self.gpio, dma) {
                     Ok(started) => {
                         self.started |= started;
+                        for segment in &mut read.segments {
+                            segment.at = self.spi[port].sent_at(segment.at);
+                        }
                         if started && !read.segments.is_empty() {
-                            self.stream_psram(port, now, &mut read);
+                            self.stream_psram(port, &mut read);
                         }
                         if started {
+                            self.sent_from[port] = read.channel;
                             self.in_flight[port] = read.sram;
                             if self.in_flight_psram[port] != read.psram {
                                 self.in_flight_psram[port] = read.psram;
@@ -2545,7 +2606,7 @@ impl Soc {
         kept
     }
 
-    /// The interrupt sources' levels at `now`. The GPIO matrix, I2C, GDMA, the watchdogs and the
+    /// The interrupt sources' levels at `now`. The GPIO matrix, GDMA, the watchdogs and the
     /// cores' own sources read what they hold, and the rest come from [`Self::settle`].
     fn sources(&mut self, now: Tick) -> u128 {
         let settled = self.settle(now);
@@ -2554,7 +2615,7 @@ impl Soc {
             | self.matrix.sources(
                 self.watchdogs.lines(),
                 self.gpio.pending() != 0,
-                [self.i2c[0].line(), self.i2c[1].line()],
+                self.sleep.line(),
             )
     }
 
@@ -2649,6 +2710,11 @@ impl Soc {
             Peripheral::Rsa => {
                 self.rsa.settle(now);
                 (source(self.rsa.line(), rsa::SOURCE), self.rsa.moves())
+            }
+            // An access to a port settles it, and so does the end of a run. A poll does not.
+            Peripheral::I2c => {
+                let lines = (0..2).map(|port| source(self.i2c[port].line(), matrix::I2C_EXT[port]));
+                (lines.fold(0, |lines, line| lines | line), None)
             }
             Peripheral::Radio => self.radio.as_mut().map_or((0, None), |radio| {
                 let lines = source(radio.line(now), wifi::SOURCE)
@@ -2805,9 +2871,9 @@ impl Soc {
         self.idle_spi(port);
     }
 
-    /// Puts the host's idle levels on the pads that carry its signals.
+    /// Puts the host's levels between two moves of its lines on the pads that carry its signals.
     fn idle_spi(&mut self, port: usize) {
-        for (signal, level) in self.spi[port].idle() {
+        for (signal, level) in self.spi[port].levels() {
             self.gpio.set_signal(signal, level);
         }
         if spi2::BASES[port] == spi2::SPI2 {
@@ -2847,21 +2913,29 @@ impl Soc {
         self.gpio.set_signal(uart::SIGNAL[index], true);
     }
 
-    /// A UART with its module clock off, or with a reset bit set, does not shift. The line
-    /// returns to mark. Register loads and stores still complete.
-    fn sync_uart_gates(&mut self) {
+    /// A UART held in reset does not shift, and its line returns to mark. The module clock is the
+    /// APB clock of its registers and FIFOs (TRM v1.8, 26.4.1 and 26.5.2.1). With it off, the byte
+    /// under way goes out if the crystal clocks the shifter, and the next one stays in the FIFO.
+    /// Register loads and stores still complete.
+    fn sync_uart_gates(&mut self, now: Tick) {
         self.uart.set_mem_clock(self.gates.uart_mem_clock());
         for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
             .into_iter()
             .enumerate()
         {
-            let runs = self.gates.clocked(block) && !self.gates.held(block);
-            if !runs {
-                self.uart.halt(index);
-                self.gpio.set_signal(uart::SIGNAL[index], true);
+            let (clocked, held) = (self.gates.clocked(block), self.gates.held(block));
+            if held || !clocked && self.uart.uses_apb(index) {
+                self.halt_uart(index);
+            } else if !clocked {
+                self.uart.unclock(index);
             }
-            self.uart.set_runs(index, runs);
+            self.uart.set_runs(index, now, clocked && !held);
         }
+    }
+
+    fn halt_uart(&mut self, index: usize) {
+        self.uart.halt(index);
+        self.gpio.set_signal(uart::SIGNAL[index], true);
     }
 
     fn sync_pcnt_gates(&mut self, now: Tick) {
@@ -2898,6 +2972,23 @@ impl Soc {
             return None;
         };
         Some(Refused::Register(block.name(), why))
+    }
+
+    /// What `word` reads in a module with its clock off, for the two registers LovyanGFX and M5GFX
+    /// load there: `SPI_CMD`, to wait for a transfer to end before they turn SPI on, and
+    /// `GDMA_OUT_PERI_SEL_CHn`, to look for a channel that serves SPI when they asked for none. No
+    /// manual says what a board reads. The words the model keeps say that nothing sends and which
+    /// peripheral each channel serves, and both libraries go on from there as they do on a board.
+    fn unclocked(&mut self, word: u32) -> Option<u32> {
+        let (base, offset) = (word & !(BLOCK - 1), word & (BLOCK - 1));
+        let now = self.latest;
+        match spi2::index(base) {
+            Some(port) if offset == spi2::CMD && !self.spi[port].busy(now) => {
+                self.spi[port].read(now, offset)
+            }
+            None if base == GDMA && Gdma::selects_out(offset) => self.gdma.read(offset),
+            _ => None,
+        }
     }
 
     /// An access of an RMT FIFO register, which the model does not run.
@@ -2980,9 +3071,9 @@ impl Soc {
         usize::from(gpio) < PADS && self.netted_mask >> gpio & 1 != 0
     }
 
-    /// Puts GPIO and IO_MUX back to power-on, as a reset does.
-    pub(crate) fn reset_pads(&mut self) {
-        self.gpio = Gpio::new(&self.netted);
+    /// Puts GPIO and IO_MUX back to power-on at `now`, as a reset does.
+    pub(crate) fn reset_pads(&mut self, now: Tick) {
+        self.gpio.reset_core(now);
     }
 
     /// The drive of each netted pad, `Off` for the others.
@@ -3026,19 +3117,34 @@ fn word_of(addr: u32, width: Width) -> (u32, u32, u32) {
 }
 
 impl Soc {
-    /// Validates `RTC_CNTL_SLEEP_EN` at `now` and schedules light sleep, records an immediate
-    /// hardware reject, or ends the run when a sleep setting or active peripheral is unsupported.
-    fn try_enter_sleep(&mut self, now: Tick) {
-        let plain = |offset| self.plain.get(&(RTC_CNTL + offset)).copied().unwrap_or(0);
-        let cfg = sleep::SleepConfig {
+    fn sleep_config(&self) -> sleep::SleepConfig {
+        let plain = |offset| self.word_kept(RTC_CNTL + offset);
+        sleep::SleepConfig {
             options0: plain(OPTIONS0),
             clk_conf: plain(sleep::CLK_CONF),
             sdio_conf: plain(sleep::SDIO_CONF),
             pwc: plain(sleep::PWC),
             dig_pwc: plain(sleep::DIG_PWC),
-        };
-        let (wake, cause) = match self.sleep.start_sleep(now, cfg) {
-            Ok(sleep::Outcome::Enter { wake, cause }) => (wake, cause),
+            timer4: plain(sleep::TIMER4),
+        }
+    }
+
+    /// Validates `RTC_CNTL_SLEEP_EN` at `now` and schedules the sleep, records an immediate
+    /// hardware reject, or ends the run when a sleep setting or, in a light sleep, an active
+    /// peripheral is unsupported. A deep sleep ends what the peripherals do. A chip no flash
+    /// starts has no deep sleep, since nothing loads its program again.
+    fn try_enter_sleep(&mut self, now: Tick) {
+        let asleep = match self.sleep.start_sleep(now, self.sleep_config(), &self.gpio) {
+            Ok(sleep::Outcome::Enter(asleep)) if asleep.deep && !self.boots_again => {
+                let refused = Refused::Register("RTC_CNTL", "deep_sleep");
+                self.ending = Some(Ending::Refused(refused));
+                return;
+            }
+            Ok(sleep::Outcome::Enter(asleep)) if asleep.deep => {
+                self.sleep_request = Some(asleep);
+                return;
+            }
+            Ok(sleep::Outcome::Enter(asleep)) => asleep,
             Ok(sleep::Outcome::Rejected) => return,
             Err(setting) => {
                 self.ending = Some(Ending::Refused(Refused::Register("RTC_CNTL", setting)));
@@ -3084,28 +3190,86 @@ impl Soc {
             self.ending = Some(Ending::Refused(Refused::Register(block, setting)));
             return;
         }
-        self.sleep_request = Some(SleepRequest { wake, cause });
+        // The crystal stops in the sleep, and with it a byte whose UART's module clock is off.
+        for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
+            .into_iter()
+            .enumerate()
+        {
+            if !self.gates.clocked(block) {
+                self.halt_uart(index);
+            }
+        }
+        self.sleep_request = Some(asleep);
     }
 
-    /// Suspends the digital domain on entry into light sleep at `entered`.
+    /// Takes over what the RTC domain of `old`, the chip that falls into a deep sleep at `entered`,
+    /// keeps through it: RTC memory, the RTC's timer and sleep registers, its side of the pads with
+    /// their holds, how a sleep is set up, and the words the program left there. Tick 0 of this chip is `entered`, and the
+    /// random numbers go on from there.
+    pub(crate) fn take_rtc(&mut self, mut old: Soc, entered: Tick, asleep: bool) {
+        if asleep {
+            let powered = old.sleep_config().rtc_pads_powered();
+            old.gpio.sleep(entered, powered);
+        } else {
+            old.sleep.clear_interrupts();
+        }
+        old.gpio.reset_core(Tick(0));
+        self.gpio = old.gpio;
+        self.rtc_fast = old.rtc_fast;
+        self.rtc_slow = old.rtc_slow;
+        self.sleep = old.sleep;
+        self.sleep.rebase(entered);
+        self.rng.follow(old.rng, entered);
+        let holds = rtc_io::HOLDS.map(|(at, bits)| (RTC_CNTL + at, bits));
+        let setup = sleep::SETUP.map(|(at, bits)| (RTC_CNTL + at, bits));
+        let stores = boot::STORES.map(|at| (at, u32::MAX));
+        for (at, bits) in stores.into_iter().chain(holds).chain(setup) {
+            let word = self.word_kept(at) & !bits | old.plain.get(&at).copied().unwrap_or(0) & bits;
+            self.plain.insert(at, word);
+        }
+        let holds = holds.map(|(at, _)| self.word_kept(at));
+        self.gpio.take_holds(Tick(0), holds);
+    }
+
+    /// Whether the register at `addr` belongs to the RTC's timer and sleep, which
+    /// [`Soc::take_rtc`] took over.
+    pub(crate) fn sleeps_with(&self, addr: u32) -> bool {
+        addr & !(BLOCK - 1) == RTC_CNTL && self.sleep.read(addr - RTC_CNTL).is_some()
+    }
+
+    /// Suspends the digital domain on entry into a sleep at `entered`.
     pub(crate) fn enter_sleep(&mut self, entered: Tick) {
+        let ext0 = self.sleep.sources() & EXT0 != 0;
+        self.gpio
+            .watched_asleep(entered, ext0, self.sleep.ext1_pads());
         if let Some(radio) = self.radio.as_mut() {
             radio.set_sleeping(entered, true);
         }
     }
 
-    /// Resumes the digital domain when light sleep ends at `wake`: advances the paused CPU clock,
-    /// shifts every clock-gated timer and RNG forward across `[entered, wake]`, restores GPIO and
-    /// radio state, and latches the RTC wakeup cause and raw interrupt flags.
-    pub(crate) fn wake_from_sleep(&mut self, entered: Tick, wake: Tick, cause: u32) {
+    /// The wakeup sources up at `now`, in a sleep.
+    pub(crate) fn wakes(&mut self, now: Tick) -> u32 {
+        self.sleep.wakes(now, &self.gpio)
+    }
+
+    /// Resumes the digital domain when the sleep `asleep` ends at `wake` for `sources`: advances
+    /// the paused CPU clock, shifts every clock-gated timer and RNG forward across the sleep,
+    /// restores GPIO and radio state, and latches the RTC wakeup cause and raw interrupt flags.
+    pub(crate) fn wake_from_sleep(&mut self, asleep: &Sleeping, wake: Tick, sources: u32) {
+        let entered = asleep.entered;
         debug_assert!(wake >= entered, "wake {wake:?} before entry {entered:?}");
         let delta = wake.0 - entered.0;
         self.clock.advance_paused(delta);
         self.systimer.shift(entered, wake);
-        self.watchdogs.shift_for_sleep(entered, wake);
+        self.watchdogs.shift_for_sleep(entered, wake, asleep.deep);
         self.rng.shift(entered, wake);
-        self.gpio.wake_from_sleep();
-        self.sleep.finish_wake(cause);
+        if asleep.deep {
+            self.gpio.wake(wake);
+            self.usb.drop_received(wake);
+        } else {
+            self.gpio.wake_from_sleep();
+        }
+        self.sleep.finish_wake(sources, asleep.deep);
         if let Some(radio) = self.radio.as_mut() {
             radio.set_sleeping(wake, false);
         }
@@ -3234,6 +3398,9 @@ impl Soc {
         }
         self.events.touch(word);
         if let Some(refused) = self.gated(word) {
+            if let Some(value) = self.unclocked(word) {
+                return Ok((value >> shift) & mask);
+            }
             self.ending = Some(Ending::Refused(refused));
             return Err(Exit::Stop);
         }
@@ -3268,7 +3435,7 @@ impl Soc {
         }
         match kept {
             Some(value) => Ok((value >> shift) & mask),
-            None if quiet(word, false, 0) => Ok(0),
+            None if quiet(word) => Ok(0),
             None => self.unkept(now, word, false).map(|()| 0),
         }
     }
@@ -3366,6 +3533,13 @@ impl Soc {
         Ok(())
     }
 
+    /// Whether the program lets go of the pads it does not hold, those of a PSRAM too, as
+    /// `esp_sleep_isolate_digital_gpio` in IDF v5.5.5's `sleep_gpio.c` does right before a deep
+    /// sleep that holds the others.
+    fn parts_with_pads(&self) -> bool {
+        self.word_kept(RTC_CNTL + rtc_io::DIG_ISO) & rtc_io::AUTOHOLD_EN != 0
+    }
+
     /// How the run ends as the flash loses `pad`, or `None` when the flash runs on.
     ///
     /// GPIO27 and GPIO28 are HD and WP, which carry data only when the flash is read on four
@@ -3418,12 +3592,16 @@ impl Soc {
             cycle
         };
         let now = self.stamp(at);
-        let ends = if self.boots_again {
-            SYS_RST
+        let resets = if word == RTC_CNTL + OPTIONS0 {
+            (value & mask) << shift
         } else {
-            SYS_RST | app::PROCPU_RST
+            0
         };
-        if word == RTC_CNTL + OPTIONS0 && ((value & mask) << shift) & ends != 0 {
+        if self.boots_again && resets & SYS_RST != 0 {
+            self.ending = Some(Ending::CoreReset);
+            return Err(Exit::Stop);
+        }
+        if !self.boots_again && resets & (SYS_RST | app::PROCPU_RST) != 0 {
             self.ending = Some(Ending::Restart(self.reset_cause()));
             return Err(Exit::Stop);
         }
@@ -3446,18 +3624,20 @@ impl Soc {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }
+            Some(Effect::PsramCs) if value & gpio::MCU_SEL != 0 && !self.parts_with_pads() => {
+                self.ending = Some(Ending::FlashCommand(FlashRefusal::Pads));
+                return Err(Exit::Stop);
+            }
             Some(Effect::PsramPad)
                 if self.psram.is_some()
+                    && !self.parts_with_pads()
                     && kept.is_some_and(|kept| kept & gpio::MCU_SEL == gpio::FUNCTION_4)
                     && value & gpio::MCU_SEL != gpio::FUNCTION_4 =>
             {
                 self.ending = Some(Ending::FlashCommand(FlashRefusal::Pads));
                 return Err(Exit::Stop);
             }
-            Some(Effect::Report(bits))
-                if kept.map(|kept| kept & bits) != Some(value & bits)
-                    && !self.radio_clocks_rtc_io(word, kept, value) =>
-            {
+            Some(Effect::Report(bits)) if kept.map(|kept| kept & bits) != Some(value & bits) => {
                 self.report(now, word, value)?
             }
             Some(Effect::Gates)
@@ -3469,7 +3649,7 @@ impl Soc {
             _ => None,
         };
         if kept.is_none() {
-            if quiet(word, true, value) {
+            if quiet(word) {
                 return Ok(());
             }
             return self.unkept(now, word, true);
@@ -3478,7 +3658,8 @@ impl Soc {
         let pads = matches!(base, GPIO | IO_MUX | SPI2 | SPI3 | RMT)
             || uart::Uarts::index(base).is_some()
             || (base == SYSTEM && gates::OFFSETS.contains(&(word - SYSTEM)))
-            || word == USB_SERIAL_JTAG + usb::CONF0;
+            || word == USB_SERIAL_JTAG + usb::CONF0
+            || (base == RTC_CNTL && self.holds_pads(word, value ^ kept.unwrap_or(0)));
         if !pads {
             // A store to USB Serial/JTAG or to SYSTIMER moves no watchdog, LEDC or I2C event.
             // `esp_timer_get_time` stores to SYSTIMER on every call.
@@ -3565,12 +3746,16 @@ impl Soc {
         if self.ending.is_some() {
             return Err(Exit::Stop);
         }
-        self.note_pcnt_pins(now);
+        self.note_pins(now);
         if let Some(touch) = change {
             Arc::make_mut(&mut self.changes).push((word, touch));
         }
         if self.image() != before {
             self.changed = Some(now);
+        }
+        // A UART store moves no pad.
+        if !uart {
+            self.uart.note_pads(now, &self.gpio);
         }
         if let Some(due) = rmt_due {
             let after = self.rmt.next_event();
@@ -3621,6 +3806,14 @@ impl Soc {
             }
         }
         Ok(())
+    }
+
+    /// Whether a store that changes `bits` of the RTC_CNTL or RTC_IO register at `word` may move a
+    /// pad.
+    fn holds_pads(&self, word: u32, bits: u32) -> bool {
+        let offset = word - RTC_CNTL;
+        let holds = |&(at, held): &(u32, u32)| at == offset && bits & held != 0;
+        rtc_io::BLOCK.contains(&offset) || rtc_io::HOLDS.iter().any(holds)
     }
 
     /// The events a store outside the pads compares before and after itself.
@@ -3732,8 +3925,206 @@ impl Soc {
             Peripheral::Pcnt => self.pcnt.next_event(now),
             Peripheral::Sha => self.sha.next_event(),
             Peripheral::Rsa => self.rsa.next_event(),
+            // An event no access has settled yet stays next until the run ends.
+            Peripheral::I2c => {
+                let next = self.i2c.iter().filter_map(I2c::next_event).min();
+                next.map(|at| at.max(Tick(now.0 + 1)))
+            }
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),
         }
+    }
+}
+
+/// Every field, by how two cores that run ahead of each other learn of what it does to RAM or to
+/// an interrupt line. A new field does not compile until it has a place here, which
+/// `docs/engine/README.md#two-busy-cores` helps to choose.
+const _: fn(Soc) = |soc| {
+    let Soc {
+        // Acts at a cycle `next_event` gives, which ends a stretch. `Peripheral` names each.
+        events: _,
+        systimer: _,
+        watchdogs: _,
+        usb: _,
+        spi: _,
+        aes: _,
+        sha: _,
+        rsa: _,
+        ledc: _,
+        pcnt: _,
+        rmt: _,
+        uart: _,
+        i2c: _,
+        i2c_armed: _,
+        radio: _,
+        // Acts only between two runs of the cores, at a cycle `Esp32s3::run_until` ends a run at.
+        mcpwm: _,
+        sleep: _,
+        sar: _,
+        // Reads RAM while it sends. `plain_store` guards the buffers.
+        in_flight: _,
+        // Changes only at an access to a register, which no stretch runs.
+        gpio: _,
+        gdma: _,
+        matrix: _,
+        clock: _,
+        plain: _,
+        stall: _,
+        rng: _,
+        rsa_pd_ctrl: _,
+        gates: _,
+        analog: _,
+        efuse: _,
+        tsens: _,
+        app: _,
+        calibration: _,
+        netted: _,
+        netted_mask: _,
+        spi_streamed: _,
+        in_flight_psram: _,
+        sent_from: _,
+        // The memory. `plain_store`, `constant` and `code` say what a stretch may do there, and none
+        // starts while SPI1 keeps the flash busy.
+        sram: _,
+        rtc_fast: _,
+        rtc_slow: _,
+        rom: _,
+        flash: _,
+        psram: _,
+        code: _,
+        spi1: _,
+        wait_cycles: _,
+        // What an access leaves for the end of its slice. A stretch starts with no steer.
+        edges: _,
+        duties: _,
+        unmodeled: _,
+        changes: _,
+        pending: _,
+        changed: _,
+        sampled: _,
+        reclocked: _,
+        rearmed: _,
+        first_touch: _,
+        change_stop: _,
+        unmapped_fetch: _,
+        started: _,
+        i2c_started: _,
+        spi_started: _,
+        rmt_started: _,
+        rmt_pending: _,
+        uart_started: _,
+        redrawn: _,
+        draws: _,
+        sleep_request: _,
+        ending: _,
+        boots_again: _,
+        steer: _,
+        // `ran` stamps it as the steps would have.
+        latest: _,
+    } = soc;
+};
+
+impl Chip for Soc {
+    const RAM: usize = SRAM;
+
+    #[inline]
+    fn ram_offset(addr: u32, width: Width) -> Result<Option<u32>, Exit> {
+        Soc::data_offset(addr, width)
+    }
+
+    fn ram(&self) -> &PagedRam {
+        &self.sram
+    }
+
+    fn ram_mut(&mut self) -> &mut PagedRam {
+        &mut self.sram
+    }
+
+    #[inline]
+    fn plain_store(&self, at: u32, width: Width) -> bool {
+        let end = at + width.bytes();
+        let sent = |range: &Range<u32>| at < range.end && range.start < end;
+        !self.code.fetches_sram(at) && !self.in_flight.iter().flatten().any(sent)
+    }
+
+    /// The mask ROM, and flash through either cache window, whose accesses take no time in the
+    /// model unless PSRAM lies behind the page or the instruction cache runs. No stretch starts
+    /// while the flash is busy, and only a store to a register makes it so.
+    fn constant(&self, _: CoreId, addr: u32, width: Width) -> Option<u32> {
+        let timed = self.psram.is_some()
+            && (self.fetch_timed(addr)
+                || (self.flash.as_ref()).is_some_and(|flash| flash.psram_addr(addr).is_some()));
+        let rtc = RTC_FAST.contains(&addr) || RTC_SLOW.contains(&addr);
+        if timed || rtc {
+            return None;
+        }
+        Some(part(self.memory_word(addr & !3)?, addr, width))
+    }
+
+    fn code(&self, core: CoreId, addr: u32) -> Option<u32> {
+        if let Some(at) = Self::sram_offset(addr, true) {
+            return (self.code.fetches_sram(at)).then(|| self.sram.read(at, Width::Word));
+        }
+        if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
+            return self.constant(core, addr, Width::Word);
+        }
+        None
+    }
+
+    fn code_version(&self) -> u64 {
+        self.code.version()
+    }
+
+    fn on_instruction_bus(addr: u32) -> bool {
+        Soc::on_instruction_bus(addr)
+    }
+
+    /// The stretch ends where a line can move, which is also where AES writes RAM. A store beside
+    /// a transfer that reads RAM stamps its own cycle, which can be the one after its step's
+    /// start, so the stretch ends a cycle before the transfer does. The next store then lets go
+    /// of the transfer's buffers, in the strict order.
+    fn stretch(&mut self, start: Cycle, until: Cycle) -> Option<Stretch> {
+        if self.fetch_held() || self.steer.is_some() {
+            return None;
+        }
+        let now = self.stamp(start);
+        if self.spi1.is_busy(now) {
+            return None;
+        }
+        let lines = self.lines(start);
+        let next = self.next_event(start);
+        let mut limit = until.min(next.unwrap_or(until));
+        for (spi, reads) in self.spi.iter().zip(&self.in_flight) {
+            if !reads.is_empty() {
+                let end = spi.busy_through().filter(|&end| now < end)?;
+                limit = Cycle(limit.min(self.clock.cycle_after(end)).0 - 1);
+            }
+        }
+        Some(Stretch { limit, lines, next })
+    }
+
+    fn lines(&mut self, at: Cycle) -> [u32; 2] {
+        let now = self.stamp(at);
+        let sources = self.sources(now);
+        [CoreId::Pro, CoreId::App].map(|core| self.matrix.lines(core, sources))
+    }
+
+    fn ran(&mut self, last: Cycle, stored: Option<Cycle>) {
+        self.stamp(last);
+        if let Some(stored) = stored
+            && self.in_flight.iter().any(|reads| !reads.is_empty())
+        {
+            self.stamp(stored);
+        }
+    }
+
+    fn strict_load(&mut self, _: CoreId, now: Cycle, addr: u32, width: Width) -> Option<u32> {
+        let value = self.load(now, addr, width).ok();
+        value.filter(|_| self.wait_cycles == 0)
+    }
+
+    fn strict_fetch(&mut self, _: CoreId, now: Cycle, addr: u32) -> Option<u32> {
+        let word = self.fetch(now, addr).ok();
+        word.filter(|_| self.wait_cycles == 0)
     }
 }
 
@@ -3745,6 +4136,16 @@ impl CoreBus<'_> {
         if self.unstamped {
             self.soc.stamp(self.step.start);
             self.unstamped = false;
+        }
+    }
+
+    /// Wakes a parked core when an access at `now` reaches its wake. A step's refetch can put its
+    /// access a cycle past its start, and what the access settles there shows at once in a poll
+    /// that comes later in the order, even one at a cycle before the wake.
+    #[inline]
+    fn wake_other(&mut self, now: Cycle) {
+        if now >= self.step.other_wakes {
+            self.soc.steer(Steer::Wake(self.step.start));
         }
     }
 
@@ -3772,6 +4173,7 @@ impl Bus for CoreBus<'_> {
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
         self.stamp_start();
+        self.wake_other(now);
         self.soc.load(now, addr, width)
     }
 
@@ -3779,6 +4181,7 @@ impl Bus for CoreBus<'_> {
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
+        self.wake_other(now);
         if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
         }

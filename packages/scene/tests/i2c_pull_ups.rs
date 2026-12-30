@@ -300,6 +300,53 @@ fn a_reset_button_in_an_esp32s3s_transfer_warns_as_on_the_edges() {
     }
 }
 
+/// A reset lets `SCL` rise in the middle of a bit, which makes its 100 kHz clock no faster. Lines that
+/// rise in time for that clock, and not for a 400 kHz one, don't warn. Lines too slow for it still do.
+#[test]
+fn a_reset_in_the_middle_of_a_bit_does_not_make_the_clock_look_faster() {
+    let s3 = two_buses_json(
+        &[("m", "gy-521")],
+        "b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
+    );
+    let block = common::repo().join("blocks/esp32-bmp280-oled/scene.jsonc");
+    let read = orbe_scene::read(&Files::disk(), &block).unwrap_or_else(|e| panic!("{e:#?}"));
+    let esp32 = (serde_json::from_str(&read.json).unwrap(), read.blobs);
+    let slow = |of: &(serde_json::Value, orbe_engine::blob::Blobs),
+                lines: [&str; 2],
+                farads: f64,
+                (reset, ns): (&str, u64)| {
+        let mut json = of.0.clone();
+        for line in lines {
+            json["wiring"][line] = farads.into();
+        }
+        json["analysis"]["transient"]["max_step_ps"] = 1_000_000_000u64.into();
+        json["analysis"]["transient"]["stop_ps"] = ((ns + 100_000) * 1000).into();
+        json["parts"].as_array_mut().unwrap().push(press(reset, ns));
+        let mut edges = json.clone();
+        keep_on_edges(&mut edges, lines);
+        [json, edges].map(|json| {
+            let ((_, warned), _) = told(&json, &of.1);
+            let slow = warned.iter().filter(|warned| warned.0 == "net.slow_edge");
+            slow.count()
+        })
+    };
+    for after in [1_100, 3_300] {
+        for (of, lines, reset, ns) in [
+            (&s3, ["b__GPIO8", "b__GPIO9"], "b__RST", 9_400_000),
+            (
+                &esp32,
+                ["board__GPIO32", "board__GPIO33"],
+                "board__EN",
+                206_060_000,
+            ),
+        ] {
+            let slow = |farads| slow(of, lines, farads, (reset, ns + after));
+            assert_eq!(slow(150e-12), [0, 0], "{reset}, {after} ns on");
+            assert_eq!(slow(500e-12), [2, 2], "{reset}, {after} ns on");
+        }
+    }
+}
+
 /// A button to ground on `net`, pressed at `ns`.
 fn press(net: &str, ns: u64) -> serde_json::Value {
     serde_json::json!({ "name": "press", "kind": "switch", "pins": { "a": net, "b": "GND" },
@@ -1209,4 +1256,95 @@ fn module_json_with(
     ]);
     let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
     (serde_json::from_str(&read.json).unwrap(), read.blobs)
+}
+
+/// The plant light's clock and its LCD, each without its `SDA` or its `SCL` wire. The reader names
+/// the wire, and the run takes no more steps than one with every wire, which is about 7000. On its
+/// edges the bus took 490,000 in this time.
+#[test]
+fn a_part_without_its_sda_or_scl_wire_is_named_and_costs_no_steps() {
+    let path = common::repo().join("blocks/nano-plant-light/scene.jsonc");
+    let whole = std::fs::read_to_string(&path).unwrap();
+    for (part, pin) in [
+        ("clock", "SDA"),
+        ("clock", "SCL"),
+        ("lcd", "SDA"),
+        ("lcd", "SCL"),
+    ] {
+        let wire =
+            |line: &&str| line.contains("[\"bb.") && line.contains(&format!("\"{part}.{pin}\""));
+        assert_eq!(whole.lines().filter(wire).count(), 1, "{part}.{pin}");
+        let scene: Vec<&str> = whole.lines().filter(|line| !wire(line)).collect();
+        let files = Files::over_disk([(&path, scene.join("\n").into_bytes().into())]);
+        let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+        let open: Vec<&str> = read.open_lines.iter().map(|d| d.message.as_str()).collect();
+        let want = format!("`{part}` has no wire on {pin}, so `{part}` never answers on I2C");
+        assert_eq!(open, [want]);
+        assert!(read.doubts.is_empty(), "{:?}", read.doubts);
+
+        let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
+        json["analysis"]["transient"]["stop_ps"] = 1_200_000_000_000u64.into();
+        let json = serde_json::to_vec(&json).unwrap();
+        let netlist = parse_with(&json, &read.blobs).unwrap();
+        let (_, stats) = orbe_engine::simulate_stats(&netlist);
+        assert!(stats.landings < 10_000, "{part}.{pin}: {}", stats.landings);
+    }
+}
+
+/// An LCD without its `SDA` wire beside a clock on an Uno. With a switch, a diode or 100 ohm in its
+/// ground the LCD rises with the line, and the bus keeps its edges, whose lows warn that `SCL` is
+/// under the LCD's ground. So it does with the switch in its supply.
+#[test]
+fn a_part_without_its_sda_wire_keeps_the_edges_unless_its_power_is_solid() {
+    let parts = r#""m": { "type": "ds3231-module" }, "x": { "type": "lcd1602-i2c" }"#;
+    let on = "[\"b.5V\", \"m.VCC\"], [\"b.A5\", \"x.SCL\"]";
+    let supply = r#"["b.5V", "x.VCC"]"#;
+    let ground = r#"["x.GND", "b.GND"]"#;
+    let switch = r#", "s": { "type": "slide-switch-ss12d00", "position": 3 }"#;
+    let diode = r#", "s": { "type": "diode-1n4007" }"#;
+    let resistor = r#", "s": { "type": "resistor-axial", "resistance": "100" }"#;
+    let cases = [
+        ("", format!("{supply}, {ground}"), true, None),
+        (
+            switch,
+            format!(r#"{supply}, ["x.GND", "s.1"], ["s.2", "b.GND"]"#),
+            false,
+            Some(-4.9),
+        ),
+        (
+            diode,
+            format!(r#"{supply}, ["x.GND", "s.anode"], ["s.cathode", "b.GND"]"#),
+            false,
+            Some(-0.5),
+        ),
+        (
+            resistor,
+            format!(r#"{supply}, ["x.GND", "s.a"], ["s.b", "b.GND"]"#),
+            false,
+            Some(-2.0),
+        ),
+        (
+            switch,
+            format!(r#"{ground}, ["b.5V", "s.1"], ["s.2", "x.VCC"]"#),
+            false,
+            None,
+        ),
+    ];
+    for (part, power, records, under) in cases {
+        let wires = format!("{on}, {power}");
+        let netlist = module_on("uno", &format!("{parts}{part}"), &wires, "i2c_scan", 100);
+        assert_eq!(armed(&netlist), records, "{wires}");
+        let results = orbe_engine::simulate(&netlist);
+        let lows: Vec<f64> = (results.diagnostics().iter())
+            .map(|d| serde_json::to_value(d).unwrap())
+            .filter(|d| {
+                d["code"] == "rating.voltage" && d["refs"][0].as_str().unwrap().ends_with("pin.SCL")
+            })
+            .filter_map(|d| d["data"]["peak"].as_f64().filter(|&volts| volts < 0.0))
+            .collect();
+        match under {
+            Some(under) => assert!(lows.iter().any(|&volts| volts < under), "{wires}: {lows:?}"),
+            None => assert!(lows.is_empty(), "{wires}: {lows:?}"),
+        }
+    }
 }

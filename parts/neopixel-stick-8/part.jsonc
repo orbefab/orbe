@@ -25,7 +25,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1426", "checked": "2026-11-22" },
   ],
-  "uses": { "pin-header-1x3": "0.1.1", "sk68xxmini-hs": "0.2.9" },
+  "uses": { "pin-header-1x3": "0.1.2", "sk68xxmini-hs": "0.2.9" },
   "parts": {
     "j": { "type": "pin-header-1x3" },
     "px1": { "type": "sk68xxmini-hs" },
@@ -84,10 +84,6 @@
     {
       "what": "the series resistor and the supply capacitors",
       "why": "The simulation leaves out the real stick's DIN resistor and supply capacitors, and a scene can add the resistor on DIN."
-    },
-    {
-      "what": "data from an ESP32-S3 RMT",
-      "why": "An ESP32-S3 RMT train arrives whole, not as edges. A level past VIH or VIL warns and the pixels ignore it. One past the input rating warns."
     },
     {
       "what": "the LED package",

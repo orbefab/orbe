@@ -26,8 +26,9 @@ pub(crate) mod spi;
 pub(crate) mod spi_pins;
 
 use crate::device::{
-    ahct125, bmp280, cst816, dht22, ds18b20, hc_sr04, hc595, hd44780, hd44780_i2c, max7219,
-    mpu6050, pulses_replay, qspi_panel, sg90, spi_replay, ssd1306, tft, ws2812,
+    ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, ds3231, hc_sr04, hc595, hd44780,
+    hd44780_i2c, max7219, mpu6050, pulses_replay, qmi8658, qspi_panel, sg90, spi_replay, ssd1306,
+    tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
@@ -1006,12 +1007,16 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
         Active::Hd44780(panel) => hd44780::chip(part, panel, netlist),
         Active::Cst816(dev) => cst816::chip(part, dev),
+        Active::Cst9217(dev) => cst9217::chip(part, dev),
         Active::Dht22(dev) => dht22::chip(part, dev),
         Active::Ds18b20(dev) => ds18b20::chip(part, dev),
         Active::HcSr501(dev) => crate::device::hc_sr501::chip(part, dev),
         Active::Bmp280(dev) => bmp280::chip(part, dev, bmp280::Variant::Bmp280),
         Active::Bme280(dev) => bmp280::chip(part, dev, bmp280::Variant::Bme280),
         Active::Mpu6050(dev) => mpu6050::chip(part, dev),
+        Active::Qmi8658(dev) => qmi8658::chip(part, dev),
+        Active::Axp2101(dev) => axp2101::chip(part, dev),
+        Active::Ds3231(dev) => ds3231::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),

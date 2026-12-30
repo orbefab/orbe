@@ -2,13 +2,13 @@
   "part": "resistor-axial",
   "source": {
     "script": "model.py",
-    "sha256": "3a795721d855498cec57af014896b2587a910e11da901f4865dc5c64de71c10d",
-    "bytes": 2514
+    "sha256": "ec9c185a44eef83d2f73ee53af6159d30c29664a5b121d6b7d48b029aa63ccea",
+    "bytes": 2611
   },
   "files": {
     "resistor-axial.glb": {
-      "sha256": "b4b916c0d596b118f6842124d305711702aaf59c1a6c79880db2e764f6ccf1bf",
-      "bytes": 77280
+      "sha256": "8f6ce634755d9d2f65d10bcd5d7159ee88320d3ae27684d94d71eee546ba773a",
+      "bytes": 73272
     },
     "resistor-axial.anchors.json": {
       "sha256": "a98084ba09c2a467acca47216708850c932c505643e2f914f0c110e9273fb27a",
@@ -30,14 +30,14 @@
       "largest_miss_mm": 0.003176
     },
     "seating": {
-      "lowest_node": "body1",
+      "lowest_node": "band4-gold",
       "z_mm": 0
     },
     "names": {
       "nodes": ["band1-brown", "band2-black", "band3-orange", "band4-gold"]
     },
     "merge": {
-      "primitives_in": 13,
+      "primitives_in": 11,
       "primitives_out": 7
     }
   }

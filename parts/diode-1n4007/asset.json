@@ -2,13 +2,13 @@
   "part": "diode-1n4007",
   "source": {
     "script": "model.py",
-    "sha256": "0205628fa0df983ac3b6cbce8602ed8445538014cc75d66d8bdbe1429e292581",
-    "bytes": 1883
+    "sha256": "4f5d5534f4832ae971017f3ed7f8899ddc7d543caa029ad4afc06cc8d6c1ec9e",
+    "bytes": 1429
   },
   "files": {
     "diode-1n4007.glb": {
-      "sha256": "24420fe4d16aef2047e5efea22df4c1363517fb13f0a0d003c0383a32bac11cf",
-      "bytes": 40432
+      "sha256": "d44158fb606519d9a558dc26b36a1a5d3c5bd043a6ef348bb0e73c6ad3fbca12",
+      "bytes": 48284
     },
     "diode-1n4007.anchors.json": {
       "sha256": "54612b37eebf050ecbd071429d47b8827504198b296d9937c851a5fb3ad1f623",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-5.48, -1.346225, -8],
-    "max": [5.48, 1.346225, 2.7]
+    "max": [5.48, 1.346225, 2.72]
   },
   "kept_nodes": ["lead-1", "lead-2"],
   "draw_calls": 4,
@@ -37,7 +37,7 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
+      "primitives_in": 6,
       "primitives_out": 4
     }
   }

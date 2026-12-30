@@ -958,9 +958,25 @@ impl Watchdogs {
         })
     }
 
-    /// Freezes timer groups 0 and 1 (general timers and watchdogs) across a light sleep from
-    /// `from` to `to`, and freezes the RTC watchdog too when `RTC_CNTL_WDT_PAUSE_IN_SLP` is set.
-    pub(crate) fn shift_for_sleep(&mut self, from: Tick, to: Tick) {
+    /// When and how the RTC watchdog resets a chip whose digital core has lost its power, with no
+    /// CPU to feed it, counted from tick `from` on.
+    pub(crate) fn resets_asleep(&self, from: Tick) -> Option<Expiry> {
+        let mut dog = self.clone();
+        for _ in 0..4 {
+            let expiry = dog.rtc_sleep_deadline()?;
+            if matches!(expiry.action, Action::Reset(_)) {
+                let at = Tick(expiry.at.0.saturating_sub(from.0));
+                return Some(Expiry { at, ..expiry });
+            }
+            dog.run_out(expiry);
+        }
+        None
+    }
+
+    /// Freezes timer groups 0 and 1 (general timers and watchdogs) across a sleep from `from` to
+    /// `to`, and freezes the RTC watchdog too when `RTC_CNTL_WDT_PAUSE_IN_SLP` is set, or in a
+    /// `deep` one, whose boot sets it anew.
+    pub(crate) fn shift_for_sleep(&mut self, from: Tick, to: Tick, deep: bool) {
         self.settle_timers(from);
         let delta = to.0 - from.0;
         for group in 0..2 {
@@ -971,7 +987,7 @@ impl Watchdogs {
                 timer.armed = Tick(timer.armed.0 + delta);
             }
         }
-        if self.rtc_pauses_in_sleep() {
+        if deep || self.rtc_pauses_in_sleep() {
             self.rtc.since = Tick(self.rtc.since.0 + delta);
             self.rtc.written = Tick(self.rtc.written.0 + delta);
         }

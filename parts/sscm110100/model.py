@@ -45,7 +45,7 @@ def sscm110100_shape():
     z0, z1 = LEVER_Z
     tip = -by / 2.0 + LEVER_REACH
     children = [
-        paint(box(0, 0, LAND_T + (bh - LAND_T) / 2.0, bx - 0.3, by - 0.3, bh - LAND_T), "body", _BODY),
+        paint(box(0, 0, LAND_T + (bh - 0.1 - LAND_T) / 2.0, bx - 0.3, by - 0.3, bh - 0.1 - LAND_T), "body", _BODY),
         paint(box(0, 0, bh - 0.05, bx, by, 0.1), "frame", _FRAME),
         paint(box(0, (by / 2.0 + tip) / 2.0, (z0 + z1) / 2.0, LEVER_W, tip - by / 2.0, z1 - z0), "lever", _LEVER),
     ]

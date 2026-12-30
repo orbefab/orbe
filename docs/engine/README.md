@@ -2,7 +2,7 @@
 
 The engine reads a resolved netlist and writes a deterministic run folder. `orbe-scene` turns a scene into that netlist, and `orbe-session` runs it live.
 
-The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostics.json`, and `observations.json`, and a transient run adds `traces/`. The engine solves resistors, voltage and current sources, diodes, LEDs, transistors, op-amps, capacitors, inductors, relays, brushed DC motors with their shafts, and switches of two and three pins at one operating point or over time, runs ATmega328P, ESP32 and ESP32-S3 firmware instruction by instruction, models devices (`ahct125`, `bme280`, `bmp280`, `cst816`, `dht22`, `ds18b20`, `hc595`, `hc_sr04`, `hc_sr501`, `hd44780`, `hd44780_i2c`, `max7219`, `mpu6050`, `quadrature_encoder`, `sg90`, `ssd1306`, `st77916`, `ws2812`, plus `pulses_replay` and `spi_replay` test drivers), and reports parts run past their ratings.
+The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostics.json`, and `observations.json`, and a transient run adds `traces/`. The engine solves resistors, voltage and current sources, diodes, LEDs, transistors, op-amps, capacitors, inductors, relays, brushed DC motors with their shafts, H-bridge motor drivers, and switches of two and three pins at one operating point or over time, runs ATmega328P, ESP32 and ESP32-S3 firmware instruction by instruction, models devices (`ahct125`, `bme280`, `bmp280`, `cst816`, `dht22`, `ds18b20`, `hc595`, `hc_sr04`, `hc_sr501`, `hd44780`, `hd44780_i2c`, `max7219`, `mpu6050`, `quadrature_encoder`, `sg90`, `ssd1306`, `st77916`, `ws2812`, plus `pulses_replay` and `spi_replay` test drivers), and reports parts run past their ratings.
 
 ## Crates
 
@@ -28,6 +28,28 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 ## Cores and chips
 
 A core crate in `packages/cores` models one instruction set: it fetches, decodes and executes, and reaches memory only through the bus its chip gives it. It never names a vendor's registers or memory map. A chip crate in `packages/socs` models one vendor's chip around a core: its memories, its peripherals and their registers, its clocks and its pins. It never decodes a CPU's instructions. A chip that needs a new instruction set adds a core crate, and a new chip on an existing core adds only a chip crate. A chip crate implements `orbe-mcu` and never depends on the engine. `scripts/check.sh fast` fails when a crate in `packages/cores` depends on a crate in `packages/socs`, when a crate in `packages/socs` depends on `packages/engine`, or when `orbe-mcu` depends on anything but `orbe-model`.
+
+## Two busy cores
+
+An ESP32-S3 and a classic ESP32 run the step that starts first, and the PRO CPU's at a tie. While both cores are busy, `packages/socs/espressif/src/ahead.rs` gives the result of that order without changing cores at every step. In a stretch in which nothing but the cores acts, one core runs alone and logs the RAM it touches, and then the other runs as far. It reads a word as it was at its own cycle. Where it changes a word the first core touched later, the first core goes back and runs again up to there. Any step that reaches past RAM and constant memory, such as an access to a peripheral, ends the stretch and runs in the strict order.
+
+So whatever writes RAM or raises an interrupt must not do so inside a stretch. A new part of a chip does one of these:
+
+- **It acts at a cycle of its own.** It gives that cycle through the chip's `next_event`, where a stretch ends. On the ESP32-S3 it is a new `Peripheral`.
+- **It acts when a register is written or read.** Nothing more is needed, since no stretch runs such a step.
+- **It acts between two runs of the cores,** as the host's input does. The chip's `run_until` ends the run there.
+- **It reads RAM over a while,** as a transfer by DMA does. `plain_store` says no to its buffers.
+- **It makes some memory slow or changeable.** `constant` and `code` give `None` there.
+
+What finds a part that does none of them:
+
+- A new field of either chip's `Soc` does not compile until the list above `impl Chip for Soc` has it. A new `Peripheral`, or a new line in the classic ESP32's `Levels`, does not compile until the random test has a program for it.
+- A debug build looks at the lines and the RAM after each stretch, and fails if anything but the cores moved them. It finds a register in the wrong group only once a program uses that register, so a new register also goes into the random test.
+- The random tests run small programs that fight over the same words on both chips, with those parts at work, and compare each chip with the strict order at random cycles. After a change to either chip, run more of them:
+
+```sh
+ORBE_SEEDS=5000 scripts/queue.sh cargo nextest run -p orbe-espressif random_programs
+```
 
 ## Build and run
 

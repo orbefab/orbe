@@ -579,6 +579,7 @@ EXCLUDED_S3: dict[str, str] = {
         "QEMU lacks LEDC registers; ledcWriteTone() calls abort()"
     ),
     # External I2C / GP-SPI devices and bus pull-ups
+    "packages/scene/tests/fixtures/esp32s3-stock-lovyangfx": "requires external LCD and OLED (unmodeled in QEMU)",
     "packages/scene/tests/fixtures/esp32s3-stock-oled": "requires external SSD1306 OLED on I2C0 (unmodeled in QEMU)",
     "packages/scene/tests/fixtures/esp32s3-stock-wire1": (
         "requires external BMP280 on I2C0 and SSD1306 on I2C1 (unmodeled in QEMU)"
@@ -609,6 +610,12 @@ EXCLUDED_S3: dict[str, str] = {
     "packages/scene/tests/fixtures/esp32s3-stock-station": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
     "packages/scene/tests/fixtures/esp32s3-stock-lightsleep": (
         "RTC_CNTL light sleep (esp_light_sleep_start() hangs) and Wi-Fi radio/AP are unmodeled in QEMU (-nic none)"
+    ),
+    "packages/scene/tests/fixtures/esp32s3-stock-deepsleep": "RTC_CNTL sleep is unmodeled in QEMU",
+    "packages/scene/tests/fixtures/esp32s3-stock-sendsleep": "RTC_CNTL sleep is unmodeled in QEMU",
+    "packages/scene/tests/fixtures/esp32s3-idf-deepsleep": "RTC_CNTL sleep is unmodeled in QEMU",
+    "packages/scene/tests/fixtures/esp32s3-stock-wifisleep": (
+        "RTC_CNTL sleep and Wi-Fi radio/AP are unmodeled in QEMU (-nic none)"
     ),
     "packages/scene/tests/fixtures/esp32s3-stock-adc2wifi": (
         "Wi-Fi radio, AP and SAR ADC are unmodeled in QEMU (-nic none)"

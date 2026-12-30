@@ -120,6 +120,15 @@ describe("changes", () => {
 });
 
 describe("poseFrame", () => {
+  it("draws an LED body that shows its plates solid while it is lit", () => {
+    const material = new MeshStandardMaterial({ transparent: true, opacity: 0.72, depthWrite: false });
+    const built = { ...scene(), screens: [], glows: [{ by: { kind: "current", channel: 0, full: FULL_A }, material, base: new Color(1, 0, 0), clear: 0.72 }] } as unknown as DrawnScene;
+    poseFrame(built, FRAME, [], []);
+    expect([material.opacity, material.depthWrite]).toEqual([1, true]);
+    poseFrame(built, null, [], []);
+    expect([material.opacity, material.depthWrite]).toEqual([0.72, false]);
+  });
+
   it("puts a slide switch's knob at the end its param names, and a move asks for a draw", () => {
     const node = new Object3D();
     const knob = { node, rest: new Vector3(5, 0, 0), delta: new Vector3(2, 0, 0), channel: 0, min: 1, max: 3, value: 1 };

@@ -2,13 +2,13 @@
   "part": "max7219-8x8",
   "source": {
     "script": "model.py",
-    "sha256": "7dcb1c52544bdecae10b58d57bc01ee9b9272dfeadc4d383ad194009c239419f",
-    "bytes": 2569
+    "sha256": "07bfbd43fbccada440c7f85f295d87e23a8bff50b5004d47d6038665bbf12414",
+    "bytes": 2713
   },
   "files": {
     "max7219-8x8.glb": {
-      "sha256": "f18fa3740025a75f62736e38ac112e2ab345ca54a886d06c63dd675a64cc9767",
-      "bytes": 336776
+      "sha256": "7faf17f3d01f9afaaef906bbdc3ed2d1d24f344858e6392d95c8177a2ab04ca5",
+      "bytes": 150104
     },
     "max7219-8x8.anchors.json": {
       "sha256": "2aa17d53d7d150dac8cc27fa76ff252bc8ead12bd8516a62ba6aebc702aad294",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-16.000001, -16.000001, 0],
-    "max": [16.000001, 16.000001, 8]
+    "max": [16.000001, 16.000001, 8.02]
   },
   "kept_nodes": ["glass"],
-  "draw_calls": 4,
+  "draw_calls": 5,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": ["glass"]
     },
     "merge": {
-      "primitives_in": 10,
-      "primitives_out": 4
+      "primitives_in": 11,
+      "primitives_out": 5
     }
   }
 }

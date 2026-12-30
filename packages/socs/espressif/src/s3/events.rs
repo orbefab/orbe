@@ -40,12 +40,14 @@ pub(crate) enum Peripheral {
     Aes,
     Sha,
     Rsa,
+    /// I2C0 and I2C1.
+    I2c,
     /// The Wi-Fi MAC, on a chip built with its radio.
     Radio,
 }
 
 impl Peripheral {
-    pub(crate) const ALL: [Peripheral; 12] = [
+    pub(crate) const ALL: [Peripheral; 13] = [
         Peripheral::Systimer,
         Peripheral::Timers,
         Peripheral::Spi,
@@ -57,6 +59,7 @@ impl Peripheral {
         Peripheral::Aes,
         Peripheral::Sha,
         Peripheral::Rsa,
+        Peripheral::I2c,
         Peripheral::Radio,
     ];
 
@@ -219,7 +222,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                false, true, true, true, true, true, true, true, true, true, true, true
+                false, true, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -227,7 +230,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, false, true, true, true, true, true, true, true, true, true, true
+                true, false, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -235,7 +238,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, false, true, true, true, true, true, true, true, true
+                true, true, true, false, true, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -243,7 +246,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, false, false, true, false, true, true, true, true
+                true, true, true, true, false, false, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -251,7 +254,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, false, true, true, false, true, false, true, true, true, true
+                true, true, false, true, true, false, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -259,7 +262,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, false, true, true, false, true, false, true, true, true, true
+                true, true, false, true, true, false, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -267,7 +270,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, false, true, false, true, true, true, true
+                true, true, true, true, true, false, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -275,7 +278,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, false, true, true, true, true, true
+                true, true, true, true, true, true, false, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -283,7 +286,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, false, true, true, true, true
+                true, true, true, true, true, true, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -291,7 +294,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, true, false, true, true, true
+                true, true, true, true, true, true, true, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -299,7 +302,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, true, true, false, true, true
+                true, true, true, true, true, true, true, true, true, false, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -307,7 +310,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, true, true, true, false, true
+                true, true, true, true, true, true, true, true, true, true, false, true, true
             ]
         );
         for addr in [0x6003_3d08, 0x6003_42f8, 0x6003_5018] {
@@ -316,7 +319,7 @@ mod tests {
             assert_eq!(
                 left(&events),
                 [
-                    true, true, true, true, true, true, true, true, true, true, true, false
+                    true, true, true, true, true, true, true, true, true, true, true, true, false
                 ],
                 "{addr:#x}"
             );
@@ -324,16 +327,16 @@ mod tests {
         for addr in [SPI0 + 0x18, SPI1, SPI1 + 0xc0, RTC_CNTL + sar::SENS + 0x0c] {
             keep_all(&mut events);
             events.touch(addr);
-            assert_eq!(left(&events), [true; 12], "{addr:#x}");
+            assert_eq!(left(&events), [true; 13], "{addr:#x}");
         }
         for addr in [GPIO + 4, RTC_CNTL, RTC_CNTL + sar::SENS - 4] {
             keep_all(&mut events);
             events.touch(addr);
-            assert_eq!(left(&events), [false; 12], "{addr:#x}");
+            assert_eq!(left(&events), [false; 13], "{addr:#x}");
         }
         keep_all(&mut events);
         events.forget();
-        assert_eq!(left(&events), [false; 12]);
+        assert_eq!(left(&events), [false; 13]);
     }
 
     #[test]

@@ -75,6 +75,8 @@ ll1 x_l1 0 0.505
 
 That is the engine's topology line for line. ngspice's `L` is a short at the operating point, as the engine's is. The deck saves `i(l<name>)`, the engine's `#<name>.i`, and does not compare the node between the two. The deck sets no `ic=` and no `uic`, because the engine has no initial current.
 
+An `h_bridge` is written in a transient deck only, with its inputs on nets that sources hold. The script works out from those sources' waves when each stage turns, by the control table and the delays, so the deck does not take the engine's times. Each stage is a B-source with the engine's knee law, times a gate that a PWL source turns on and off at those times over 100 ps, a tenth of a source's ramp, since an output slews at tens of volts a microsecond. Each clamp, each input's resistance and each supply's draw is a B-source too, and `#<name>.p` is the sum of each one's current times the voltage across it. `flips` in `ngspice.json` is every such time before the stop.
+
 A relay is written in a transient deck only. Its coil is an inductor's two lines, with a 0 V ammeter `vx_<name>_am` on its `coil_b` end. A B-source puts the magnitude of the ammeter's current on node `x_<name>_m`. Each side of the contact is an `sw` switch on that node, with `vt` halfway between the two currents and `vh` half their difference, so it turns on above `pull_in_current` and off below `drop_out_current`. The NC switch swaps the two resistances.
 
 ```text

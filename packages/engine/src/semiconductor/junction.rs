@@ -87,7 +87,7 @@ impl Shockley {
 }
 
 /// How far past its drop a [`knee`] takes to reach its slope, about two thermal voltages.
-const KNEE_V: f64 = 0.05;
+pub(crate) const KNEE_V: f64 = 0.05;
 
 /// The current and the slope, in siemens, of a diode that a part has beside its own law, `past`
 /// volts over its drop. It passes nothing up to there, so it costs a circuit nothing while it is
@@ -294,6 +294,7 @@ mod tests {
             layout: &circuit.layout,
             part: id,
             x: &solution,
+            chips: &[],
         };
         // 40 V is above vcrit and above the exp cap. The solved step back to 0 is not a pnjlim hit.
         let (_, report) = update(junction, &probe, 40.0);

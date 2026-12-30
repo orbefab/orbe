@@ -9,6 +9,7 @@ mod buzzer;
 mod catalog_roles;
 mod currents;
 mod declared_inputs;
+mod ds3231;
 mod edges;
 mod esp32s3;
 mod esp32s3_devkit;

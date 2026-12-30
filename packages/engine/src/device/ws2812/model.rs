@@ -2,11 +2,10 @@
 //! [`PulseTarget`]. This device keeps the bits and the colours, shows the colours, and drives
 //! `DOUT` when the chain has one.
 //!
-//! T1H and RES are the Worldsemi WS2812E-1313 datasheet's, V1.1, page 3. T0H runs to 400 ns,
-//! that sheet's 380 ns extended to the SK68xx T0H maximum: 220 ns to 400 ns, 580 ns to 1 µs,
-//! and a low of more than 280 µs. A bit is a 0 or a 1 by its high alone. A high outside both
-//! windows is rule `bit` and is dropped. The line
-//! rests low, and a rest past RES is idle: the chain latches there.
+//! T1H, 580 ns to 1 µs, and RES, a low of more than 280 µs, are the Worldsemi WS2812E-1313
+//! datasheet's, V1.1, page 3. T0H, 150 ns to 430 ns, is wider than any one pixel's sheet, as
+//! [`T0H`] says. A bit is a 0 or a 1 by its high alone. A high outside both windows is rule `bit`
+//! and is dropped. The line rests low, and a rest past RES is idle: the chain latches there.
 //!
 //! Once every LED holds its 24 bits, each high on `DIN` goes on to `DOUT` `delay` later, its
 //! rise and its fall alike, until the chain latches. `DOUT` is low otherwise. Where the host says
@@ -32,11 +31,19 @@ pub const RELEASE_FRACTION: f64 = 0.9;
 /// The most LEDs one part holds.
 pub const LED_MAX: u16 = 1024;
 
-/// T0H, inclusive, picoseconds. 400 ns is the SK68xx sheet's T0H maximum. Arduino
-/// `rgbLedWrite` sends that high, four ticks of a 10 MHz RMT, and it is still below T1H.
-const T0H: std::ops::RangeInclusive<u64> = 220_000..=400_000;
-/// T1H, inclusive.
-const T1H: std::ops::RangeInclusive<u64> = 580_000..=1_000_000;
+/// T0H, inclusive, picoseconds, one window for every pixel. The WS2812B-V5 and WS2812E sheets
+/// give 220 ns to 380 ns and the SK68XXMINI-HS sheet 200 ns to 400 ns, but stock libraries send
+/// 200 ns (FastLED on an ESP32) and 400 ns (Adafruit NeoPixel and `rgbLedWrite` there), and a
+/// wire's capacitance moves each by some nanoseconds.
+///
+/// 150 ns is the SK6812 sheet's minimum (SPC / SK6812 Rev. 01, 0.3 µs ± 0.15 µs), and measured
+/// WS2812, WS2812B and WS2812D pixels read 62.5 ns as a 0. 430 ns stays under 440 ns, the
+/// shortest high measured to read as a 1, on an SK6812. The others read up to 500 ns as a 0.
+/// Measurements: <https://cpldcpu.com/2016/03/09/the-sk6812-another-intelligent-rgb-led/>
+const T0H: std::ops::RangeInclusive<u64> = 150_000..=430_000;
+/// T1H, inclusive. FastLED's `WS2812BV5` sends 575 ns on an ESP32, which stays out: every V5 sheet
+/// starts a 1 at 580 ns, and measured WS2812D and PD9823 pixels read up to 600 ns as a 0.
+pub(crate) const T1H: std::ops::RangeInclusive<u64> = 580_000..=1_000_000;
 
 /// It drives `DOUT` when the chain has one.
 pub(crate) const OUTPUTS: usize = 1;

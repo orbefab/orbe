@@ -1,0 +1,16 @@
+// Sleeps deeply for 200 ms, then until GPIO4 goes low, then with nothing to wake it.
+// The app is the ESP-IDF program packages/engine/tests/firmware/esp32s3/idf/deepsleep.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" }
+  },
+  "wires": [],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

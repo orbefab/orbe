@@ -7,20 +7,20 @@
   },
   "files": {
     "socket-strip-1x8.glb": {
-      "sha256": "bd447833150213876414dc7d82221f6c1cc828528c1746d0f99ecda60a063b3c",
-      "bytes": 18732
+      "sha256": "fdf16a3d43263c82c4bf47881ef099bd706949d017899afa1a7bc4a21112d1dc",
+      "bytes": 24580
     },
     "socket-strip-1x8.anchors.json": {
-      "sha256": "863a399021d63d2e5d6063fefbd695ea2321768c665f0379efedb98aba1fe2b8",
-      "bytes": 1065
+      "sha256": "bbc9a8211ccc1c6b84a21e1f1c58336e5fd22bde65bc120e4ba165a385519a12",
+      "bytes": 1049
     }
   },
   "box": {
     "min": [-10.16, -1.27, -3],
     "max": [10.16, 1.27, 8.5]
   },
-  "kept_nodes": ["socket-1", "socket-2", "socket-3", "socket-4", "socket-5", "socket-6", "socket-7", "socket-8", "tail-1", "tail-2", "tail-3", "tail-4", "tail-5", "tail-6", "tail-7", "tail-8"],
-  "draw_calls": 17,
+  "kept_nodes": ["sockets", "tails"],
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 17,
-      "primitives_out": 17
+      "primitives_in": 3,
+      "primitives_out": 3
     }
   }
 }

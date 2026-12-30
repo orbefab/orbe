@@ -188,7 +188,10 @@ pub(crate) struct Settings {
 struct Tri {
     sx: [f32; 3],
     sy: [f32; 3],
-    z: [f32; 3],
+    /// The sum of its corners' NDC depths, to draw see-through faces far to near.
+    far: f32,
+    /// The NDC depth over its plane, from [`plane`].
+    depth: [f32; 3],
     invw: [f32; 3],
     /// Each corner's weights on the mesh triangle's three vertices.
     bary: [[f32; 3]; 3],
@@ -310,7 +313,8 @@ fn setup(
                 let mut tri = Tri {
                     sx: [0.0; 3],
                     sy: [0.0; 3],
-                    z: [0.0; 3],
+                    far: 0.0,
+                    depth: [0.0; 3],
                     invw: [0.0; 3],
                     bary: [[0.0; 3]; 3],
                     mesh: mi as u32,
@@ -323,7 +327,7 @@ fn setup(
                     ndc[j] = [v[0] * iw, v[1] * iw];
                     tri.sx[j] = ((v[0] * iw * 0.5 + 0.5) * w as f64) as f32;
                     tri.sy[j] = ((0.5 - v[1] * iw * 0.5) * h as f64) as f32;
-                    tri.z[j] = (v[2] * iw) as f32;
+                    tri.far += (v[2] * iw) as f32;
                     tri.invw[j] = iw as f32;
                     tri.bary[j] = *b;
                 }
@@ -333,11 +337,31 @@ fn setup(
                 if tri.back != away && (away || !mesh.mat.double_sided) {
                     continue;
                 }
+                tri.depth = plane(&c, w as f64, h as f64);
                 out.push(tri);
             }
         }
     }
     out
+}
+
+/// The NDC depth over the plane of the triangle with clip corners `c`, in a picture `w` by `h`:
+/// what it is at the top left corner, and how much it grows a sample to the right and one down.
+///
+/// Mixed from the projected corners in `f32`, it is off by more than print stands above its
+/// surface once a corner lands far outside the picture, as a board's does close up.
+fn plane(c: &[[f64; 4]; 3], w: f64, h: f64) -> [f32; 3] {
+    let row = |i: usize| v3(c[0][i], c[1][i], c[2][i]);
+    let (x, y, z, q) = (row(0), row(1), row(2), row(3));
+    // At each corner z = a x + b y + d w, which holds behind the camera too.
+    let yq = y.cross(q);
+    let det = x.dot(yq);
+    let (a, b, d) = (
+        z.dot(yq) / det,
+        z.dot(q.cross(x)) / det,
+        z.dot(x.cross(y)) / det,
+    );
+    [d - a + b, 2.0 * a / w, -2.0 * b / h].map(|v| v as f32)
 }
 
 /// Each band of `BAND` rows, with the triangles that reach it.
@@ -428,6 +452,7 @@ fn raster_tri(
     let inv = 1.0 / area;
     for y in miny..=maxy as usize {
         let py = y as f32 + 0.5;
+        let row = t.depth[0] + t.depth[2] * py;
         for x in minx..=maxx as usize {
             let px = x as f32 + 0.5;
             let w0 = edge(t.sx[1], t.sy[1], t.sx[2], t.sy[2], px, py) * inv;
@@ -436,7 +461,7 @@ fn raster_tri(
             if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
                 continue;
             }
-            let z = w0 * t.z[0] + w1 * t.z[1] + w2 * t.z[2];
+            let z = row + t.depth[1] * px;
             if !(-1.0..=1.0).contains(&z) {
                 continue;
             }
@@ -904,11 +929,7 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
     let tbins = bins(&tris, h);
     let mut glass = setup(&drawn.meshes, cam, w, h, false, |m| !opaque(m));
     // Far to near, so each see-through face lands over those behind it.
-    glass.sort_by(|a, b| {
-        let za = a.z[0] + a.z[1] + a.z[2];
-        let zb = b.z[0] + b.z[1] + b.z[2];
-        zb.total_cmp(&za)
-    });
+    glass.sort_by(|a, b| b.far.total_cmp(&a.far));
     let gbins = bins(&glass, h);
 
     let grid = Grid::new(union(&drawn.boxes));
@@ -1219,4 +1240,48 @@ fn bloom(src: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
         up = (next, bw, bh);
     }
     up.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::Material;
+
+    /// A level rectangle `wide` by `deep` at height `y`, facing up.
+    fn flat(wide: f32, deep: f32, y: f32) -> Mesh {
+        let (x, z) = (wide / 2.0, deep / 2.0);
+        Mesh {
+            pos: vec![[-x, y, -z], [-x, y, z], [x, y, z], [x, y, -z]],
+            nrm: vec![[0.0, 1.0, 0.0]; 4],
+            uv: Vec::new(),
+            idx: vec![0, 1, 2, 0, 2, 3],
+            mat: Material::plastic([0.5; 3], 0.5),
+            printed: false,
+            of: None,
+            wire: None,
+            casts: true,
+        }
+    }
+
+    #[test]
+    fn print_stays_whole_on_a_board_that_reaches_behind_a_close_camera() {
+        let meshes = [flat(165.0, 55.0, 0.0), flat(100.0, 0.6, 0.02)];
+        let cam = Camera::new(
+            v3(-16.0, 28.0, 24.0),
+            v3(0.0, 0.0, 0.0),
+            v3(0.0, 1.0, 0.0),
+            Proj::Persp {
+                fov_y: 0.4,
+                aspect: 4.0 / 3.0,
+                near: 0.2,
+                far: 4000.0,
+            },
+        );
+        let (w, h) = (640, 480);
+        let line = covered(&meshes[1], &cam, w, h);
+        let seen = nearest(&meshes, &cam, w, h);
+        let lost = line.iter().filter(|&&p| seen[p].1 != Some(1)).count();
+        assert!(line.len() > 1000, "the line is in the picture");
+        assert_eq!(lost, 0, "of {}", line.len());
+    }
 }

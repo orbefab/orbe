@@ -46,7 +46,7 @@ const BUS: Bus = Bus {
     scl: model::WATCH_SCK,
     sda: model::WATCH_SDI,
     reset: Some(model::WATCH_CSB),
-    address_high: Some(model::WATCH_SDO),
+    address_high: Some((model::WATCH_SDO, model::ADDRESS + 1)),
     power: &[model::WATCH_VDD_MIN, model::WATCH_VDDIO_MIN],
 };
 
@@ -164,6 +164,11 @@ pub struct Bmp280 {
 }
 
 impl Bmp280 {
+    /// The net of `CSB`, which is low for SPI.
+    pub(crate) fn chip_select(&self) -> NetId {
+        self.pins[CSB]
+    }
+
     /// The supply pins that power the part, `VDD` and `VDDIO`, each with its ground.
     pub(crate) fn supplies(&self) -> Vec<(NetId, NetId)> {
         vec![

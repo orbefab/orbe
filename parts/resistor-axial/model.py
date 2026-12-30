@@ -21,7 +21,9 @@ from cad.color import plastic, tin
 
 RQ_LENGTH = 6.3
 RQ_CAP_D = 2.4
-RQ_NECK_D = 2.15  # verify
+RQ_NECK_D = 2.0  # verify
+RQ_CAP = 0.9  # how far each end cap runs in, before the neck  # verify
+RQ_SHOULDER = 0.38  # the rounding of each end  # verify
 RQ_LEAD_D = 0.54
 RQ_BELOW = 8.0
 RQ_BANDS = (  # x0, x1, colour, label
@@ -35,17 +37,13 @@ _BODY = plastic("#D9C49A")
 _TIN = tin()
 
 
-def _diameter(x0, x1):
-    return RQ_CAP_D if (x1 <= -1.9 or x0 >= 1.9) else RQ_NECK_D
-
-
-def _segment(x0, x1):
-    d = _diameter(x0, x1)
-    return bd.Pos((x0 + x1) / 2.0, 0, RQ_CAP_D / 2.0) * bd.Rot(0, 90, 0) * bd.Cylinder(d / 2.0, x1 - x0)
+def _slice(x0, x1):
+    """The body from x0 to x1: round shoulders, and a neck between the two end caps."""
+    return tht.turned(x0, x1, RQ_CAP_D / 2.0, RQ_LENGTH, RQ_CAP_D / 2.0, RQ_SHOULDER, neck=(RQ_NECK_D / 2.0, RQ_CAP))
 
 
 def _body():
-    edges = [-RQ_LENGTH / 2.0, -1.9, 1.9, RQ_LENGTH / 2.0]
+    edges = [-RQ_LENGTH / 2.0, RQ_LENGTH / 2.0]
     for x0, x1, _, _ in RQ_BANDS:
         edges += [x0, x1]
     edges = sorted(set(edges))
@@ -54,10 +52,10 @@ def _body():
     for x0, x1 in itertools.pairwise(edges):
         if (x0, x1) in bands:
             color, label = bands[(x0, x1)]
-            parts.append(paint(_segment(x0, x1), label, plastic(color)))
+            parts.append(paint(_slice(x0, x1), label, plastic(color)))
         else:
             k += 1
-            parts.append(paint(_segment(x0, x1), f"body{k}", _BODY))
+            parts.append(paint(_slice(x0, x1), f"body{k}", _BODY))
     return parts
 
 

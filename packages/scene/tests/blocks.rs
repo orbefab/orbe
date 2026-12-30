@@ -340,6 +340,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-bezier-easing"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
+        | "LICENSE-rtclib"
         | "LICENSE-cjson"
         | "LICENSE-dallastemperature"
         | "LICENSE-http-parser"

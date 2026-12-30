@@ -2,8 +2,8 @@
   "part": "ws2812b-5050",
   "source": {
     "script": "model.py",
-    "sha256": "bc7dc913e3e4de579293ec73a6488447ce4bd0d07760656f49e6c8178cc0c652",
-    "bytes": 2620
+    "sha256": "7d6b386e98453ad8a20e48ba8d352993c8b34934a813fdf7df6c379f91b452ba",
+    "bytes": 2646
   },
   "files": {
     "ws2812b-5050.glb": {

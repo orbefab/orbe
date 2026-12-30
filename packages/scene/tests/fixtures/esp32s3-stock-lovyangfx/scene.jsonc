@@ -1,0 +1,31 @@
+// An ST7789 screen on SPI2 and an SSD1306 on Wire's default pins, both fed from 3V3.
+// The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/lovyangfx.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+    "lcd": { "type": "lcd-st7789-240x240" },
+    "oled": { "type": "oled-ssd1306-128x64" }
+  },
+  "wires": [
+    ["board.3V3", "lcd.VCC"],
+    ["board.GND", "lcd.GND"],
+    ["board.3V3", "lcd.BL"],
+    ["board.GPIO12", "lcd.CLK"],
+    ["board.GPIO11", "lcd.DIN"],
+    ["board.GPIO4", "lcd.DC"],
+    ["board.GPIO10", "lcd.CS"],
+    ["board.GPIO5", "lcd.RST"],
+    ["board.3V3", "oled.VCC"],
+    ["board.GND", "oled.GND"],
+    ["board.GPIO8", "oled.SDA"],
+    ["board.GPIO9", "oled.SCL"]
+  ],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

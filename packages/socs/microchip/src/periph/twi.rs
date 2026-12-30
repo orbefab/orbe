@@ -421,13 +421,13 @@ impl Twi {
 
     /// The arming and the records that ended, which a reset at oscillator cycle `at` carries over.
     pub(crate) fn take_records_across_reset(&mut self, at: u64) -> Option<Box<Records>> {
-        self.cut_off(at);
+        self.cut_off(at, true);
         self.rec.take().map(|rec| Box::new(rec.after_reset()))
     }
 
     /// This master lets both lines go at oscillator cycle `at`. On a bus of records a transfer under
-    /// way ends there, and the bus goes on on its pins.
-    fn cut_off(&mut self, at: u64) {
+    /// way ends there, and the bus goes on on its pins. `reset` says a reset did it.
+    fn cut_off(&mut self, at: u64, reset: bool) {
         let idle = matches!(
             self.step,
             None | Some(Step::Busy | Step::StartSda { repeated: false } | Step::StopEnd { .. })
@@ -457,6 +457,7 @@ impl Twi {
             sda,
             low,
             fell,
+            reset,
         };
         rec.outbox.push_back(I2cOut {
             end: at,
@@ -878,7 +879,7 @@ impl Twi {
         if !self.enabled() {
             if was_enabled {
                 // The `STS` retires two cycles on.
-                self.cut_off(ctx.oscillator_cycles(cycle + 2));
+                self.cut_off(ctx.oscillator_cycles(cycle + 2), false);
                 self.abort();
             }
             self.apply_pads(mux, ctx, report_at, cycle);
@@ -991,7 +992,7 @@ impl Twi {
                 // `busy` clears only when it owned the bus. Otherwise the SDA edge
                 // while SCL is high keeps it.
                 let owned = self.owns;
-                self.cut_off(ctx.oscillator_cycles(at));
+                self.cut_off(ctx.oscillator_cycles(at), false);
                 self.abort();
                 if owned {
                     self.busy = false;
@@ -1193,7 +1194,7 @@ impl Twi {
                 if repeated && self.records_now().is_some_and(|rec| rec.target_low) {
                     // A target holds SDA for the byte the last ACK asked for, so it can't fall.
                     self.step = Some(step);
-                    self.cut_off(ctx.oscillator_cycles(at));
+                    self.cut_off(ctx.oscillator_cycles(at), false);
                 }
                 let free = self.sda_high && self.scl_high;
                 let osc = ctx.oscillator_cycles(at);

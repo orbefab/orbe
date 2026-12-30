@@ -73,8 +73,10 @@ case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=f" packages/view
 case_paths "rust=f engine=f wasm=T viewer=T site=T home=T speed=f" pnpm-lock.yaml
 case_paths "rust=f engine=f wasm=f viewer=T site=T home=f speed=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
 case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" README.md apps/orbe/src/main.rs
-# The engine circuit checks read the ROM, and a pytest there runs compare-runs.sh.
+# The engine circuit checks read the ROM and the stock sketches, and a pytest there runs
+# compare-runs.sh.
 case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/rom/esp32s3_rev0_rom.elf
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/tests/fixtures/esp32s3-stock-blink/app.bin
 case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" packages/scene/src/lib.rs
 case_paths "rust=f engine=T wasm=T viewer=T site=T home=f speed=T" scripts/compare-runs.sh
 # A Rust test lists every SKILL.md in the repo, and cargo-machete every Cargo.toml. The engine

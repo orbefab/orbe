@@ -2,13 +2,13 @@
   "part": "hc-sr04",
   "source": {
     "script": "model.py",
-    "sha256": "ec49bc2cbda8cc37089a8135c536262fd035c1bc4b760f4b1abeec304ce86937",
-    "bytes": 6707
+    "sha256": "b800fb98ba37b2861468f136962d68b1b107b0e370cbfdd9740d96e795d0956b",
+    "bytes": 7718
   },
   "files": {
     "hc-sr04.glb": {
-      "sha256": "afb694da86c28f8b02ed12d4ff332323effe2c4ca0dbc05e186edd80574335d8",
-      "bytes": 147920
+      "sha256": "710e750f1cbef5a60d4631ef0d3e8229ea39b8aa64652d025f38d90c904b1ac1",
+      "bytes": 151704
     },
     "hc-sr04.anchors.json": {
       "sha256": "3cfbf2c0b4c8f701d9dd837d099872517f036b8eed94b62b97ee169d981bbcd6",
@@ -20,7 +20,7 @@
     "max": [22.500001, 2.2, 22.539999]
   },
   "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "lead-1", "lead-2", "lead-3", "lead-4"],
-  "draw_calls": 14,
+  "draw_calls": 15,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 21,
-      "primitives_out": 14
+      "primitives_in": 22,
+      "primitives_out": 15
     }
   }
 }

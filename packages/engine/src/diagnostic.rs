@@ -137,7 +137,6 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.strap", Group::BuildProblem),
     ("chip.flash_pin", Group::BuildProblem),
-    ("chip.power_on_restart", Group::BuildProblem),
     ("chip.unmapped_load", Group::OrbeLimit),
     ("chip.psram_past_end", Group::OrbeLimit),
     ("chip.unmodeled_register", Group::OrbeLimit),
@@ -234,7 +233,6 @@ impl Subject {
             | "chip.fault_restart"
             | "chip.strap"
             | "chip.flash_pin"
-            | "chip.power_on_restart"
             | "rating.temperature"
             | "network.http"
             | "network.tls"
@@ -293,9 +291,11 @@ pub enum ValueRule {
     AboveDrop,
     /// A fuse byte selects a mode the model does not run.
     Unsupported,
-    /// A device event's integer is outside its span, such as a touch coordinate outside 0 to
-    /// 4095.
-    Span,
+    /// A device event's integer is outside its span, 0 to `max`, such as a touch coordinate of a
+    /// `cst816` outside 0 to 4095.
+    Span {
+        max: i64,
+    },
     /// An LED count is outside 1 to 1024.
     Leds,
     /// A `ws2812`'s `dout.delay` is past 1 µs.
@@ -311,11 +311,15 @@ pub enum ValueRule {
     /// A quadrature encoder's `detents_per_turn` does not divide 4 times its `pulses_per_turn`,
     /// so a detent is no whole number of quarter steps.
     Detents,
+    /// A rail of an `axp2101` has no such voltage.
+    Step,
     /// An ESP32-S3's `console` sends bytes to a port with no USB host (`usb_host` false).
     NoHost,
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A `ds3231` with no cell is given the time it kept before t = 0.
+    NoCell,
     /// A threshold's typical switch point is outside its guaranteed limits, or its typical
     /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
     Typical,
@@ -337,7 +341,7 @@ impl ValueRule {
             ValueRule::AboveResistance => "above_resistance",
             ValueRule::AboveDrop => "above_drop",
             ValueRule::Unsupported => "unsupported",
-            ValueRule::Span => "span",
+            ValueRule::Span { .. } => "span",
             ValueRule::Leds => "leds",
             ValueRule::Delay => "delay",
             ValueRule::Range(_) => "range",
@@ -345,8 +349,10 @@ impl ValueRule {
             ValueRule::Distinct => "distinct",
             ValueRule::Serial => "serial",
             ValueRule::Detents => "detents",
+            ValueRule::Step => "step",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::NoCell => "no_cell",
             ValueRule::Typical => "typical",
         }
     }
@@ -620,6 +626,9 @@ pub enum ProtocolRule {
     MisoHeld,
     /// An SPI target's `CS`, which the firmware drives itself, changed inside a transfer.
     CsInTransfer,
+    /// A motion sensor's register was written before its start-up was over, and the write was
+    /// dropped.
+    InitWrite,
     /// A screen took pixels in a window with an odd start or size, where its sheet allows even
     /// ones only. orbe draws them where they were sent.
     OddWindow,
@@ -628,7 +637,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 25] = [
+    pub(crate) const ALL: [ProtocolRule; 26] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -652,6 +661,7 @@ impl ProtocolRule {
         ProtocolRule::Bus,
         ProtocolRule::MisoHeld,
         ProtocolRule::CsInTransfer,
+        ProtocolRule::InitWrite,
         ProtocolRule::OddWindow,
         ProtocolRule::MemoryClosed,
     ];
@@ -685,6 +695,7 @@ impl ProtocolRule {
             ProtocolRule::TriggerWidth => "trigger_width",
             ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::CsInTransfer => "cs_in_transfer",
+            ProtocolRule::InitWrite => "init_write",
             ProtocolRule::OddWindow => "odd_window",
             ProtocolRule::MemoryClosed => "memory_closed",
             ProtocolRule::Timing => "timing",
@@ -737,10 +748,30 @@ pub enum Feature {
     SdCommand,
     /// A screen's TE pulses at each line, or from a line the firmware picks.
     TearingLines,
+    /// A command or a register of a touch controller that the model does not have.
+    TouchAccess,
+    /// SPI, or a register write or a command of a `qmi8658`, for something other than reading its
+    /// motion.
+    MotionAccess,
+    /// A `qmi8658`'s AttitudeEngine.
+    AttitudeEngine,
+    /// A rail of an `axp2101` with no pin, or a voltage its regulator does not have.
+    PowerRail,
+    /// A setting of an `axp2101`'s charger or its input limits that the model does not follow.
+    PowerCharger,
+    /// The parameters or a reset of an `axp2101`'s fuel gauge.
+    PowerGauge,
+    /// Another register of an `axp2101`, such as its sleep or its watchdog.
+    PowerAccess,
+    /// A `ds3231`'s 32.768 kHz output.
+    #[serde(rename = "output_32khz")]
+    Output32Khz,
+    /// The EEPROM beside a `ds3231` on its module.
+    ModuleEeprom,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 16] = [
+    pub(crate) const ALL: [Feature; 25] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -757,6 +788,15 @@ impl Feature {
         Feature::SelfTest,
         Feature::SdCommand,
         Feature::TearingLines,
+        Feature::TouchAccess,
+        Feature::MotionAccess,
+        Feature::AttitudeEngine,
+        Feature::PowerRail,
+        Feature::PowerCharger,
+        Feature::PowerGauge,
+        Feature::PowerAccess,
+        Feature::Output32Khz,
+        Feature::ModuleEeprom,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -813,6 +853,33 @@ impl Feature {
             }
             Feature::TearingLines => {
                 "was set to pulse TE at each line or from a line the firmware picks, so TE pulses once a refresh, at no known line"
+            }
+            Feature::TouchAccess => {
+                "took a command or a register access that its public drivers do not need for a finger, so the command did nothing or the register read 0. One finger's touch works"
+            }
+            Feature::MotionAccess => {
+                "was asked for something past its motion and temperature readings, such as SPI, its FIFO, a step or tap engine, self-test, calibration or a rate it does not have, so that part does nothing"
+            }
+            Feature::AttitudeEngine => {
+                "had its AttitudeEngine turned on, so the registers of its quaternion and its velocity hold no motion. The acceleration, the rotation and the temperature are modelled"
+            }
+            Feature::PowerRail => {
+                "turned on a rail with no pin here, or set DCDC1 or ALDO1 to another voltage than the board starts with, so no voltage changed. DCDC1 and ALDO1 turn on and off"
+            }
+            Feature::PowerCharger => {
+                "took a charger or input setting that changes nothing here, such as an input limit, the JEITA profile or a charge that does not end. The charge current, the target and the on bit are modelled"
+            }
+            Feature::PowerGauge => {
+                "took a reset or parameters for its fuel gauge, so its percentage stays the part's battery_charge"
+            }
+            Feature::PowerAccess => {
+                "was asked for something past its rails, charger, ADC and power key, such as sleep, its watchdog, another power-off voltage or a register its datasheet does not have, so nothing changed"
+            }
+            Feature::Output32Khz => {
+                "had its 32.768 kHz output turned on, so that pin stays high and gives no pulses"
+            }
+            Feature::ModuleEeprom => {
+                "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
             }
         }
     }
@@ -920,7 +987,7 @@ pub enum Diagnostic {
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
     /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
-    /// `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A
+    /// `no_host`, `square`, `step`, or `no_cell`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
     /// rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position *
     /// resistance` or `(1 - position) * resistance`, that breaks the resistance rules is
@@ -965,8 +1032,8 @@ pub enum Diagnostic {
     /// why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An
     /// `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and
     /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 and 0x38 to 0x3F is
-    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095
-    /// breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
+    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095,
+    /// or a `cst9217` one above 465, breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
     /// 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above
     /// 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
     /// 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that
@@ -974,7 +1041,9 @@ pub enum Diagnostic {
     /// number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false`
     /// breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs
     /// from its width breaks `square` on `glass.height`, and `value` is that height. A round glass
-    /// is a circle about its centre, so the two are equal. A `detent_knob` `detent_time` at or
+    /// is a circle about its centre, so the two are equal. An `axp2101` rail's `voltage` that the
+    /// chip has no setting for breaks `step` on `rails.<rail>.voltage`. A `ds3231` with a `time` and no
+    /// cell at the start breaks `no_cell` on `time`. A `detent_knob` `detent_time` at or
     /// under its `low_time` breaks `range`, since the contact must open between two detents, and so
     /// does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref
     /// `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven
@@ -1028,7 +1097,7 @@ pub enum Diagnostic {
     /// An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `null` and
     /// `field` `firmware`.
     ///
-    /// - `region`: a region lies past the end of the 16 MB flash, or on a byte an earlier region
+    /// - `region`: a region lies past the end of the flash, or on a byte an earlier region
     ///   placed.
     /// - `image`: the flash has no app ESP-IDF's bootloader would start. It has no partition table
     ///   at `0x8000`, no factory or `ota_0` app partition, a partition past the flash's end, or
@@ -1227,16 +1296,19 @@ pub enum Diagnostic {
     /// series resistance, because its inductance is a short at DC. A relay joins `coil_a` to
     /// `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on
     /// a contact's open side is not floating. A changeover switch joins `com` to `a` and to `b` in
-    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
-    /// junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net
-    /// reached only through gates and capacitors is `net.floating`. A switch joins its pins open or
-    /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
-    /// DISCH to GND, in either latch state, and joins nothing to TRIG, THRES, or RESET. An
-    /// ATmega328P joins each port pin, `PC6` included, to VCC and to `GND_8`, through the leakage
-    /// it stamps in every drive state. Its `GND_22` is on the net of its `GND_8`. It joins
-    /// `AREF` to `GND_8` too, and nothing to `PB6`, `PB7`, or `AVCC`, as
-    /// [netlist.md](netlist.md#atmega328p) explains. An SPI replay joins `CS`, `SCLK` and `D0` to
-    /// `D3` each to `VCC` and to `GND`, through the stage it drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
+    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a
+    /// `pnp` joins `collector` to `base` and `base` to `emitter`, through its junctions. An `nmos`
+    /// or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net reached only through
+    /// gates and capacitors is `net.floating`. A switch joins its pins open or closed. An NE555
+    /// joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and DISCH to GND, in
+    /// either latch state, and joins nothing to TRIG, THRES, or RESET. An ATmega328P joins each
+    /// port pin, `PC6` included, to VCC and to `GND_8`, through the leakage it stamps in every
+    /// drive state. Its `GND_22` is on the net of its `GND_8`. It joins `AREF` to `GND_8` too, and
+    /// nothing to `PB6`, `PB7`, or `AVCC`, as [netlist.md](netlist.md#atmega328p) explains. An
+    /// `h_bridge` joins `vs` and `sense` to `out1` and to `out2`, and `vs` and `vcc` to `gnd`. It
+    /// joins its inputs to `gnd` only with `open_input` `low`, a chip with pull-downs. An SPI
+    /// replay joins `CS`, `SCLK` and `D0` to `D3` each to `VCC` and to `GND`, through the stage it
+    /// drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
     /// Neither does a current source. A capacitor with an `initial` voltage joins them, because the
     /// operating point holds it. gmin, 1e-12 S from every node to ground, is separate from that
     /// chain.
@@ -1412,7 +1484,7 @@ pub enum Diagnostic {
     /// | --- | --- |
     /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` or the `co5300` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. A `co5300` takes registers under 0x02 alone, pixels under 0x02 on one lane, 0x72 and 0x52 on two, and 0x32 and 0x12 on four, and no command in deep standby. |
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
-    /// | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
+    /// | `bit` | A `ws2812` high was in neither the T0H window, 150 ns to 430 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on, 1 s for a DHT11, or within 2 s of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
@@ -1429,6 +1501,7 @@ pub enum Diagnostic {
     /// | `contrast_knob` | The same, with a potentiometer between `V0` and `VSS`, nothing else that holds `V0`, and `VDD - VSS` high enough at that moment, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. On a lower supply no turn helps, and the rule is `contrast`, once the supply has held within 0.1% for 10 ms. So a supply that climbs or falls past such a level is not judged by it. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
+    /// | `init_write` | A `qmi8658` took a register write within 14 ms of a reset, or of a supply that came up during the run (QMI8658A Rev A §3.3.1). It drops the write. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
@@ -1464,6 +1537,15 @@ pub enum Diagnostic {
     /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
     /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
+    /// | `touch_access` | A `cst9217` took a command other than `D101h`, `D105h`, `D109h` and `D11Eh`, a read of a register the model does not have, or of the information block outside the information mode, or a write other than `ABh` to `D000h`. The command does nothing, the read gives 0 and the write is dropped. |
+    /// | `motion_access` | A `qmi8658` was clocked or addressed with `CS` low, which is SPI, took a write that sets a self-test bit, a full scale or an output rate its sheet does not have, a FIFO mode, a motion engine in `CTRL8`, or the magnetometer in `CTRL7` bit 2, took a `CTRL9` command other than `00h`, `10h`, `11h` and `12h`, took more than one byte in a write of `CTRL1` to `CTRL9`, or had `FIFO_DATA` read. What was asked for does nothing. A `CTRL9` command still says that it is done. |
+    /// | `attitude_engine` | A `qmi8658` took a write that sets `CTRL7` bit 3, which turns on the AttitudeEngine of the QMI8658C's sheet. The quaternion and velocity registers, 0x49 to 0x56, hold no motion. |
+    /// | `power_rail` | An `axp2101` took a write that turns on or moves a rail with no pin here, or that gives `DCDC1` or `ALDO1` a voltage other than the one it starts with. The registers hold it. The rail's voltage stays what its regulator gives. |
+    /// | `power_charger` | An `axp2101` took a write that asks for a `VBUS` current limit under 1.5 A or a `VBUS` voltage limit over 4.36 V, that turns on the JEITA limits by the battery's temperature, or that turns off the end of the charge. It charges at its set current until the battery is at its target. |
+    /// | `power_gauge` | An `axp2101` took a write to its fuel gauge's data, control or reset register. The percentage stays the part's `battery_charge`. |
+    /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
+    /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
+    /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
     /// | `tearing_lines` | An `st77916` or a `co5300` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -1522,6 +1604,11 @@ pub enum Diagnostic {
     /// input that records reach, such as a bus run as records, warns at the record whose level
     /// sits in the band, by the level the line settles to.
     ///
+    /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
+    /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
+    /// 50 µs, one is 580 ns or longer, and the line reaches neither `VIH` nor 95% of the level that
+    /// output and the line's resistors would settle at. `t_ps` and `volts` are its highest peak's.
+    ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
     /// points in volts, and `reads`, the level the typical part reads, `high`, `low`, or
@@ -1550,13 +1637,18 @@ pub enum Diagnostic {
     /// held to its own shortest gap, and a data line a chip clocks, such as that target's `SDI`,
     /// to its clock line's.
     ///
-    /// A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`,
-    /// and a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not
+    /// A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`, and
+    /// a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not
     /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
-    /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives
-    /// a level. When the netlist has a `wiring`, the check judges only the nets it names, which
-    /// the scene reader writes for each net the maker wires, so a line inside one part's design is
-    /// left to that part.
+    /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives a
+    /// level. A line that a reset or a lost supply lets go doesn't count until the chip's program
+    /// drives it again. On a line that is not I2C, an edge no chip output drives, such as a rise
+    /// through a pull-up, counts only if the clock's next edge comes before the line settles,
+    /// within four times the edge's time with twice the wiring. So the rise of a pin with its
+    /// pull-up on after `SPI.end()` doesn't warn, and an open-drain clock with a weak pull-up does.
+    /// When the netlist has a `wiring`, the check judges only the nets it names, which the scene
+    /// reader writes for each net the maker wires, so a line inside one part's design is left to
+    /// that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///
@@ -1629,8 +1721,8 @@ pub enum Diagnostic {
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
     /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
-    /// capacitor, a transistor, a level shifter, another chip input that reads pin edges, such as a
-    /// 74HC595, a 74AHCT125 or a MAX7219, or another GPIO pin, stops the run at the first record.
+    /// capacitor, a transistor or another chip's pin, stops the run at the first record. An ESP32
+    /// or an ESP32-S3 sends edges there instead, unless a display or an SD card is on the clock.
     /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
     /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
     /// diagnostic.
@@ -1847,8 +1939,8 @@ pub enum Diagnostic {
     ///
     /// `pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction`
     /// writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of
-    /// these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`,
-    /// `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`,
+    /// these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `segment`,
+    /// `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`,
     /// `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`,
     /// `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`.
     /// `setting` is `interrupt` when the store set an interrupt enable bit of a source the model
@@ -1856,9 +1948,14 @@ pub enum Diagnostic {
     /// `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`,
     /// or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`,
     /// `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of
-    /// `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set
-    /// `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
+    /// `RTC_CNTL_INT_ENA_RTC_REG`. These register settings end the run too:
     ///
+    /// - `modem_pd`, `cpu_pd`, `dig_peri_pd`, `rtc_peri_pd`, `vddsdio_pd`, `rtc_mem_pd`,
+    ///   `slow_clock`, `timer_not_armed`, `ext0_unpowered`, `deep_sleep` and a name that starts with
+    ///   `wakeup_`, with `peripheral` `RTC_CNTL`: the store set `RTC_CNTL_SLEEP_EN` for a light sleep
+    ///   that powers part of the chip down, a sleep that takes RTC memory's power, on another slow
+    ///   clock than `RC_SLOW_CLK`, with the timer on and no alarm or `ext0` on and the RTC pins' power
+    ///   off, a deep sleep of a chip not booted from flash, or with that wakeup source on.
     /// - `auto_wait_idle`, `auto_suspend`, `suspend` and `interrupt`, with `peripheral` `SPI1`: the
     ///   store set `SPI_MEM_WAITI_EN` in `SPI_MEM_FLASH_WAITI_CTRL_REG`, `SPI_MEM_FLASH_PES_EN` in
     ///   `SPI_MEM_FLASH_SUS_CTRL_REG`, a suspend or resume bit in `SPI_MEM_FLASH_SUS_CMD_REG`, or
@@ -1903,22 +2000,22 @@ pub enum Diagnostic {
     ///   bit, or changed the APB clock rate while an operation ran.
     /// - `hw_flow`, `sw_flow`, `sw_rts`, `sw_dtr`, `rs485`, `irda`, `autobaud`, `break`,
     ///   `power_down`, `glitch`, `stop_bits`, `fifo_size`, `high_speed`, `divider`, `clock`,
-    ///   `sclk_frac`, `clock_off`, `mem_clock`, `reset_while_sending`, `baud_while_sending` and
+    ///   `sclk_frac`, `clock_off`, `mem_clock`, `invert_while_sending` and
     ///   `clock_change_while_sending`, with `peripheral` `UART0`, `UART1` or `UART2`: the store set
     ///   hardware or software flow control (except `UART_SW_FLOW_CON_EN` with `UART_FORCE_XOFF`
     ///   alone, which ESP-IDF's light sleep writes before `RTC_CNTL_SLEEP_EN`, unless a TX FIFO
     ///   write follows), set `sw_rts` or `sw_dtr`, RS485, IrDA (CONF0 bits 9 to 13 and bit 16;
     ///   loopback, bit 14, is run), autobaud, a break or `mem_force_pd`, enabled the glitch filter,
     ///   wrote a stop-bit field of 0, wrote an `rx_size` or `tx_size` other than 1, cleared
-    ///   `high_speed`, would start a frame at a divider of 0, selected a baud clock other than APB
-    ///   or the crystal, wrote a nonzero `sclk_div_a` or `sclk_div_b`, wrote the TX FIFO while the
-    ///   baud clock was off and the module clock still ran, read or wrote the FIFO or would start a
-    ///   frame while the module was running and `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear,
-    ///   reset a FIFO or the baud core while a frame was shifting, changed the divider, the frame,
-    ///   the idle count, an inversion, loopback or the baud-clock divider or source while a frame
-    ///   was shifting, or changed the APB rate while an APB-clocked port was shifting. A module
-    ///   clock that is off, or a peripheral reset that holds the port, does not end the run. The
-    ///   access completes and the shifter stops, as [esp32s3.md](esp32s3.md#what-it-models) says.
+    ///   `high_speed`, would start a frame at a divider of 0 or set it while one was shifting,
+    ///   selected a baud clock other than APB or the crystal, wrote a nonzero `sclk_div_a` or
+    ///   `sclk_div_b`, wrote the TX FIFO while the baud clock was off and the module clock still
+    ///   ran, read or wrote the FIFO or would start a frame while the module was running and
+    ///   `mem_clk_en` or `SYSTEM_UART_MEM_CLK_EN` was clear, changed an inversion or loopback while
+    ///   a frame was shifting, or changed the APB rate while an APB-clocked port was shifting. A
+    ///   module clock that is off, or a peripheral reset that holds the port, does not end the run.
+    ///   The access completes and no further byte is sent, as
+    ///   [esp32s3.md](esp32s3.md#what-it-models) says.
     /// - `fifo_pointers`, with `peripheral` `UART0`, `UART1` or `UART2`: the store wrote the TX
     ///   FIFO, or the load read the RX FIFO, after a peripheral or core reset of that port that
     ///   came after a byte entered that FIFO, with no reset bit for that FIFO since: `txfifo_rst`
@@ -1929,7 +2026,8 @@ pub enum Diagnostic {
     /// - `clock_off` and `held_in_reset`, with `peripheral` `SPI2`, `SPI3`, `LEDC`, `MCPWM0`,
     ///   `MCPWM1`, `GDMA`, `SHA`, `AES`, `RSA`, `I2C0`, `I2C1`, `RMT` or `PCNT`: a load or a store
     ///   reached that peripheral, or `RMTMEM` for `RMT`, while its clock gate was clear, or while a
-    ///   reset bit held it. `pc` is that access's.
+    ///   reset bit held it. `pc` is that access's. The two loads
+    ///   [esp32s3.md](esp32s3.md#what-it-models) names go on.
     /// - `channel`, `dma`, `sync`, `rx`, `stop_while_sending` and `start_while_sending`, with
     ///   `peripheral` `RMT`: a store to `CHnCONF0` for n from 1 to 3 sets `TX_START` or
     ///   `IDLE_OUT_EN`, a store to `CHnCONF0` for n from 0 to 3 sets `DMA_ACCESS_EN`, a store sets
@@ -2299,12 +2397,11 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store.
     ///
     /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a
-    /// chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
-    /// cycle the core runs no further and each pad drives as at power-on, while the rest of the
-    /// circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart
-    /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
-    /// neither.
+    /// `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` in `RTC_CNTL_OPTIONS0_REG` on a chip not
+    /// booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as
+    /// `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at
+    /// power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is
+    /// `chip.fault_restart`. A chip booted from flash boots again after either, which is neither.
     ChipRestart {
         part: Ref,
         at: Time,
@@ -2409,10 +2506,10 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
     ///
     /// `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose
-    /// restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what
-    /// ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
+    /// `RTC_CNTL_SW_SYS_RST` or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, and
+    /// `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset,
+    /// `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is
+    /// one of these.
     ///
     /// - `panic`: the hint `ESP_RST_PANIC`, which IDF's panic handler records after an abort, an
     ///   assert or an unhandled exception.
@@ -2480,21 +2577,6 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's supply returned after power loss, and power-on restart is not simulated yet. It
-    /// ends the run.
-    ///
-    /// Refs are the chip. `t_ps` is 1 ps after the supply returned to the chip's operating range
-    /// following a brown-out. It ends the run.
-    ///
-    /// When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.5.5
-    /// `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level; ESP32-S3 Series
-    /// Datasheet v2.2 Section 2.5.3), the chip stops executing instructions, stops all peripherals
-    /// and releases every GPIO pad to off (leaving only pad leakage). When `V(VCC) - V(GND)` rises
-    /// back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended
-    /// operating `VDD`) after a power loss, the run stops here because booting again from power-on
-    /// is not simulated yet. A chip that starts unpowered at t = 0 and powers on once does not
-    /// raise this error.
-    ChipPowerOnRestart { part: Ref, at: Time },
     /// A chip's core loaded from `address` from `pc`, in a cache window where the MMU maps no
     /// flash. It ends the run.
     ///
@@ -2947,6 +3029,12 @@ pub enum Diagnostic {
     /// part keeps answering past either edge. The model has no clamp diodes, so a pin outside the
     /// window draws no clamp current.
     ///
+    /// A `qmi8658` checks its sheet's Table 5 the same way. `VDD` and `VDDIO` warn below -0.3 V or
+    /// above 3.6 V over `GND`, and every other pin below -0.3 V or above `VDDIO` + 0.3 V.
+    ///
+    /// An `axp2101` checks `VBUS` from `ratings.below_ground` below `GND` to `ratings.vbus_voltage`
+    /// above it, and every other pin up to `ratings.pin_voltage`.
+    ///
     /// An `mpu6050` checks PS-MPU-6000A-00 §6.9 the same way. `VDD` warns below -0.5 V or above 6 V
     /// over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` warn below -0.5 V or above `VDD` + 0.5 V, so a
     /// bus pulled up while the part is unpowered warns. A pin exactly on the edge is inside, and
@@ -3087,8 +3175,9 @@ pub enum Diagnostic {
     ///
     /// `data` holds `limit`, `over_ps`, `peak_ps`, and `voltage`, unrounded, plus `clock_hz` when
     /// the minimum depends on the clock frequency. `limit` is the part's declared
-    /// `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280` or `bme280`
-    /// and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on `atmega328p`).
+    /// `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280`, a `bme280` or a
+    /// `qmi8658` and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on
+    /// `atmega328p`).
     /// `voltage` is `V(pin) - V(ground)` at `peak_ps`, the supply voltage the rail held
     /// continuously for at least 1 us most recently while strictly above the unpowered floor and
     /// below the minimum (for an operating point or when no warning episode lasted 1 us, the
@@ -3359,6 +3448,8 @@ pub struct InputLevel {
     pub at: Time,
     /// Volt over the chip's ground.
     pub volts: f64,
+    /// Whether `volts` is the highest a train of pulses rose to, and not a level that held.
+    pub peak: bool,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -3757,7 +3848,6 @@ impl Diagnostic {
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipStrap { .. } => "chip.strap",
             Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
-            Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
             Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
             Diagnostic::ChipUnmodeledRegister { .. } => "chip.unmodeled_register",
@@ -3884,7 +3974,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { .. }
             | Diagnostic::ChipStrap { .. }
             | Diagnostic::ChipFlashPin { .. }
-            | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
             | Diagnostic::TraceTooLarge { .. } => Severity::Error,
@@ -3923,7 +4012,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipStrap { at, .. }
             | Diagnostic::ChipFlashPin { at, .. }
-            | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
             | Diagnostic::ChipPsramPastEnd { at, .. }
             | Diagnostic::ChipUnmodeledRegister { at, .. }
@@ -4026,7 +4114,6 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipStrap { part, .. }
             | Diagnostic::ChipFlashPin { part, .. }
-            | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
             | Diagnostic::ChipPsramPastEnd { part, .. }
             | Diagnostic::ChipUnmodeledRegister { part, .. } => vec![part.clone()],
@@ -4257,8 +4344,8 @@ impl Diagnostic {
                     ValueRule::Unsupported => {
                         format!("{part} {field} is 0x{byte:02X}; the model does not run that mode")
                     }
-                    ValueRule::Span => {
-                        format!("{part} {field} is {value}; it must be from 0 to 4095")
+                    ValueRule::Span { max } => {
+                        format!("{part} {field} is {value}; it must be from 0 to {max}")
                     }
                     ValueRule::Leds => {
                         format!("{part} {field} is {count}; it must be from 1 to 1024")
@@ -4285,6 +4372,9 @@ impl Diagnostic {
                             "{part} {field} is {value}; it must divide 4 times pulses_per_turn, so a detent is a whole number of quarter steps"
                         )
                     }
+                    ValueRule::Step => {
+                        format!("{part} {field} is {value}; the chip has no such step on that rail")
+                    }
                     ValueRule::NoHost => {
                         format!(
                             "{part} {field} has {value} sends, and usb_host is false, so no USB host is there to send them"
@@ -4292,6 +4382,9 @@ impl Diagnostic {
                     }
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
+                    ValueRule::NoCell => format!(
+                        "{part} {field} is {value}, and its cell is out, so nothing kept that time before the run; put the cell in, or leave the time out"
                     ),
                     ValueRule::Typical => format!(
                         "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
@@ -4309,7 +4402,7 @@ impl Diagnostic {
                     FirmwareRule::Empty => "has no data record, so the flash would be erased",
                     FirmwareRule::PastFlash => "puts a byte past the end of the flash",
                     FirmwareRule::Region => {
-                        "places a flash region past the end of the 16 MB flash or onto a byte an earlier region placed"
+                        "places a flash region past the end of the flash or onto a byte an earlier region placed"
                     }
                     FirmwareRule::Image => {
                         "has no app the bootloader would start: a partition table, an app partition, blank otadata, and an ESP32-S3 app image whose checksum and hash hold"
@@ -4770,6 +4863,12 @@ impl Diagnostic {
                         }
                         limit
                     });
+                if level.peak {
+                    return format!(
+                        "{pin} rose only to {volts} V at {}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further. orbe runs a typical part, switching near {rise} V rising and {fall} V falling",
+                        time(level.at.as_ps()),
+                    );
+                }
                 format!(
                     "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
                     time(level.at.as_ps()),
@@ -4904,6 +5003,18 @@ impl Diagnostic {
             Diagnostic::ChipProtocol {
                 part,
                 at,
+                rule: ProtocolRule::InitWrite,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} dropped a register write that came before its start-up was over, up to 15 ms after a reset or power-on, breaking rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::InitWrite),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
                 rule: ProtocolRule::Timing,
             } => {
                 let part = namer(part);
@@ -5011,7 +5122,7 @@ impl Diagnostic {
                 let other = namer(other);
                 match kind {
                     LinkKind::Spi => format!(
-                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly; this is orbe's limit, not a fault it found in the build; shiftOut or bit-banged SPI runs there, but ask the maker before you change the sketch",
+                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output there as records rather than pin edges; this is orbe's limit, not a fault it found in the build; it runs without {other} on that net, but ask the maker before you change the build",
                         time(at.as_ps())
                     ),
                     LinkKind::Pulses => format!(
@@ -5158,9 +5269,6 @@ impl Diagnostic {
                     }
                     ("CPU", Setting::Sleep) => {
                         "put the chip to sleep in a reserved sleep mode".to_string()
-                    }
-                    ("RTC_CNTL", Setting::Register("pin_hold")) => {
-                        "enabled pin hold (gpio_hold_en)".to_string()
                     }
                     ("CHIP_PU", Setting::Register("download_boot")) => {
                         "came out of CHIP_PU reset with GPIO0 low, the strap for download boot,"
@@ -5502,13 +5610,6 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipPowerOnRestart { part, at } => {
-                let part = namer(part);
-                format!(
-                    "{part} supply returned at {}; power-on restart of the ESP32-S3 is not simulated yet",
-                    time(at.as_ps())
-                )
-            }
             Diagnostic::ChipUnmappedLoad {
                 part,
                 at,
@@ -5696,8 +5797,7 @@ impl Diagnostic {
             Diagnostic::NetlistDuplicate { .. }
             | Diagnostic::NetFloating { .. }
             | Diagnostic::NetShort { .. }
-            | Diagnostic::ChipFloatingInput { .. }
-            | Diagnostic::ChipPowerOnRestart { .. } => {
+            | Diagnostic::ChipFloatingInput { .. } => {
                 serde_json::json!({})
             }
             Diagnostic::NetlistUnknownNet { net, .. } => serde_json::json!({ "net": net }),

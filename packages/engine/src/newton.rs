@@ -102,7 +102,7 @@ impl Circuit {
         if records {
             crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
         }
-        crate::mcu::esp32::tell(&netlist, &mut actives);
+        crate::mcu::espressif::tell(&netlist, &mut actives);
         let pulses = active::route::pulse_chain(&netlist, &actives);
         active::route::link_pulses(&pulses, &mut actives);
         let link = netlist.link();
@@ -364,10 +364,12 @@ impl Circuit {
             .collect()
     }
 
-    /// Every chip's next state, from the levels just before and just after one time.
+    /// Every chip's next state, from the levels just before and just after `at`, or at the
+    /// operating point with no `at`.
     pub(crate) fn react(
         &self,
         chips: &[chip::State],
+        at: Option<Time>,
         before: &Levels,
         after: &Levels,
     ) -> Vec<chip::State> {
@@ -378,7 +380,13 @@ impl Circuit {
             .enumerate()
             .map(|(slot, ((_, chip), state))| {
                 let watched = self.watches.of(slot);
-                chip::react(chip, state, before.of(watched.clone()), after.of(watched))
+                chip::react(
+                    chip,
+                    state,
+                    at,
+                    before.of(watched.clone()),
+                    after.of(watched),
+                )
             })
             .chain((0..self.gates.len()).map(|g| {
                 let watched = self.watches.of(gates + g);
@@ -395,7 +403,7 @@ impl Circuit {
 fn gate(state: &chip::State) -> SupplyGate {
     match *state {
         chip::State::Supply(gate) => gate,
-        chip::State::Ne555(_) | chip::State::Relay(_) => {
+        chip::State::Ne555(_) | chip::State::Relay(_) | chip::State::HBridge(_) => {
             unreachable!("a gated chip's state is its supply gate")
         }
     }
@@ -689,6 +697,7 @@ fn solve(
                 layout,
                 part: id,
                 x: &solution,
+                chips: conditions.chips,
             };
             let update = part.model.update(
                 &probe,
@@ -824,11 +833,13 @@ fn nonlinear_settled(
             layout,
             part: id,
             x: &before.solution,
+            chips: conditions.chips,
         };
         let after_probe = Probe {
             layout,
             part: id,
             x: after,
+            chips: conditions.chips,
         };
         if !part.model.stamp_settled(
             &prior_probe,
@@ -881,6 +892,7 @@ pub(crate) fn debug_check_settled(
             layout,
             part: id,
             x: &solution,
+            chips: conditions.chips,
         };
         let update = part.model.update(
             &probe,

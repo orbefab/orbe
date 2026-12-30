@@ -6,7 +6,9 @@ on the origin. Each end cap wraps the end from the pad up to just proud of
 the top; lead 1 is the cap at -X, lead 2 the cap at +X.
 """
 
-from cad import glb, paint
+import build123d as bd
+
+from cad import board, glb, paint
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z
 
@@ -73,3 +75,14 @@ def chip_anchors(length):
     return [
         glb.Anchor(lead, f"lead-{lead}", (sign * offset, 0.0, 0.0), kind="pad") for lead, sign in ((1, -1.0), (2, 1.0))
     ]
+
+
+DIE = plastic("#4A4238")
+
+
+def pixel_dies(z, driver, emitters, radius):
+    """What an addressable LED's window shows, flat at `z`: its driver (x, y, long, wide) and a
+    dot of `radius` at each (x, y) of `emitters`."""
+    x, y, long, wide = driver
+    dots = [board.disc(ex, ey, z, radius, 6) for ex, ey in emitters]
+    return bd.Compound([board.rect(x, y, z, long, wide), *dots])

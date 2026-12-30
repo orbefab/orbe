@@ -69,7 +69,7 @@ pub enum Quantity {
     I,
     V,
     P,
-    /// A motor's shaft speed, revolutions per minute, positive while current into `a` turns it.
+    /// A motor's output shaft speed, revolutions per minute, positive while current into `a` turns it.
     Rpm,
 }
 

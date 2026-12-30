@@ -60,6 +60,7 @@ fn blocks(netlist: &Netlist) -> bool {
         | Model::Nmos(_)
         | Model::Pmos(_)
         | Model::Relay(_)
+        | Model::HBridge(_)
         | Model::ChangeoverSwitch(_) => true,
         _ => false,
     })
