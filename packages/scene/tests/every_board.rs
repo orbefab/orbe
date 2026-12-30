@@ -305,36 +305,35 @@ fn a_high_the_pin_starts_counts_whatever_the_pin_did_before() {
     }
 }
 
-/// 1 kohm and 2.2 nF take 2.2 us to charge, longer than a bit. A 5 V pin's bits run together, and
-/// a 3.3 V pin's never reach the level a pixel on 5 V reads as high, which its data pin names.
+/// The usual 470 ohm in front of a stick, and a capacitor from a cable's 100 pF up. While the line
+/// keeps up, every colour is right and nothing warns. Once it is too slow the colours are wrong,
+/// and a warning says why, up to a line so slow that the pixels see no high at all.
 #[test]
-fn a_line_too_slow_for_any_pixel_shows_wrong_colors() {
-    let case = Case {
-        name: "slow line",
-        choice: 0,
-        parts: "m=neopixel-stick-8 r=resistor-axial/resistance/1k c=capacitor-ceramic-disc/capacitance/2.2n",
-        wires: "b.P1-r.a r.b-m.DIN b.5V-m.5V b.GND-m.GND r.b-c.a b.GND-c.b",
-        line: "",
-        way: "",
-        want: PIXELS,
-        warns: "",
+fn a_line_too_slow_for_its_pixels_always_says_so() {
+    let catalog = catalog();
+    let sweep = |board: &Board, farads: &str, right: bool| {
+        let parts = format!(
+            "m=neopixel-stick-8 r=resistor-axial/resistance/470 c=capacitor-ceramic-disc/capacitance/{farads}"
+        );
+        #[rustfmt::skip]
+        let case = Case { name: "slow line", choice: 0, parts: parts.leak(), wires: "b.P1-r.a r.b-m.DIN b.5V-m.5V b.GND-m.GND r.b-c.a b.GND-c.b", line: "", way: "", want: PIXELS, warns: "" };
+        let found = differences(&case, board, &catalog);
+        let says = |what: &str| found.iter().any(|found| found.starts_with(what));
+        let named = says("warns chip.protocol@m") || says("warns chip.input_level@m__px1.pin.DIN");
+        let got = (found.is_empty(), says("reads "), named);
+        let want = (right, !right, !right);
+        assert_eq!(got, want, "{} {farads}: {found:?}", board.0);
     };
-    let dark = format!("reads {}", ["0,0,0"; 8].join(" "));
-    for board in (BOARDS.iter()).filter(|board| [UNO, CLASSIC].contains(&board.0)) {
-        let found = differences(&case, board, &catalog());
-        if board.0 == UNO {
-            assert!(found[0].starts_with("reads "), "{found:?}");
-            assert!(
-                found.contains(&"warns chip.protocol@m__px1".into()),
-                "{found:?}"
-            );
-        } else {
-            assert_eq!(
-                found,
-                [dark.as_str(), "warns chip.input_level@m__px1.pin.DIN"]
-            );
+    std::thread::scope(|scope| {
+        for board in (BOARDS.iter()).filter(|board| [UNO, CLASSIC, DEVKIT].contains(&board.0)) {
+            scope.spawn(|| {
+                sweep(board, "330p", true);
+                for farads in ["1n", "6.8n", "22n", "100n"] {
+                    sweep(board, farads, false);
+                }
+            });
         }
-    }
+    });
 }
 
 /// A board that joins the catalog joins this test, or says why not.

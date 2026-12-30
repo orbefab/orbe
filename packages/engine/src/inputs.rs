@@ -3,7 +3,9 @@ use orbe_model::{Drive, Time};
 use crate::active::{self, Core};
 use crate::chip::{self, HBridge, Relay};
 use crate::diagnostic::{Diagnostic, InputLevel};
+use crate::edges::{Line, pull_of};
 use crate::finite::Finite;
+use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::near::{Approach, Limit, Near};
 use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
@@ -11,7 +13,7 @@ use crate::newton::Side;
 use crate::observe::Columns;
 use crate::passive::ChangeoverSwitch;
 use crate::topology::{find, own_grounds, unite};
-use crate::watch::When;
+use crate::watch::Reads;
 
 /// Margin inside `VIL`/`VIH` so exact boundary voltages count as valid low/high, not indeterminate.
 const BAND_MARGIN_V: f64 = 1e-6;
@@ -37,13 +39,12 @@ const BAND_LONG_PS: u64 = 10_000_000_000;
 /// The share of its supply a level held for [`BAND_LONG_PS`] stays within.
 const BAND_LONG_SHARE: f64 = 0.001;
 
-/// How long a line of timed highs rests low before the train on it is over: 50 us, the shortest
-/// reset of a pixel's sheet. A break inside a train, such as an interrupt's, is shorter.
+/// How long a pin rests low before its train of timed highs is over: 50 us, the shortest reset of
+/// a pixel's sheet. A break inside a train, such as an interrupt's, is shorter.
 const TRAIN_REST_PS: u64 = 50_000_000;
 
-/// The share of the supply a high of a train stays within for [`BAND_HOLD_PS`] once it has settled,
-/// 20 mV on 5 V. The line is then within a few percent of where its driver takes it.
-const TRAIN_SETTLED_SHARE: f64 = 0.004;
+/// The share of its driver's own level a high comes to when the line is fast enough for it.
+const TRAIN_REACHED: f64 = 0.95;
 
 /// The supply a band check starts at on a chip that rates no minimum.
 const BAND_FLOOR_V: f64 = 1.0;
@@ -69,8 +70,7 @@ pub(crate) struct Band {
     pub(crate) fall: f64,
     pub(crate) rise: f64,
     pub(crate) volts: bool,
-    /// On an input that reads a bit by how long its high is, the shortest high of a 1. A slow
-    /// line's highs never hold a level, so the check goes by their peaks, as [`Train`] says.
+    /// The shortest high of a 1, on an input that reads a bit by the length of its high.
     pub(crate) one: Option<u64>,
 }
 
@@ -145,6 +145,8 @@ pub(crate) struct Drivers {
     /// The same without a junction's paths.
     level: Vec<usize>,
     contacts: Vec<ContactPair>,
+    /// The line of each net a chip reads pulses on.
+    pulses: Vec<Line>,
 }
 
 /// Two nets a switch or a relay joins while its contact between them is closed.
@@ -315,10 +317,17 @@ impl Drivers {
                 }
             }
         }
+        let mut pulses = Vec::new();
+        if actives.iter().any(|chip| chip.takes.pulses.is_some()) {
+            let lines = crate::active::route::NetLines::new(netlist);
+            let nets = actives.iter().filter_map(|chip| chip.takes.pulses);
+            pulses.extend(nets.map(|net| Line::new(netlist, actives, &lines, net)));
+        }
         Drivers {
             joined,
             level,
             contacts,
+            pulses,
         }
     }
 
@@ -431,53 +440,33 @@ impl Drivers {
         }
     }
 
-    /// The nets of `nets` an output pulls low, itself or through resistors and closed contacts.
-    /// A net those already join to a rail is left out, since the graph joins every such net.
-    fn pulled_low(&self, now: &Moment<'_>, nets: &[NetId]) -> Vec<bool> {
-        let mut still = self.level.clone();
-        for pair in self.contacts.iter().filter(|pair| pair.closed(now)) {
-            unite(&mut still, pair.ends[0].index(), pair.ends[1].index());
-        }
-        let ground = find(&mut still, 0);
-        let mut low = Vec::new();
-        for (chip, core) in now.actives.iter().zip(now.cores) {
-            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
-                if drive == Drive::Low || (out.pull_down.is_some() && core.pulls_down(n)) {
-                    low.push(find(&mut still, out.pin.index()));
-                }
-            }
-        }
-        (nets.iter())
-            .map(|net| find(&mut still, net.index()))
-            .map(|root| root != ground && low.contains(&root))
-            .collect()
-    }
-
-    /// The watches of `watches` that read against their guaranteed band: each one whose net is
-    /// as its [`When`] says. Empty when no watch has a guaranteed band.
+    /// The watches of `watches` that read against their guaranteed band: each one whose net
+    /// nothing holds at a level, and each on a line of pulses an output pulls low. Empty when no
+    /// watch has a guaranteed band.
     pub(crate) fn undriven(
         &self,
         now: &Moment<'_>,
         watches: &crate::watch::Watches,
     ) -> crate::watch::Undriven {
-        let banded: Vec<(usize, NetId, When)> = watches.guaranteed_nets().collect();
+        let banded: Vec<(usize, NetId)> = watches.guaranteed_nets().collect();
         if banded.is_empty() {
             return crate::watch::Undriven::default();
         }
-        let mut state = self.state(now);
-        let mut undriven = vec![false; watches.len()];
-        let mut pulled = Vec::new();
-        for (k, net, when) in banded {
-            match when {
-                When::Undriven => undriven[k] = !state.driven(net),
-                When::NotPulledLow => pulled.push((k, net)),
-            }
-        }
-        if !pulled.is_empty() {
-            let nets: Vec<NetId> = pulled.iter().map(|&(_, net)| net).collect();
-            for ((k, _), low) in pulled.into_iter().zip(self.pulled_low(now, &nets)) {
-                undriven[k] = !low;
-            }
+        let mut state = None;
+        let mut undriven = vec![Reads::Typical; watches.len()];
+        for (k, net) in banded {
+            // An output that drives the line answers for it, so a strip's edges copy no graph.
+            let line = self.pulses.iter().find(|line| line.net == net);
+            let drives = |drive| line.is_some_and(|line| line.driven(now.cores, drive));
+            undriven[k] = if drives(Drive::High) {
+                Reads::Typical
+            } else if drives(Drive::Low) {
+                Reads::Falling
+            } else if state.get_or_insert_with(|| self.state(now)).driven(net) {
+                Reads::Typical
+            } else {
+                Reads::Band
+            };
         }
         crate::watch::Undriven(undriven)
     }
@@ -578,69 +567,63 @@ struct Watched {
     warned: bool,
     high: Approach,
     low: Approach,
+    /// Its line in [`Drivers::pulses`].
+    line: Option<usize>,
     train: Train,
 }
 
-/// The highs on an input that reads a bit by how long its high is, since the line last rested
-/// low. Each runs from where the line leaves the guaranteed low to where it is back.
+/// The highs a pin drives onto an input that reads a bit by the length of its high, since the pin
+/// last rested low.
 ///
-/// A line that charges slower than its bits come peaks inside the guaranteed band and holds no
-/// level there. What the pixel reads then goes by where that one part switches. So a train warns
-/// when one of its highs lasted long enough for a 1, and none reached the guaranteed high or
-/// settled, as [`TRAIN_SETTLED_SHARE`] says. A train of 0s alone does not count, since a slow line
-/// may still reach that level in a 1.
+/// A line that charges slower than its bits come holds no level, and what the input reads off it
+/// goes by where that one part switches. So a train warns when none of its highs reached the
+/// guaranteed high or came near the level its driver takes the line to, [`TRAIN_REACHED`] of it.
+/// One of its highs must be a 1's length, since a line that is fast enough for a 1 may cut a 0
+/// short and still read right.
 #[derive(Clone, Copy, Default)]
 struct Train {
-    /// When the high the line is on began, and whether something drove the line then. What a
-    /// floating line holds is no high of a train.
-    high: Option<(Time, bool)>,
-    /// A level of the high the line is on, and since when it has stayed near it.
-    near: Option<(f64, Time)>,
-    /// The highest level so far, over the chip's ground, and when.
-    peak: Option<(f64, Time)>,
-    /// Whether a high reached the guaranteed high or settled, and whether one lasted as long
-    /// as a 1.
-    reached: bool,
+    /// Since when the pin drives high, and since when it no longer does.
+    high: Option<Time>,
+    low: Option<Time>,
+    /// Whether one of its highs was as long as a 1.
     long: bool,
-    /// Since when the line rests low, after a high.
-    rests: Option<Time>,
+    /// The level the driver takes the line to, over the chip's ground.
+    level: f64,
+    /// The highest the line came to, over the chip's ground, and when.
+    peak: Option<(f64, Time)>,
 }
 
 impl Train {
-    /// The line at `v` at `at`, against the guaranteed `low` and `high` at `supply`, with a 1 at
-    /// least `one` long. `driven` is asked where a high begins. Returns the peak that never reached
-    /// `high` and its time, once the line has rested.
+    /// The step `[from, at]`, which ends with the line at `v` and which the pin spends `driven`
+    /// high or not. `level` is asked once a train. Returns the peak of a train that is over when
+    /// it came short of its driver's level.
     fn sample(
         &mut self,
-        at: Time,
+        [from, at]: [Time; 2],
         v: f64,
-        [low, high, supply]: [f64; 3],
+        driven: bool,
         one: u64,
-        driven: impl FnOnce() -> bool,
+        level: impl FnOnce() -> f64,
     ) -> Option<(f64, Time)> {
-        let since = |from: Time| at.as_ps().saturating_sub(from.as_ps());
-        if v > low + BAND_MARGIN_V {
-            let &mut (_, driven) = self.high.get_or_insert_with(|| (at, driven()));
-            if !driven {
-                return None;
+        if driven {
+            self.high.get_or_insert(from);
+            self.low = None;
+            if self.peak.is_none() {
+                self.level = level();
             }
-            let near = (self.near)
-                .filter(|&(level, _)| (v - level).abs() <= TRAIN_SETTLED_SHARE * supply)
-                .unwrap_or((v, at));
-            self.near = Some(near);
-            self.reached |= v >= high - BAND_MARGIN_V || since(near.1) >= BAND_HOLD_PS;
             if self.peak.is_none_or(|(peak, _)| v > peak) {
                 self.peak = Some((v, at));
             }
             return None;
         }
-        if let Some((from, driven)) = self.high.take() {
-            self.long |= driven && since(from) >= one;
-            (self.near, self.rests) = (None, Some(at));
+        if let Some(high) = self.high.take() {
+            self.long |= from.as_ps() - high.as_ps() >= one;
+            self.low = Some(from);
         }
-        self.rests.filter(|&rests| since(rests) >= TRAIN_REST_PS)?;
+        self.low
+            .filter(|low| at.as_ps() - low.as_ps() >= TRAIN_REST_PS)?;
         let train = std::mem::take(self);
-        train.peak.filter(|_| train.long && !train.reached)
+        (train.peak).filter(|&(peak, _)| train.long && peak < TRAIN_REACHED * train.level)
     }
 }
 
@@ -732,6 +715,7 @@ impl Inputs {
                     vcc: columns.net(band.vcc),
                     gnd: columns.net(band.gnd),
                     col: columns.net(band.net),
+                    line: (drivers.pulses.iter()).position(|line| line.net == band.net),
                     floor,
                     band,
                     held: None,
@@ -798,12 +782,14 @@ impl Inputs {
     /// supply. A level counts only when something drove the pin's net as it came to it, as
     /// [`Drivers`] says, so a net only an off port's leakage holds, such as an MCU's pin during
     /// its reset, does not warn, and one a source, a resistor or another port holds does,
-    /// whatever an MCU input on it does. An input that reads bits by the length of their highs also
-    /// warns as [`Train`] says. A driven input outside the band feeds its near mark.
+    /// whatever an MCU input on it does. An input that reads a bit by the length of its high also
+    /// warns as [`Train`] says, with `x` the step's solution. A driven input outside the band feeds
+    /// its near mark.
     pub(crate) fn sample(
         &mut self,
         now: &Moment<'_>,
         row: &[Finite],
+        x: &Solution,
         drivers: &Drivers,
         read: impl Fn(usize, usize) -> Option<Time>,
         rows: &mut dyn crate::ratings::locate::StepRows,
@@ -924,12 +910,23 @@ impl Inputs {
                 self.bands[idx].held = None;
             }
             let watched = &mut self.bands[idx];
-            let peaked = (watched.band.one.filter(|_| !watched.warned)).and_then(|one| {
-                watched.train.sample(at, v, [low, high, supply], one, || {
-                    let state = state.get_or_insert_with(|| drivers.state(now));
-                    state.driven(net)
-                })
-            });
+            let mut peak = false;
+            if let (Some(one), Some(line)) = (watched.band.one, watched.line)
+                && !watched.warned
+                && found.is_none()
+            {
+                let line = &drivers.pulses[line];
+                let level = || {
+                    let pull = pull_of(line, at, netlist, actives, cores, Some(x));
+                    pull.map_or(0.0, |pull| pull.volts - v_gnd)
+                };
+                let driven = line.driven(cores, Drive::High);
+                found = (watched
+                    .train
+                    .sample([rows.start(), at], v, driven, one, level))
+                .filter(|&(peak, _)| peak < high - BAND_MARGIN_V);
+                peak = found.is_some();
+            }
             if inside && !self.bands[idx].warned {
                 let watched = &mut self.bands[idx];
                 watched.high.break_span();
@@ -986,7 +983,7 @@ impl Inputs {
                     watched.high.break_span();
                 }
             }
-            if let Some((volts, when)) = found.or(peaked) {
+            if let Some((volts, when)) = found {
                 let watched = &mut self.bands[idx];
                 watched.warned = true;
                 watched.held = None;
@@ -995,7 +992,7 @@ impl Inputs {
                         pin: watched.pin.clone(),
                         at: when,
                         volts,
-                        peak: found.is_none(),
+                        peak,
                         low,
                         high,
                         fall,

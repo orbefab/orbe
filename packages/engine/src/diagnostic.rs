@@ -1547,11 +1547,10 @@ pub enum Diagnostic {
     /// input that records reach, such as a bus run as records, warns at the record whose level
     /// sits in the band, by the level the line settles to.
     ///
-    /// A `ws2812` reads a bit by the length of its high, and a slow line holds no level. Its `DIN`
-    /// also warns when a train's highs peak inside the band: one lasted 580 ns or more above
-    /// `VIL`, none reached `VIH` or settled within 0.4% of the supply for
-    /// 100 ns, and the line then rested low for 50 µs. `t_ps` and `volts` are
-    /// the highest peak's.
+    /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
+    /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
+    /// 50 µs, one is 580 ns or longer, and the line reaches neither `VIH` nor 95% of the level that
+    /// output and the line's resistors would settle at. `t_ps` and `volts` are its highest peak's.
     ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch

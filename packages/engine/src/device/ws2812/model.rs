@@ -20,8 +20,7 @@ use orbe_model::{
 };
 
 /// Watch order: `DIN`, then the supply watch when the part sets `min_supply`: high once the supply
-/// rises to `min_supply`, low once it falls below [`RELEASE_FRACTION`] of it. The last watch, whether
-/// an output pulls `DIN` low, is the pulse engine's own.
+/// rises to `min_supply`, low once it falls below [`RELEASE_FRACTION`] of it.
 pub const WATCH_DIN: usize = 0;
 pub const WATCH_SUPPLY: usize = 1;
 

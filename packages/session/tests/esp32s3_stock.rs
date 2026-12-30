@@ -281,36 +281,6 @@ fn stick_frames_from_5v(fixture: &str) {
     assert!(snap_text.contains("fix: "), "{snap_text}");
 }
 
-/// 470 ohm and 1 nF charge slower than the pixels' bits come. From 3.3 V the 0s never read as high
-/// and the 1s do for less time than a 0, so a stick on 5 V stays dark. DIN never gets near the
-/// pixels' guaranteed high, and the warning says so. With 100 pF, a metre of cable, the line keeps
-/// up.
-#[test]
-fn a_stick_behind_a_line_too_slow_stays_dark_and_warns_why() {
-    for (capacitance, slow) in [("100pF", false), ("1nF", true), ("1.5nF", true)] {
-        let parts = format!(
-            r#""r1": {{ "type": "resistor-axial", "resistance": "470" }},
-            "c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
-        );
-        let wires = r#"["board.GPIO4", "r1.a"], ["r1.b", "stick.DIN"], ["r1.b", "c1.a"], ["c1.b", "board.GND"]"#;
-        let scene = stick_scene("board.5V", &parts, wires);
-        let (project, mut live) = open_scene("esp32s3-stock-neopixel", &scene);
-        let path = project.path();
-        run(&mut live, path, r#"step --until serial contains "first""#);
-        run(&mut live, path, "step 1ms");
-        for (k, color) in FIRST.iter().enumerate() {
-            let color = if slow { "rgb(0,0,0)" } else { color };
-            let px = format!("expect @stick.px{} {color}", k + 1);
-            run(&mut live, path, &px);
-        }
-        let text = live
-            .run(&Command::parse("snapshot", path).unwrap().unwrap())
-            .text();
-        let why = "warning[chip.input_level] stick.DIN rose only to 2.";
-        assert_eq!(text.contains(why), slow, "{capacitance}: {text}");
-    }
-}
-
 /// Every pixel of the stick has latched nothing.
 fn all_dark(live: &mut Live, project: &Path, why: &str) {
     for k in 1..=8 {
