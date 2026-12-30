@@ -7,13 +7,14 @@
 {
   "format": 14,
   "part": "cst816s-qfn20",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "CST816S touch controller, QFN-20",
   "summary": "Hynitron CST816S capacitive touch controller in a 3 x 3 mm QFN-20, an I2C target at 0x15. IRQ pulses low on each touch; RST is active low.",
   "tags": ["touch", "touchscreen", "cst816", "cst816s", "i2c", "qfn"],
   "license": "MIT OR Apache-2.0",
   "docs": {
     "CST816S Datasheet Rev V1.4": "https://files.waveshare.com/upload/5/51/CST816S_Datasheet_EN.pdf",
+    "CST816S register declaration": "https://files.waveshare.com/wiki/common/CST816S_register_declaration.pdf",
     "NXP UM10204 Rev. 7.0": "https://www.nxp.com/docs/en/user-guide/UM10204.pdf",
   },
   "real": { "maker": "Hynitron", "number": "CST816S", "datasheet": "CST816S Datasheet Rev V1.4" },
@@ -39,7 +40,6 @@
     { "what": "the sensing channels", "pins": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11", "S12", "S13", "CMOD0", "CMOD1"], "why": "The real chip senses a finger through these pins. The simulated one reports the touches a session sends, so they do nothing." },
     { "what": "gestures", "why": "The real chip reports swipes and taps in register 0x01, and the simulated one always reports no gesture there." },
     { "what": "standby and sleep", "why": "The real chip drops to a slow scan 2 s after the last touch and can sleep, and the simulated one answers at once at any time." },
-    { "what": "IRQ pulse width", "why": "The sheet gives no width for the real chip's IRQ pulse, and the simulated IRQ stays low for 100 us after each touch." },
     { "what": "supply current", "why": "The real chip draws about 1.6 mA while scanning, and the simulated one draws nothing." },
     { "what": "the 3.6 V supply limit", "why": "The sheet runs the real chip from 2.7 V to 3.6 V and gives no absolute maximum, and the simulated one warns only below 2.7 V." },
   ],
