@@ -65,13 +65,33 @@ fn an_nmi_enable_is_refused_by_name() {
     assert_eq!(chip.run_until(c(1000)), None, "INT_ENA bit 0");
 }
 
+/// `gpio_wakeup_enable` sets `INT_TYPE` (low/high level) and `WAKEUP_ENABLE` (bit 10) on
+/// `GPIO_PINn_REG` (TRM v1.8, Register 6.18, p. 507) and, for RTC GPIOs 0..=21, on
+/// `RTC_GPIO_PINn_REG` (TRM v1.8, Register 6.51, p. 520). Neither refuses nor warns as unmodeled.
 #[test]
-fn a_reserved_interrupt_type_or_a_wakeup_is_refused_by_name() {
-    for (value, setting) in [
-        (6 << 7, "pin_int_type"),
-        (7 << 7, "pin_int_type"),
-        (1 << 10, "pin_wakeup"),
-    ] {
+fn gpio_wakeup_enable_configures_digital_and_rtc_pin_registers_without_refusal_or_unmodeled_warning()
+ {
+    let pin7 = GPIO + 0x74 + 4 * 7;
+    let rtc_pin7 = RTC_CNTL + 0x428 + 4 * 7;
+    let pin38 = GPIO + 0x74 + 4 * 38;
+    let low_wake = 4 << 7 | 1 << 10;
+    let high_wake = 5 << 7 | 1 << 10;
+    let mut program = Program::new(&[pin7, low_wake, rtc_pin7, low_wake, pin38, high_wake]);
+    for &(a, v) in &[(0, 1), (2, 3), (4, 5)] {
+        program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+    }
+    program.raw(&LOOP);
+    let mut chip = program.chip();
+    assert_eq!(chip.run_until(c(200)), None);
+    assert_eq!(chip.unmodeled().count(), 0);
+    assert_eq!(chip.soc.gpio.read(pin7 - GPIO), Some(low_wake));
+    assert_eq!(chip.soc.gpio.read_rtc(rtc_pin7 - RTC_CNTL), Some(low_wake));
+    assert_eq!(chip.soc.gpio.read(pin38 - GPIO), Some(high_wake));
+}
+
+#[test]
+fn a_reserved_interrupt_type_is_refused_by_name() {
+    for (value, setting) in [(6 << 7, "pin_int_type"), (7 << 7, "pin_int_type")] {
         let program = store_after_two_loads(PIN4, value, 0);
         let mut chip = program.chip();
         assert_eq!(
