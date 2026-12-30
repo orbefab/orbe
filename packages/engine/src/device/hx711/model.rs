@@ -155,13 +155,10 @@ impl Hx711 {
     }
 
     /// The pulse that rose at `at`.
-    fn pulse(&mut self, cx: &mut Cx, at: Time) {
+    fn pulse(&mut self, at: Time) {
         self.before = self.choice;
         if !self.ready && self.pulses == 0 {
             self.early = self.early.saturating_add(1);
-            if self.early == BITS {
-                cx.broke("read_early", at);
-            }
             return;
         }
         if self.pulses == 0 {
@@ -182,7 +179,11 @@ impl Hx711 {
                 later(at, self.settling)
             });
         }
-        if self.pulses == 28 {
+    }
+
+    /// A clock pulse that fell at `at`, without holding high long enough to power down.
+    fn pulse_end(&mut self, cx: &mut Cx, at: Time) {
+        if self.early == BITS || self.pulses == 28 {
             cx.broke("read_early", at);
         }
     }
@@ -303,13 +304,16 @@ impl Device for Hx711 {
     fn supply_released(&mut self) {
         self.restart();
         self.gated = false;
+        self.supplied = None;
         self.choice = Choice::A128;
+        self.before = Choice::A128;
         self.converted = Choice::A128;
     }
 
     fn supply_powered(&mut self, levels: Levels) {
         self.gated = true;
         self.sck = levels.high(WATCH_SCK);
+        self.before = self.choice;
     }
 
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
@@ -330,10 +334,12 @@ impl Device for Hx711 {
             self.rose = at;
             self.wakes = None;
             if self.gated && !self.off {
-                self.pulse(cx, at);
+                self.pulse(at);
             }
         } else if self.off {
             self.wakes = Some(later(at, 1));
+        } else if self.gated {
+            self.pulse_end(cx, at);
         }
     }
 

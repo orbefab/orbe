@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": { "op": {} },
+  "ground": "gnd",
+  "nets": ["gnd", "ep", "ap", "am"],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": { "p": "ep", "n": "gnd" },
+      "voltage": { "value": 4.3, "unit": "V" }
+    },
+    {
+      "name": "lc1",
+      "kind": "load_cell",
+      "pins": { "e_plus": "ep", "e_minus": "gnd", "a_plus": "ap", "a_minus": "am" },
+      "resistance": { "value": 1000.0, "unit": "ohm" },
+      "rated_output": { "value": 0.001, "unit": "1" },
+      "zero_balance": { "value": 0.0, "unit": "1" },
+      "capacity": { "value": 5.0, "unit": "kg" },
+      "weight": { "value": 2.5, "unit": "kg" },
+      "ratings": { "voltage": { "value": 10.0, "unit": "V" } }
+    }
+  ]
+}

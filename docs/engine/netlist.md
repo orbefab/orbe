@@ -493,6 +493,23 @@ Its one quantity is `i`, the current into `com`. `ratings` is optional. When pre
 
 It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` holds it to two `switch` parts with the same times, which `rc-switch` holds to ngspice.
 
+### Load cell
+
+`kind` is `load_cell`, a full bridge of four strain gauges on a bar. Pins are `e_plus`, `e_minus`, `a_plus` and `a_minus`. Every pin is required.
+
+With `strain = zero_balance + rated_output * (weight / capacity)`, the bridge stamps `resistance * (1 - strain)` between `e_plus` and `a_plus` and between `a_minus` and `e_minus`, and `resistance * (1 + strain)` between `a_plus` and `e_minus` and between `e_plus` and `a_minus`. The open bridge therefore gives `V(a_plus) - V(a_minus) = strain * (V(e_plus) - V(e_minus))` and presents `resistance` across both the excitation and signal pairs.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `resistance` | `ohm` | the resistor's |
+| `rated_output` | `1` | greater than 0, else rule `positive` |
+| `zero_balance` | `1` | finite |
+| `capacity` | `kg` | greater than 0, else rule `positive` |
+| `weight` | `kg` | a value object or a `steps` waveform; `strain` must stay within `±0.5`, else rule `range` |
+| `ratings.voltage` | `V` | optional `ratings` object; positive value or `null`, bounds `|V(e_plus) - V(e_minus)|` |
+
+A session's input moves `weight` live. A `load_cell` has no `i`, `v`, or `p`. Its DC paths are the four bridge arms. `packages/engine/tests/circuits/load-cell` matches ngspice.
+
 ### DC motor
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
@@ -1811,6 +1828,25 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 `ratings.supply_voltage` is the ceiling on every pin over `GND`, whatever `VCC` is, and `ratings.pin_margin` how far one may sit below `GND`. `parts/ds3231` carries the sheet's 6 V and 0.3 V, its 2.3 V to 5.5 V supply and the DS3231SN's -40 to 85 degC. A `ds3231` has no `i`, `v`, or `p`. Its logic signals are `SCL` and `SDA`.
 
+### HX711
+
+`kind` is `hx711`, an Avia Semiconductor HX711 24-bit ADC for weigh scales, V2.0. Pins are `VSUP`, `BASE`, `AVDD`, `AGND`, `INNA`, `INPA`, `INNB`, `INPB`, `PD_SCK`, `DOUT` and `DVDD`. Every pin is required.
+
+The chip samples `INPA`, `INNA`, `INPB`, `INNB` and `AVDD` over `AGND` when each conversion ends, and converts `V(inp) - V(inn)` against `AVDD` into a 24-bit two's-complement reading with full scale `±0.5 * AVDD / gain`, saturated at `0x800000` and `0x7FFFFF`. `DOUT` is push-pull through `output`, and `PD_SCK` reads through `input_threshold`, fractions of `DVDD`. `BASE` switches `VSUP` (0.01 ohm on, 100 kohm to `AGND` off) to feed the board's analog regulator while the chip runs.
+
+`fast` selects `RATE`: `false` for 10 Hz with 400 ms settling, `true` for 80 Hz with 50 ms settling. After `DOUT` falls, 25 to 27 pulses on `PD_SCK` shift out 24 bits (100 ns after each rising edge), pull `DOUT` high on pulse 25, and choose the next conversion's channel and gain (25: A/128, 26: B/32, 27: A/64). Holding `PD_SCK` high for 60 us powers the chip and `BASE` down; bringing it low wakes it with the last choice and a new settling time. The chip runs on `DVDD` from 2.6 V (releases below 2.34 V), drawing 1.5 mA running and 0.5 uA powered down.
+
+`chip.protocol` rules: `read_early` (clocked 24 pulses with no reading ready or a 28th pulse in one read), `read_short` (1 to 24 pulses then none for a full conversion period), and `common_mode` (active channel input outside `AGND + 1.2 V` to `AVDD - 1.3 V`).
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output` | | push-pull stage for `DOUT` |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `fast` | | `true` (80 Hz) or `false` (10 Hz) |
+| `ratings.supply_min`, `ratings.supply_max` | `V` | optional `ratings` object; positive values or `null`, `supply_min < supply_max` |
+
+An `hx711` has no `i`, `v`, or `p`. Its logic signal is `PD_SCK`.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -2095,6 +2131,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | --- | --- | --- |
 | `resistor` | `power`, optional `voltage` | `#<part>.p`, and `#<part>.v` (a max voltage limit or the peak of a sounding drive) |
 | `potentiometer` | `voltage`, optional | `#<part>.v` (`V(b) - V(a)` across the track) |
+| `load_cell` | `voltage`, optional | `#<part>.v` (`V(e_plus) - V(e_minus)` across the excitation pair) |
 | `switch` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the contact) |
 | `h_bridge` | `output_current`, `power`, `vs_voltage`, `vcc_voltage`, `input_voltage`, `input_below_gnd`, `output_margin`, `sense_voltage`, `sense_below_gnd`, optional | the current through `out1` and `out2`, `#<part>.p`, and the voltage at each pin |
 | `dc_motor` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the terminals) |
@@ -2112,6 +2149,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ds3231` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `temperature` | `VCC`, `SCL`, `SDA` and `INT` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `hx711` | optional `supply_min`, `supply_max` | `DVDD` voltage over `AGND`, named `#<part>.pin.DVDD` |
 | `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |

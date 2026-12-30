@@ -272,6 +272,37 @@ fn an_input_near_a_rail_breaks_the_common_mode_range() {
 }
 
 #[test]
+fn power_down_straight_after_27_pulses_warns_nothing_and_keeps_a64() {
+    let mut bench = Bench::new(false, 0.002, -0.003);
+    bench.read(27);
+    bench.sck(true);
+    bench.run(60 * US);
+    assert!(!bench.feeds() && bench.dout());
+    assert_eq!(bench.rules(), [""; 0]);
+    bench.sck(false);
+    bench.run(US);
+    assert_eq!(bench.read(25), counts(0.002, 64.0));
+    assert_eq!(bench.rules(), [""; 0]);
+}
+
+#[test]
+fn re_powering_with_clock_high_does_not_restore_a_choice_from_before_power_loss() {
+    let mut bench = Bench::new(false, 0.002, -0.003);
+    bench.read(26);
+    bench.power(false);
+    bench.run(MS);
+    bench.powered = true;
+    let high = bench.levels(true);
+    bench.dev.input(&mut Bench::cx(), Time::from_ps(bench.now), high);
+    bench.dev.supply_powered(high);
+    bench.run(60 * US);
+    assert!(!bench.feeds());
+    bench.sck(false);
+    bench.run(US);
+    assert_eq!(bench.read(25), counts(0.002, 128.0));
+}
+
+#[test]
 fn a_run_in_steps_is_the_run_in_one_call() {
     let mut whole = Bench::new(true, 0.001, 0.0);
     let mut steps = Bench::new(true, 0.001, 0.0);

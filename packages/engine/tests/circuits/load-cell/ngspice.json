@@ -1,0 +1,15 @@
+{
+  "deck_sha256": "35046be208d7aeac094beb2b1542279d9991adb69be0f8bf8f7cbc2774cd74f9",
+  "format": 0,
+  "netlist_sha256": "fe356579b5a8a666e5c629c5ec55a9d62db32ecc848c41ff6685874ef62165f9",
+  "ngspice": "ngspice-42",
+  "op": {
+    "#net.am": 2.148925,
+    "#net.ap": 2.151075,
+    "#net.ep": 4.3,
+    "#net.gnd": 0.0,
+    "#v1.i": -0.0043,
+    "#v1.v": 4.3
+  },
+  "options": "temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12"
+}
