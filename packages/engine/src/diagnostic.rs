@@ -2150,9 +2150,9 @@ pub enum Diagnostic {
     ///   RTC watchdog, or a stage field that names no action.
     /// - `super_watchdog`, with `peripheral` `RTC_CNTL`: the store left both `SWD_AUTO_FEED_EN` and
     ///   `SWD_DISABLE` clear in `RTC_CNTL_SWD_CONF_REG`.
-    /// - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a
-    ///   `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is
-    ///   the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+    /// - `pin_int_ena` and `pin_int_type`, with `peripheral` `GPIO`: the store set a `GPIO_PINn`
+    ///   word whose `INT_ENA` enables the NMI or an SDIO interrupt, or whose `INT_TYPE` is the
+    ///   reserved 6 or 7.
     /// - `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an
     ///   `esp32s3`: the store gave a pin the flash carries data on only when it is read on four
     ///   lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD,
