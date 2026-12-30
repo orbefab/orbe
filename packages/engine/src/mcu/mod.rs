@@ -624,6 +624,10 @@ impl Mcu {
         each!(self, host => host.mcu.started())
     }
 
+    pub(crate) fn asleep_no_wake(&self) -> Option<orbe_mcu::AsleepNoWake> {
+        each!(self, host => host.mcu.asleep_no_wake())
+    }
+
     pub(crate) fn sampling(&self) -> u32 {
         each!(self, host => host.mcu.sampling())
     }

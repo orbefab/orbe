@@ -447,6 +447,16 @@ impl Esp32 {
         self.cores.os_ticks()
     }
 
+    /// When the chip is in a sleep with no wake source set and no RTC watchdog left to reset it:
+    /// the tick it entered the sleep and whether it is deep.
+    pub(crate) fn asleep_no_wake(&self) -> Option<(Tick, bool)> {
+        let asleep = self.sleeping?;
+        (self.fault.is_none()
+            && self.soc.rtc.wake_sources() == Ok(0)
+            && self.soc.rtc.resets_asleep().is_none())
+        .then_some((asleep.entered, asleep.deep))
+    }
+
     /// How its program stands, for a [`Drove`] that counts from `boot`.
     pub(crate) fn program(&self, boot: Tick) -> Program {
         Program {

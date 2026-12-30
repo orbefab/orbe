@@ -988,6 +988,20 @@ impl Mcu for Bridge {
         self.ran || up || self.chip.os_ticks()
     }
 
+    fn asleep_no_wake(&self) -> Option<mcu::AsleepNoWake> {
+        if !matches!(self.power, Power::Init | Power::On { .. })
+            || self.fault.is_some()
+            || !self.started()
+        {
+            return None;
+        }
+        let (entered, deep) = self.chip.asleep_no_wake()?;
+        let at = self.tick_time(entered);
+        self.served
+            .is_none_or(|served| at <= served)
+            .then_some(mcu::AsleepNoWake { at, deep })
+    }
+
     fn drove(&self, output: usize) -> bool {
         self.drove_by_now().run >> output & 1 == 1
     }
