@@ -1035,10 +1035,8 @@ impl Esp32s3 {
                 return None;
             }
             if let Some(asleep) = self.sleeping {
-                if self.sleep_through(asleep, limit) {
-                    continue;
-                }
-                return None;
+                self.sleep_through(asleep, limit);
+                continue;
             }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
@@ -1170,16 +1168,18 @@ impl Esp32s3 {
             if let Some(mut asleep) = self.soc.sleep_request.take()
                 && self.fault.is_none()
             {
-                let entered = self.now();
+                // Both cores can still stand on a tick already told, and a sleep starts after it.
+                let entered = self.now().max(self.closed);
                 asleep.entered = entered;
                 asleep.reached = entered;
                 if asleep.deep {
-                    asleep.entered = entered.max(self.closed);
                     self.down = Some(Down::Asleep(asleep));
                 } else {
                     self.soc.enter_sleep(entered);
                     self.sleeping = Some(asleep);
                     self.note_load(entered);
+                    // No core runs on that tick any more, so all of it is told before the sleep.
+                    self.closed = Tick(entered.0 + 1);
                 }
                 continue;
             }
@@ -1248,9 +1248,9 @@ impl Esp32s3 {
         }
     }
 
-    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or returns false
+    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or past `limit`
     /// where nothing does.
-    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) -> bool {
+    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) {
         let next = asleep.next();
         let at = match next {
             Next::Look(at) | Next::Wake(at, _) => at,
@@ -1265,7 +1265,7 @@ impl Esp32s3 {
         if dog.map_or(at, |expiry| expiry.at) > limit {
             asleep.reached = Tick(limit.0 + 1);
             self.sleeping = Some(asleep);
-            return false;
+            return;
         }
         if let Some(expiry) = dog {
             asleep.reached = expiry.at;
@@ -1288,7 +1288,6 @@ impl Esp32s3 {
             asleep.look(at, up, self.soc.sleep.runs(&asleep, at));
             self.sleeping = Some(asleep);
         }
-        true
     }
 
     /// Ends the sleep `asleep` at `at`, for `sources`. After a deep one the chip boots there, as
@@ -1975,6 +1974,11 @@ impl Esp32s3 {
     pub(crate) fn take_bookkeeping(&mut self, other: &Esp32s3) {
         let reached = self.now();
         self.soc.take_bookkeeping(&other.soc, reached);
+        // A count of the test's own, which a run cut more often takes more of.
+        #[cfg(test)]
+        {
+            self.cores.slices_left = other.cores.slices_left;
+        }
     }
 }
 

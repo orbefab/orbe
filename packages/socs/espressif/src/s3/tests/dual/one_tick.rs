@@ -2,9 +2,10 @@
 //! event on the wanted one, beside cores that store to pads, sample, tune the radio or end the run.
 
 use orbe_mcu::Mcu;
-use orbe_model::{Readings, Time};
+use orbe_model::{Drive, Readings, Time};
 
 use super::*;
+use crate::s3::sleep::{self, SLOW_HZ};
 use crate::s3::soc::{MCPWM0, MCPWM1, RMT};
 
 const UART0: u32 = 0x6000_0000;
@@ -63,6 +64,10 @@ enum Act {
     GoDown,
     /// Stores to a block with its clock off, which ends the run.
     Refused,
+    /// Falls into a light sleep of [`ASLEEP`].
+    LightSleep,
+    /// The same into a deep one, after which the chip starts over.
+    DeepSleep,
 }
 
 /// Routes `pad` to matrix output `signal`.
@@ -220,6 +225,7 @@ impl Act {
             Act::Tune => [FREQ, 1 << 8 | 24],
             Act::Reset | Act::GoDown => [RTC_CNTL, 1 << 31],
             Act::Refused => [MCPWM1, 0],
+            Act::LightSleep | Act::DeepSleep => [RTC_CNTL + sleep::STATE0, 1 << 31],
         }
     }
 }
@@ -269,13 +275,54 @@ impl Case {
         let at = (rom.base - rom::ROM.start) as usize;
         let image = rom.image();
         bytes[at..at + image.len()].copy_from_slice(&image);
-        chip.soc.attach_rom(bytes.into());
+        let rom = rom::Image {
+            rom: bytes.into(),
+            data: Vec::new(),
+        };
+        chip.soc.attach_rom(rom.rom.clone());
+        if pro.0 == Act::DeepSleep {
+            // It wakes from a deep sleep into the same programs, which it loads from flash.
+            let mut flash = Vec::new();
+            let mut stored = Vec::new();
+            for (addr, bytes) in &images {
+                let offset = flash.len() as u32;
+                let len = bytes.len() as u32;
+                stored.push(boot::Segment {
+                    addr: *addr,
+                    offset,
+                    len,
+                });
+                flash.extend(bytes);
+            }
+            chip.soc.attach_flash(Flash::new(flash.into()));
+            chip.cold_boot = Arc::new(ColdBoot::Flash {
+                netted: NETS.into(),
+                rom,
+                entry: first.entry(),
+                segments: stored.into(),
+            });
+        }
         chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
         chip.soc.watchdogs.write_rtc(Tick(0), 0x98, 0).unwrap();
-        chip.soc.boots_again = [pro.0, app.0].contains(&Act::GoDown);
+        chip.soc.boots_again = [pro.0, app.0]
+            .iter()
+            .any(|act| [Act::GoDown, Act::DeepSleep].contains(act));
         chip.soc.restore(RTC_CNTL + 0x34, 0x0040_0000);
         // No reason for a reset, as `esp_restart` leaves it.
         chip.soc.restore(RTC_CNTL + 0xc8, 0);
+        // The timer ends a sleep, 3 slow cycles from the run's start at the soonest.
+        let deep = u32::from(pro.0 == Act::DeepSleep) << 31;
+        for (offset, value) in [
+            (sleep::TIMER1, 0),
+            (sleep::TIMER4, 0),
+            (sleep::TIMER5, 2 << 8),
+            (sleep::WAKEUP_STATE, crate::sleep::TIMER << 15),
+            (sleep::SLP_TIMER0, 3),
+            (sleep::SLP_TIMER1, 1 << 16),
+            (sleep::DIG_PWC, deep),
+        ] {
+            chip.soc.restore(RTC_CNTL + offset, value);
+        }
         chip.use_radio();
         chip.follow_load();
         let mut descriptor = Vec::new();
@@ -616,6 +663,133 @@ fn a_store_that_halts_the_run_shares_its_tick_with_any_other() {
                                 case.sources.push((Source::SpiEnd, ends));
                                 case.told_around(at);
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ticks by which a sleep has ended and its cores have run again.
+const ASLEEP: u64 = 8 * TICK_HZ / SLOW_HZ;
+
+/// A bridge's stops through one time after another, each with the pads' drives and the load after it.
+struct Seen {
+    bridge: Bridge,
+    stops: Vec<(Time, Vec<Drive>, u8)>,
+    served: Time,
+}
+
+impl Seen {
+    fn run(&mut self, limit: Time) {
+        while let Some(stop) = self.bridge.run_until(limit) {
+            assert!(stop.at > self.served, "{stop:?} after {:?}", self.served);
+            self.served = stop.at;
+            if stop.sample {
+                let volts = [1.65; NETS.len()];
+                self.bridge.sample(stop.at, &volts, &Readings::default());
+            }
+            let drives = self.bridge.drive().to_vec();
+            self.stops.push((stop.at, drives, self.bridge.load()));
+        }
+        self.served = limit;
+    }
+}
+
+impl Case {
+    /// Runs through a sleep that starts about `at`, in one call to the middle of it and one to past
+    /// its end, and in calls cut at random ticks, some of them again from a copy. The stops and the
+    /// chip are the same at the end of both calls.
+    fn sleeps_however_split(&self, at: Tick, seed: u64) {
+        let (chip, _) = self.run_to(Tick(at.0 - 30));
+        let mut whole = Seen {
+            bridge: Bridge::new(chip, NETS.to_vec(), []),
+            stops: Vec::new(),
+            served: time(Tick(at.0 - 30)),
+        };
+        let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut below = |most: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            (random >> 11) % most
+        };
+        let mut tick = at.0 - 30;
+        for end in [at.0 + ASLEEP / 4, at.0 + ASLEEP] {
+            let copy = |seen: &Seen| Seen {
+                bridge: seen.bridge.clone(),
+                stops: seen.stops.clone(),
+                served: seen.served,
+            };
+            let mut cut = copy(&whole);
+            whole.run(time(Tick(end)));
+            let mut kept = (tick, copy(&cut));
+            let mut backs = 2;
+            while tick < end {
+                let near = if tick < at.0 + 30 { 9 } else { ASLEEP / 8 };
+                tick = (tick + 1 + below(near)).min(end);
+                cut.run(time(Tick(tick)));
+                match below(6) {
+                    0 => kept = (tick, copy(&cut)),
+                    1 if backs > 0 => {
+                        backs -= 1;
+                        (tick, cut) = (kept.0, copy(&kept.1));
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(cut.stops, whole.stops, "by {end}, seed {seed}: {self:?}");
+            assert!(
+                cut.bridge.same_run(&whole.bridge),
+                "another chip at {end}, seed {seed}: {self:?}"
+            );
+        }
+    }
+}
+
+/// The PRO CPU's store puts the chip into a light or a deep sleep beside a store of the other core and
+/// a halt of a peripheral, each on that tick or up to a CPU cycle beside it.
+#[test]
+fn a_sleep_that_starts_on_a_shared_tick_is_the_same_however_the_run_splits() {
+    use Act::{DeepSleep, LatePads, LightSleep, Pads, Sample, Tune};
+    let mut seed = 0;
+    for mhz in [80, 160, 240] {
+        let takes = SOURCES.map(|source| takes(source, mhz));
+        for (far, at) in bases(mhz) {
+            // The far bases take long to run to.
+            let others = [None, Some(Tune), Some(Pads), Some(LatePads), Some(Sample)];
+            for other in others.into_iter().take(if far == 0 { 5 } else { 2 }) {
+                // A store that tunes the radio lands where one that starts a sleep does.
+                let (_, passes, lead) = aimed(Tune, CoreId::Pro, other.is_some(), mhz, at);
+                let app = other.map(|other| aimed(other, CoreId::App, true, mhz, at));
+                for act in [LightSleep, DeepSleep] {
+                    let sources = SOURCES.into_iter().zip(takes).map(Some);
+                    for source in sources.chain([None]) {
+                        let on = source.map(|(source, _)| source);
+                        // A light sleep starts beside nothing that runs on past the halt.
+                        let runs_on = matches!(
+                            on,
+                            Some(Source::Ledc | Source::Mcpwm | Source::I2c | Source::UartEdge)
+                        );
+                        if far != base(on.as_slice()) || act == LightSleep && runs_on {
+                            continue;
+                        }
+                        for late in 0..=cycle(mhz) {
+                            // Nor beside a transfer that has not ended.
+                            let first = if act == LightSleep { cycle(mhz) } else { 0 };
+                            let starts =
+                                |(source, takes)| (source, Tick(at.0 + late - first - takes));
+                            let case = Case {
+                                mhz,
+                                pro: (act, passes, lead),
+                                app: app.map(|(act, passes, lead)| {
+                                    (act, passes, lead + late as usize % 3)
+                                }),
+                                sources: source.map(starts).into_iter().collect(),
+                            };
+                            seed += 1;
+                            case.sleeps_however_split(at, seed);
                         }
                     }
                 }
