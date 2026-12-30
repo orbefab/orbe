@@ -14,7 +14,8 @@
 # for the Rust tests and lint's Rust steps (lint then runs `check.sh lint --no-rust`),
 # `engine` for the engine circuit checks (`check.sh engine-circuits`), `wasm` for the two
 # halves of `check.sh engine-wasm`, `viewer` for the viewer and Block browser jobs, `site` for the
-# site jobs, `home` for the home page and `speed` for the Block speed check. A name is false
+# site jobs, `home` for the home page, `speed` for the Block speed check and `cad` for the part
+# model tests (`packages/cad/tests`). A name is false
 # only when every changed file is one that job never reads, so a pull request that changes only contributor
 # skills, docs no test reads, README.md, AGENTS.md or .github/ files outside CI and the
 # site skips all of them. The scope job first runs scripts/ci-scope.test.sh. When the script
@@ -46,6 +47,8 @@
 # Those two jobs run on main and nightly.
 # The home page job runs `scripts/check-home.sh`, which builds apps/home and drives it. It needs no
 # Rust and nothing another job builds.
+# The part model tests job runs pytest on `packages/cad/tests` with uv. It needs no Rust or Node
+# and rebuilds no part models.
 # scope runs on pull requests only, so each job below it, directly or through another
 # job, starts its `if` with `always() && !cancelled()`. Without that, GitHub skips a job
 # whenever any job up its chain was skipped. ci-ok requires every job but the time budget. A
@@ -94,6 +97,7 @@ jobs:
       site: ${{ steps.paths.outputs.site }}
       home: ${{ steps.paths.outputs.home }}
       speed: ${{ steps.paths.outputs.speed }}
+      cad: ${{ steps.paths.outputs.cad }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -587,6 +591,46 @@ jobs:
       - name: Home page
         run: scripts/check-home.sh
 
+  cad:
+    name: part model tests
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.cad == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          uv: true
+
+      - name: Restore the uv cache
+        id: uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cad/uv.lock', 'packages/cad/.python-version') }}
+
+      - name: Part model tests
+        run: uv run --project packages/cad --frozen pytest -q --rootdir=packages/cad packages/cad/tests
+
+      - name: Save the uv cache
+        if: env.CACHE_SAVE == 'true' && steps.uv-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cad/uv.lock', 'packages/cad/.python-version') }}
+
   engine-circuits:
     name: engine-circuits
     needs: scope
@@ -821,7 +865,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, cad, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -838,6 +882,7 @@ jobs:
           VIEWER_LIVE: ${{ needs.viewer-live.result }}
           SITE: ${{ needs.site.result }}
           HOME_PAGE: ${{ needs.home.result }}
+          CAD: ${{ needs.cad.result }}
           SITE_VITE: ${{ needs.site-vite.result }}
           ENGINES: ${{ needs.engines.result }}
           ENGINE_CIRCUITS: ${{ needs.engine-circuits.result }}
@@ -845,7 +890,7 @@ jobs:
           BLOCK_SPEED: ${{ needs.block-speed.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST ORBE_BUILD WASM_BUILD SITE_BUILD VIEWER VIEWER_LIVE SITE HOME_PAGE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
+          for name in SCOPE LINT RUST ORBE_BUILD WASM_BUILD SITE_BUILD VIEWER VIEWER_LIVE SITE HOME_PAGE CAD SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
             result=${!name}
             case $result in
               success|skipped) ;;
@@ -861,7 +906,7 @@ jobs:
   # is not in ci-ok and cannot fail the run.
   ci-budget:
     name: time budget
-    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, cad, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always() && !cancelled()
     continue-on-error: true
     runs-on: ubuntu-24.04
