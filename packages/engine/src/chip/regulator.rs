@@ -1125,7 +1125,13 @@ impl Kind for LinearRegulator {
         let junction = diode.map_or(Update::default(), |diode| diode.update(probe, prior, next));
         Update {
             mismatch: mismatch.max(junction.mismatch),
+            settled: false,
             ..junction
+        }
+    }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        if let Some(diode) = &self.reverse_diode {
+            diode.linearise(probe, prior, next);
         }
     }
     fn stamp_settled(

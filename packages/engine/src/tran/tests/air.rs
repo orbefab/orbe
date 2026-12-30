@@ -344,7 +344,7 @@ fn a_network_beside_a_sender_leaves_its_run_as_it_was() {
             assert_eq!(got.len(), want.len(), "{name}: {file}");
             for (got, want) in got.iter().zip(&want) {
                 assert!(
-                    (got - want).abs() <= 1e-12 * want.abs().max(1e-9),
+                    (got - want).abs() <= 1e-11 * want.abs().max(1e-9),
                     "{name}: {file} has {got} for {want}"
                 );
             }

@@ -407,7 +407,7 @@ fn a_supply_or_ground_wire_left_out_names_that_pin() {
             check(None, Vec::new());
             for pin in case.supplies.iter().chain(case.grounds) {
                 let want = if case.id == "hx711-module" && *pin == "GND" {
-                    "`u` has no wire on E_MINUS or GND".to_string()
+                    "`u` has no wire on GND or E_MINUS".to_string()
                 } else {
                     format!("`u` has no wire on {pin}")
                 };

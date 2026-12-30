@@ -2865,8 +2865,9 @@ pub enum Diagnostic {
     /// rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value
     /// makes. A transient checks it against a first-order filter of the samples, which starts at 0
     /// as a cold part does: of their squares, read back as the root, for RMS, and of their
-    /// magnitudes for mean. The filter's input runs straight from each step's value to the next, so
-    /// how long the steps are moves the reading only by how far the input bends inside one. A value
+    /// magnitudes for mean. The filter's input runs straight over each step, with the step's average
+    /// on the curve [engine.md](engine.md#averages-over-time) describes, so how long the steps are
+    /// hardly moves the reading. A value
     /// `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 -
     /// exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau *
     /// ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over
