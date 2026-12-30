@@ -152,6 +152,7 @@ enum WireAverage {
 }
 
 /// Pin objects reject a repeated key. `BTreeMap` would keep the last one.
+#[derive(Default)]
 pub(crate) struct PinMap(pub(crate) BTreeMap<String, String>);
 
 impl<'de> Deserialize<'de> for PinMap {
@@ -265,6 +266,8 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Axp2101(_)
             | WirePart::Ds3231(_)
             | WirePart::Hx711(_)
+            | WirePart::IrReceiver(_)
+            | WirePart::IrRemote(_)
             | WirePart::Neo6m(_)
             | WirePart::Ws2812(_)
             | WirePart::PulsesReplay(_)

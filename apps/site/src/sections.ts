@@ -39,6 +39,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "joystick-ky023": "Buttons, knobs and keys",
   "ky-040": "Buttons, knobs and keys",
   "keypad-4x4": "Buttons, knobs and keys",
+  "ir-remote-21": "Buttons, knobs and keys",
   "slide-switch-ss12d00": "Buttons, knobs and keys",
   "tactile-switch-6mm": "Buttons, knobs and keys",
 
@@ -57,6 +58,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "gy-521": "Sensors",
   "gy-neo6mv2": "Sensors",
   "ir-obstacle-fc51": "Sensors",
+  "ir-receiver-ky022": "Sensors",
   "ldr-5mm": "Sensors",
   "load-cell-5kg": "Sensors",
   "reed-switch-14mm": "Sensors",

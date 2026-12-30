@@ -118,7 +118,7 @@ fn a_100_ps_discharge_after_an_edge_stays_on_its_closed_form() {
         let v = after + (before - after) * libm::exp(-t / 1e-10);
         worst = worst.max((vout[row] - v).abs() / (before - after));
     }
-    // BDF2 holds it within 1e-4 of span. Backward Euler alone is near 2e-3.
+    // Backward Euler alone is near 2e-3.
     assert!(worst <= 1e-4, "{worst}");
 }
 

@@ -332,6 +332,7 @@ impl Kind for AnalogTempSensor {
         Update {
             limited: false,
             mismatch: if finite { voltage } else { f64::INFINITY },
+            settled: false,
         }
     }
     fn stamp_settled(

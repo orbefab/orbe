@@ -776,7 +776,7 @@ pub(crate) fn decode_part(
         );
     }
     if let Some(params) = root.get("params") {
-        part.params = decode_params(params, &part, out);
+        part.params = decode_params(params, root.get("view"), &part, out);
     }
     if let Some(model) = part.model.clone() {
         part.bodies = decode_bodies(&model, &part, out);
@@ -2964,7 +2964,12 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
 
 /// The part's params. `shape` reports an unknown key or a value of the wrong type, so a field
 /// written with the wrong type is left out here without a second finding.
-fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl> {
+fn decode_params(
+    node: &Node,
+    view: Option<&Node>,
+    part: &Part,
+    out: &mut Findings,
+) -> Vec<ParamDecl> {
     let mut params = Vec::new();
     for prop in node.props().unwrap_or_default() {
         if prop.key == "type" || prop.key == "not_simulated" || prop.key == "accept" {
@@ -3186,7 +3191,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                 "add \"default\" or \"required\": true".into(),
             );
         }
-        let nowhere = reaches_nothing(&prop.key, through, part);
+        let nowhere = reaches_nothing(&prop.key, through, view, part);
         if !through
             && !matches!(kind, ParamKind::Choice(_))
             && field("sets").is_none()
@@ -3356,8 +3361,25 @@ fn example_value(name: &str, kind: &ParamKind, node: &Node) -> Result<(), (Strin
 
 /// Why a param's value would reach nothing: it writes no `model` this part has, and no
 /// simulated child takes it.
-fn reaches_nothing(name: &str, through: bool, part: &Part) -> Option<(String, String)> {
+fn reaches_nothing(
+    name: &str,
+    through: bool,
+    view: Option<&Node>,
+    part: &Part,
+) -> Option<(String, String)> {
     if !through && part.model.is_some() {
+        return None;
+    }
+    if !through
+        && let Some(view) = view
+        && ["tint", "recolour"].into_iter().any(|list| {
+            view.get(list)
+                .and_then(Node::items)
+                .unwrap_or_default()
+                .iter()
+                .any(|e| e.get("by").and_then(Node::str) == Some(name))
+        })
+    {
         return None;
     }
     let takers: Vec<&Instance> = part

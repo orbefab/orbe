@@ -84,9 +84,9 @@ pub(super) fn role(kind: &str) -> Option<Role> {
         | "current_source" | "linear_regulator" | "op_amp" | "analog_temp_sensor" | "ne555"
         | "atmega328p" | "esp32" | "esp32s3" | "hc595" | "ahct125" | "cst816" | "cst9217"
         | "dht22" | "ds18b20" | "hc_sr04" | "hc_sr501" | "bmp280" | "bme280" | "mpu6050"
-        | "qmi8658" | "axp2101" | "ds3231" | "hx711" | "load_cell" | "neo6m"
-        | "quadrature_encoder" | "detent_knob" | "h_bridge" | "spi_replay" | "pulses_replay"
-        | "test_live" => Role::Quiet,
+        | "qmi8658" | "axp2101" | "ds3231" | "hx711" | "ir_receiver" | "ir_remote"
+        | "load_cell" | "neo6m" | "quadrature_encoder" | "detent_knob" | "h_bridge"
+        | "spi_replay" | "pulses_replay" | "test_live" => Role::Quiet,
         _ => return None,
     })
 }
@@ -270,7 +270,8 @@ impl Open {
         for top in &self.refs.top {
             if let [e] = self.refs.parts[top].engine.as_slice()
                 && ((e.kind == "switch" && !self.refs.parts[top].params.values().any(|p| p.live))
-                    || TOUCH_KINDS.contains(&e.kind.as_str()))
+                    || TOUCH_KINDS.contains(&e.kind.as_str())
+                    || e.kind == "ir_remote")
             {
                 found.push(Driven {
                     name: top.clone(),
@@ -355,7 +356,7 @@ impl Open {
         if let Some((_, engine)) = self.touch_part(r) {
             return Some(engine);
         }
-        let (_, input) = self.contact_input(r, true, self.engine.now()).ok()?;
+        let (_, _, input) = self.contact_input(r, true, self.engine.now()).ok()?;
         Some(input.part.as_str().to_string())
     }
 

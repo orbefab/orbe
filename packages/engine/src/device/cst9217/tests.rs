@@ -5,7 +5,7 @@ use orbe_model::{
     Ack, Cx, Device, Dir, Drive, Event, Fields, I2cTarget, Levels, Readings, Time, Value,
 };
 
-use super::model::{BOOT_PS, Cst9217, SCAN_PS, START_PS};
+use super::model::{BOOT_PS, Cst9217, INT_PULSE_PS, SCAN_PS, START_PS};
 
 const MS: u64 = 1_000_000_000;
 const LINES: [bool; 5] = [true; 5];
@@ -160,8 +160,13 @@ fn it_calls_once_when_it_has_started_and_scans_from_then_on() {
         bench.finger(8, 9, down);
         bench.run(START_PS + 1);
         assert_eq!(bench.calls, [START_PS + 1]);
+        assert!(bench.int(), "INT is low right after the fall");
         assert_eq!(bench.report(), NONE, "it has not scanned");
-        bench.run(35 * MS);
+        bench.run(INT_PULSE_PS - 1);
+        assert!(bench.int(), "INT stays low through its 1 ms pulse");
+        bench.run(1);
+        assert!(!bench.int(), "INT releases after INT_PULSE_PS");
+        bench.run(35 * MS - INT_PULSE_PS);
         let scans = [1, 2, 3].map(|scan| START_PS + scan * SCAN_PS + 1);
         assert_eq!(bench.calls[1..], scans[..if down { 3 } else { 0 }]);
     }

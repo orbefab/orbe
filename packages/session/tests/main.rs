@@ -19,6 +19,7 @@ mod files;
 mod glass_settings;
 mod gps;
 mod hx711_inputs;
+mod ir;
 mod kit_keypad;
 mod kit_rgb_ring_joystick;
 mod kit_tmp36;

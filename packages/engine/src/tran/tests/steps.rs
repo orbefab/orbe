@@ -113,11 +113,11 @@ fn rc_two_switches(edge_a: u64, edge_b: u64, stop: u64, max_step: u64) -> Netlis
     crate::netlist::parse(json.as_bytes()).unwrap()
 }
 
-/// The step after each edge is backward Euler from the edge, and every step after that is BDF2
-/// on the two points before it.
+/// The step after each edge is backward Euler from the edge, the next is BDF2 on the two points
+/// before it, and every step after that is BDF of order 2 to 4 on as many points since the edge.
 #[test]
-fn each_edge_restarts_on_backward_euler_and_the_next_steps_are_bdf2() {
-    let netlist = rc_two_switches(10_000, 10_500, 20_000, EDGE_STEP);
+fn each_edge_restarts_on_backward_euler_and_the_next_steps_are_bdf() {
+    let netlist = rc_two_switches(10_000, 10_500, 2_000_000, 1_000_000);
     let trace = run_steps(&netlist);
     let rows: Vec<u64> = trace.time().iter().map(|t| t.as_ps()).collect();
     let vout = trace.column(
@@ -142,29 +142,40 @@ fn each_edge_restarts_on_backward_euler_and_the_next_steps_are_bdf2() {
             vout[k + 1]
         );
     }
-    let mut separated = false;
+    let mut highest = 1;
     for j in index(10_000) + 1..rows.len() - 1 {
         if rows[j] == 10_500 {
             continue;
         }
-        let (h0, h) = (rows[j] - rows[j - 1], rows[j + 1] - rows[j]);
-        let g_load = if rows[j] < 10_500 {
-            one_closed
+        let (edge, g_load) = if rows[j] < 10_500 {
+            (10_000, one_closed)
         } else {
-            both_closed
+            (10_500, both_closed)
         };
-        let want = bdf2(1.0, (vout[j - 1], vout[j]), h0, h, g_load);
-        let euler = backward_euler(1.0, vout[j], h, g_load);
-        separated |= (want - euler).abs() > 1e-6;
+        let past: Vec<(u64, f64)> = (index(edge)..=j)
+            .rev()
+            .map(|k| (rows[k], vout[k]))
+            .collect();
+        let off = |order: usize| {
+            let want = bdf(1.0, &past[..order], rows[j + 1], g_load);
+            (vout[j + 1] - want).abs()
+        };
+        let reached = past.len().min(4);
+        let order = (2..=reached)
+            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+            .unwrap();
         assert!(
-            (vout[j + 1] - want).abs() < 1e-8,
-            "{} -> {}: {} vs BDF2 {want}",
+            off(order) < 1e-8,
+            "{} -> {}: {} V off order {order}",
             rows[j],
             rows[j + 1],
-            vout[j + 1]
+            off(order)
         );
+        if off(2) > 1e-7 {
+            highest = highest.max(order);
+        }
     }
-    assert!(separated, "no step separates BDF2 from backward Euler");
+    assert_eq!(highest, 4, "the highest order a step separates from BDF2");
 }
 
 #[test]

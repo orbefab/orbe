@@ -2188,18 +2188,18 @@ pub enum Diagnostic {
     ///   RTC watchdog, or a stage field that names no action.
     /// - `super_watchdog`, with `peripheral` `RTC_CNTL`: the store left both `SWD_AUTO_FEED_EN` and
     ///   `SWD_DISABLE` clear in `RTC_CNTL_SWD_CONF_REG`.
-    /// - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a
-    ///   `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is
-    ///   the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+    /// - `pin_int_ena` and `pin_int_type`, with `peripheral` `GPIO`: the store set a `GPIO_PINn`
+    ///   word whose `INT_ENA` enables the NMI or an SDIO interrupt, or whose `INT_TYPE` is the
+    ///   reserved 6 or 7.
     /// - `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an
     ///   `esp32s3`: the store gave a pin the flash carries data on only when it is read on four
     ///   lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD,
     ///   which stops it while low unless the quad enable bit in the flash turns the pin off, and
     ///   the model does not know that bit. GPIO28 ends the run so only before the program's first
     ///   own read of the flash, which shows the model how many lines are in use.
-    /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and
-    ///   the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with
-    ///   no net keeps the bit, because it is never stamped.
+    /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` (or `MCU_WPD` with
+    ///   `SLP_SEL`) on a pad with a net, and the part names no `pull_down_resistance`. The model
+    ///   has no resistor to stamp. A pad with no net keeps the bit, because it is never stamped.
     /// - `clock_off`, with `peripheral` `RNG`: a load reached `WDEV_RND_REG` while
     ///   `SYSTEM_WIFI_CLK_RNG_EN` was clear. No source says what the register reads then.
     /// - `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with
@@ -2903,8 +2903,9 @@ pub enum Diagnostic {
     /// rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value
     /// makes. A transient checks it against a first-order filter of the samples, which starts at 0
     /// as a cold part does: of their squares, read back as the root, for RMS, and of their
-    /// magnitudes for mean. The filter's input runs straight from each step's value to the next, so
-    /// how long the steps are moves the reading only by how far the input bends inside one. A value
+    /// magnitudes for mean. The filter's input runs straight over each step, with the step's average
+    /// on the curve [engine.md](engine.md#averages-over-time) describes, so how long the steps are
+    /// hardly moves the reading. A value
     /// `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 -
     /// exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau *
     /// ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over

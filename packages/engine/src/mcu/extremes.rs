@@ -279,6 +279,8 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::Axp2101(_)
         | ChipModel::Ds3231(_)
         | ChipModel::Hx711(_)
+        | ChipModel::IrReceiver(_)
+        | ChipModel::IrRemote(_)
         | ChipModel::Neo6m(_)
         | ChipModel::Dht22(_)
         | ChipModel::Ds18b20(_)

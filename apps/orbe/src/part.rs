@@ -255,6 +255,18 @@ pub fn text(
     if card.pressable {
         lines.push("press and release close and open it".into());
     }
+    if !card.keys.is_empty() {
+        lines.push(String::new());
+        lines.push("keys  press as @<id>.<key>".into());
+        let width = card.keys.iter().map(|k| k.name.len()).max().unwrap_or(0);
+        let lwidth = card.keys.iter().map(|k| k.label.len()).max().unwrap_or(0);
+        for key in &card.keys {
+            lines.push(format!(
+                "  {:<width$}  {:<lwidth$}  0x{:02X}",
+                key.name, key.label, key.code
+            ));
+        }
+    }
     // `--notes` asks for the notes, and a large board's fill most of what a reply prints.
     if !more.notes || breadboard.is_some() {
         lines.push(String::new());

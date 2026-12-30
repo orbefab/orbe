@@ -189,6 +189,9 @@ pub struct PartItem {
     pub dim: Option<Threshold>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pressable: bool,
+    /// Named keys on a remote control, with their printed label and protocol code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<orbe_scene::CardKey>,
     /// A board's holes, such as a breadboard's: how deep each is in mm, and the holes each
     /// strip joins. Each hole is one of `pins`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +280,7 @@ impl From<Card> for Item {
             lit,
             dim,
             pressable,
+            keys,
             holes,
         } = card;
         Item::Part(Box::new(PartItem {
@@ -303,6 +307,7 @@ impl From<Card> for Item {
             lit,
             dim,
             pressable,
+            keys,
             holes,
         }))
     }

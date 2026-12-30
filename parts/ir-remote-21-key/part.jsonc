@@ -1,0 +1,53 @@
+// Unlisted tactile membrane keycap inside ir-remote-21.
+// Clicking the cap in the 3D viewer or running `press @remote.<key>` slides the cap down and
+// sends that key's NEC code from the parent ir-remote-21.
+{
+  "format": 14,
+  "part": "ir-remote-21-key",
+  "version": "0.1.0",
+  "title": "21-key infrared remote key (internal)",
+  "summary": "Unlisted membrane button cap on ir-remote-21. Pressing it sends the parent remote's NEC code.",
+  "tags": ["ir", "infrared", "remote", "button", "key", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Car mp3 21-key NEC remote codes and specs": "https://gist.github.com/MikeGodin/50e45f1fd51f2efeb29b5bf41099daad",
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "Car mp3 21-key remote",
+    "datasheet": "Car mp3 21-key NEC remote codes and specs",
+  },
+  "params": {
+    "color": {
+      "default": "black",
+      "choices": {
+        "red": { "tint": "#D6302E" },
+        "sky": { "tint": "#27A0E8" },
+        "green": { "tint": "#26A645" },
+        "blue": { "tint": "#2638D6" },
+        "purple": { "tint": "#7C2EB8" },
+        "black": { "tint": "#1E2024" },
+      },
+    },
+  },
+  "controls": { "press": { "input": "key", "joint": "key" } },
+  "joints": {
+    "key": {
+      "node": "cap",
+      "slide": [0, 0, -1],
+      "range": {
+        "value": 0.3,
+        "unit": "mm",
+        "source": {
+          "estimate": {
+            "note": "Typical membrane dome travel (0.3 mm); remote spec prints no travel.",
+          },
+        },
+      },
+    },
+  },
+  "view": {
+    "tint": [{ "node": "cap", "by": "color" }],
+  },
+}

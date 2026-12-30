@@ -185,12 +185,7 @@ impl Flow {
             return;
         }
         let rest = Conditions {
-            history: History::Step(Integration {
-                h_ps: REST_PS,
-                coefficients: [1.0, -1.0, 0.0],
-                previous: &iterate.solution,
-                before: None,
-            }),
+            history: History::Step(Integration::euler(REST_PS, &iterate.solution)),
             ..*conditions
         };
         let mut solver = (self.lows.solver.take()).unwrap_or_else(|| Solver::new(&circuit.layout));
