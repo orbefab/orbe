@@ -66,6 +66,17 @@ pub(crate) struct Guaranteed {
     pub(crate) rise: Signal,
     pub(crate) fall: Signal,
     pub(crate) net: NetId,
+    /// When the watch reads against these forms and not its own.
+    pub(crate) when: When,
+}
+
+/// What must be so of a net for its watch to read against [`Guaranteed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum When {
+    /// Nothing but leakage holds the net.
+    Undriven,
+    /// No output pulls the net low.
+    NotPulledLow,
 }
 
 impl Guaranteed {
@@ -79,12 +90,17 @@ impl Guaranteed {
     ) -> Option<Box<Guaranteed>> {
         let (low, high) = threshold.guaranteed()?;
         let (rise, fall) = forms(low, high);
-        Some(Box::new(Guaranteed { rise, fall, net }))
+        Some(Box::new(Guaranteed {
+            rise,
+            fall,
+            net,
+            when: When::Undriven,
+        }))
     }
 }
 
-/// Which watches read against their guaranteed band, because only leakage holds their net.
-/// Empty when none do.
+/// Which watches read against their guaranteed band, because their net is as its
+/// [`When`] says. Empty when none do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Undriven(pub(crate) Vec<bool>);
 
@@ -129,6 +145,17 @@ impl Watch {
 
     /// High while something holds `net` at a level, and low while nothing but leakage does.
     pub(crate) fn driven(net: NetId) -> Watch {
+        Watch::low_when(net, When::Undriven)
+    }
+
+    /// High while an output pulls `net` low, itself or through the resistors between them, and
+    /// low otherwise. A net a part always joins to a rail reads low.
+    pub(crate) fn pulled_low(net: NetId) -> Watch {
+        Watch::low_when(net, When::NotPulledLow)
+    }
+
+    /// Low while `when` is so of `net`, and high otherwise.
+    fn low_when(net: NetId, when: When) -> Watch {
         let fixed = |value: f64| Signal {
             terms: Vec::new(),
             offset: -value,
@@ -138,6 +165,7 @@ impl Watch {
                 rise: fixed(-1.0),
                 fall: fixed(-1.0),
                 net,
+                when,
             })),
             ..Watch::comparator(fixed(1.0))
         }
@@ -225,12 +253,13 @@ impl Watches {
         )
     }
 
-    /// Each watch with a guaranteed band, by its index, with the net it reads.
-    pub(crate) fn guaranteed_nets(&self) -> impl Iterator<Item = (usize, NetId)> + '_ {
-        self.watches
-            .iter()
-            .enumerate()
-            .filter_map(|(k, watch)| Some((k, watch.guaranteed.as_ref()?.net)))
+    /// Each watch with a guaranteed band, by its index, with the net it reads and when it reads
+    /// against that band.
+    pub(crate) fn guaranteed_nets(&self) -> impl Iterator<Item = (usize, NetId, When)> + '_ {
+        self.watches.iter().enumerate().filter_map(|(k, watch)| {
+            let band = watch.guaranteed.as_ref()?;
+            Some((k, band.net, band.when))
+        })
     }
 
     /// How many watches there are.
@@ -492,6 +521,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_pulled_low_watch_says_when_it_reads_against_its_band() {
+        let watch = Watch::pulled_low(NetId::GROUND);
+        assert!(watch.level(&x(5.0), None, false));
+        assert!(!watch.level(&x(5.0), Some(true), true));
+        let watches = Watches::new(vec![vec![watch, Watch::driven(NetId::GROUND)]]);
+        let when: Vec<When> = watches.guaranteed_nets().map(|(_, _, when)| when).collect();
+        assert_eq!(when, [When::NotPulledLow, When::Undriven]);
+    }
+
     /// A typical part switching at 2.5 V inside a guaranteed 0.8 V to 3.5 V band. Undriven,
     /// a line at 2.6 V keeps the level it has, and reads past the band's edges only.
     #[test]
@@ -501,6 +540,7 @@ mod tests {
                 rise: above(3.5).rise,
                 fall: above(0.8).fall,
                 net: NetId::GROUND,
+                when: When::Undriven,
             })),
             ..above(2.5)
         };

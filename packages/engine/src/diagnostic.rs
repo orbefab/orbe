@@ -1547,6 +1547,12 @@ pub enum Diagnostic {
     /// input that records reach, such as a bus run as records, warns at the record whose level
     /// sits in the band, by the level the line settles to.
     ///
+    /// A `ws2812` reads a bit by the length of its high, and a slow line holds no level. Its `DIN`
+    /// also warns when a train's highs peak inside the band: one lasted 580 ns or more above
+    /// `VIL`, none reached `VIH` or settled within 0.4% of the supply for
+    /// 100 ns, and the line then rested low for 50 µs. `t_ps` and `volts` are
+    /// the highest peak's.
+    ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
     /// points in volts, and `reads`, the level the typical part reads, `high`, `low`, or
@@ -3382,6 +3388,8 @@ pub struct InputLevel {
     pub at: Time,
     /// Volt over the chip's ground.
     pub volts: f64,
+    /// Whether `volts` is the highest a train of pulses rose to, and not a level that held.
+    pub peak: bool,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -4780,6 +4788,12 @@ impl Diagnostic {
                         }
                         limit
                     });
+                if level.peak {
+                    return format!(
+                        "{pin} rose only to {volts} V at {}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further. orbe runs a typical part, switching near {rise} V rising and {fall} V falling",
+                        time(level.at.as_ps()),
+                    );
+                }
                 format!(
                     "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
                     time(level.at.as_ps()),

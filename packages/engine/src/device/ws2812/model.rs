@@ -21,7 +21,7 @@ use orbe_model::{
 
 /// Watch order: `DIN`, then the supply watch when the part sets `min_supply`: high once the supply
 /// rises to `min_supply`, low once it falls below [`RELEASE_FRACTION`] of it. The last watch, whether
-/// anything drives `DIN`, is the pulse engine's own.
+/// an output pulls `DIN` low, is the pulse engine's own.
 pub const WATCH_DIN: usize = 0;
 pub const WATCH_SUPPLY: usize = 1;
 
@@ -42,8 +42,9 @@ pub const LED_MAX: u16 = 1024;
 /// shortest high measured to read as a 1, on an SK6812. The others read up to 500 ns as a 0.
 /// Measurements: <https://cpldcpu.com/2016/03/09/the-sk6812-another-intelligent-rgb-led/>
 const T0H: std::ops::RangeInclusive<u64> = 150_000..=430_000;
-/// T1H, inclusive.
-const T1H: std::ops::RangeInclusive<u64> = 580_000..=1_000_000;
+/// T1H, inclusive. FastLED's `WS2812BV5` sends 575 ns on an ESP32, which stays out: every V5 sheet
+/// starts a 1 at 580 ns, and measured WS2812D and PD9823 pixels read up to 600 ns as a 0.
+pub(crate) const T1H: std::ops::RangeInclusive<u64> = 580_000..=1_000_000;
 
 /// It drives `DOUT` when the chain has one.
 pub(crate) const OUTPUTS: usize = 1;

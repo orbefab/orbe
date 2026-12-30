@@ -277,8 +277,36 @@ fn fastled_lights_its_pixels_bare_and_with_a_capacitor_on_their_line() {
     }
 }
 
+/// A high the pin itself starts is one the pixels see. A frame whose first bit begins as the
+/// floating pin turns on keeps every colour. A pin held high for 5 ms before the frame, driven or by
+/// its pull-up, is no bit, and the sketch hears of it.
+#[test]
+fn a_high_the_pin_starts_counts_whatever_the_pin_did_before() {
+    fn program() -> Vec<(&'static str, Vec<u8>)> {
+        let hex = "packages/engine/tests/firmware/pixel_first_high.hex";
+        vec![("firmware", std::fs::read(common::repo().join(hex)).unwrap())]
+    }
+    let board = Board(UNO, "usb-cable-b", "usb", program, ATMEGA328P, &[]);
+    let lines = [
+        ("first bit as the pin turns on", 0, vec![]),
+        ("5 ms high first", 1, vec!["chip.protocol"]),
+        ("5 ms on its pull-up first", 2, vec!["chip.protocol"]),
+    ];
+    for (name, choice, warns) in lines {
+        #[rustfmt::skip]
+        let case = Case { name, choice, parts: "m=neopixel-stick-8", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "", way: "", want: "", warns: "" };
+        let (netlist, mut session, _) = open(&case, &board, &catalog());
+        session.advance_to(Time::from_ps(100 * MS));
+        // Green comes first.
+        let lit = ["158,0,200"; 8].join(" ");
+        assert_eq!(shown(&netlist, &session), Some(lit), "{name}");
+        let codes: Vec<_> = (session.diagnostics().iter()).map(|w| w.code()).collect();
+        assert_eq!(codes, warns, "{name}");
+    }
+}
+
 /// 1 kohm and 2.2 nF take 2.2 us to charge, longer than a bit. A 5 V pin's bits run together, and
-/// a 3.3 V pin's never reach the level a pixel on 5 V reads as high.
+/// a 3.3 V pin's never reach the level a pixel on 5 V reads as high, which its data pin names.
 #[test]
 fn a_line_too_slow_for_any_pixel_shows_wrong_colors() {
     let case = Case {
@@ -301,7 +329,10 @@ fn a_line_too_slow_for_any_pixel_shows_wrong_colors() {
                 "{found:?}"
             );
         } else {
-            assert_eq!(found, [dark.as_str()]);
+            assert_eq!(
+                found,
+                [dark.as_str(), "warns chip.input_level@m__px1.pin.DIN"]
+            );
         }
     }
 }

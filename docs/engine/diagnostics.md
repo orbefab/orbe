@@ -477,6 +477,8 @@ A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` 
 
 Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft power-up, does not count. `t_ps` is the last sample at the held level, or the sample 10 ms into the hold. An input that records reach, such as a bus run as records, warns at the record whose level sits in the band, by the level the line settles to.
 
+A `ws2812` reads a bit by the length of its high, and a slow line holds no level. Its `DIN` also warns when a train's highs peak inside the band: one lasted 580 ns or more above `VIL`, none reached `VIH` or settled within 0.4% of the supply for 100 ns, and the line then rested low for 50 µs. `t_ps` and `volts` are the highest peak's.
+
 `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch points in volts, and `reads`, the level the typical part reads, `high`, `low`, or `unchanged` between its two switch points. Once per pin.
 
 ## net.slow_edge

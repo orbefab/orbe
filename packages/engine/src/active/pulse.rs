@@ -235,9 +235,9 @@ pub(crate) struct Pulse<D> {
     /// Watch index of the supply comparator, when the device has a minimum supply. Below it the
     /// port ignores edges and records and starts fresh when power returns.
     supply: Option<usize>,
-    /// Whether anything but leakage held the line at the last landing, when the part has that
-    /// watch, its last one. A line nothing holds reads low until something does.
-    driven: bool,
+    /// Whether an output pulled the line low at the last landing, when the part has that watch,
+    /// its last one.
+    pulled_low: bool,
     /// Whether the supply watch reads high. Always true when `supply` is `None`.
     powered: bool,
     /// Whether only another device's relay feeds the line, so its levels come in records and
@@ -262,7 +262,7 @@ impl<D: Device> Clone for Pulse<D> {
             low: self.low,
             relay: self.relay.clone(),
             supply: self.supply,
-            driven: self.driven,
+            pulled_low: self.pulled_low,
             powered: self.powered,
             linked: self.linked,
             heard: self.heard,
@@ -280,7 +280,7 @@ impl<D: Device> Clone for Pulse<D> {
         self.low = source.low;
         self.relay.clone_from(&source.relay);
         self.supply = source.supply;
-        self.driven = source.driven;
+        self.pulled_low = source.pulled_low;
         self.powered = source.powered;
         self.linked = source.linked;
         self.heard = source.heard;
@@ -299,7 +299,7 @@ impl<D: PulseTarget> Pulse<D> {
             low: false,
             relay: None,
             supply: None,
-            driven: false,
+            pulled_low: false,
             powered: true,
             linked: false,
             heard: false,
@@ -592,13 +592,13 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
 
     fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
         let watches = if self.supply.is_some() { 2 } else { 1 };
-        let driven = levels.get(watches).copied().unwrap_or(true);
+        let pulled_low = levels.get(watches).copied().unwrap_or(false);
         assert!(
             levels.len() <= watches + 1,
             "a pulse target watches one line"
         );
-        let taken_up = driven && !self.driven;
-        self.driven = driven;
+        let taken_low = pulled_low && !self.pulled_low;
+        self.pulled_low = pulled_low;
         self.undo = None;
         if let Some(watch) = self.supply {
             if !levels[watch] {
@@ -622,8 +622,15 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
             }
         }
         let level = if self.linked { self.heard } else { levels[0] };
-        // The line stood at this level before something drove it, so no edge starts it.
-        if taken_up && level != D::IDLE.level && matches!(self.line, Line::Rest { .. }) {
+        // A line nothing drives reads low inside the guaranteed band. When an output then pulls it
+        // low, what the wire still holds may read high until it drains. An output that pulls low
+        // starts no high, so no edge starts this one.
+        if taken_low
+            && level
+            && level != D::IDLE.level
+            && !self.linked
+            && matches!(self.line, Line::Rest { .. })
+        {
             self.line = Line::Held;
             self.idle_at = None;
         }

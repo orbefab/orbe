@@ -318,16 +318,45 @@ fn a_high_outside_both_windows_warns_once_and_drops_the_bit() {
 /// the pin pulls it down. The pixel saw that high all along, so its end is no pulse. The next high
 /// is one.
 #[test]
-fn a_high_the_wire_held_before_the_pin_drove_it_is_no_pulse() {
+fn a_high_a_floating_wire_held_when_the_pin_pulls_it_low_is_no_pulse() {
     let mut core = Core::new(1);
     core.input(Time::ZERO, &[false, false]);
     core.input(Time::from_ps(START), &[true, true]);
     core.input(Time::from_ps(START + 1_000), &[false, true]);
     assert_eq!(core.broke(), None);
-    core.input(Time::from_ps(START + 2_000), &[true, true]);
+    core.input(Time::from_ps(START + 2_000), &[true, false]);
     core.input(Time::from_ps(START + 3_000), &[false, true]);
     let fall = Time::from_ps(START + 3_000);
     assert_eq!(core.broke(), Some((ProtocolRule::Bit, fall)));
+}
+
+/// The line rests low while it floats, and its pin turns on high as the first bit of a frame.
+#[test]
+fn a_high_that_starts_as_the_pin_turns_on_is_a_bit() {
+    let mut core = Core::new(1);
+    core.input(Time::ZERO, &[false, false]);
+    let mut at = START;
+    for (level, width) in train(&[0x9E, 0x00, 0xC8], ZERO, ONE) {
+        core.input(Time::from_ps(at), &[level, !level]);
+        at += width;
+    }
+    core.run_until(Time::from_ps(at + 2 * RES));
+    assert_eq!(core.observed().pixels, vec![[0x9E, 0x00, 0xC8]]);
+    assert_eq!(core.broke(), None);
+}
+
+/// FastLED's `WS2812BV5` asks for 225 ns and 580 ns, and an ESP32's 25 ns ticks send 575 ns. No 1
+/// gets in, and the pixel says why.
+#[test]
+fn the_575_ns_ones_of_fastleds_v5_on_an_esp32_stay_out() {
+    let pulses = train(
+        &[0xFF, 0x00, 0x81],
+        (225_000, 1_000_000),
+        (575_000, 650_000),
+    );
+    let core = by_pin(1, &pulses);
+    assert_eq!(core.observed().pixels, vec![[0, 0, 0]]);
+    assert_eq!(core.broke().map(|(rule, _)| rule), Some(ProtocolRule::Bit));
 }
 
 #[test]
