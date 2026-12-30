@@ -43,9 +43,9 @@
       "source": { "estimate": { "note": "S8550 Vce(sat) slope at light bridge load (~5 mA)." } },
     },
     "current_limit": {
-      "value": 0.5,
+      "value": 0.05,
       "unit": "A",
-      "source": { "estimate": { "note": "S8550 SOT-23 collector current rating, 500 mA." } },
+      "source": { "estimate": { "note": "HX711 BASE drive limits S8550 pass current well below the transistor's 500 mA max; 50 mA feeds up to four 350 ohm bridges without tripping USB 500 mA inrush on power-up." } },
     },
     "quiescent_current": {
       "value": 0.0001,
