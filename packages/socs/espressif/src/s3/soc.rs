@@ -371,6 +371,12 @@ pub(crate) struct Soc {
     /// ticks that one run past the limit does not. Each such stamp is at or before the tick the
     /// cores reached, and every later access is at or after that tick, so it moves no access.
     latest: Tick,
+    /// The first tick after the last halt the run reported. The other core may still have a step on
+    /// that halt's tick, or before it when a refetch put the halt's store late. What the step
+    /// changes halts the run here at the soonest, so no two halts share a tick.
+    pub(crate) free: Tick,
+    /// A CPU cycle after each core's last store that changed a pad, the soonest its next one lands.
+    apart: [Tick; 2],
 }
 
 /// The step a core is in, as its bus sees it.
@@ -651,6 +657,8 @@ impl Soc {
             boots_again: false,
             steer: None,
             latest: Tick(0),
+            free: Tick(0),
+            apart: [Tick(0); 2],
         };
         soc.plain.insert(RTC_CNTL + OPTIONS0, 0);
         soc.plain.insert(RTC_CNTL + sleep::SDIO_CONF, 0);
@@ -3730,6 +3738,10 @@ impl Soc {
             self.rearmed |= self.usb.due(now) != usb_due;
             return Ok(());
         }
+        // The other core's late access can have stamped a tick past this store's cycle, and the next
+        // store's too. They still land a cycle apart, or a pulse between them would have no length.
+        let now = now.max(self.free).max(self.apart[step.core as usize]);
+        self.latest = now;
         self.settle_pwm(now);
         self.rmt.settle(now);
         // A UART store routes no pad to LEDC and moves no RMT event.
@@ -3755,6 +3767,7 @@ impl Soc {
         }
         if self.image() != before {
             self.changed = Some(now);
+            self.apart[step.core as usize] = Tick(now.0 + self.clock.source.cpu());
         }
         // A UART store moves no pad.
         if !uart {
@@ -4023,6 +4036,8 @@ const _: fn(Soc) = |soc| {
         steer: _,
         // `ran` stamps it as the steps would have.
         latest: _,
+        free: _,
+        apart: _,
     } = soc;
 };
 
