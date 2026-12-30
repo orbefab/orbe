@@ -1286,15 +1286,16 @@ An `ili9341` and a `gc9a01` have no `i`, `v`, or `p`, and drive no pin. `ratings
 
 `low_resistance` of 133.3 ohm is 0.4 V at 3 mA, a stated assumption for the open-drain low. `input_threshold` of 0.3 and 0.7 is a guess.
 
-Registers `0x01` to `0x06` and `0xA7` are the layout the open drivers read. No datasheet was in hand. The chip id byte below is the same kind of guess.
+Registers `0x01` to `0x06`, `0xA7` and `0xED` follow Hynitron's "CST816S register declaration" and the open drivers. The chip id byte below is still from the open drivers, since the register list names `ChipID @0xA7` without its value.
 
 - `0x01` is the gesture. It stays 0. The model has no gesture classifier.
 - `0x02` is the finger count, 1 while the finger is down and 0 while it is up.
 - `0x03` and `0x04` are X high and X low. `0x05` and `0x06` are Y high and Y low. Each coordinate is 12 bits, from 0 to 4095. The high register holds bits 11 to 8 in bits 3 to 0, and bits 7 to 4 stay 0. Event flags in those bits are not modelled.
-- `0xA7` is the chip id, `0xB4`. That byte is a guess: it is the byte those drivers expect for a CST816S, and no sheet was in hand.
+- `0xA7` is the chip id, `0xB4`. That byte is a guess: it is the byte those drivers expect for a CST816S, and the register list does not state the value.
+- `0xED` is `IrqPluseWidth`, the `INT` low-pulse width in 0.1 ms steps, range 1 to 200, default 10 (1 ms) (Hynitron "CST816S register declaration"). It reads `10` after power-on and after `RST` low, and reads back whatever byte a host wrote. When pulsing `INT`, values outside 1 to 200 clamp into that range (`0` gives 0.1 ms and values over 200 give 20 ms), since the register list does not say what they do.
 - Every other register reads 0 until a host writes it.
 
-The first data byte of a write sets the register pointer. Each later write byte stores at the pointer and then advances it by one, wrapping at 256. Each read byte returns the pointer and then advances it the same way. The advance is inferred from the burst those drivers read. A touch writes `0x01` to `0x06` and leaves the pointer. A finger up keeps the last X and Y and sets the finger count to 0. A host write can overwrite any of those bytes. `RST` low restores the chip id and clears the rest on that edge, and drops a touch that arrives while it is held. `INT` releases 1 ps later. `SDA` releases 300 ns later, whatever `SCL` reads. `INT` is released at rest. Each touch drives it low for 100 us, starting 1 ps after the touch. That width is a guess. A second touch during the pulse extends the one release.
+The first data byte of a write sets the register pointer. Each later write byte stores at the pointer and then advances it by one, wrapping at 256. Each read byte returns the pointer and then advances it the same way. The advance is inferred from the burst those drivers read. A touch writes `0x01` to `0x06` and leaves the pointer. A finger up keeps the last X and Y and sets the finger count to 0. A host write can overwrite any of those bytes. `RST` low restores the chip id and `0xED` (to 10) and clears the rest on that edge, and drops a touch that arrives while it is held. `INT` releases 1 ps later. `SDA` releases 300 ns later, whatever `SCL` reads. `INT` is released at rest. Each touch drives it low for `IrqPluseWidth` (`0xED`) times 0.1 ms (1 ms by default), starting 1 ps after the touch. A second touch during the pulse extends the one release.
 
 `touches` may be absent. Each event is one point, after t = 0 and at least 2000 ps after the previous event. `x` and `y` are integers from 0 to 4095. A point equal to the previous one is still an event. A session appends to this array the way it appends a serial send, as [engine.md](engine.md#sessions) says.
 
@@ -1324,7 +1325,7 @@ A transfer starts with a register address of two bytes, high first. Each byte re
 - A write of `ABh` to `D000h` says the host has read the report. The first byte reads `ABh` from then until the next report. Drivers that send it take that as no finger, so a sketch that asks more often than the chip scans sees the finger come and go.
 - `D105h` puts it to sleep. It then scans nothing, leaves `INT` released and takes `D109h` alone, with no acknowledge for any other byte. `D109h` wakes it, and it scans from then on. `RST` low or a lost supply ends the sleep too.
 
-The chip scans the glass every 10 ms. Each scan that finds the finger down makes a report and pulls `INT` low 1 ps later, for the `cst816`'s 100 us. The first scan after a lift makes one more, with the last point. A press that comes and goes between two scans is missed.
+The chip scans the glass every 10 ms. Each scan that finds the finger down makes a report and pulls `INT` low 1 ps later, for 1 ms (an estimate, taken from the sister CST816S's default `IrqPluseWidth`). The first scan after a lift makes one more, with the last point. A press that comes and goes between two scans is missed.
 
 `RST` low or a lost supply clears everything and releases `INT`. The chip answers on I2C 25 ms after `RST` rises or the supply is there. At 100 ms it pulls `INT` low once, with or without a finger, and scans from then on. So a sketch that reads when `INT` falls learns of a finger that lifted during the reset, and a finger that stayed on the glass is found again. The part runs once `VCC` is 2.8 V over `GND`, and stops below 2.52 V. `RST` has a pull-up of 50 kohm to `VCC` and may be left open.
 
@@ -2146,6 +2147,18 @@ The table gives them at the most of the pad's four drive strengths, and so do `o
 
 With `draw`, the chip draws the current of the row it stands in, at 3.3 V, as [esp32.md](esp32.md#its-supply-draw) says. Without it, the chip draws only what its pins pass.
 
+### Infrared receiver
+
+`kind` is `ir_receiver`, a 38 kHz infrared demodulator such as a TL1838 or VS1838B. Pins are `OUT`, `GND` and `VCC`. Every `ir_remote` in the netlist reaches every `ir_receiver` in it as room light (logical OR of all remotes' active marks), with no wire.
+
+`pull_up_resistance` (`ohm`), `output_resistance` (`ohm`), `quiescent_current` (`A`), `delay` (`s`, turn-on delay) and `pulse_stretch` (`s`, added mark width) follow their unit rules. When `V(VCC) - V(GND)` is above the supply gate (`supply_min`, 2.7 V default, with 10% turn-off hysteresis), `OUT` rests high through `pull_up_resistance` to `VCC` and pulls low through `output_resistance` to `GND` during each received burst (delayed by `delay` and stretched by `pulse_stretch`), drawing `quiescent_current` from `VCC` to `GND`. When unpowered, `OUT` is high impedance and draws no quiescent current. Its logic signal is `OUT`. `ratings` is optional with `supply_min`, `supply_max`, `supply_voltage`, `pin_margin` and `pin_current`.
+
+### Infrared remote
+
+`kind` is `ir_remote`, a self-powered NEC infrared remote control with no electrical pins (`pins` omitted or empty).
+
+`protocol` is `"nec"` and `address` is an 8-bit integer (`0` to `255`). `keys` is an optional scheduled list of `{ "t_ps", "code", "down" }` key-press events; a live session also sends `Setting::Event("key", ...)` with `{ "code", "down" }`. An optional `keymap` maps key names to `{ "code", "label" }` for scene tooling. Pressing a key emits a complete 108 ms NEC frame (9 ms mark, 4.5 ms space, 32 LSB-first bits, 562.5 us stop mark) even if released mid-frame, followed by repeat frames (9 ms mark, 2.25 ms space, 562.5 us stop) every 108 ms while held; holding two keys at once is inhibited until all keys are released.
+
 ### Blobs
 
 A blob is an input file the document names instead of holding, such as a firmware image. It is `{ "sha256", "bytes" }`. `sha256` is the file's SHA-256 as 64 lowercase hex digits, and `bytes` is its length, an unsigned integer. The document never holds a blob's contents.
@@ -2196,6 +2209,8 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
+| `ir_receiver` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `pin_current` | `VCC` and `OUT` voltage over `GND`, and `OUT` current, each named `#<part>.pin.<pin>` |
+| `ir_remote` | none | |
 | `sd_card` | optional `rail_margin`, `input_voltage`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |

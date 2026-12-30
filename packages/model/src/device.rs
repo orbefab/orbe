@@ -136,6 +136,16 @@ pub trait Device: State {
     fn sampling(&self) -> u32 {
         0
     }
+    /// Whether this device emits infrared light into the room.
+    const IR_EMITTER: bool = false;
+    /// Whether this device receives infrared light from the room.
+    const IR_RECEIVER: bool = false;
+    /// Whether this emitter's infrared carrier is on now.
+    fn ir_on(&self) -> bool {
+        false
+    }
+    /// The room's combined infrared light changed to `on` at `at`. Never changes drives directly.
+    fn ir_light(&mut self, _at: Time, _on: bool) {}
 }
 
 /// The settings a screen's glass needs against the ones the firmware sent.

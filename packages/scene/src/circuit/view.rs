@@ -102,6 +102,9 @@ pub struct PartData {
     /// `"mesh"` on a printed part, such as a case, that other parts sit inside.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fit: Option<&'static str>,
+    /// Child key name to printed label for an infrared remote.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub key_labels: BTreeMap<String, String>,
 }
 
 /// A node of the part's model that moves: it slides along `slide` or turns about `turn`.
@@ -429,6 +432,12 @@ impl Circuit<'_> {
                 .map(|h| h.strips.clone())
                 .unwrap_or_default(),
             fit: part.mech.fit.map(|_| "mesh"),
+            key_labels: tree["model"]["keymap"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, def)| Some((name.clone(), def["label"].as_str()?.to_string())))
+                .collect(),
         };
         (data, bytes)
     }

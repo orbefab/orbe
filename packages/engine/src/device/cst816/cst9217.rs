@@ -75,6 +75,10 @@ pub const START_PS: u64 = 100_000_000_000;
 /// nothing touches it is not modelled.
 pub const SCAN_PS: u64 = 10_000_000_000;
 
+/// How long `INT` stays low after the 1 ps fall. Neither the Sheet nor the public drivers give a
+/// width; an estimate, taking the sister CST816S's default `IrqPluseWidth` of 1 ms.
+pub const INT_PULSE_PS: u64 = 1_000_000_000;
+
 /// The first bytes of a report, and what they are: finger 0's id and event, X and Y bits 11 to
 /// 4, their bits 3 to 0, pressure, the finger count, and a fixed mark (CST3240 and CST328).
 const REPORT: u16 = 0xD000;
@@ -219,7 +223,7 @@ impl Cst9217 {
         ];
         self.unread = true;
         self.reported_down = down;
-        self.int.pulse(at);
+        self.int.pulse(at, INT_PULSE_PS);
         self.plan(at);
     }
 
@@ -297,7 +301,7 @@ impl Device for Cst9217 {
                 self.phase = Phase::Starting(on);
             } else {
                 self.phase = Phase::Running(at);
-                self.int.pulse(at);
+                self.int.pulse(at, INT_PULSE_PS);
                 self.plan(at);
             }
         }
