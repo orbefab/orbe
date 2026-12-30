@@ -2171,6 +2171,61 @@ impl Ratings {
         self.follow_rails(row, cores, states);
     }
 
+    /// What each rating reads on `row` with `cores` in force, `None` of one with something to
+    /// report, for [`Picked::of`].
+    pub(crate) fn reads(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+    ) -> Reads {
+        for gauge in &mut self.chips {
+            gauge.read(at, row, &cores[gauge.active], states);
+        }
+        let (families, mut step) = self.families_mut(at, None);
+        families.map(|family| family.reads(&mut step, row))
+    }
+
+    /// [`Self::sample_in`], or with `edge` [`Self::sample_restart`], of the ratings `picked`. The
+    /// others read the same and stay quiet from their last sample to their next one, which holds
+    /// back to it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sample_picked(
+        &mut self,
+        picked: &Picked,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+        actives: &Actives,
+        rows: Option<&mut dyn StepRows>,
+    ) {
+        for &k in &picked.gauges {
+            let gauge = &mut self.chips[k];
+            gauge.read(at, row, &cores[gauge.active], states);
+        }
+        self.decays.known.clear();
+        let edge = rows.is_none();
+        let inside = rows.map(|rows| Inside {
+            rows,
+            cores,
+            states,
+        });
+        let (families, mut step) = self.families_mut(at, inside);
+        step.actives = Some(actives);
+        for (family, picked) in families.into_iter().zip(&picked.families) {
+            family.sample_picked(picked, &mut step, row, edge);
+        }
+        let outside = step.outside;
+        self.follow(outside);
+        self.follow_rails(row, cores, states);
+        if !edge {
+            self.last = Some(at);
+            self.restarted = false;
+        }
+    }
+
     /// The highs a record put on a pin, judged by the pin's window.
     pub(crate) fn passed_highs(&mut self, highs: &active::PassedHighs) {
         if let Some(&k) = self.rated.get(&highs.pin) {
@@ -2667,6 +2722,48 @@ enum Through {
 /// How many families [`Ratings::families`] lists.
 const FAMILIES: usize = 6;
 
+/// What each rating of each family reads on a row, `None` of one with something to report.
+pub(crate) type Reads = [Vec<Option<[f64; 2]>>; FAMILIES];
+
+/// How far two readings may be apart and count as the same, as a share of the larger.
+const SAME_READING: f64 = 1e-6;
+
+/// The ratings that a circuit which moves between a few states has to sample.
+#[derive(Default)]
+pub(crate) struct Picked {
+    families: [Vec<usize>; FAMILIES],
+    /// The gauges they read.
+    gauges: Vec<usize>,
+}
+
+impl Picked {
+    /// Each rating of `ratings` that has something to report, or does not read the same, in one
+    /// of the states whose readings are `states`.
+    pub(crate) fn of(ratings: &Ratings, states: &[&Reads]) -> Picked {
+        let same = |(a, b): (&f64, &f64)| (a - b).abs() <= SAME_READING * a.abs().max(b.abs());
+        let families = std::array::from_fn(|family| {
+            let read = |state: &Reads, k: usize| state[family][k];
+            let idle = |k: usize| match read(states[0], k) {
+                Some(first) => (states.iter())
+                    .all(|state| read(state, k).is_some_and(|it| it.iter().zip(&first).all(same))),
+                None => false,
+            };
+            let all = 0..states[0][family].len();
+            all.filter(|&k| !idle(k)).collect::<Vec<usize>>()
+        });
+        // The watches are the first family.
+        let mut gauges: Vec<usize> = (families[0].iter())
+            .filter_map(|&k| match ratings.watches[k].read {
+                Read::Gauge { gauge, .. } => Some(gauge),
+                _ => None,
+            })
+            .collect();
+        gauges.sort_unstable();
+        gauges.dedup();
+        Picked { families, gauges }
+    }
+}
+
 /// What one sample's families read besides the row.
 struct Step<'a> {
     at: Time,
@@ -2800,6 +2897,10 @@ trait Rated {
     /// changes nothing.
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
 
+    /// What it reads on `row`: its quantity, and what its limit is taken from. Not a number where
+    /// it would have something to report if the row stood.
+    fn reads(&self, step: &mut Step, row: &[Finite]) -> [f64; 2];
+
     /// The code of the warning it raises, and the ref that warning is about.
     fn subject(&self) -> (&'static str, Ref);
 }
@@ -2809,6 +2910,10 @@ trait Family {
     fn sample(&mut self, step: &mut Step, row: &[Finite]);
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]);
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
+    /// [`Rated::reads`] of each that is quiet.
+    fn reads(&self, step: &mut Step, row: &[Finite]) -> Vec<Option<[f64; 2]>>;
+    /// `sample`, or with `edge` `sample_restart`, of the ones `picked` lists.
+    fn sample_picked(&mut self, picked: &[usize], step: &mut Step, row: &[Finite], edge: bool);
     fn subjects(&self) -> Vec<(&'static str, Ref)>;
     #[cfg(test)]
     fn len(&self) -> usize;
@@ -2829,6 +2934,20 @@ impl<T: Rated> Family for Vec<T> {
 
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
         self.iter().all(|rated| rated.quiet(step, row))
+    }
+
+    fn reads(&self, step: &mut Step, row: &[Finite]) -> Vec<Option<[f64; 2]>> {
+        let quiet = |rated: &T| rated.quiet(step, row).then(|| rated.reads(step, row));
+        self.iter().map(quiet).collect()
+    }
+
+    fn sample_picked(&mut self, picked: &[usize], step: &mut Step, row: &[Finite], edge: bool) {
+        for &k in picked {
+            match edge {
+                true => self[k].sample_restart(step, row),
+                false => self[k].sample(step, row),
+            }
+        }
     }
 
     fn subjects(&self) -> Vec<(&'static str, Ref)> {
@@ -3055,6 +3174,14 @@ impl Rated for Watch {
         let reading = self.read(step, row);
         let early = self.heat.as_ref().is_some_and(|heat| heat.recent.is_some());
         !reading.over && !(early && reading.sample_over)
+    }
+
+    fn reads(&self, step: &mut Step, row: &[Finite]) -> [f64; 2] {
+        let sample = magnitude(self, step, row);
+        match exceeds_rounded(sample, self.limit_rounded) {
+            true => [f64::NAN; 2],
+            false => [sample, 0.0],
+        }
     }
 }
 
@@ -3438,6 +3565,11 @@ impl Rated for Window {
         let idle = self.excursion.is_none() && self.spell.is_none() && !self.waits;
         idle && !over()
     }
+
+    fn reads(&self, step: &mut Step, row: &[Finite]) -> [f64; 2] {
+        let reading = self.read(row, step.contacts);
+        [reading.v, reading.high.unwrap_or(0.0)]
+    }
 }
 
 impl Rated for SupplyWatch {
@@ -3525,6 +3657,10 @@ impl Rated for SupplyWatch {
 
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && self.episode.is_none() && self.read(row).1 != SupplyBand::Low
+    }
+
+    fn reads(&self, _: &mut Step, row: &[Finite]) -> [f64; 2] {
+        [self.read(row).0, 0.0]
     }
 }
 
@@ -3688,6 +3824,11 @@ impl Rated for RegulatorLimit {
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && !self.read(row).clamped
     }
+
+    fn reads(&self, _: &mut Step, row: &[Finite]) -> [f64; 2] {
+        let clamp = self.read(row);
+        [clamp.vo, clamp.current]
+    }
 }
 
 impl CoilDrive {
@@ -3799,6 +3940,10 @@ impl Rated for CoilDrive {
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && !self.judges(row[self.column].get().abs())
     }
+
+    fn reads(&self, _: &mut Step, row: &[Finite]) -> [f64; 2] {
+        [row[self.column].get(), 0.0]
+    }
 }
 
 impl SupplyCeiling {
@@ -3904,6 +4049,10 @@ impl Rated for SupplyCeiling {
 
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && !self.read(row).1
+    }
+
+    fn reads(&self, _: &mut Step, row: &[Finite]) -> [f64; 2] {
+        [self.read(row).0, 0.0]
     }
 }
 

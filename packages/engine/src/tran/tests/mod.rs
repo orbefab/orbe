@@ -24,6 +24,7 @@ mod predict;
 mod pulse;
 mod quadrature_encoder;
 mod radio;
+mod repeat;
 mod replay;
 #[cfg(debug_assertions)]
 mod rounding;

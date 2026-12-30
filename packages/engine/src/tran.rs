@@ -230,6 +230,14 @@ impl Record {
         self.accept(probes, span.to.at, &span.to.row)
     }
 
+    /// The rows of a step from `from` to `at` over which `row` stands, then the step.
+    pub(crate) fn stood(&mut self, from: Time, at: Time, row: &[Finite]) -> Result<(), Diagnostic> {
+        for probe_at in self.rows.rows_in(self.transient, from, at) {
+            self.trace.push(probe_at, row);
+        }
+        self.accept(Vec::new(), at, row)
+    }
+
     /// The restart solve's `row` at an edge at `at`, the step just landed, which reads the state
     /// just after the edge. It folds into the interval open since the last row. When the step
     /// at `at` is a row, that interval starts at it, since the row holds the state before the

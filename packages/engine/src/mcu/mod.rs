@@ -641,6 +641,42 @@ impl Mcu {
         each!(self, host => host.settle_held(at, until))
     }
 
+    /// Whether its supply draws for lines it holds as records.
+    pub(crate) fn holds(&self) -> bool {
+        each!(self, host => host.held.is_some())
+    }
+
+    /// Has its supply draw `shares` until [`Self::let_go`].
+    pub(crate) fn hold(&mut self, shares: [f64; 2]) {
+        each!(self, host => {
+            if let Some(held) = &mut host.held {
+                (held.shares, held.end) = (shares, Time::from_ps(u64::MAX));
+            }
+        })
+    }
+
+    /// Ends a [`Self::hold`], so the commit at `at` settles its draw as one at a stop does.
+    pub(crate) fn let_go(&mut self, at: Time) {
+        each!(self, host => {
+            if let Some(held) = &mut host.held {
+                (held.end, held.stopped) = (at, at);
+            }
+        })
+    }
+
+    /// Whether a commit at `at` keeps what its supply draws for the lines it holds: it draws for
+    /// none, [`Self::hold`] set the draw, or its lines run as no records.
+    pub(crate) fn keeps_held(&self, at: Time) -> bool {
+        each!(self, host => host.held.is_none_or(|held| {
+            at < held.end || held.shares == [0.0; 2] && !host.mcu.runs_held()
+        }))
+    }
+
+    /// [`orbe_mcu::Mcu::held_shares`].
+    pub(crate) fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
+        each!(self, host => host.mcu.held_shares(from, to))
+    }
+
     #[inline]
     pub(crate) fn lows(&self) -> [f64; 2] {
         each!(self, host => host.lows)
