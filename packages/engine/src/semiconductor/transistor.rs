@@ -398,9 +398,7 @@ fn mos_capacitors(mosfet: &Mosfet) -> [OwnedCapacitor; 3] {
     ]
 }
 
-/// Writes the n-frame `vgs` and `vds` through, and checks the n-frame drain current.
-///
-/// A `pmos` stores `-(Vg - Vs)` and `-(Vd - Vs)`. No limiter. A pass that rebuilt `vds` as
+/// Writes the n-frame `vgs` and `vds` through, without checking the drain current.
 #[inline]
 pub(crate) fn mos_linearise(
     mosfet: &Mosfet,
@@ -414,6 +412,9 @@ pub(crate) fn mos_linearise(
     next[VDS] = sign * (probe.v(mosfet.pins[0]) - vs);
 }
 
+/// Writes the n-frame `vgs` and `vds` through, and checks the n-frame drain current.
+///
+/// A `pmos` stores `-(Vg - Vs)` and `-(Vd - Vs)`. No limiter. A pass that rebuilt `vds` as
 /// `vgs - vgd` moved the last bit and never converged. A body diode off its knee's slope counts
 /// as limited.
 pub(crate) fn mos_update(
