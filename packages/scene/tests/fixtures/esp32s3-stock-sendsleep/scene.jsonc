@@ -1,0 +1,49 @@
+// Sends to a 74HC595 and to eight pixels behind a level shifter, sleeps deeply in the middle of a
+// longer SPI transfer or restarts after it, and sends again at each start.
+// The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/sendsleep.
+{
+  "format": 4,
+  "parts": {
+    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+    "usb": { "type": "usb-cable-micro-b" },
+    "shift": { "type": "hc595-dip16" },
+    "level": { "type": "ahct125-dip14" },
+    "stick": { "type": "neopixel-stick-8" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "10k" },
+    "r3": { "type": "resistor-axial", "resistance": "10k" },
+    "r4": { "type": "resistor-axial", "resistance": "10k" }
+  },
+  "wires": [
+    ["board.GPIO12", "shift.SRCLK"],
+    ["board.GPIO11", "shift.SER"],
+    ["board.GPIO10", "shift.RCLK"],
+    ["board.3V3", "shift.VCC"],
+    ["board.3V3", "shift.SRCLR"],
+    ["board.GND", "shift.GND"],
+    ["board.GND", "shift.OE"],
+    ["board.GPIO4", "level.A1"],
+    ["level.Y1", "stick.DIN"],
+    ["board.5V", "level.VCC"],
+    ["board.GND", "level.GND"],
+    ["board.GND", "level.OE1"],
+    ["board.GND", "level.OE2"],
+    ["board.GND", "level.OE3"],
+    ["board.GND", "level.OE4"],
+    ["board.GND", "level.A2"],
+    ["board.GND", "level.A3"],
+    ["board.GND", "level.A4"],
+    ["board.5V", "stick.5V"],
+    ["board.GND", "stick.GND"],
+    ["board.GPIO12", "r1.a"],
+    ["r1.b", "board.GND"],
+    ["board.GPIO11", "r2.a"],
+    ["r2.b", "board.GND"],
+    ["board.GPIO10", "r3.a"],
+    ["r3.b", "board.GND"],
+    ["board.GPIO4", "r4.a"],
+    ["r4.b", "board.GND"]
+  ],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

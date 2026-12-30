@@ -7,11 +7,13 @@ mod ahead;
 mod built_for;
 mod crypto;
 pub mod esp32;
+mod holds;
 mod host;
 #[cfg(test)]
 mod program;
 mod running;
 pub mod s3;
+mod shift;
 mod sleep;
 
 pub use built_for::built_for;

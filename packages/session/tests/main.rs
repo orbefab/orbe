@@ -10,6 +10,7 @@ mod catalog_roles;
 mod chip_time;
 mod currents;
 mod declared_inputs;
+mod ds3231;
 mod edges;
 mod esp32s3;
 mod esp32s3_devkit;

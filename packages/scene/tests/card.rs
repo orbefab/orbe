@@ -843,6 +843,7 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
             "supply_current",
         ],
     ),
+    ("ds3231", &["supply_voltage", "pin_margin"]),
     ("mpu6050", &["supply_voltage", "pin_margin"]),
     ("nmos", FET_LIMITS),
     ("npn", BJT_LIMITS),

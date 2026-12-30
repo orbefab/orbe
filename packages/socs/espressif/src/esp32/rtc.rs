@@ -36,7 +36,7 @@ use super::timers::{FAST_HZ, WDT_KEY};
 use super::watchdog::{Act, Watchdog};
 use crate::s3::clock::{TICK_HZ, XTAL};
 use crate::s3::{CoreId, Tick};
-use crate::sleep::Sleeping;
+use crate::sleep::{EXT0, EXT1, GPIO, Sleeping, TIMER};
 
 pub(crate) const BASE: u32 = 0x3ff4_8000;
 
@@ -72,13 +72,9 @@ const EXT_WAKEUP1_STATUS: u32 = 0xd0;
 const BROWN_OUT: u32 = 0xd4;
 
 /// `RTC_CNTL_WAKEUP_ENA` and `RTC_CNTL_WAKEUP_CAUSE`, 11 bits each, with a bit for each source:
-/// `RTC_EXT0_TRIG_EN` and its fellows, `components/esp_hw_support/port/esp32/include/soc/rtc.h`.
+/// those of [`crate::sleep`], `components/esp_hw_support/port/esp32/include/soc/rtc.h`.
 const WAKEUP_ENA_SHIFT: u32 = 11;
 const WAKEUP_CAUSE: u32 = 0x7ff;
-pub(crate) const EXT0: u32 = 1 << 0;
-pub(crate) const EXT1: u32 = 1 << 1;
-pub(crate) const GPIO: u32 = 1 << 2;
-pub(crate) const TIMER: u32 = 1 << 3;
 /// The sources no model has.
 const OTHER_SOURCES: [(u32, &str); 6] = [
     (1 << 4, "a wake from sleep by SDIO"),
@@ -441,7 +437,7 @@ impl Rtc {
         let least = field(timer5, 8, 8) * SLOW;
         let timer = self.wakeup >> WAKEUP_ENA_SHIFT & TIMER != 0;
         let alarm = self.alarm().filter(|_| timer);
-        Sleeping::new(deep, now, least, alarm, waits * SLOW)
+        Sleeping::new(deep, now, least, alarm, waits)
     }
 
     /// Notes the pads that are up as `ext1` is, as one wakes the chip.
@@ -585,6 +581,11 @@ impl Rtc {
     }
 }
 
+/// The tick the chip in `asleep` runs again, when something wakes it at `at`.
+pub(crate) fn runs(asleep: &Sleeping, at: Tick) -> Tick {
+    Tick(at.0 + asleep.takes * SLOW)
+}
+
 /// The place in [`Rtc::waits`] of the register at `offset`.
 fn wait(offset: u32) -> usize {
     match offset {
@@ -702,11 +703,11 @@ mod tests {
         let ends = |rtc: &Rtc, deep| {
             let mut asleep = rtc.sleep(from, deep);
             assert_eq!(asleep.next(), Next::Look(Tick(1128 * SLOW)));
-            asleep.look(Tick(1128 * SLOW), 0);
+            asleep.look(Tick(1128 * SLOW), 0, runs(&asleep, Tick(1128 * SLOW)));
             assert_eq!(asleep.next(), Next::Look(Tick(5000 * SLOW)));
             assert_eq!(rtc.up(Tick(5000 * SLOW - 1), &Pins::new()), 0);
             let up = rtc.up(Tick(5000 * SLOW), &Pins::new());
-            asleep.look(Tick(5000 * SLOW), up);
+            asleep.look(Tick(5000 * SLOW), up, runs(&asleep, Tick(5000 * SLOW)));
             asleep.next()
         };
         let forced = rtc.options0 & XTL_FORCE_PU != 0;

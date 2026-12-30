@@ -3041,8 +3041,8 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                     out.push(
                         Code::Param,
                         unit.span,
-                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s and 1",
-                        "use one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s or 1".into(),
+                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s, date and 1",
+                        "use one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s, date or 1".into(),
                     );
                     continue;
                 };
@@ -3946,7 +3946,7 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
 const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
 
 /// The keys of an engine kind that have not launched, which only a preview build takes.
-const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("dc_motor", "gear_ratio")];
+const UNLAUNCHED_KEYS: &[(&str, &str)] = &[("dc_motor", "gear_ratio"), ("esp32s3", "flash_size")];
 
 /// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
 fn kinds_near(word: &str) -> Vec<&'static str> {
@@ -3960,7 +3960,7 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
 }
 
 /// The engine kinds other than screens that have not launched.
-const UNLAUNCHED_KINDS: &[&str] = &["h_bridge"];
+const UNLAUNCHED_KINDS: &[&str] = &["h_bridge", "cst9217", "qmi8658", "axp2101"];
 
 /// Whether `kind` has not launched, one of [`UNLAUNCHED_KINDS`] or a screen `SCREEN_KINDS`
 /// lacks, which only a preview build takes.

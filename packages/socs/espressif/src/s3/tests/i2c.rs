@@ -16,6 +16,8 @@ const TO: u32 = 0x0c;
 const FIFO_CONF: u32 = 0x18;
 const DATA: u32 = 0x1c;
 const INT_RAW: u32 = 0x20;
+/// Set while the TX FIFO holds fewer bytes than its threshold, 4 at reset.
+const TXFIFO_WM: u32 = 1 << 1;
 const INT_CLR: u32 = 0x24;
 const INT_ENA: u32 = 0x28;
 const SDA_HOLD: u32 = 0x30;
@@ -1472,11 +1474,17 @@ fn a_read_past_the_fifo_runs_on_across_an_end() {
         fall = read(&mut wire, fall, k == 7);
     }
     assert_eq!(edges, wire.stop(fall));
+    let pointers = |chip: &mut Esp32s3| {
+        let soc = &mut chip.soc;
+        soc.i2c[0].read(Tick(0), 0x14, &mut soc.gpio)
+    };
+    assert_eq!(pointers(&mut chip), None, "I2C_FIFO_ST with 8 bytes queued");
     for k in 32..40 {
         assert_eq!(word(&mut chip, DATA), u32::from(sent(k)), "byte {k}");
         chip.soc.i2c[0].take();
     }
     assert_eq!(word(&mut chip, SR) >> 8 & 0x3f, 0, "the FIFO is empty");
+    assert_eq!(pointers(&mut chip), Some(0));
     assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, TRANS_COMPLETE);
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
 }
@@ -2265,13 +2273,13 @@ fn a_bus_clear_frees_a_target_held_in_a_byte_before_the_next_transfer() {
     );
     assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES - 1);
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
-    assert_eq!(word(&mut chip, INT_RAW), 0);
+    assert_eq!(word(&mut chip, INT_RAW), TXFIFO_WM);
 
     let run = |step| {
         let mut chip = make(true);
         // The ACK of the byte is the 18th rise.
         let edges = play(&mut chip, through, step, |rises| rises < 5 || rises == 18).unwrap();
-        assert_eq!(word(&mut chip, INT_RAW), TRANS_COMPLETE);
+        assert_eq!(word(&mut chip, INT_RAW), TRANS_COMPLETE | TXFIFO_WM);
         edges
     };
     let edges = run(through);
@@ -2317,7 +2325,7 @@ fn a_bus_clear_on_a_dead_scl_ends_and_a_reset_cuts_it_short() {
     assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES);
     assert_eq!(step(&mut chip, Tick(deadline.0 + c(1).0)), None);
     assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES - 1);
-    assert_eq!(word(&mut chip, INT_RAW), SCL_ST_TO);
+    assert_eq!(word(&mut chip, INT_RAW), SCL_ST_TO | TXFIFO_WM);
 
     // A `CONF_UPGATE` that takes the bit clear ends them too.
     let mut stopped = cut.clone();
@@ -2486,7 +2494,7 @@ fn a_start_over_a_held_sda_is_none_on_a_bus_of_records() {
     let third = ACK_HIGH + 3 * CLOCK;
     let (ops, int_raw) = next(third, &[0xed], &commands);
     assert_eq!(ops, [MasterAck(false), Stop]);
-    assert_eq!(int_raw, NACK);
+    assert_eq!(int_raw, NACK | TXFIFO_WM);
 }
 
 /// Plain pins neither show what a target on a bus of records does nor reach it. So taking them
@@ -2705,4 +2713,23 @@ fn a_transfer_that_loses_its_supply_goes_on_on_the_pads() {
         assert!(!low(&chip, SDA_PAD) && !low(&chip, SCL_PAD));
         assert_eq!(word(&mut chip, INT_RAW) & NACK, 0);
     }
+}
+
+/// Each watermark sets where its FIFO goes past the threshold and stays set until `I2C_INT_CLR`
+/// clears it. A clear while the FIFO is still past it sets it again.
+#[test]
+fn a_fifo_watermark_stays_until_it_is_cleared() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    clock_on(&mut chip);
+    let raw = |chip: &mut Esp32s3| word(chip, INT_RAW) & (TXFIFO_WM | 1);
+    // The TX threshold is 4 at reset.
+    assert_eq!(raw(&mut chip), TXFIFO_WM);
+    poke(&mut chip, INT_CLR, TXFIFO_WM);
+    assert_eq!(raw(&mut chip), TXFIFO_WM, "the FIFO is still empty");
+    for byte in 0..4 {
+        poke(&mut chip, DATA, byte);
+    }
+    assert_eq!(raw(&mut chip), TXFIFO_WM, "full enough, and not cleared");
+    poke(&mut chip, INT_CLR, TXFIFO_WM);
+    assert_eq!(raw(&mut chip), 0);
 }

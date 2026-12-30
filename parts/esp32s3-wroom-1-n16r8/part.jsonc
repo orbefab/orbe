@@ -135,6 +135,5 @@
     { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters. This one runs from a fixed 40 MHz clock without them." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." }
   ]
 }

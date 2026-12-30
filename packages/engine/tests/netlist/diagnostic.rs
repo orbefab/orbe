@@ -176,6 +176,7 @@ fn samples() -> Vec<Diagnostic> {
             pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
             volts: 3.3,
+            peak: false,
             low: 0.8,
             high: 3.5,
             fall: 1.65,
@@ -449,7 +450,6 @@ fn other_samples() -> Vec<Diagnostic> {
             app: true,
             symbol: None,
         },
-        Diagnostic::ChipPowerOnRestart { part: u1(), at },
         Diagnostic::ChipUnmappedLoad {
             part: u1(),
             at,
@@ -1135,18 +1135,6 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 put the chip to sleep at 0x00000010, which the model does not run, at 5 ps"
     );
     assert_eq!(data["peripheral"], "RTC_CNTL");
-    let (message, data) = chip_json(setting(Setting::Register("pin_hold"), "RTC_CNTL"));
-    assert_eq!(
-        message,
-        "#u1 enabled pin hold (gpio_hold_en) at 0x00000010, which the model does not run, at 5 ps"
-    );
-    assert_eq!(
-        (&data["peripheral"], &data["setting"]),
-        (
-            &serde_json::json!("RTC_CNTL"),
-            &serde_json::json!("pin_hold")
-        )
-    );
     let (message, data) = chip_json(setting(Setting::Register("flash_quad_pin"), "GPIO9"));
     assert_eq!(
         message,
@@ -1199,16 +1187,6 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 came out of reset with its strapping pin GPIO0 low, so it waits for a download over serial in place of starting the program in its flash, at 5 ps"
     );
     assert_eq!(data, serde_json::json!({ "level": "low", "pin": "GPIO0" }));
-
-    let (message, data) = chip_json(Diagnostic::ChipPowerOnRestart {
-        part: part("u1"),
-        at,
-    });
-    assert_eq!(
-        message,
-        "#u1 supply returned at 5 ps; power-on restart of the ESP32-S3 is not simulated yet"
-    );
-    assert_eq!(data, serde_json::json!({}));
 
     let crash = |kind, app, pc, symbol: Option<&str>, times| {
         chip_json(Diagnostic::ChipCrashed {

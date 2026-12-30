@@ -105,6 +105,14 @@ void loop() {
       esp_sleep_enable_gpio_wakeup();
       light();
       break;
+    // Holds the wake pins before the sleep is set up, as ESPHome does.
+    case 'k':
+      for (int pin : {4, 18, 33}) {
+        pinMode(pin, INPUT);
+        gpio_hold_en(gpio_num_t(pin));
+      }
+      break;
+    case 'v': Serial.printf("GPIO33 %d\n", digitalRead(33)); break;
     case 'E': esp_sleep_enable_ext0_wakeup(GPIO_NUM_33, 1); light(); break;
     case 'X': esp_sleep_enable_ext1_wakeup(BIT64(33), ESP_EXT1_WAKEUP_ANY_HIGH); light(); break;
     case 'R':

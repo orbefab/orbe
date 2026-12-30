@@ -16,7 +16,7 @@
 //! the other RTC functions of a pad, which are the DAC, touch and the ULP's I2C, and the settings a
 //! pad may switch to for a sleep.
 //!
-//! A hold keeps what the pad does and whether its inputs are on as they are, whatever a register
+//! A hold keeps what the pad does and whether its input is on as they are, whatever a register
 //! or a reset then says, until it ends. Each RTC pad has a bit of its own in RTC_IO and one in
 //! `RTC_CNTL_HOLD_FORCE_REG`, and each other pad one in `RTC_IO_DIG_PAD_HOLD_REG`.
 //!
@@ -51,6 +51,7 @@
 
 use super::blocks::Refused;
 use super::{i2c, spi};
+use crate::holds::{Frozen, Held};
 use crate::s3::{PadDrive, Tick};
 
 pub(crate) const GPIO: u32 = 0x3ff4_4000;
@@ -372,23 +373,6 @@ pub(crate) fn pads(mut bits: u64) -> impl Iterator<Item = usize> {
     })
 }
 
-/// What a pad does while a hold keeps it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Frozen {
-    drive: PadDrive,
-    weaker: u8,
-    /// Whether GPIO has the pad with its input on, and whether the RTC has.
-    inputs: [bool; 2],
-}
-
-impl Frozen {
-    const NONE: Frozen = Frozen {
-        drive: PadDrive::Off,
-        weaker: 0,
-        inputs: [false; 2],
-    };
-}
-
 /// The holds that RTC_CNTL sets for the pads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Holds {
@@ -422,9 +406,7 @@ pub(crate) struct Pins {
     holds: Holds,
     /// Whether all the pads without an RTC side are held, for the length of a deep sleep.
     auto_hold: bool,
-    /// The pads a hold keeps, and what each does.
-    held: u64,
-    frozen: [Frozen; PADS],
+    held: Held<PADS>,
     /// In a deep sleep, the pads whose side has its power.
     powered: Option<u64>,
     pin: [u32; PADS],
@@ -479,8 +461,7 @@ impl Pins {
                 digital_off: true,
             },
             auto_hold: false,
-            held: 0,
-            frozen: [Frozen::NONE; PADS],
+            held: Held::none(),
             powered: None,
             pin: [0; PADS],
             enabled: [0; 2],
@@ -530,7 +511,7 @@ impl Pins {
             self.ext_wakeup0 = old.ext_wakeup0;
             self.holds = old.holds;
             self.auto_hold = old.auto_hold;
-            (self.held, self.frozen) = (old.held, old.frozen);
+            self.held = old.held;
             self.powered = old.powered;
         }
         self.refresh(ALL);
@@ -559,6 +540,12 @@ impl Pins {
     /// The pads given to a peripheral output.
     pub(crate) fn route(&self, signal: u8) -> u64 {
         self.routes[usize::from(signal)]
+    }
+
+    /// Whether a pad puts out peripheral output `signal`. One that is held or that the RTC has does
+    /// not.
+    pub(crate) fn carried(&self, signal: u8) -> bool {
+        pads(self.route(signal)).any(|pad| self.output(pad).is_some())
     }
 
     /// Takes the peripheral output `pad` is given to, whether its output is on or not.
@@ -702,8 +689,9 @@ impl Pins {
         let sel = self.in_sel[usize::from(signal)];
         match sel & IN_SEL {
             _ if sel & SIG_IN_SEL == 0 => {
-                let pad = SPI_MISO.iter().find(|given| given.1 == signal);
-                let pad = pad.filter(|given| self.spi_signal(&SPI_MISO, given.0).is_some());
+                let mut direct = SPI_MISO.iter().chain(&SPI_PADS);
+                let pad = direct.find(|given| given.1 == signal);
+                let pad = pad.filter(|given| self.function(given.0) == SPI_FUNCTION);
                 pad.map(|given| given.0).ok_or(false)
             }
             IN_HIGH => Err(true),
@@ -797,7 +785,7 @@ impl Pins {
 
     /// Whether GPIO has no say in what `pad` does: a hold, the RTC or a deep sleep has it.
     fn is_away(&self, pad: usize) -> bool {
-        (self.held | self.rtc_has) >> pad & 1 != 0 || self.powered.is_some()
+        (self.held.pads() | self.rtc_has) >> pad & 1 != 0 || self.powered.is_some()
     }
 
     /// The level the output GPIO or IO_MUX gives the pad, while that is on.
@@ -829,8 +817,8 @@ impl Pins {
     /// How many times the pad's strength is halved from the strongest, 0 while it does not drive.
     pub(crate) fn weaker(&self, pad: u8) -> u8 {
         let pad = usize::from(pad);
-        if self.held >> pad & 1 != 0 {
-            return self.frozen[pad].weaker;
+        if let Some(frozen) = self.held.get(pad) {
+            return frozen.weaker;
         }
         if !matches!(self.drives[pad], PadDrive::High | PadDrive::Low) {
             return 0;
@@ -840,8 +828,8 @@ impl Pins {
     }
 
     fn driven(&self, pad: usize) -> PadDrive {
-        if self.held >> pad & 1 != 0 {
-            return self.frozen[pad].drive;
+        if let Some(frozen) = self.held.get(pad) {
+            return frozen.drive;
         }
         if self.powered.is_some_and(|powered| powered >> pad & 1 == 0) {
             return PadDrive::Off;
@@ -867,8 +855,8 @@ impl Pins {
 
     /// Whether GPIO has the pad with its input on, and whether the RTC has.
     fn listens(&self, pad: usize) -> [bool; 2] {
-        if self.held >> pad & 1 != 0 {
-            return self.frozen[pad].inputs;
+        if let Some(frozen) = self.held.get(pad) {
+            return [frozen.input; 2];
         }
         let gpio = self.mux[pad] & FUN_IE != 0 && self.rtc_has >> pad & 1 == 0;
         [gpio, self.rtc_reads >> pad & 1 != 0]
@@ -903,15 +891,13 @@ impl Pins {
             }
             held &= ALL;
         }
-        for pad in pads(held & !self.held) {
-            self.frozen[pad] = Frozen {
-                drive: self.drives[pad],
-                weaker: self.weaker(pad as u8),
-                inputs: self.listens(pad),
-            };
-        }
-        let changed = held ^ self.held;
-        self.held = held;
+        let mut kept = std::mem::replace(&mut self.held, Held::none());
+        let changed = kept.hold(held, |pad| Frozen {
+            drive: self.drives[pad],
+            weaker: self.weaker(pad as u8),
+            input: self.listens(pad) != [false; 2],
+        });
+        self.held = kept;
         changed
     }
 
@@ -936,7 +922,7 @@ impl Pins {
     pub(crate) fn wake(&mut self) {
         self.auto_hold = false;
         self.powered = None;
-        self.refresh(ALL & !self.held);
+        self.refresh(ALL & !self.held.pads());
         let changed = self.follow_holds();
         self.refresh(changed);
     }
@@ -1613,6 +1599,24 @@ mod tests {
         assert_eq!(pins.drive(4), PadDrive::PullDown, "as the reset left it");
         pins.reset(true);
         assert_eq!(pins.drive(18), PadDrive::Off, "power-on ends all of them");
+    }
+
+    #[test]
+    fn a_held_pad_reads_its_net_if_its_input_was_on() {
+        for (input, reads) in [(FUN_IE, 1 << 4), (0, 0)] {
+            let mut pins = Pins::new();
+            pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | input, 4);
+            pins.hold(Holds {
+                force: 1 << 8,
+                digital_off: false,
+            });
+            pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | FUN_IE ^ input, 4);
+            pins.set_net(4, true);
+            assert_eq!(pins.inputs([0; 2])[0] & 1 << 4, reads);
+            // GPIO4 is RTC_GPIO10, which `ext0` watches.
+            pins.write_rtc(EXT_WAKEUP0, 10 << 27).unwrap().unwrap();
+            assert_eq!(pins.wakes_ext0(true), input != 0);
+        }
     }
 
     #[test]

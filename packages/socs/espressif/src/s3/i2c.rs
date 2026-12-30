@@ -37,7 +37,9 @@
 //! `I2C_RXFIFO_UDF_INT_RAW` (TRM v1.8, 27.6 and Register 27.22).
 //!
 //! An END command, as the ESP32-S3 TRM v1.8 (27.4.9 and 27.5.4) describes it, marks its command
-//! done, raises `I2C_END_DETECT_INT_RAW` and stops the list with SCL held low and the bus busy.
+//! done, raises `I2C_END_DETECT_INT_RAW` and stops the list with SCL held low. `I2C_BUS_BUSY`
+//! reads 0 from there until the list goes on. The manual says "the I2C bus is busy transferring
+//! data", and LovyanGFX and M5GFX wait for the bit to clear between an END and their STOP.
 //! IDF's driver splits a write or read longer than the 32-byte FIFO this way, and refills the
 //! FIFO and the commands between parts. The next `I2C_TRANS_START` resumes the list from
 //! `I2C_COMD0` with any command, one cycle after its store as a first start does, and that
@@ -160,6 +162,7 @@ const SCL_LOW_PERIOD: u32 = 0x00;
 const CTR: u32 = 0x04;
 const SR: u32 = 0x08;
 const TO: u32 = 0x0c;
+const FIFO_ST: u32 = 0x14;
 const FIFO_CONF: u32 = 0x18;
 pub(crate) const DATA: u32 = 0x1c;
 const INT_RAW: u32 = 0x20;
@@ -223,8 +226,16 @@ const TIME_OUT_VALUE: u32 = 0x1f;
 const TIME_OUT_EN: u32 = 1 << 5;
 
 const NONFIFO_EN: u32 = 1 << 10;
-/// The FIFO thresholds, `FIFO_ADDR_CFG_EN` and `FIFO_PRT_EN`, kept and not run.
-pub(crate) const FIFO_CONF_UNRUN: u32 = 0x3ff | 1 << 11 | 1 << 14;
+/// `FIFO_ADDR_CFG_EN`, kept and not run.
+pub(crate) const FIFO_CONF_UNRUN: u32 = 1 << 11;
+const FIFO_PRT_EN: u32 = 1 << 14;
+/// `I2C_RXFIFO_WM_INT_RAW` and `I2C_TXFIFO_WM_INT_RAW`, set where a FIFO goes past its threshold
+/// with `FIFO_PRT_EN` set (TRM v1.8, Register 27.14), until `I2C_INT_CLR` clears them, as their
+/// access type `R/SS/WTC` says (Register 27.22). A clear while the FIFO is still past it sets them
+/// again, which is inferred: IDF's slave driver clears the bit before it refills the FIFO.
+/// [`MASTER_EVENTS`] enables neither.
+const RXFIFO_WM: u32 = 1 << 0;
+const TXFIFO_WM: u32 = 1 << 1;
 const RX_FIFO_RST: u32 = 1 << 12;
 const TX_FIFO_RST: u32 = 1 << 13;
 
@@ -272,7 +283,7 @@ pub(crate) struct I2c {
     /// The level this master puts on its SDA output. `true` releases the line.
     sda_out: bool,
     run: Option<Run>,
-    /// An END ran, so SCL stays low and the bus busy until a `TRANS_START` resumes the list.
+    /// An END ran, so SCL stays low until a `TRANS_START` resumes the list.
     held: bool,
     /// From the start this master made to the stop it made.
     busy: bool,
@@ -537,7 +548,10 @@ enum Kind {
 fn kind(offset: u32) -> Option<Kind> {
     Some(match offset {
         SR | DATA | INT_RAW | INT_STATUS => Kind::Status,
-        INT_CLR => Kind::Strobe,
+        // `I2C_FIFO_ST_REG` has the FIFOs' pointers, which only the non-FIFO mode needs, and 0x3c
+        // holds no register. LovyanGFX and M5GFX read both as they save every register, with the
+        // FIFOs empty, and store them back.
+        INT_CLR | FIFO_ST | 0x3c => Kind::Strobe,
         SCL_LOW_PERIOD | CTR | TO | 0x10 | FIFO_CONF | INT_ENA => Kind::Kept,
         SDA_HOLD..=SCL_HIGH_PERIOD | SCL_START_HOLD..=SCL_STRETCH_CONF => Kind::Kept,
         _ => return None,
@@ -657,6 +671,7 @@ impl I2c {
             sda,
             low: std::mem::take(&mut self.target_low),
             fell,
+            reset: true,
         };
         let start = std::mem::take(&mut self.pending_start).then_some(I2cOp::Start);
         Some(Out {
@@ -936,19 +951,34 @@ impl I2c {
         word(&self.regs, offset)
     }
 
+    /// Latches the watermark of each FIFO past its threshold. The bytes a transfer moves only take
+    /// a FIFO past it, and a load or a store only back, so once before each access is enough.
+    fn note_watermarks(&mut self) {
+        let conf = self.reg(FIFO_CONF);
+        let on = |set: bool, bit| if set { bit } else { 0 };
+        let full = u32::from(self.rx.len) > conf & 0x1f;
+        let empty = u32::from(self.tx.len) < conf >> 5 & 0x1f;
+        self.int_raw |= on(
+            conf & FIFO_PRT_EN != 0,
+            on(full, RXFIFO_WM) | on(empty, TXFIFO_WM),
+        );
+    }
+
     /// The register at `offset` at `now`, or `None` for one not kept. `I2C_DATA_REG` reads the
     /// RX FIFO's first byte, which [`I2c::take`] takes.
     pub(crate) fn read(&mut self, now: Tick, offset: u32, gpio: &mut Gpio) -> Option<u32> {
         let kind = kind(offset)?;
         self.settle(now, gpio);
+        self.note_watermarks();
         Some(match (kind, offset) {
             (Kind::Status, SR) => {
-                let busy = if self.busy { BUS_BUSY } else { 0 };
+                let busy = if self.busy && !self.held { BUS_BUSY } else { 0 };
                 busy | STRETCH_CAUSE | u32::from(self.rx.len) << 8 | u32::from(self.tx.len) << 18
             }
             (Kind::Status, DATA) => self.rx.first().map_or(0, u32::from),
             (Kind::Status, INT_RAW) => self.int_raw,
             (Kind::Status, _) => self.int_raw & self.reg(INT_ENA),
+            (Kind::Strobe, FIFO_ST) if self.rx.len > 0 || self.tx.len > 0 => return None,
             (Kind::Strobe, _) => 0,
             (Kind::Kept, CTR) => self.reg(CTR) & !CTR_STROBES,
             (Kind::Kept, _) => self.reg(offset),
@@ -956,9 +986,10 @@ impl I2c {
     }
 
     /// Takes the RX FIFO's first byte, as a load of `I2C_DATA_REG` does. Reading an empty RX FIFO
-    /// sets `I2C_RXFIFO_UDF_INT_RAW` (TRM v1.8, 27.6 and Register 27.22) and leaves it empty.
+    /// sets `I2C_RXFIFO_UDF_INT_RAW` while `I2C_FIFO_PRT_EN` is set (TRM v1.8, 27.6 and Register
+    /// 27.22) and leaves it empty.
     pub(crate) fn take(&mut self) {
-        if self.rx.pop().is_none() {
+        if self.rx.pop().is_none() && self.reg(FIFO_CONF) & FIFO_PRT_EN != 0 {
             self.int_raw |= RXFIFO_UDF;
         }
     }
@@ -979,6 +1010,7 @@ impl I2c {
             return Ok(false);
         };
         self.settle(now, gpio);
+        self.note_watermarks();
         let pulsing = self.pulses();
         let running = self.run.is_some() && !pulsing || self.after_pulses.is_some();
         let nack_stopping = self.run.is_some_and(|run| run.nack);

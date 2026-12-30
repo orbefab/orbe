@@ -81,6 +81,8 @@ pub(crate) struct Board {
     pub(crate) stall: (u32, [u8; 2]),
     pub(crate) reset: (u32, [u8; 2]),
     pub(crate) gpio: u32,
+    /// A register they read, which may be one of a part.
+    pub(crate) read: u32,
     /// Where both cores store to patch a function, and where they call it.
     pub(crate) patched: [u32; 2],
     /// Words that hold still, and words behind a cache, which may be the same.
@@ -272,7 +274,7 @@ fn op(program: &mut Program, random: &mut Random, calls: bool, sends: bool) {
             .wsr(10, PS)
             .rsync(),
         35 => program.raw(&WAITI),
-        36 => program.l32i(t, 14, 0x04),
+        36 => program.l32r(10, 19).l32i(t, 10, 0),
         // A lock let go for a moment, which a waiter must see.
         37 => program
             .movi(10, 1)
@@ -351,6 +353,7 @@ fn program(board: &Board, core: usize, parts: &[Part], body: impl FnOnce(&mut Pr
     literals.extend([board.sent, patch(1) << 16 | 0x1234, patch(1) << 16 | 0x5678]);
     literals.extend([board.stall.0, board.reset.0]);
     literals.push(1 << 6 | 1 << PARTS | 1 << OTHER_CORES[0] | 1 << OTHER_CORES[1]);
+    literals.push(board.read);
     let first = literals.len();
     for part in parts {
         literals.extend(part.setup.iter().flat_map(|&(at, value)| [at, value]));
@@ -498,12 +501,13 @@ pub(crate) fn late_accesses(board: &Board, core: usize, wait: u8, parts: &[Part]
                 nops(program.l32i(10, 2, lock), u64::from(wait % 4)).bnez(10, top);
                 return;
             }
+            program.l32r(9, 19);
             let top = program.pc();
             for n in 0..4 {
                 jump_across(program);
                 nops(program.s32i(3, 2, 0), n);
                 jump_across(program);
-                nops(program.l32i(4, 14, 0x04), n);
+                nops(program.l32i(4, 9, 0), n);
             }
             program.delay(7, wait).j(top);
         })
@@ -536,6 +540,8 @@ pub(crate) fn compare_stops<R: Rig>(
             let mut halts = Vec::new();
             let want = (0..=last).map(|at| run(&mut strict, from + at, &mut halts));
             let want: Vec<_> = want.collect();
+            let fault = halts.iter().find(|halt| halt.starts_with("Fault"));
+            assert_eq!(fault, None, "wait {wait}, from {from}");
             for stop in stops.clone() {
                 for first in [CoreId::Pro, CoreId::App] {
                     ahead.go_back(&start);

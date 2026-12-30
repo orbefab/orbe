@@ -27,12 +27,16 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
+        | Chip::Cst9217(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
         | Chip::Bmp280(_)
         | Chip::Bme280(_)
         | Chip::Mpu6050(_)
+        | Chip::Qmi8658(_)
+        | Chip::Axp2101(_)
+        | Chip::Ds3231(_)
         | Chip::Hc595(_)
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
@@ -158,7 +162,6 @@ pub(crate) fn fault(
             pin,
             high,
         },
-        Fault::PowerOnRestart => Diagnostic::ChipPowerOnRestart { part, at },
         Fault::UnmappedLoad { address, pc } => Diagnostic::ChipUnmappedLoad {
             part,
             at,

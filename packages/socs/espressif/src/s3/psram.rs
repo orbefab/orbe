@@ -987,6 +987,14 @@ impl Psram {
         self.next_ask = self.next_ask.min(self.streams.last().expect("pushed").ask);
     }
 
+    /// The bytes that bursts of `block` bytes from cycle `linked` on have brought into a channel's
+    /// FIFOs by `now`, for a channel whose transfer has yet to start.
+    pub(crate) fn landed(&self, linked: u64, block: u32, now: u64) -> u32 {
+        let from = linked.max(self.queue.free);
+        let bursts = now.saturating_sub(from) / self.timing.dma_burst_cycles(block).max(1);
+        bursts.min(GDMA_FIFO_BYTES.into()) as u32 * block
+    }
+
     /// Whether a GDMA stream feeds a transfer that runs at `now`.
     pub(crate) fn streams_at(&self, now: Tick) -> Option<usize> {
         self.streams

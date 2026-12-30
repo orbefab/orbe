@@ -308,9 +308,8 @@
     { "what": "Q2's pull on GPIO0", "pins": ["GPIO0"], "why": "A diode with 354 ohm stands in for Q2 and R12, within 0.2% at rest. The real Q2 adds about 30 mA for under 1 us as a contact grounds the pin." },
     { "what": "Q1's pull on the reset pin", "pins": ["RST"], "why": "On the real board Q1 and R10 also pull RST up, so it rises faster and takes about 8 mA to hold low, and here only R5's 10k pulls it." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
-    { "what": "parts the sheet shows and this board does not place", "why": "The simulated board leaves out the real one's red power LED and a few bridge parts." },
+    { "what": "parts the sheet shows and this board does not place", "why": "The simulated board leaves out the real one's red power LED and a few bridge parts, so a sleeping board draws more than the reading." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." }
   ]
 }

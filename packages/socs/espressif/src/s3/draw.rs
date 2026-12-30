@@ -1,6 +1,6 @@
 //! What the chip is doing that sets the current it draws from its supply, as the rows of the
 //! ESP32-S3 Series Datasheet v2.2 current tables name it: Table 5-7 for the Wi-Fi radio, Table
-//! 5-9 for the CPUs in modem sleep, and Table 5-10 for light sleep and power off.
+//! 5-9 for the CPUs in modem sleep, and Table 5-10 for the sleeps and power off.
 //!
 //! The chip knows which row it is in and when that changes. The part holds each row's current,
 //! so the chip crate holds no figure.
@@ -17,6 +17,8 @@ pub enum Load {
     Off,
     /// Light sleep, Table 5-10.
     LightSleep,
+    /// Deep sleep, Table 5-10.
+    DeepSleep,
     /// The radio's RF receives on a channel and puts no frame on the air, Table 5-7's RX rows.
     Rx,
     /// A frame on the air, Table 5-7's TX row for its rate's kind.
@@ -74,13 +76,14 @@ impl Modulation {
 
 impl Load {
     /// How many loads there are.
-    pub const COUNT: usize = 6 + 3 * Speed::ALL.len();
+    pub const COUNT: usize = 7 + 3 * Speed::ALL.len();
 
     /// Every load, each at its [`index`](Load::index).
     pub const ALL: [Load; Load::COUNT] = {
         let mut all = [Load::Off; Load::COUNT];
         all[1] = Load::LightSleep;
         all[2] = Load::Rx;
+        all[Load::COUNT - 1] = Load::DeepSleep;
         let mut k = 0;
         while k < Modulation::ALL.len() {
             all[3 + k] = Load::Tx(Modulation::ALL[k]);
@@ -109,6 +112,7 @@ impl Load {
             Load::Rx => 2,
             Load::Tx(modulation) => 3 + modulation as u8,
             Load::Cpu { clock, running } => 6 + 3 * clock as u8 + running,
+            Load::DeepSleep => Load::COUNT as u8 - 1,
         }
     }
 }

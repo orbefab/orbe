@@ -2,13 +2,13 @@
   "part": "ldr-5mm",
   "source": {
     "script": "model.py",
-    "sha256": "9fb0ff0a96e4fcb4ac98d10fa0f57ffbb633025bb87c3dbb28350eda6e9e1b79",
-    "bytes": 2236
+    "sha256": "6e8f9a3d73533fc6cfc674b786fe4616ce5a1c20c8e5647da25f395de7f52a00",
+    "bytes": 3091
   },
   "files": {
     "ldr-5mm.glb": {
-      "sha256": "06efd14d2de6d2d72cfc375ebf118b7f9126390ca9630bb5771d86ccded8ed9b",
-      "bytes": 14892
+      "sha256": "464405c13c845e183f1203ef9f4011fa23482db2ce2f9557ac7fc29015b95ea3",
+      "bytes": 34320
     },
     "ldr-5mm.anchors.json": {
       "sha256": "cc382ff56705f3cb689ccc922b007d5f2d103d2551e52990777522e2fe0edeb9",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-2.55, -2.15, -31.9],
-    "max": [2.55, 2.15, 2.12]
+    "max": [2.55, 2.15, 2.3]
   },
   "kept_nodes": ["lead-1", "lead-2"],
-  "draw_calls": 4,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 4,
-      "primitives_out": 4
+      "primitives_in": 7,
+      "primitives_out": 6
     }
   }
 }

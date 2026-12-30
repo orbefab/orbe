@@ -46,7 +46,8 @@ pub enum Setting {
 }
 
 /// An event by the name its device declares, with a value for each of the event's fields in any
-/// order. A `cst816` takes `touch` with integers `x` and `y` from 0 to 4095 and a bool `down`.
+/// order. A `cst816` takes `touch` with integers `x` and `y` from 0 to 4095 and a bool `down`, and a
+/// `cst9217` the same event with `x` and `y` from 0 to 465.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceEvent {
     pub name: String,
@@ -131,7 +132,7 @@ pub enum Rejected {
     /// with a field missing, unknown, repeated or of the wrong kind.
     WrongSetting,
     /// A position outside `(0, 1)`, a leg that breaks the resistance rules, a device event's
-    /// integer outside its span, such as a touch coordinate outside 0 to 4095, or a world value
+    /// integer outside its span, such as a touch off the glass, or a world value
     /// outside its quantity's range.
     Value(ValueRule),
     /// It would land at or after `stop`, or a serial send's frames would not end inside a
@@ -588,7 +589,7 @@ fn event_decision(
         .declared(&event.fields)
         .map_err(|mismatch| match mismatch {
             Mismatch::Shape => Rejected::WrongSetting,
-            Mismatch::Span => Rejected::Value(ValueRule::Span),
+            Mismatch::Span { max } => Rejected::Value(ValueRule::Span { max }),
         })?;
     Ok((Appended::Event(declared), events.earliest(from), false))
 }

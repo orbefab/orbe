@@ -233,14 +233,14 @@ impl<'p> Circuit<'p> {
     }
 
     /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware. What
-    /// [`doubtful_power`] finds goes to `doubts`.
+    /// [`doubtful_power`] finds goes to `doubts`, and what [`half_wired_i2c`] finds to `open_lines`.
     pub(super) fn judged_lint(
         &mut self,
         nets: &BTreeMap<usize, String>,
         engine: &Netlist,
         apart: Option<(&BTreeMap<usize, String>, &Netlist)>,
         out: &mut Findings,
-        doubts: &mut Findings,
+        [doubts, open_lines]: [&mut Findings; 2],
     ) {
         let (root, wired, tops) = self.lint_base();
         let scope = Scope {
@@ -263,6 +263,7 @@ impl<'p> Circuit<'p> {
             rule(&scope, out);
         }
         doubtful_power(&scope, doubts);
+        half_wired_i2c(&scope, open_lines);
         if scope.without_firmware.is_empty() {
             for rule in JUDGED_CHIP_RULES {
                 rule(&scope, out);
@@ -1663,6 +1664,32 @@ fn unpowered(s: &Scope, out: &mut Findings) {
 /// lead loose, and two circuits that share signals and no ground orbe finds. None fails a test.
 fn doubtful_power(s: &Scope, out: &mut Findings) {
     power_wires(s, false, out);
+}
+
+/// A part with one line of its I2C bus on a board's pin and nothing that talks on the other.
+fn half_wired_i2c(s: &Scope, out: &mut Findings) {
+    for (name, net) in orbe_engine::half_wired_i2c(s.engine) {
+        let of = s.tops.iter().find(|(instance, ..)| instance.name == name);
+        let &(instance, id, part) = of.expect("an engine part sits in a scene part");
+        let on = |root| s.on_net(root, net);
+        let Some((wired, pins)) = pins_on(s, (id, part), on, &BTreeSet::new()) else {
+            continue;
+        };
+        let pin = pins[0];
+        let found = match wired {
+            true => format!("`{name}.{pin}` is wired, and that wire reaches no board"),
+            false => format!("`{name}` has no wire on {pin}"),
+        };
+        out.push_about(
+            Code::Lint(Lint::Unconnected),
+            instance.name_span,
+            format!("{found}, so `{name}` never answers on I2C"),
+            format!(
+                "wire it, as [\"{name}.{pin}\", \"<board>.<pin>\"], to the pin the sketch uses"
+            ),
+            s.pin_refs(id, pin),
+        );
+    }
 }
 
 fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {

@@ -1843,7 +1843,7 @@ impl CheckCount {
 }
 
 /// Counts `open`, the warnings of the scene nothing accepts. A `scene.unconnected` the wiring does
-/// not settle, one of the netlist's `doubts` or an open pin, is no build problem.
+/// not settle, one of the netlist's `doubts` or `open_lines` or an open pin, is no build problem.
 fn check_count(netlist: &orbe_scene::Netlist, open: &[Diagnostic]) -> CheckCount {
     use orbe_session::Group;
     let floating = orbe_scene::Code::Lint(orbe_scene::Lint::Floating);

@@ -21,8 +21,13 @@
 //!
 //! Each change that can move a level senses the pads, and latches each edge its pad's
 //! `INT_TYPE` names into `GPIO_STATUS`. A level type is pending while its level holds.
+//!
+//! GPIO has no say in a pad that a hold keeps or that the RTC has, nor in any pad in a deep sleep,
+//! as [`super::rtc_io`] says.
 
 use super::Tick;
+use super::rtc_io::{RTC_SIDE, RtcIo};
+use crate::holds::{Frozen, Held};
 
 /// Pads GPIO0 to GPIO48. GPIO22 to GPIO25 have no pad, and their bits do nothing.
 pub(crate) const PADS: usize = 49;
@@ -125,6 +130,13 @@ pub(crate) struct Gpio {
     /// Whether SPI2 drives `FSPIQ` on a pad whose IO_MUX function is that signal. It is its input
     /// on a bus with a MISO, which the pad must leave to the target.
     fspiq_out: bool,
+    /// The RTC side of the pads and the words that hold them, and the pads those hold.
+    rtc: RtcIo,
+    held: Held<PADS>,
+    /// In a deep sleep, whether the RTC's side of the pads keeps its power.
+    asleep: Option<bool>,
+    /// The pads GPIO has no say in.
+    away: u64,
     /// Bitmask of netted pads (`pads[pad].is_some()`).
     netted_mask: u64,
     /// Bitmask of netted pads currently at [`PadDrive::Off`].
@@ -132,6 +144,38 @@ pub(crate) struct Gpio {
     /// First tick a netted pad was read (via `GPIO_IN`/`GPIO_IN1` or an enabled GPIO interrupt)
     /// while at [`PadDrive::Off`] with `FUN_IE` set, since its drive last turned off.
     off_reads: [Option<Tick>; PADS],
+    /// What the parts on its pads take whole.
+    pub(crate) whole: Whole,
+}
+
+/// The outputs of a chip whose lines take what SPI and RMT send whole, one bit each. What goes to
+/// any other goes by its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Whole {
+    /// As the CS, the clock, the data or the MISO of an SPI transfer.
+    pub cs: u64,
+    pub clock: u64,
+    pub data: u64,
+    pub miso: u64,
+    /// As RMT's pulses.
+    pub pulses: u64,
+    /// The clocks of parts that read no edges, which get each transfer whole whatever else is on
+    /// its lines.
+    pub only: u64,
+}
+
+impl Default for Whole {
+    fn default() -> Whole {
+        let all = u64::MAX;
+        Whole {
+            cs: all,
+            clock: all,
+            data: all,
+            miso: all,
+            pulses: all,
+            only: 0,
+        }
+    }
 }
 
 /// `GPIO_PINn`'s `INT_TYPE`.
@@ -216,9 +260,14 @@ impl Gpio {
             usb_pad_enable: true,
             usb_dp_pullup: true,
             fspiq_out: false,
+            rtc: RtcIo::new(),
+            held: Held::none(),
+            asleep: None,
+            away: 0,
             netted_mask,
             prev_off: 0,
             off_reads: [None; PADS],
+            whole: Whole::default(),
         };
         gpio.levels = gpio.sample();
         gpio.prev_off = gpio.off_mask();
@@ -229,6 +278,155 @@ impl Gpio {
     /// ends the run. A pad with no net keeps the bit, since it is never stamped.
     pub(crate) fn omit_pull_down(&mut self) {
         self.pull_down = false;
+    }
+
+    /// A reset of the digital core at `now`, which leaves the RTC side, the holds and the nets'
+    /// levels.
+    pub(crate) fn reset_core(&mut self, now: Tick) {
+        let netted: Vec<u8> = (0..PADS as u8)
+            .filter(|&pad| self.netted_mask >> pad & 1 != 0)
+            .collect();
+        let old = std::mem::replace(self, Gpio::new(&netted));
+        self.pads = old.pads;
+        self.pull_down = old.pull_down;
+        self.rtc = old.rtc;
+        self.held = old.held;
+        self.asleep = old.asleep;
+        self.whole = old.whole;
+        self.settle_pads(now);
+    }
+
+    /// The RTC_IO register at `offset` in RTC_CNTL's page.
+    pub(crate) fn read_rtc(&self, offset: u32) -> Option<u32> {
+        self.rtc.read(offset, self.rtc_inputs())
+    }
+
+    /// Writes the RTC_IO register at `offset` at `now`, as [`Gpio::write_io_mux`] does an IO_MUX
+    /// one.
+    pub(crate) fn write_rtc(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+    ) -> Result<bool, &'static str> {
+        let before = self.rtc.clone();
+        if !self.rtc.write(offset, value) {
+            return Ok(false);
+        }
+        let pulls_down = |pad: usize| {
+            matches!(self.rtc.drive(pad), PadDrive::PullDown | PadDrive::PullBoth)
+                && (self.rtc.has() & self.netted_mask) >> pad & 1 != 0
+        };
+        if !self.pull_down && (0..22).any(pulls_down) {
+            self.rtc = before;
+            return Err("pull_down");
+        }
+        self.settle_pads(now);
+        Ok(true)
+    }
+
+    /// Takes the words that hold pads, those of [`super::rtc_io::HOLDS`], at `now`.
+    pub(crate) fn take_holds(&mut self, now: Tick, holds: [u32; 4]) {
+        if self.rtc.take_holds(holds) {
+            self.settle_pads(now);
+        }
+    }
+
+    /// The chip goes into a deep sleep at `now`, with power on the RTC's side of the pads or not.
+    pub(crate) fn sleep(&mut self, now: Tick, rtc_powered: bool) {
+        // A hold begins while the pads still have their power.
+        self.hold(true);
+        self.asleep = Some(rtc_powered);
+        self.settle_pads(now);
+    }
+
+    /// The chip wakes from a deep sleep at `now`, which reset GPIO and IO_MUX as it began. A hold
+    /// bit still set holds its pad on as the sleep did, or as the reset leaves it.
+    pub(crate) fn wake(&mut self, now: Tick) {
+        self.asleep = None;
+        self.away = self.held.pads() | self.rtc.has();
+        self.settle_pads(now);
+    }
+
+    /// Holds the pads the words now say.
+    fn hold(&mut self, deep: bool) {
+        let mut held = std::mem::replace(&mut self.held, Held::none());
+        held.hold(self.rtc.held(deep), |pad| Frozen {
+            drive: self.drive(pad),
+            weaker: 0,
+            input: self.listens(pad) != [false; 2],
+        });
+        self.held = held;
+    }
+
+    /// Follows the holds and the RTC side from `now` on.
+    fn settle_pads(&mut self, now: Tick) {
+        self.hold(self.asleep.is_some());
+        self.away = match self.asleep {
+            Some(_) => u64::MAX,
+            None => self.held.pads() | self.rtc.has(),
+        };
+        self.sense();
+        self.sync_off_drives(now);
+    }
+
+    fn is_away(&self, pad: usize) -> bool {
+        self.away >> pad & 1 != 0
+    }
+
+    /// What a pad does that GPIO has no say in.
+    fn drive_away(&self, pad: usize) -> PadDrive {
+        if let Some(frozen) = self.held.get(pad) {
+            return frozen.drive;
+        }
+        if self.rtc.has() >> pad & 1 != 0 && self.asleep != Some(false) {
+            return self.rtc.drive(pad);
+        }
+        PadDrive::Off
+    }
+
+    /// Whether GPIO has the pad with its input on, and whether the RTC has.
+    fn listens(&self, pad: usize) -> [bool; 2] {
+        if let Some(frozen) = self.held.get(pad) {
+            return [frozen.input; 2];
+        }
+        let rtc = self.rtc.has() >> pad & 1 != 0;
+        let gpio = self.io_mux[pad] & FUN_IE != 0 && !rtc && self.asleep.is_none();
+        [gpio, rtc && self.rtc.listens(pad)]
+    }
+
+    /// The RTC's pads that read high, one bit each.
+    fn rtc_inputs(&self) -> u32 {
+        let away = self.away & RTC_SIDE;
+        let reads = (0..22).filter(|&pad| away >> pad & 1 != 0 && self.listens(pad)[1]);
+        reads
+            .filter(|&pad| self.level(pad))
+            .fold(0, |bits, pad| bits | 1 << pad)
+    }
+
+    /// Whether `ext0`'s pad reads `high`, with its RTC input on.
+    pub(crate) fn wakes_ext0(&self, high: bool) -> bool {
+        let pad = self.rtc.ext0();
+        pad < 22 && self.listens(pad)[1] && self.level(pad) == high
+    }
+
+    /// The RTC pads of `select` that wake the chip as `ext1` does: any that reads high, or with
+    /// `high` false any that reads low. A pad whose input is off reads low.
+    pub(crate) fn wakes_ext1(&self, select: u32, high: bool) -> u32 {
+        let inputs = self.rtc_inputs();
+        select & if high { inputs } else { !inputs }
+    }
+
+    /// The chip falls asleep at `now` and wakes by the RTC pads of `select`, and with `ext0` by its
+    /// pad, which reads each of them from there on.
+    pub(crate) fn watched_asleep(&mut self, now: Tick, ext0: bool, select: u32) {
+        let ext0 = if ext0 { 1 << self.rtc.ext0() } else { 0 };
+        for pad in 0..22 {
+            let watched = (u64::from(select) | ext0) & self.prev_off;
+            if watched >> pad & 1 != 0 && self.off_reads[pad].is_none() {
+                self.off_reads[pad] = Some(now);
+            }
+        }
     }
 
     /// Updates whether `USB_SERIAL_JTAG_USB_PAD_ENABLE` claims GPIO19 and GPIO20 for the USB PHY
@@ -538,7 +736,10 @@ impl Gpio {
             return self.direct_in(signal).map(|pad| pad as u8);
         }
         let pad = (sel & IN_SEL) as usize;
-        let read = sel & IN_INV_SEL == 0 && pad < PADS && self.io_mux[pad] & FUN_IE != 0;
+        let read = sel & IN_INV_SEL == 0
+            && pad < PADS
+            && self.io_mux[pad] & FUN_IE != 0
+            && (!self.is_away(pad) || self.listens(pad)[0]);
         read.then_some(pad as u8)
     }
 
@@ -556,6 +757,11 @@ impl Gpio {
                 None => self.out_sel[pad] & OUT_SEL == u32::from(signal) && self.output(pad).0,
             })
             .map(|pad| pad as u8)
+    }
+
+    /// Whether a pad drives output `signal`. One that is held or that the RTC has does not.
+    pub(crate) fn carried(&self, signal: u16) -> bool {
+        (0..PADS).any(|pad| self.carries(pad).is_some_and(|(on, _)| on == signal))
     }
 
     /// Whether the matrix puts output `signal` on a pad, also one the SoC does not drive.
@@ -613,6 +819,8 @@ impl Gpio {
         let pads: &[(usize, u32)] = match signal {
             12 => &[(44, 0)],
             15 => &[(18, 2)],
+            // `FSPID`, SPI2's D0, which it also reads on one line.
+            103 => &[(11, 4), (35, 2)],
             FSPIQ => &[(13, 4), (37, 2)],
             _ => &[],
         };
@@ -625,6 +833,9 @@ impl Gpio {
 
     /// The output enable and the level the pad drives when enabled.
     fn output(&self, pad: usize) -> (bool, bool) {
+        if self.is_away(pad) {
+            return (false, false);
+        }
         if self.usb_pad_enable && matches!(pad, 19 | 20) {
             return (false, false);
         }
@@ -651,6 +862,9 @@ impl Gpio {
     }
 
     pub(crate) fn drive(&self, pad: usize) -> PadDrive {
+        if self.is_away(pad) {
+            return self.drive_away(pad);
+        }
         if self.usb_pad_enable && matches!(pad, 19 | 20) {
             return if pad == 20 && self.usb_dp_pullup {
                 PadDrive::UsbPullUp
@@ -680,16 +894,27 @@ impl Gpio {
     /// between the input thresholds.
     fn sample(&self) -> u64 {
         (0..PADS)
-            .filter(|&pad| self.io_mux[pad] & FUN_IE != 0)
-            .filter(|&pad| match self.pads[pad] {
-                Some(level) => level,
-                None => match self.drive(pad) {
-                    PadDrive::High | PadDrive::PullUp | PadDrive::UsbPullUp => true,
-                    PadDrive::PullBoth => self.levels >> pad & 1 != 0,
-                    PadDrive::Low | PadDrive::PullDown | PadDrive::Off => false,
-                },
+            .filter(|&pad| {
+                if self.is_away(pad) {
+                    self.listens(pad)[0]
+                } else {
+                    self.io_mux[pad] & FUN_IE != 0
+                }
             })
+            .filter(|&pad| self.level(pad))
             .fold(0, |bits, pad| bits | 1 << pad)
+    }
+
+    /// The level at the pad, whether its input is on or not.
+    fn level(&self, pad: usize) -> bool {
+        match self.pads[pad] {
+            Some(level) => level,
+            None => match self.drive(pad) {
+                PadDrive::High | PadDrive::PullUp | PadDrive::UsbPullUp => true,
+                PadDrive::PullBoth => self.levels >> pad & 1 != 0,
+                PadDrive::Low | PadDrive::PullDown | PadDrive::Off => false,
+            },
+        }
     }
 
     /// Takes the levels as they now are, and latches each edge whose pad's type takes it.
@@ -797,6 +1022,21 @@ mod tests {
             Some(1),
             "an unnetted GPIO0 reads its pull-up"
         );
+    }
+
+    #[test]
+    fn a_held_pad_reads_its_net_if_its_input_was_on() {
+        for (input, reads) in [(FUN_IE, 1 << 4), (0, 0)] {
+            let mut gpio = gpio4();
+            gpio.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | input).unwrap();
+            gpio.take_holds(Tick(0), [0, 0, 1 << 4, 0]);
+            gpio.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | FUN_IE ^ input)
+                .unwrap();
+            gpio.set_pad(4, true);
+            assert_eq!(gpio.read(0x3c).unwrap() & 1 << 4, reads);
+            gpio.write_rtc(Tick(0), 0x4dc, 4 << 27).unwrap();
+            assert_eq!(gpio.wakes_ext0(true), input != 0);
+        }
     }
 
     #[test]

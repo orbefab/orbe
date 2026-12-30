@@ -1633,15 +1633,32 @@ impl Session {
                         self.edge_check.recorded_gap(sclk, gap, at, chips);
                     }
                 }
+                // An SPI peripheral's clock is as long high as low.
+                crate::link::RecordKind::Spi {
+                    spi,
+                    nets,
+                    bang: None,
+                    ..
+                } => {
+                    let half = Time::from_ps(500_000_000_000 / u64::from(spi.clock_hz.max(1)));
+                    let at = Time::from_ps(row.record.start.as_ps() + half.as_ps());
+                    let cores = self.actives.cores();
+                    (self.edge_check).recorded_spi(nets, half, at, netlist, chips, cores);
+                }
                 crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
                     let (lines, end) = ([*scl, *sda], row.record.end);
                     let cores = self.actives.cores();
-                    let before = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
+                    let rises = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
                         || (self.edge_check).released(lines, end, netlist, chips, cores),
                         |&(_, ohms)| ohms,
                     );
-                    let edges = (&i2c.edges[..], end);
-                    (self.edge_check).recorded(edges, lines, before, netlist, chips, cores);
+                    // A reset lets the lines go at any moment of a bit, which is no clock edge.
+                    let reset = matches!(
+                        i2c.ops.last(),
+                        Some(orbe_mcu::I2cOp::Cut { reset: true, .. })
+                    );
+                    let edges = i2c.edges.iter().filter(|edge| !reset || edge.at < end);
+                    (self.edge_check).recorded(edges, lines, rises, chips, cores);
                 }
                 _ => {}
             }
@@ -2288,6 +2305,7 @@ impl Session {
         self.inputs.sample(
             &step.now,
             &landing.row,
+            &landing.converged.iterate.solution,
             &self.circuit.drivers,
             |k, output| self.actives.read(k, output),
             &mut rows,

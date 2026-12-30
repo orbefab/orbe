@@ -38,6 +38,8 @@ pub(crate) mod code;
 mod cores;
 mod curve;
 mod draw;
+#[cfg(test)]
+mod edges;
 mod efuse;
 mod events;
 mod extmem;
@@ -59,6 +61,7 @@ mod rmt;
 pub(crate) mod rng;
 mod rom;
 pub(crate) mod rsa;
+mod rtc_io;
 mod sar;
 mod sha;
 mod sleep;
@@ -77,12 +80,15 @@ use std::sync::Arc;
 use orbe_mcu::Place;
 use orbe_xtensa::{Cause, Core, Stop, Unimplemented, Width};
 
+use boot::Start;
 use clock::{CpuClock, Source, XTAL};
 use cores::Cores;
 use flash::Flash;
 use gpio::PADS;
 use soc::{Ending, Soc};
-use timers::{Action, Watchdogs};
+use timers::{Action, Expiry, Watchdogs};
+
+use crate::sleep::{Next, Sleeping};
 
 pub use boot::Segment;
 pub use bridge::{Bridge, PINS};
@@ -90,8 +96,8 @@ pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
 pub use efuse::EfuseSet;
-pub use gpio::PadDrive;
-pub use image::{App, ImageRule};
+pub use gpio::{PadDrive, Whole};
+pub use image::{App, FlashSize, ImageRule};
 pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
 
@@ -108,14 +114,18 @@ pub use spi1::FlashRefusal;
 pub use spi2::{Pads, Phase, Setting, Transfer};
 pub use timers::{Reset, Watchdog};
 
-/// Supply voltage at or below which the ESP32-S3 drops into brown-out reset (volts).
+/// Supply voltage the chip's brown-out detector finds too low, at or below it (volts).
 ///
 /// ESP32-S3 Series Datasheet v2.2 Section 2.5.3 lists the brown-out detector as a chip reset
 /// source without a numeric trip table or hysteresis figure, and ESP32-S3 Technical Reference
 /// Manual v1.8 likewise publishes no numeric brown-out hysteresis. ESP-IDF v5.5.5
 /// (`CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level) places the
-/// ESP32-S3 brown-out threshold at 2.44 V.
-pub const MIN_SUPPLY_V: f64 = 2.44;
+/// ESP32-S3 brown-out threshold at 2.44 V. The model takes any level a program picks as this one.
+pub const BROWN_OUT_V: f64 = 2.44;
+
+/// Supply voltage at or below which the chip is off and forgets its memory (volts). Neither the
+/// datasheet nor TRM v1.8 gives one, so it is the classic ESP32's.
+pub const MIN_SUPPLY_V: f64 = 2.3;
 
 /// Minimum recommended operating supply voltage `VDD` (volts).
 ///
@@ -188,8 +198,6 @@ pub enum Fault {
     Clock(Pc),
     /// The store at this PC reset the chip for this cause.
     FaultRestart(ResetCause, Pc),
-    /// Supply returned after power loss; power-on restart is not simulated yet.
-    PowerOnRestart,
     /// The store at this PC set something the model does not run.
     Refused(Refused, Pc),
     /// The load at `pc` read `address` in a cache window, where the MMU maps no flash.
@@ -268,6 +276,9 @@ pub enum Halt {
     /// The LEDC updates or MCPWM events that took effect at `at` moved a pad's drive, after the
     /// `Change` at `at` that holds any records. [`Esp32s3::drive`] gives the new drives.
     Moved(Tick),
+    /// The digital core goes down at this tick, for a deep sleep or a reset of its own, and the
+    /// chip runs on once `go_down` has it there.
+    Down(Tick),
     /// The run ended at this tick. The chip runs no further.
     Fault(Tick, Fault),
 }
@@ -275,7 +286,7 @@ pub enum Halt {
 impl Halt {
     pub fn at(self) -> Tick {
         match self {
-            Halt::Change { at, .. } | Halt::Moved(at) | Halt::Fault(at, _) => at,
+            Halt::Change { at, .. } | Halt::Moved(at) | Halt::Down(at) | Halt::Fault(at, _) => at,
         }
     }
 }
@@ -318,20 +329,6 @@ pub struct Boot<'a> {
     pub segments: &'a [Segment],
 }
 
-/// An active light-sleep suspension, during which both cores and the digital clocks are gated
-/// while `RC_SLOW_CLK` advances the RTC main timer and any unpaused RTC watchdog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Sleeping {
-    /// Tick at which the chip entered light sleep.
-    entered: Tick,
-    /// Current timeline position reported by [`Esp32s3::now`] while sleeping.
-    cursor: Tick,
-    /// Tick at which the RTC wakeup state machine resumes the digital domain.
-    wake: Tick,
-    /// `RTC_CNTL_WAKEUP_CAUSE` bit latched on wake.
-    cause: u32,
-}
-
 /// `RTC_CNTL_RESET_STATE_REG` (`DR_REG_RTCCNTL_BASE + 0x38`, IDF v5.5.5
 /// `components/soc/esp32s3/register/soc/rtc_cntl_reg.h`).
 const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
@@ -344,6 +341,10 @@ const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
 /// `components/soc/esp32s3/include/soc/reset_reasons.h` and
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`).
 const RESET_STATE_POWERON: u32 = 0x0000_f041;
+/// The same after a deep sleep, with cause `0x05` (`RESET_REASON_CORE_DEEP_SLEEP`) on both CPUs,
+/// and after a store of `RTC_CNTL_SW_SYS_RST`, with `0x03` (`RESET_REASON_CORE_SW`).
+const RESET_STATE_DEEP_SLEEP: u32 = 0x0000_f145;
+const RESET_STATE_CORE_SW: u32 = 0x0000_f0c3;
 
 /// A record that reads, waiting for its answer. It is an SPI transfer of SPI2 or SPI3, or an I2C
 /// record of I2C0 or I2C1, by port.
@@ -371,6 +372,32 @@ enum ColdBoot {
     },
 }
 
+/// What the chip starts over after.
+enum After {
+    PowerOn,
+    /// It fell into a deep sleep at this tick, with the RTC domain of this chip.
+    DeepSleep(Box<Soc>, Tick),
+    /// Its program reset the digital core at this tick, with the same.
+    CoreReset(Box<Soc>, Tick),
+}
+
+/// What the digital core goes down for.
+#[derive(Clone, Copy, Debug)]
+enum Down {
+    Asleep(Sleeping),
+    /// A reset at this tick.
+    Reset(Tick),
+}
+
+impl Down {
+    fn at(self) -> Tick {
+        match self {
+            Down::Asleep(asleep) => asleep.entered,
+            Down::Reset(at) => at,
+        }
+    }
+}
+
 /// One ESP32-S3 running its firmware, on the timeline a run sees.
 ///
 /// [`Esp32s3::run_until`] runs to a cycle and reports each image change, each SPI2 transfer's
@@ -389,8 +416,13 @@ pub struct Esp32s3 {
     /// Whether a USB host sits on the console's D+/D- (GPIO20 and GPIO19), which
     /// [`Esp32s3::use_usb_host`] sets and a `CHIP_PU` restart keeps.
     usb_host: bool,
-    /// Active light-sleep interval, when the digital domain is suspended.
+    /// The sleep it is in, while its cores stand.
     sleeping: Option<Sleeping>,
+    /// What its program asked for that takes the digital core down, until the halt that says so and
+    /// [`Esp32s3::go_down`].
+    down: Option<Down>,
+    /// When the RTC watchdog resets the chip in the deep sleep it is in.
+    dog: Option<Expiry>,
     /// The drive of each netted pad, as the last reported image left it.
     shown: [PadDrive; PADS],
     /// The tick of an image change not reported yet.
@@ -427,7 +459,8 @@ pub struct Esp32s3 {
     crashes: Arc<Vec<Crash>>,
     /// The tick and PC of the store that reset the chip, which holds it in reset from then on.
     restarted: Option<(Tick, Pc)>,
-    /// The tick it last booted at, 0 until its program resets its CPUs.
+    /// The tick it last booted at, 0 until its program resets its CPUs or it wakes from a deep
+    /// sleep.
     booted: Tick,
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
     /// transfer meets later names.
@@ -470,7 +503,7 @@ impl Esp32s3 {
             segments,
             rom,
         });
-        Esp32s3::build_from(cold_boot, None, false, EfuseSet::default(), false, false)
+        Esp32s3::build_from(cold_boot, None, false, EfuseSet::default(), false, None)
     }
 
     /// The chip booted from `boot.flash`, as the board's bootloader leaves it at the app's
@@ -489,7 +522,7 @@ impl Esp32s3 {
             false,
             EfuseSet::default(),
             false,
-            false,
+            None,
         )
     }
 
@@ -499,7 +532,7 @@ impl Esp32s3 {
         omit_pull_down: bool,
         efuse: EfuseSet,
         radio: bool,
-        chip_pu_reset: bool,
+        after: Option<After>,
     ) -> Esp32s3 {
         let (core, mut soc) = match &*cold_boot {
             ColdBoot::Elf {
@@ -517,7 +550,7 @@ impl Esp32s3 {
                 for (addr, data) in segments.iter() {
                     soc.poke(*addr, data);
                 }
-                if chip_pu_reset {
+                if after.is_some() {
                     soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
                 }
                 let mut core = Core::new(CoreId::Pro.reset());
@@ -539,16 +572,31 @@ impl Esp32s3 {
                 apply_rom(&mut soc, rom);
                 soc.attach_flash(flash.expect("flash boot has flash"));
                 let mut core = Core::new(CoreId::Pro.reset());
-                boot::apply(&state, &mut core, &mut soc, None);
-                if chip_pu_reset {
-                    // TRM v1.8 Section 7.1.4, Table 7.1-1: a CHIP_PU release is a chip power-on,
-                    // a Chip Reset, whose cause is `RESET_REASON_CHIP_POWER_ON` (0x01,
-                    // `POWERON_RESET`).
-                    soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
+                // TRM v1.8 Section 7.1.4, Table 7.1-1: a CHIP_PU release is a chip power-on,
+                // a Chip Reset, whose cause is `RESET_REASON_CHIP_POWER_ON` (0x01,
+                // `POWERON_RESET`).
+                let (start, reset_state) = match after {
+                    None => (Start::PowerOn, None),
+                    Some(After::PowerOn) => (Start::PowerOn, Some(RESET_STATE_POWERON)),
+                    Some(After::DeepSleep(old, at)) => {
+                        soc.take_rtc(*old, at, true);
+                        (Start::DeepSleep, Some(RESET_STATE_DEEP_SLEEP))
+                    }
+                    Some(After::CoreReset(old, at)) => {
+                        soc.take_rtc(*old, at, false);
+                        (Start::CoreReset, Some(RESET_STATE_CORE_SW))
+                    }
+                };
+                boot::apply(&state, &mut core, &mut soc, start);
+                if let Some(word) = reset_state {
+                    soc.restore(RTC_CNTL_RESET_STATE_REG, word);
                 }
                 boot::program_rom_uart(&state, &mut soc);
-                load(&mut soc, segments);
+                load(&mut soc, segments, start);
                 core.set_pc(*entry);
+                if start == Start::DeepSleep {
+                    boot::call_wake_stub(&mut core, &soc, *entry);
+                }
                 (core, soc)
             }
         };
@@ -580,11 +628,42 @@ impl Esp32s3 {
         self.soc.spi1.busy_until(now)
     }
 
-    /// Resets the chip as a `CHIP_PU` low-to-high chip reset does: clears cores, SRAM, RTC memory
-    /// and all internal peripherals, preserves external SPI flash contents (with MMU entries
-    /// invalidated and remapped by the boot path), and sets `RTC_CNTL_RESET_STATE_REG` to
-    /// `POWERON_RESET` (`0x01`).
+    /// Resets the chip as a `CHIP_PU` low-to-high chip reset or a power-on does: clears cores,
+    /// SRAM, RTC memory and all internal peripherals, preserves external SPI flash contents (with
+    /// MMU entries invalidated and remapped by the boot path), and sets
+    /// `RTC_CNTL_RESET_STATE_REG` to `POWERON_RESET` (`0x01`).
     pub(crate) fn reset_chip_pu(&mut self) {
+        self.start_over(After::PowerOn);
+    }
+
+    /// Takes the digital core down as [`Halt::Down`] told. The chip starts over with what the RTC
+    /// domain keeps, with tick 0 at the tick of the halt, and in a deep sleep it sleeps there first.
+    pub(crate) fn go_down(&mut self) {
+        let down = self.down.take().expect("a halt told of it");
+        let was = match down {
+            Down::Asleep(was) => was,
+            Down::Reset(at) => {
+                let old = Box::new(self.soc.clone());
+                self.start_over(After::CoreReset(old, at));
+                return;
+            }
+        };
+        let dog = self.soc.watchdogs.resets_asleep(was.entered);
+        let old = Box::new(self.soc.clone());
+        self.start_over(After::DeepSleep(old, was.entered));
+        self.dog = dog;
+        self.soc.enter_sleep(Tick(0));
+        self.sleeping = Some(self.soc.sleep.asleep(Tick(0), true, was.takes));
+        self.drawn = self.load_at(Tick(0));
+    }
+
+    /// Whether it is in a deep sleep.
+    pub(crate) fn sleeps_deep(&self) -> bool {
+        self.sleeping.is_some_and(|asleep| asleep.deep)
+    }
+
+    /// Starts the chip over with its flash and what is wired to it.
+    fn start_over(&mut self, after: After) {
         let mut flash = self.soc.take_flash();
         if let Some(flash) = flash.as_mut() {
             flash.reset_mmu();
@@ -597,8 +676,10 @@ impl Esp32s3 {
         let usb_host = self.usb_host;
         let draws = self.follows_load();
         let i2c_armed = self.soc.i2c_armed.take();
-        *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, true);
+        let whole = self.soc.gpio.whole;
+        *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, Some(after));
         self.soc.i2c_armed = i2c_armed;
+        self.soc.gpio.whole = whole;
         if let Some(kind) = psram {
             self.use_psram(kind);
         }
@@ -634,10 +715,10 @@ impl Esp32s3 {
             self.soc.poke(*addr, bytes);
         }
         let mut core = Core::reset(CoreId::Pro.reset(), at);
-        boot::apply(&state, &mut core, &mut self.soc, Some(now));
+        boot::apply(&state, &mut core, &mut self.soc, Start::Cpus(now));
         self.soc.restarted(now);
         boot::program_rom_uart(&state, &mut self.soc);
-        load(&mut self.soc, segments);
+        load(&mut self.soc, segments, Start::Cpus(now));
         core.set_pc(*entry);
         let old = std::mem::replace(&mut self.cores, Cores::new(core));
         if self.soc.draws {
@@ -836,6 +917,8 @@ impl Esp32s3 {
             psram: None,
             usb_host: true,
             sleeping: None,
+            down: None,
+            dog: None,
             changed: None,
             sampled: None,
             reported: [0; 2],
@@ -892,8 +975,10 @@ impl Esp32s3 {
     /// The row it stands in at `at`: light sleep, then a frame on the air, then the radio
     /// receiving, then the CPUs at their clock with the cores that run.
     fn load_at(&self, at: Tick) -> Load {
-        if self.sleeping.is_some() {
-            return Load::LightSleep;
+        match self.sleeping {
+            Some(asleep) if asleep.deep => return Load::DeepSleep,
+            Some(_) => return Load::LightSleep,
+            None => {}
         }
         if let Some(radio) = self.soc.radio() {
             if let Some(rate) = radio.on_air(at) {
@@ -922,11 +1007,12 @@ impl Esp32s3 {
         loop {
             if self
                 .sleeping
-                .is_none_or(|sleep| sleep.cursor == sleep.entered)
+                .is_none_or(|asleep| asleep.reached == asleep.entered)
             {
                 self.soc.settle_aes(self.now());
                 self.settle_spi_dma();
                 self.settle_pwm();
+                self.settle_edges();
                 self.settle_i2c(limit);
                 self.settle_rmt();
                 self.settle_uart();
@@ -943,43 +1029,11 @@ impl Esp32s3 {
             {
                 return None;
             }
-            if let Some(mut sleep) = self.sleeping {
-                if let Some(expiry) = self
-                    .soc
-                    .watchdogs
-                    .rtc_sleep_deadline()
-                    .filter(|expiry| expiry.at < sleep.wake)
-                {
-                    if expiry.at > limit {
-                        sleep.cursor = Tick(limit.0 + 1);
-                        self.sleeping = Some(sleep);
-                        return None;
-                    }
-                    sleep.cursor = expiry.at;
-                    self.sleeping = Some(sleep);
-                    if let Action::Reset(reset) = expiry.action {
-                        let fault = Fault::Watchdog {
-                            watchdog: expiry.watchdog,
-                            stage: expiry.stage,
-                            reset,
-                        };
-                        self.fault = Some((expiry.at, fault));
-                    } else {
-                        self.soc.watchdogs.run_out(expiry);
-                    }
+            if let Some(asleep) = self.sleeping {
+                if self.sleep_through(asleep, limit) {
                     continue;
                 }
-                if sleep.wake > limit {
-                    sleep.cursor = Tick(limit.0 + 1);
-                    self.sleeping = Some(sleep);
-                    return None;
-                }
-                self.sleeping = None;
-                self.soc
-                    .wake_from_sleep(sleep.entered, sleep.wake, sleep.cause);
-                self.cores.recounted(&self.soc);
-                self.note_load(sleep.wake);
-                continue;
+                return None;
             }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
@@ -997,6 +1051,7 @@ impl Esp32s3 {
                 .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
                 .min();
             let rmt = self.soc.rmt.upcoming().map(|at| Tick(at.0 + 1));
+            let edge = self.soc.next_edge().map(|at| Tick(at.0 + 1));
             let uart = self.soc.uart.upcoming().map(|at| Tick(at.0 + 1));
             let train = self
                 .trains
@@ -1025,6 +1080,7 @@ impl Esp32s3 {
                 pwm.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
+                edge,
                 uart,
                 train,
                 self.soc.aes.next_event(),
@@ -1097,19 +1153,19 @@ impl Esp32s3 {
                 }
                 self.soc.watchdogs.run_out(expiry);
             }
-            if let Some(req) = self.soc.sleep_request.take()
+            if let Some(mut asleep) = self.soc.sleep_request.take()
                 && self.fault.is_none()
             {
                 let entered = self.now();
-                let wake = req.wake.max(Tick(entered.0 + 1));
-                self.soc.enter_sleep(entered);
-                self.sleeping = Some(Sleeping {
-                    entered,
-                    cursor: entered,
-                    wake,
-                    cause: req.cause,
-                });
-                self.note_load(entered);
+                asleep.entered = entered;
+                asleep.reached = entered;
+                if asleep.deep {
+                    self.down = Some(Down::Asleep(asleep));
+                } else {
+                    self.soc.enter_sleep(entered);
+                    self.sleeping = Some(asleep);
+                    self.note_load(entered);
+                }
                 continue;
             }
             let core = self.cores.core(id);
@@ -1138,6 +1194,10 @@ impl Esp32s3 {
                                 continue;
                             }
                             Ending::Restart(Some(cause)) => Fault::FaultRestart(cause, pc),
+                            Ending::CoreReset => {
+                                self.down = Some(Down::Reset(now));
+                                continue;
+                            }
                             Ending::Reboot => {
                                 self.reboot();
                                 continue;
@@ -1173,6 +1233,65 @@ impl Esp32s3 {
         }
     }
 
+    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or returns false
+    /// where nothing does.
+    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) -> bool {
+        let next = asleep.next();
+        let at = match next {
+            Next::Look(at) | Next::Wake(at, _) => at,
+            Next::Never => Tick(u64::MAX),
+        };
+        let dog = if asleep.deep {
+            self.dog
+        } else {
+            self.soc.watchdogs.rtc_sleep_deadline()
+        };
+        let dog = dog.filter(|expiry| expiry.at < at);
+        if dog.map_or(at, |expiry| expiry.at) > limit {
+            asleep.reached = Tick(limit.0 + 1);
+            self.sleeping = Some(asleep);
+            return false;
+        }
+        if let Some(expiry) = dog {
+            asleep.reached = expiry.at;
+            self.sleeping = Some(asleep);
+            if let Action::Reset(reset) = expiry.action {
+                let fault = Fault::Watchdog {
+                    watchdog: expiry.watchdog,
+                    stage: expiry.stage,
+                    reset,
+                };
+                self.fault = Some((expiry.at, fault));
+            } else {
+                self.soc.watchdogs.run_out(expiry);
+            }
+        } else if let Next::Wake(_, sources) = next {
+            self.wake(asleep, at, sources);
+        } else {
+            asleep.reached = at;
+            let up = self.soc.wakes(at);
+            asleep.look(at, up, self.soc.sleep.runs(&asleep, at));
+            self.sleeping = Some(asleep);
+        }
+        true
+    }
+
+    /// Ends the sleep `asleep` at `at`, for `sources`. After a deep one the chip boots there, as
+    /// [`Esp32s3::go_down`] left it.
+    fn wake(&mut self, asleep: Sleeping, at: Tick, sources: u32) {
+        self.sleeping = None;
+        self.soc.wake_from_sleep(&asleep, at, sources);
+        if asleep.deep {
+            self.booted = at;
+            self.dog = None;
+            if self.soc.image() != self.shown {
+                self.changed = Some(at);
+            }
+        }
+        self.cores.recounted(&self.soc);
+        self.note_load(at);
+    }
+
     /// Inserts a pending pad-drive move in tick order so `self.moves.first()` is always the
     /// earliest move.
     fn queue_move(&mut self, at: Tick, signal: u16, level: bool) {
@@ -1181,9 +1300,7 @@ impl Esp32s3 {
     }
 
     /// Lets every LEDC update take effect and every LEDC and MCPWM edge pass that is due at a
-    /// tick whose instructions have all run, before any fault. An edge that moves a pad's drive
-    /// waits for its `Moved` halt to change the signal, and so does every later edge of that
-    /// signal, so they land in order. The others change it at once.
+    /// tick whose instructions have all run, before any fault.
     fn settle_pwm(&mut self) {
         let Some(through) = self.now().0.checked_sub(1) else {
             return;
@@ -1201,17 +1318,37 @@ impl Esp32s3 {
             if !before_fault(edge.at) {
                 continue;
             }
-            let signal = edge.signal;
-            let queued = self.moves.iter().rev().find(|m| m.1 == signal);
-            let moves = match queued {
-                Some(&(_, _, level)) => level != edge.level,
-                None => self.soc.gpio.moves(signal, edge.level),
-            };
-            if moves {
-                self.queue_move(edge.at, signal, edge.level);
-            } else if queued.is_none() {
-                self.soc.gpio.set_signal(signal, edge.level);
-                self.soc.note_pcnt_pins(edge.at);
+            self.pass(edge.at, edge.signal, edge.level);
+        }
+    }
+
+    /// Has `signal` change to `level` at `at`. A change that moves a pad's drive waits for its
+    /// `Moved` halt, and so does every later one of that signal, so they land in order.
+    fn pass(&mut self, at: Tick, signal: u16, level: bool) {
+        let queued = self.moves.iter().rev().find(|m| m.1 == signal);
+        let moves = match queued {
+            Some(&(_, _, last)) => last != level,
+            None => self.soc.gpio.moves(signal, level),
+        };
+        if moves {
+            self.queue_move(at, signal, level);
+        } else if queued.is_none() {
+            self.soc.gpio.set_signal(signal, level);
+            self.soc.note_pins(at);
+        }
+    }
+
+    /// Passes the edges of the SPI transfers and the RMT transmission that go out by them, due at
+    /// a tick whose instructions have all run, before any fault. A move of a pad lands before the
+    /// next tick's edges pass, so what a part answers on MISO is there when it is read.
+    fn settle_edges(&mut self) {
+        while let Some(at) = self.soc.next_edge()
+            && at < self.now()
+            && self.fault.is_none_or(|(fault, _)| at < fault)
+            && self.moves.first().is_none_or(|first| at <= first.0)
+        {
+            for (signal, level) in self.soc.take_edges(at) {
+                self.pass(at, signal, level);
             }
         }
     }
@@ -1328,7 +1465,7 @@ impl Esp32s3 {
                 }
                 if queued.is_none() {
                     self.soc.gpio.set_signal(signal, edge.level);
-                    self.soc.note_pcnt_pins(edge.at);
+                    self.soc.note_pins(edge.at);
                 }
                 self.soc
                     .uart
@@ -1371,7 +1508,7 @@ impl Esp32s3 {
     /// power-on.
     fn hold_in_reset(&mut self, now: Tick, pc: Pc) {
         self.restarted = Some((now, pc));
-        self.soc.reset_pads();
+        self.soc.reset_pads(now);
         if self.soc.image() != self.shown {
             self.changed = Some(now);
         }
@@ -1390,8 +1527,8 @@ impl Esp32s3 {
 
     /// The tick through which both cores have run everything.
     fn now(&self) -> Tick {
-        if let Some(sleep) = self.sleeping {
-            sleep.cursor
+        if let Some(asleep) = self.sleeping {
+            asleep.reached
         } else {
             self.soc.clock.tick(self.cores.reached())
         }
@@ -1469,7 +1606,8 @@ impl Esp32s3 {
         let fault = self
             .fault
             .map(|(at, fault)| (at, 2, Halt::Fault(at, fault)));
-        [change, moved, fault]
+        let down = self.down.map(|down| (down.at(), 3, Halt::Down(down.at())));
+        [change, moved, fault, down]
             .into_iter()
             .flatten()
             .min_by_key(|&(at, rank, _)| (at, rank))
@@ -1536,9 +1674,10 @@ impl Esp32s3 {
                         self.soc.gpio.set_signal(signal, level);
                     }
                 }
-                self.soc.note_pcnt_pins(at);
+                self.soc.note_pins(at);
                 self.shown = self.soc.image();
             }
+            Halt::Down(_) => self.ended = true,
             Halt::Fault(..) => {
                 self.fault = None;
                 self.ended = true;
@@ -1548,13 +1687,13 @@ impl Esp32s3 {
 
     /// Puts the bytes an SPI transfer read on MISO into its host's `SPI_W0` on, or the answer
     /// to an I2C record that reads into its port, in the order [`Self::take_transfers`] and
-    /// [`Self::take_i2c`] yielded the records that read at this stop.
+    /// [`Self::take_i2c`] yielded the records that read at this stop. A chip that fell into a deep
+    /// sleep since awaits none.
     pub fn answered(&mut self, miso: &[u8]) {
-        match self
-            .awaiting_miso
-            .pop_front()
-            .expect("a record that reads awaits its answer")
-        {
+        let Some(awaiting) = self.awaiting_miso.pop_front() else {
+            return;
+        };
+        match awaiting {
             Awaiting::Spi(port) => self.soc.spi[port].answered(miso),
             Awaiting::I2c(port) => self.soc.i2c[port].answered(miso[0]),
         }
@@ -1713,10 +1852,12 @@ impl Esp32s3 {
     /// through `at`. A core in `WAITI` polls on the first cycle after `at`, so a pad edge reaches
     /// it at the same cycle however the run splits.
     pub fn input(&mut self, at: Tick, pads: impl IntoIterator<Item = (u8, bool)>) {
-        if self.sleeping.is_some() {
+        if let Some(asleep) = &mut self.sleeping {
             for (gpio, level) in pads {
                 self.soc.gpio.set_pad_sleeping(gpio, level);
             }
+            let up = self.soc.wakes(at);
+            asleep.look(at, up, self.soc.sleep.runs(asleep, at));
             return;
         }
         // Each return from a run unparks both cores. A change that keeps one parked must rouse
@@ -1730,7 +1871,17 @@ impl Esp32s3 {
         }
         let apb = self.soc.clock.source.apb();
         self.soc.uart.note_pins(at, &self.soc.gpio, apb);
-        self.soc.note_pcnt_pins(at);
+        self.soc.note_pins(at);
+    }
+
+    /// The supply stands at or under [`BROWN_OUT_V`] from now on, or over it.
+    pub(crate) fn supply(&mut self, under: bool) {
+        self.soc.sleep.supply(under);
+    }
+
+    /// Whether the program has the brown-out detector reset the chip by itself.
+    pub(crate) fn brown_out_resets(&self) -> bool {
+        self.soc.sleep.brown_out_resets()
     }
 
     /// The next console byte whose packet went at or before `through`, with that tick.
@@ -1792,9 +1943,12 @@ fn parse_rom(rom: &[u8]) -> rom::Image {
 }
 
 /// Loads the app's `segments` from the flash into RAM or maps them, as the bootloader does. An
-/// empty segment copies and maps nothing, and one may start where a RAM ends.
-fn load(soc: &mut Soc, segments: &[Segment]) {
-    for segment in segments.iter().filter(|segment| segment.len > 0) {
+/// empty segment copies and maps nothing, and one may start where a RAM ends. After a deep sleep
+/// it leaves RTC memory as it is, as `should_load` in IDF v5.5.5's `esp_image_format.c` says.
+fn load(soc: &mut Soc, segments: &[Segment], start: Start) {
+    let rtc = |addr| soc::RTC_FAST.contains(&addr) || soc::RTC_SLOW.contains(&addr);
+    let kept = |segment: &Segment| start == Start::DeepSleep && rtc(segment.addr);
+    for segment in segments.iter().filter(|s| s.len > 0 && !kept(s)) {
         if segment.mapped() {
             soc.map_flash(segment.addr, segment.offset, segment.len);
         } else {
@@ -2307,10 +2461,10 @@ mod tests {
         );
     }
 
-    /// Each write that turns on an interrupt the model never raises, a GDMA mode it does not run,
-    /// or sleep, ends the run at its store, and a write that leaves those bits clear does not.
+    /// Each write that turns on an interrupt the model never raises, or a GDMA mode it does not run,
+    /// ends the run at its store, and a write that leaves those bits clear does not.
     #[test]
-    fn an_interrupt_the_model_never_raises_a_gdma_mode_or_sleep_ends_the_run() {
+    fn an_interrupt_the_model_never_raises_or_a_gdma_mode_ends_the_run() {
         let gdma = 0x6003_f000;
         let out = gdma + 4 * 0xc0 + 0x60;
         let refused = [
@@ -2326,11 +2480,6 @@ mod tests {
             (out, 1 << 2, Refused::Register("GDMA", "write_back")),
             (gdma + 0x20, 1 << 23, Refused::Register("GDMA", "restart")),
             (out + 0x20, 1 << 22, Refused::Register("GDMA", "restart")),
-            (
-                RTC_CNTL + 0x18,
-                1 << 31,
-                Refused::Register("RTC_CNTL", "no_wakeup"),
-            ),
             (0x6000_000c, 1 << 5, Refused::Interrupt("UART0")),
         ];
         for (address, value, why) in refused {
@@ -2735,13 +2884,13 @@ mod tests {
         );
         assert_eq!(chip.unmodeled().count(), 0);
 
-        let mut program = Program::new(&[0x6000_8400]);
+        let mut program = Program::new(&[0x6000_8480]);
         program.l32r(2, 0).rri8(2, 3, 2, 0).raw(&LOOP);
         let mut chip = program.chip();
         assert_eq!(chip.run_until(c(1000)), None);
         let touched: Vec<(u32, Touch)> = chip.unmodeled().collect();
         assert_eq!(touched.len(), 1);
-        assert_eq!(touched[0].0, 0x6000_8400);
+        assert_eq!(touched[0].0, 0x6000_8480);
         assert!(!touched[0].1.write);
     }
 
@@ -4153,31 +4302,23 @@ mod tests {
         );
     }
 
-    /// Boot clears the radio force-up bits and reads an RTC pad to leave it digital. A store
-    /// that sets the pad's `MUX_SEL` is listed, and the register beside the baseband word ends
-    /// the run, since the model does not simulate the radio.
+    /// Boot clears the radio force-up bits. The register beside the baseband word ends the run,
+    /// since the model does not simulate the radio.
     #[test]
-    fn a_radio_force_up_and_a_digital_pad_read_are_quiet() {
-        let mut program = Program::new(&[0x6001_d054, 0x6001_d050, 0x6000_8494, 1 << 19]);
+    fn a_radio_force_up_is_quiet() {
+        let mut program = Program::new(&[0x6001_d054, 0x6001_d050]);
         program
             .l32r(2, 0)
             .rri8(2, 3, 2, 0)
             .l32r(2, 0)
             .movi(3, 0)
             .rri8(6, 3, 2, 0)
-            .l32r(2, 2)
-            .l32r(3, 3)
-            .rri8(6, 3, 2, 0)
             .l32r(2, 1);
         let load = program.pc();
         program.rri8(2, 3, 2, 0).raw(&LOOP);
         let mut chip = program.chip();
         let halt = chip.run_until(c(200));
-        let names: Vec<String> = chip
-            .unmodeled()
-            .map(|(addr, _)| Touch::register(addr))
-            .collect();
-        assert_eq!(names, ["RTCIO+0x94"]);
+        assert_eq!(chip.unmodeled().count(), 0);
         let radio = Refused::Unsimulated("BB", "the Wi-Fi and Bluetooth radio");
         assert!(
             matches!(halt, Some(Halt::Fault(_, Fault::Refused(refused, pc))) if refused == radio && pc == pro(load)),
@@ -4185,36 +4326,27 @@ mod tests {
         );
     }
 
-    /// All 22 RTC pad registers (GPIO0 to GPIO21, `RTCIO+0x84..=0xd8`) are quiet on reads and on
-    /// stores of 0. Any non-zero store (`MUX_SEL`, `RUE`, `RDE`, `DRV`, `FUN_IE`, `SLP_*`, touch
-    /// bits) on a pad register, or touching any other RTCIO register, is still listed.
+    /// The RTC side of the pads runs, and what of it does not, such as touch and the settings a pad
+    /// switches to for a sleep, is listed.
     #[test]
-    fn every_rtc_pad_read_and_digital_write_is_quiet_and_other_rtcio_registers_warn() {
-        let mut chip = Program::new(&[]).raw(&LOOP).chip();
-        for pad in 0..22u32 {
-            let addr = 0x6000_8484 + 4 * pad;
-            assert_eq!(chip.soc.bus().load(Cycle(0), addr, Width::Word), Ok(0));
-            assert_eq!(chip.soc.bus().store(Cycle(1), addr, Width::Word, 0), Ok(()));
-        }
-        assert_eq!(chip.unmodeled().count(), 0, "all 22 pads stay quiet");
-
-        for (addr, write, value, expected) in [
-            (0x6000_8484, true, 1 << 19, "RTCIO+0x84"),
-            (0x6000_8488, true, 1 << 19, "RTCIO+0x88"),
-            (0x6000_84c0, true, 1 << 19, "RTCIO+0xc0"),
-            (0x6000_84c8, true, 1 << 19, "RTCIO+0xc8"),
-            (0x6000_84d8, true, 1 << 19, "RTCIO+0xd8"),
-            (0x6000_84b0, true, 1 << 27, "RTCIO+0xb0"),
-            (0x6000_84b0, true, 1 << 28, "RTCIO+0xb0"),
-            (0x6000_84b0, true, 2 << 29, "RTCIO+0xb0"),
-            (0x6000_84b0, true, 1 << 13, "RTCIO+0xb0"),
-            (0x6000_84b0, true, 1 << 16, "RTCIO+0xb0"),
-            (0x6000_84b0, true, 1 << 20, "RTCIO+0xb0"),
-            (0x6000_8400, false, 0, "RTCIO+0x0"),
-            (0x6000_8428, false, 0, "RTCIO+0x28"),
-            (0x6000_8480, false, 0, "RTCIO+0x80"),
-            (0x6000_84dc, false, 0, "RTCIO+0xdc"),
+    fn an_rtc_pad_setting_the_model_does_not_run_is_listed() {
+        for (offset, write, value, listed) in [
+            (0x84, false, 0, false),
+            (0x84, true, 1 << 19 | 1 << 13, false),
+            (0xb0, true, 1 << 27, false),
+            (0xb0, true, 1 << 28, false),
+            (0xb0, true, 2 << 29, false),
+            (0xb0, true, 1 << 16, true),
+            (0xb0, true, 1 << 17, true),
+            (0xb0, true, 1 << 20, true),
+            (0x00, false, 0, false),
+            (0x24, false, 0, false),
+            (0x28, true, 1 << 2, false),
+            (0x28, true, 1 << 10, true),
+            (0xdc, true, 5 << 27, false),
+            (0x80, false, 0, true),
         ] {
+            let addr = 0x6000_8400 + offset;
             let mut program = Program::new(&[addr, value]);
             if write {
                 program.l32r(2, 0).l32r(3, 1).rri8(6, 3, 2, 0);
@@ -4228,61 +4360,46 @@ mod tests {
                 .unmodeled()
                 .map(|(at, _)| Touch::register(at))
                 .collect();
-            assert_eq!(
-                names,
-                [expected],
-                "{addr:#x} write={write} value={value:#x}"
-            );
+            let expected = listed.then(|| format!("RTCIO+{offset:#x}"));
+            assert_eq!(names, Vec::from_iter(expected), "{value:#x} at {offset:#x}");
+            if write && !listed {
+                assert_eq!(word(&mut chip, addr), value);
+            }
         }
     }
 
-    /// Setting any pad hold bit in `RTC_CNTL_PAD_HOLD_REG`, `RTC_CNTL_DIG_PAD_HOLD_REG`,
-    /// `RTC_CNTL_PWC_REG` (`PAD_FORCE_HOLD`) or `RTC_CNTL_DIG_ISO_REG` (`DG_PAD_FORCE_HOLD` or
-    /// `DG_PAD_AUTOHOLD_EN`) ends the run with `RTC_CNTL` `pin_hold` and writes nothing.
-    /// Writing those registers with no hold bit set stays quiet.
+    /// Each hold bit is kept, and holds the drive GPIO4 or GPIO38 had when it was set.
     #[test]
-    fn setting_a_pin_hold_bit_ends_the_run_and_clearing_it_stays_quiet() {
-        let refused = Refused::Register("RTC_CNTL", "pin_hold");
-        for (addr, value) in [
-            (RTC_CNTL + 0xd8, 1 << 0),
-            (RTC_CNTL + 0xd8, 1 << 11),
-            (RTC_CNTL + 0xd8, 1 << 21),
-            (RTC_CNTL + 0xdc, 1 << 5),
-            (RTC_CNTL + 0xdc, 1 << 27),
-            (RTC_CNTL + 0x88, 1 << 21),
-            (RTC_CNTL + 0x94, 1 << 11),
-            (RTC_CNTL + 0x94, 1 << 15),
+    fn a_hold_bit_keeps_what_its_pad_drives() {
+        for (pad, offset, bits) in [
+            (4, 0xd8, 1 << 4),
+            (4, 0x88, 1 << 21),
+            (38, 0xdc, 1 << 17),
+            (38, 0x94, 1 << 15),
         ] {
-            let program = store_after_two_loads(addr, value, 0);
-            let mut chip = program.chip();
-            chip.soc.restore(addr, 0);
+            let mut chip = Program::new(&[]).raw(&LOOP).chip_on(&[pad]);
+            let store = |chip: &mut Esp32s3, addr, value| {
+                let stored = chip.soc.bus().store(Cycle(1), addr, Width::Word, value);
+                let _: Result<(), Exit> = stored;
+                assert!(chip.soc.ending.is_none(), "{addr:#x}");
+            };
+            let high = u32::from(pad >= 32);
+            let bit = 1 << (pad % 32);
+            store(&mut chip, GPIO + [0x24, 0x30][high as usize], bit);
+            store(&mut chip, RTC_CNTL + offset, bits);
+            store(&mut chip, GPIO + [0x08, 0x14][high as usize], bit);
             assert_eq!(
-                chip.run_until(c(1000)),
-                Some(Halt::Fault(
-                    c(2),
-                    Fault::Refused(refused, pro(program.entry() + 6))
-                )),
-                "{addr:#x} = {value:#x}"
+                chip.soc.gpio.drive(pad.into()),
+                PadDrive::Low,
+                "GPIO{pad} by {offset:#x}"
             );
-            assert_eq!(word(&mut chip, addr), 0, "{addr:#x} writes nothing");
-        }
-
-        for (addr, initial, value) in [
-            (RTC_CNTL + 0xd8, 0, 0),
-            (RTC_CNTL + 0xdc, 0, 0),
-            (RTC_CNTL + 0x88, 0, 1 << 5 | 1 << 8 | 1 << 11),
-            (
-                RTC_CNTL + 0x94,
-                0x1000_0080,
-                0x1000_0080 | 1 << 14 | 1 << 10,
-            ),
-        ] {
-            let program = store_after_two_loads(addr, value, 0);
-            let mut chip = program.chip();
-            chip.soc.restore(addr, initial);
-            assert_eq!(chip.run_until(c(1000)), None, "{addr:#x} = {value:#x}");
-            assert_eq!(chip.unmodeled().count(), 0, "{addr:#x} stays quiet");
-            assert_eq!(word(&mut chip, addr), value);
+            store(&mut chip, RTC_CNTL + offset, 0);
+            assert_eq!(
+                chip.soc.gpio.drive(pad.into()),
+                PadDrive::High,
+                "GPIO{pad} by {offset:#x}"
+            );
+            assert_eq!(chip.unmodeled().count(), 0);
         }
     }
 
@@ -4615,7 +4732,7 @@ mod tests {
             RTC_CNTL + sleep::TIMER5,          // 6
             timer5,                            // 7
             RTC_CNTL + sleep::WAKEUP_STATE,    // 8
-            sleep::RTC_TIMER_TRIG_EN << 15,    // 9
+            crate::sleep::TIMER << 15,         // 9
             RTC_CNTL + sleep::SLP_REJECT_CONF, // 10
             reject_conf,                       // 11
             RTC_CNTL + sleep::SLP_TIMER0,      // 12
@@ -4712,7 +4829,7 @@ mod tests {
         // Wakeup cause is RTC_TIMER_TRIG_EN.
         assert_eq!(
             chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
-            Ok(sleep::RTC_TIMER_TRIG_EN)
+            Ok(crate::sleep::TIMER)
         );
         // RTC main timer advanced past 1029 slow cycles (10 ms at 136 kHz = 1360 cycles).
         assert_eq!(
@@ -4799,7 +4916,7 @@ mod tests {
         let timer1 = (20 << 14) | (5 << 6);
         let timer5 = 2 << 8;
         // Target = 0 (already due) with LIGHT_SLP_REJECT_EN and timer reject enabled.
-        let reject_conf = (1 << 30) | (sleep::RTC_TIMER_TRIG_EN << 12);
+        let reject_conf = (1 << 30) | (crate::sleep::TIMER << 12);
         let program = light_sleep_program(0, timer1, timer5, reject_conf);
         let mut chip = program.chip_on(&[4, 5]);
         chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
@@ -4817,7 +4934,7 @@ mod tests {
         );
         assert_eq!(
             chip.load_word(RTC_CNTL + sleep::SLP_REJECT_CAUSE),
-            Ok(sleep::RTC_TIMER_TRIG_EN)
+            Ok(crate::sleep::TIMER)
         );
         assert_eq!(
             chip.load_word(RTC_CNTL + sleep::INT_RAW).unwrap() & 0b11,
@@ -4973,13 +5090,13 @@ mod tests {
                 RTC_CNTL + sleep::WAKEUP_STATE,
                 (1 << 3 | 1 << 5) << 15,
                 "RTC_CNTL",
-                "wakeup_source",
+                "wakeup_wifi",
             ),
         ];
         for &(label, reg, val, block, setting) in cases {
             let mut program = Program::new(&[
                 RTC_CNTL + sleep::WAKEUP_STATE,
-                sleep::RTC_TIMER_TRIG_EN << 15,
+                crate::sleep::TIMER << 15,
                 RTC_CNTL + sleep::SLP_TIMER0,
                 500,
                 RTC_CNTL + sleep::SLP_TIMER1,
@@ -5012,7 +5129,7 @@ mod tests {
             0x6000_0000, // UART0 FIFO
             b'X' as u32,
             RTC_CNTL + sleep::WAKEUP_STATE,
-            sleep::RTC_TIMER_TRIG_EN << 15,
+            crate::sleep::TIMER << 15,
             RTC_CNTL + sleep::SLP_TIMER0,
             500,
             RTC_CNTL + sleep::SLP_TIMER1,

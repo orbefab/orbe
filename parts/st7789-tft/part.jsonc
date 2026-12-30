@@ -6,7 +6,7 @@
 {
   "format": 12,
   "part": "st7789-tft",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "TFT panel, 1.3 inch 240 x 240, ST7789",
   "summary": "1.3 inch 240 x 240 IPS TFT panel with an ST7789V on 4-wire SPI. Its glass shows rows 0 to 239 of the 240 x 320 frame memory. BL high lights it.",
   "tags": ["tft", "lcd", "display", "screen", "st7789", "240x240", "spi", "1.3"],

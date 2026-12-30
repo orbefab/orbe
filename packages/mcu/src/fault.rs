@@ -50,8 +50,6 @@ pub enum Fault {
     /// The chip came out of reset with strapping pin `pin` at a level, high or low, that does not
     /// start the program in its flash.
     Strap { pin: &'static str, high: bool },
-    /// Supply returned after power loss; power-on restart is not simulated yet.
-    PowerOnRestart,
     /// The load at `pc` read `address` in a cache window where no flash is mapped.
     UnmappedLoad { address: u32, pc: Pc },
     /// The load or store at `pc` accessed `address` past the end of the 8 MB PSRAM.

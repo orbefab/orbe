@@ -4,11 +4,15 @@
 //! of 0 counts as 256. A store that sets `TX_START` on an idle channel snapshots that divider,
 //! `IDLE_OUT_LV`, `TX_LIM` and the netted pads carrying signal 81, and starts at that store.
 //! Each entry reads its word when the entry starts, so a word stored after that read is not
-//! the one sent. The pad drives the idle level for the whole transmission.
+//! the one sent. A transmission to pads that take it whole is a [`Train`], and its pads drive the
+//! idle level all along. Any other moves its pads as each entry says, and leaves them at the idle
+//! level.
 //!
 //! `TX_THR` sets as raw each time `TX_LIM` more entries have been sent, and `TX_END` sets when
 //! an entry's duration is 0. Source 40 is high while `INT_ST` of channel 0 has a bit set.
 //! IDF v5.5.5, `soc/esp32s3/register/soc/rmt_reg.h`.
+
+use std::collections::VecDeque;
 
 use orbe_model::Pulses;
 
@@ -93,10 +97,14 @@ pub(crate) struct Route {
     pub pad: u8,
     pub netted: bool,
     pub inverted: bool,
+    /// Its line takes a transmission whole.
+    pub whole: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Live {
+    /// It ends as a train, and moves no pad.
+    whole: bool,
     start: Tick,
     period: u64,
     idle: bool,
@@ -134,6 +142,10 @@ pub(crate) struct Rmt {
     mem: [u32; MEM_WORDS],
     live: Option<Live>,
     done: Vec<Done>,
+    /// The moves of its pads not taken yet, the last of a transmission to the idle level, `None`.
+    edges: VecDeque<(Tick, Option<bool>)>,
+    /// The level of a transmission that moves its pads, by the last move taken.
+    sent: Option<bool>,
     /// Raw bits that rise at this tick. The channel is still sending until then.
     pending: Option<(Tick, u32)>,
     /// Set when a transmission passes [`ENTRY_LIMIT`] with no end word.
@@ -147,6 +159,8 @@ impl Rmt {
             mem: [0; MEM_WORDS],
             live: None,
             done: Vec::new(),
+            edges: VecDeque::new(),
+            sent: None,
             pending: None,
             refused: None,
         };
@@ -207,10 +221,27 @@ impl Rmt {
         self.line_high()
     }
 
-    /// The level signal 81 drives: `IDLE_OUT_LV` while `IDLE_OUT_EN` is set, and low otherwise.
+    /// The level signal 81 drives: what a transmission that moves its pads sends, and otherwise
+    /// `IDLE_OUT_LV` while `IDLE_OUT_EN` is set, and low.
     pub(crate) fn level(&self) -> bool {
         let conf = self.words[(CH0CONF0 / 4) as usize];
-        conf & IDLE_OUT_EN != 0 && conf & IDLE_OUT_LV != 0
+        self.sent
+            .unwrap_or(conf & IDLE_OUT_EN != 0 && conf & IDLE_OUT_LV != 0)
+    }
+
+    /// The tick of the next move of its pads, or of the entry that says when that is.
+    pub(crate) fn next_edge(&self) -> Option<Tick> {
+        let live = self.live.as_ref().filter(|live| !live.whole);
+        let queued = self.edges.front().map(|&(at, _)| at);
+        queued.or(live.map(|live| live.cursor))
+    }
+
+    /// Takes the moves of its pads through `at`.
+    pub(crate) fn take_edges(&mut self, at: Tick) {
+        self.settle(at);
+        while let Some((_, level)) = self.edges.pop_front_if(|edge| edge.0 <= at) {
+            self.sent = level;
+        }
     }
 
     /// Whether channel 0 is still sending at `now`. A transmission whose end is `now` is idle.
@@ -265,7 +296,7 @@ impl Rmt {
         if live.closed {
             if live.cursor <= now {
                 let end = live.cursor;
-                self.done.push(done_from(live, end));
+                self.finish(live, end);
             } else {
                 self.live = Some(live);
             }
@@ -277,7 +308,7 @@ impl Rmt {
                 if live.limit == ENTRY_LIMIT {
                     self.refused = Some((end, "no_end"));
                 } else {
-                    self.done.push(done_from(live, end));
+                    self.finish(live, end);
                 }
                 return;
             }
@@ -286,9 +317,7 @@ impl Rmt {
             if d0 == 0 {
                 self.raw_set(TX_END_BIT);
                 let end = live.cursor;
-                if !live.pulses.is_empty() {
-                    self.done.push(done_from(live, end));
-                }
+                self.finish(live, end);
                 return;
             }
             let (half, start) = (2 * live.word, live.cursor);
@@ -298,7 +327,7 @@ impl Rmt {
                 self.count_entry(&mut live, end0, now);
                 self.rise(now, end0, TX_END_BIT);
                 if end0 <= now {
-                    self.done.push(done_from(live, end0));
+                    self.finish(live, end0);
                     return;
                 }
                 live.cursor = end0;
@@ -313,6 +342,15 @@ impl Rmt {
             self.count_entry(&mut live, end1, now);
         }
         self.live = Some(live);
+    }
+
+    /// Ends the transmission at `end`.
+    fn finish(&mut self, live: Live, end: Tick) {
+        if !live.whole {
+            self.edges.push_back((end, None));
+        } else if !live.pulses.is_empty() {
+            self.done.push(done_from(live, end));
+        }
     }
 
     /// Whether a program still `feeds` the channel from `now` on. One that nothing feeds sends
@@ -347,13 +385,13 @@ impl Rmt {
         let open = |start: Tick, end: Tick| start <= at && end > at;
         self.live
             .as_ref()
-            .is_some_and(|live| open(live.start, live.cursor))
+            .is_some_and(|live| live.whole && open(live.start, live.cursor))
             || self.done.iter().any(|done| open(done.start, done.end))
     }
 
     /// Pulses that had started by `at` of the transmission still running then.
     pub(crate) fn flight(&self, at: Tick) -> Option<Flight> {
-        let live = self.live.as_ref()?;
+        let live = self.live.as_ref().filter(|live| live.whole)?;
         if live.start > at {
             return None;
         }
@@ -432,7 +470,7 @@ impl Rmt {
         if value & IDLE_OUT_EN == 0 {
             return Some("idle_out");
         }
-        if routes.iter().any(|route| route.inverted) {
+        if whole(routes) && routes.iter().any(|route| route.inverted) {
             return Some("inverted");
         }
         None
@@ -473,6 +511,7 @@ impl Rmt {
         let integral = u64::from((sys >> 4) & 0xff) + 1;
         let lim = self.words[(CH0_TX_LIM / 4) as usize] & 0x1ff;
         self.live = Some(Live {
+            whole: whole(routes),
             start: now,
             period: integral * div * apb,
             idle: conf & IDLE_OUT_LV != 0,
@@ -520,6 +559,14 @@ impl Rmt {
 
     /// Sends half-entry `half` from `at`.
     fn push(&mut self, live: &mut Live, half: usize, at: Tick, now: Tick) {
+        if !live.whole {
+            let (_, level) = self.half(half);
+            if level != live.level.0 {
+                live.level = (level, at);
+                self.edges.push_back((at, Some(level)));
+            }
+            return;
+        }
         live.splits = self.opens(live, live.level, half, at);
         let (ticks, level) = self.half(half);
         if level != live.level.0 {
@@ -564,7 +611,7 @@ impl Rmt {
     /// No channel is sending, and neither a finished train nor a refusal is waiting.
     /// `settle` then changes nothing, and `drain` and `take_refused` return nothing.
     pub(crate) fn quiet(&self) -> bool {
-        !self.busy() && self.done.is_empty() && self.refused.is_none()
+        !self.busy() && self.done.is_empty() && self.refused.is_none() && self.edges.is_empty()
     }
 
     /// Sets `bit` at `at`. A bit whose tick is still ahead waits, so a poll before it sees the
@@ -733,6 +780,11 @@ fn picoseconds(rmt_ticks: u32, period: u64) -> u64 {
     u64::try_from(soc * 1_000_000_000_000 / u128::from(TICK_HZ)).expect("a pulse duration fits")
 }
 
+/// Whether every wired pad of `routes` takes a transmission whole.
+fn whole(routes: &[Route]) -> bool {
+    routes.iter().all(|route| route.whole || !route.netted)
+}
+
 fn done_from(live: Live, end: Tick) -> Done {
     Done {
         start: live.start,
@@ -767,6 +819,7 @@ mod tests {
             pad: 0,
             netted: true,
             inverted: false,
+            whole: true,
         }
     }
 

@@ -289,6 +289,7 @@ fn a_cut_in_a_read_byte_tells_where_the_target_holds_sda() {
                 sda: true,
                 low: true,
                 fell,
+                ..
             } = op
             else {
                 panic!("{op:?}");

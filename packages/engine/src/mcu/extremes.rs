@@ -272,6 +272,10 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::SdCard(_)
         | ChipModel::Hd44780(_)
         | ChipModel::Cst816(_)
+        | ChipModel::Cst9217(_)
+        | ChipModel::Qmi8658(_)
+        | ChipModel::Axp2101(_)
+        | ChipModel::Ds3231(_)
         | ChipModel::Dht22(_)
         | ChipModel::Ds18b20(_)
         | ChipModel::HcSr501(_)
@@ -919,7 +923,6 @@ mod tests {
         "chip.unsettled",
         "chip.supply_cycling",
         "chip.restart",
-        "chip.power_on_restart",
         "chip.strap",
         "chip.floating_input",
         "chip.link_levels",

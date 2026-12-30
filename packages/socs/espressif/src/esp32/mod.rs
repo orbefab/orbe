@@ -137,7 +137,7 @@ pub struct Esp32 {
     /// What was sent whole that the run halted at last, and the I2C controller that waits for an
     /// answer to it.
     told: Option<Record>,
-    asks: Option<usize>,
+    asks: Option<buses::Part>,
     /// The sleep it is in, while its cores stand.
     sleeping: Option<Sleeping>,
     /// What it draws from its last [`Halt::Load`] on.
@@ -316,7 +316,8 @@ impl Esp32 {
     /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
     pub fn input(&mut self, at: Tick, pad: u8, level: bool) {
         if let Some(asleep) = &mut self.sleeping {
-            asleep.look(at, self.soc.input_asleep(at, pad, level));
+            let up = self.soc.input_asleep(at, pad, level);
+            asleep.look(at, up, rtc::runs(asleep, at));
             return;
         }
         self.soc.input(at, pad, level);
@@ -335,17 +336,18 @@ impl Esp32 {
 
     /// Has the run halt once at each SPI transfer in place of at every edge of SCK and MOSI, which
     /// rest while it lasts. It holds for the transfers with SCK on a pad of `clocks`, which are
-    /// the pads whose net clocks a part that takes whole bytes and gives none back. `frames` are
-    /// the pads that hold such a part's CS or reset, after whose moves it counts a byte's bits
-    /// anew. Nothing is told whole at first.
+    /// the pads whose net clocks a part that takes whole bytes. `frames` are the pads that hold such
+    /// a part's CS or reset, after whose moves it counts a byte's bits anew. `answers` are those of
+    /// `clocks` whose part answers on MISO, such as an SD card. A transfer there that reads waits
+    /// for [`Esp32::answered`]. Nothing is told whole at first.
     ///
     /// The bytes come out as the edges would give them. Where a pad with a net moves in the middle
     /// of a transfer, the bytes sent by then are told before it moves. A transfer shows its edges
     /// in mode 1 or 2, with a part of a byte, where a part of the chip watches one of its pads, or
     /// where a line of its is inverted or on several pads.
-    pub fn tell_transfers(&mut self, clocks: &[u8], frames: &[u8]) {
+    pub fn tell_transfers(&mut self, clocks: &[u8], frames: &[u8], answers: &[u8]) {
         let bits = |pads: &[u8]| pads.iter().fold(0, |bits, pad| bits | 1 << pad);
-        self.soc.tell_transfers(bits(clocks), bits(frames));
+        self.soc.tell_transfers([clocks, frames, answers].map(bits));
     }
 
     /// Has the run halt once at each RMT send to a pad of `pads`, as it ends, in place of at every
@@ -388,9 +390,9 @@ impl Esp32 {
     }
 
     /// What the targets answered the record the run halted at last.
-    pub fn answered(&mut self, byte: u8) {
-        if let Some(index) = self.asks.take() {
-            self.soc.buses.answered(index, byte);
+    pub fn answered(&mut self, answer: &[u8]) {
+        if let Some(part) = self.asks.take() {
+            self.soc.buses.answered(part, answer);
         }
     }
 
@@ -515,7 +517,8 @@ impl Esp32 {
             {
                 let at = told.end();
                 self.asks = match &told {
-                    Record::I2c(events) if events.reads() => Some(events.i2c),
+                    Record::I2c(events) if events.reads() => Some(buses::Part::I2c(events.i2c)),
+                    Record::Spi(transfer) if transfer.asks => Some(buses::Part::Spi(transfer.spi)),
                     _ => None,
                 };
                 self.told = Some(told);
@@ -614,7 +617,7 @@ impl Esp32 {
             }
         } else {
             asleep.reached = at;
-            asleep.look(at, self.soc.wakes(at));
+            asleep.look(at, self.soc.wakes(at), rtc::runs(&asleep, at));
             self.sleeping = Some(asleep);
         }
         true

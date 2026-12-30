@@ -1,0 +1,17 @@
+// Sleeps deeply in one way after another, woken by its timer, by ext0 and by ext1, and says at each
+// start why it started.
+// The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/deepsleep.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" }
+  },
+  "wires": [],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

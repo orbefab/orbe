@@ -1291,6 +1291,38 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `cst816` has no `ratings` object and no `i`, `v`, or `p`. Its logic signals are `SCL`, `SDA`, `INT` and `RST`. It joins `SDA` to `GND` and `INT` to `GND` through the stage its drive stamps. `SCL`, `RST` and `VCC` draw no current, so each needs another DC path.
 
+### CST9217
+
+`kind` is `cst9217`, a Hynitron touch controller for one finger on a round glass of 466 by 466 points. It is an I2C target at address 0x5A. Its pins, its fields, its open-drain `SDA` and `INT` and its logic signals are those of a [`cst816`](#cst816), and so is its `touches` list, except that `x` and `y` run from 0 to 465, else rule `span`.
+
+Hynitron's CST9217 datasheet V1.0, in Chinese, gives the address, the supply, the scan rate, the start and the pull-up on `RST`. It has no register and no command. For those the model answers what the public drivers ask for: SensorLib's, Waveshare's on Espressif's `esp_lcd_touch`, Espressif's own for the CST9220, ESPHome's, NuttX's and Hynitron's Linux driver. The CST3240 Application Manual 1.0 and the datasheets of the CST3240 and the CST328 describe sister chips with the same commands and report, and fill some gaps. `packages/engine/src/device/cst816/cst9217.rs` names each source and its commit. `packages/engine/tests/circuit/runs/cst9217.rs` runs a sketch on SensorLib and one on `esp_lcd_touch` beside it.
+
+A transfer starts with a register address of two bytes, high first. Each byte read moves the address on by one.
+
+- `D101h`, `D109h` and `D11Eh` are commands, written as an address alone, and set the information mode, the normal mode and the mode SensorLib passes through on its way to sleep. Bytes after a command are ignored. `0003h` reads the low byte of the last one, and 0 after a reset.
+- `D1F8h` holds the glass size, X then Y. `D1FCh` holds the check code `CACA4E20h`, `D204h` a project number and the chip type `9217h`, and `D208h` the firmware's version and checksum. Every number is low byte first. They read in the information mode alone.
+- `D000h` holds the report in seven bytes: the event, 6 for a finger that is down and 0 for one that left, X and Y bits 11 to 4, bits 3 to 0 of both, 0, the count 1, and `ABh`. Before the first touch it is zeros and `ABh`. The bytes from there to `D01Dh` read 0.
+- A write of `ABh` to `D000h` says the host has read the report. The first byte reads `ABh` from then until the next report. Drivers that send it take that as no finger, so a sketch that asks more often than the chip scans sees the finger come and go.
+- `D105h` puts it to sleep. It then scans nothing, leaves `INT` released and takes `D109h` alone, with no acknowledge for any other byte. `D109h` wakes it, and it scans from then on. `RST` low or a lost supply ends the sleep too.
+
+The chip scans the glass every 10 ms. Each scan that finds the finger down makes a report and pulls `INT` low 1 ps later, for the `cst816`'s 100 us. The first scan after a lift makes one more, with the last point. A press that comes and goes between two scans is missed.
+
+`RST` low or a lost supply clears everything and releases `INT`. The chip answers on I2C 25 ms after `RST` rises or the supply is there. At 100 ms it pulls `INT` low once, with or without a finger, and scans from then on. So a sketch that reads when `INT` falls learns of a finger that lifted during the reset, and a finger that stayed on the glass is found again. The part runs once `VCC` is 2.8 V over `GND`, and stops below 2.52 V. `RST` has a pull-up of 50 kohm to `VCC` and may be left open.
+
+These are estimates, to check on a real chip:
+
+- The 25 ms until it answers, which is the CST3240 manual's. SensorLib and ESPHome need an answer 30 ms after a reset. The datasheet gives the 100 ms alone.
+- The 2.52 V it stops at, and the 50 kohm on `RST`. The datasheet names both and gives no value.
+- The width of the `INT` pulse, and that `INT` is open drain. Neither driver turns on a pull-up for it, so a scene needs one.
+- The project number, the version and the checksum, which a driver only prints, and `0003h` after a reset.
+- What `ABh` does, and that reports go on without it. The drivers disagree. NuttX's and Espressif's say reports stop without it, ESPHome's says it gives invalid reports during a long press, and ESPHome's and Waveshare's never send it.
+- That a report which lands between a read and its `ABh` stays unread, also with the same bytes, and that a read gives the report it began on.
+- That `D109h` ends sleep, with no call on `INT`. The datasheet says a wake command or a reset does, and does not name the command. Espressif's driver sends `D109h` to a CST9220. SensorLib's and Hynitron's reset the chip.
+
+A second finger, buttons, gestures, the slower scan of a chip nobody touches, the raw and factory modes and the bootloader are not modelled. A command, a read or a write outside the list above does nothing and reads 0, with one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `touch_access`. The part draws no current from `VCC` but what `RST` pulls. The datasheet's `RC` filter on `RST` is left out, so the shortest low resets the chip.
+
+A part file cannot name this kind yet.
+
 ### SSD1306
 
 `kind` is `ssd1306`, the controller of a 128 by 64 monochrome OLED panel on I2C. It is an active chip with no clock of its own, and an I2C target at `address`, 0x3C or 0x3D, the two addresses `SA0` selects. Pins are `VDD`, `VSS`, `SCL`, `SDA` and `RES`. Every pin is required. `SDA` is open drain into `VSS`, `low_drop` over `VSS` behind `low_resistance`. `SCL` and `RES` are inputs, and the part holds neither, as [engine.md](engine.md#i2c-targets) says. `RES` reads high above `input_threshold.high` times `V(VDD) - V(VSS)` over `VSS`, and low at or below `input_threshold.low` times it, and so do `SCL` and `SDA`.
@@ -1345,7 +1377,7 @@ A command that breaks a rule is the warning `chip.protocol`, and a feature named
 | `draw.holds_above` | `V` | greater than 0, else rule `positive` |
 | `ratings.rail_margin`, `ratings.supply_voltage` | `V` | optional `ratings` object; each greater than 0 or `null` |
 | `ratings.pin_current`, `ratings.supply_current` | `A` | optional, each a rating as [Ratings](#ratings) says; absent or `null` leaves it unrated |
-| `draw.off`, `draw.light_sleep`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
+| `draw.off`, `draw.light_sleep`, `draw.deep_sleep`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key but `deep_sleep`, which is `light_sleep` where a part leaves it out; each greater than 0 |
 
 A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
 
@@ -1428,7 +1460,7 @@ An `hd44780_i2c` has no `i`, `v`, or `p`. Its `ratings` object is optional, with
 
 `leds` may be absent. It is then 13. An integer from 0 to 65535 outside 1 to 1024 is `netlist.value` with rule `leds`, and its message prints the count as an integer. Any other number, a negative, a fraction, `13.0`, or one above 65535, is `netlist.syntax`.
 
-T1H is the Worldsemi WS2812E-1313 datasheet's, V1.1, page 3: a high of 580 ns to 1 µs is a 1. T0H, a 0, is 220 ns to 400 ns, that page's 380 ns extended to the SK68xx T0H maximum. Each end is included. A low up to 280 µs ends the bit, however short or long. The same page gives T0L and T1L as 580 ns to 1 µs and a bit of at least 1.25 µs, and the WS2812E 5050 datasheet, V1.0, page 3, gives T1L as 220 ns to 420 ns. The chain checks no low against either, so a train timed to either sheet decodes, the 300 ns high and 900 ns low of an RMT 0 and its 900 ns high and 300 ns low 1 among them, and Arduino `rgbLedWrite`'s 400 ns high and 800 ns low 0 and its 800 ns high and 400 ns low 1. RES is a low longer than 280 µs, and it latches. The table gives ">280µs", so a low of exactly 280 µs is no reset and the chain latches at the fall plus 280 µs plus 1 ps. A high outside both windows drops that bit, and the first drop is `chip.protocol` rule `bit`.
+T1H is the Worldsemi WS2812E-1313 datasheet's, V1.1, page 3: a high of 580 ns to 1 µs is a 1. FastLED's `WS2812BV5` rounds to 575 ns on an ESP32 and stays out, since measured WS2812D pixels read up to 600 ns as a 0. T0H, a 0, is 150 ns to 430 ns for every pixel. That page gives 220 ns to 380 ns and the SK68XXMINI-HS sheet 200 ns to 400 ns, but stock libraries send 200 ns and 400 ns, and a wire's capacitance moves both. 150 ns is the lowest a pixel's sheet allows, the SK6812's, Rev. 01. 430 ns is under 440 ns, [the shortest high measured](https://cpldcpu.com/2016/03/09/the-sk6812-another-intelligent-rgb-led/) to read as a 1, on an SK6812. A high outside a pixel's own sheet but inside these windows gives no warning, and the part's card says so. Each end is included. A low up to 280 µs ends the bit, however short or long. The same page gives T0L and T1L as 580 ns to 1 µs and a bit of at least 1.25 µs, and the WS2812E 5050 datasheet, V1.0, page 3, gives T1L as 220 ns to 420 ns. The chain checks no low against either, so a train timed to either sheet decodes, the 300 ns high and 900 ns low of an RMT 0 and its 900 ns high and 300 ns low 1 among them, and Arduino `rgbLedWrite`'s 400 ns high and 800 ns low 0 and its 800 ns high and 400 ns low 1. RES is a low longer than 280 µs, and it latches. The table gives ">280µs", so a low of exactly 280 µs is no reset and the chain latches at the fall plus 280 µs plus 1 ps. A high outside both windows drops that bit, and the first drop is `chip.protocol` rule `bit`. What the floating wire still holds when the pin begins to pull it low starts no high. A pin that turns on high starts a real one.
 
 With `dout`, once every LED holds its 24 bits, each high on `DIN` goes on to `DOUT` `dout.delay` later, its rise and its fall alike, until the chain latches. `DOUT` is low before that and after the latch. It drives high through `dout.output.high_drop` under `VCC` behind `dout.output.high_resistance`, and low through `dout.output.low_drop` over `GND` behind `dout.output.low_resistance`, as an NE555's OUT does. The SK6812MINI-HS datasheet, Rev. 04, section 11, gives the delay from `DIN` to `DOUT` as at most 500 ns, rise and fall alike, and gives no output widths, so `DOUT` passes each high as long as it came. A second chain whose `DIN` is that net takes those bits as it would from a chip, so parts chained one after the other each take their own 24 bits. When `DOUT`'s line goes only to the next chain's `DIN`, straight or through resistors in series, whole frames go on as `Pulses` records with the same delay, whichever chip sends the first, and `DOUT` stays low, as [engine.md](engine.md#pulse-targets) says. So the voltage and the logic level of that line show no bits, and `link.csv` and the colours do. At most 8 `DOUT` edges are due at once. The datasheet's times queue 2, and a line that changes faster drops the newest high whole.
 
@@ -1666,6 +1698,119 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 `VDD` draws PS §6.3's typicals into `GND`, 3.8 mA while it samples and 5 µA asleep. The part starts once `VDD` rises to 2.375 V and `VLOGIC` to 1.71 V, and stops once either falls below 90 % of its own, 2.14 V or 1.54 V. The sheet gives no falling threshold, so that band is a guess. Off, it draws its 5 µA of sleep, faded below 2.375 V, leaves `SDA` released, and starts from reset, asleep, when the supply comes back. An `mpu6050` has no `i`, `v`, or `p`. Its logic signals are `SCL`, `SDA` and `AD0`. It joins `SDA` to `GND` through the stage its drive stamps. `VLOGIC` draws no current of its own.
 
+### QMI8658
+
+`kind` is `qmi8658`, a QST QMI8658 accelerometer, gyroscope and thermometer, QMI8658A Datasheet Rev A. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `SCL`, `SDA`, `SA0`, `CS`, `INT1` and `INT2`. Every pin is required. Its fields, its six live inputs and its `temperature` are those of an [`mpu6050`](#mpu-6050), except that `gyro_x`, `gyro_y` and `gyro_z` run from -2048 to 2048 `deg/s`.
+
+`SA0` low is address 0x6B, and `SA0` high or open is 0x6A (§16.3.1). `CS` low is SPI, and the part does not answer on I2C then. `SA0` and `CS` have 200 kohm to `VDDIO`, so an open `CS` is I2C. `SDA` is open drain into `GND` behind `low_resistance`. `INT1` and `INT2` float until `CTRL1` turns them on, and then drive both ways through `low_resistance` (§6). The part reads `SCL`, `SDA`, `SA0` and `CS` through `input_threshold`, fractions of `VDDIO`.
+
+A register address moves on after each byte once `ADDR_AI` in `CTRL1` is set. Until then a burst repeats one register (§16.1). `WHO_AM_I` reads 0x05 and `REVISION_ID` 0x7C.
+
+Each sensor samples at its output rate, and its registers hold that sample until the next.
+
+- `CTRL2` and `CTRL3` pick the full scale, ±2 to ±16 g and ±16 to ±2048 dps, at 16384 to 2048 counts per g and 2048 to 16 counts per deg/s. A value rounds to the nearest count and holds at -32768 and 32767. Each value is two bytes, low byte first, with `BE` in `CTRL1` set or clear.
+- The accelerometer alone samples at 1000, 500, 250, 125, 62.5 or 31.25 Hz, or at 128, 21, 11 or 3 Hz in low power. With the gyroscope on, both rates are 7174.4 Hz or a half, a quarter and so on down to 28.025 Hz.
+- The first sample comes 3 ms after `aEN` and 150 ms after `gEN` in `CTRL7` (§7.3). With both on, the samples of both start again at the gyroscope's first.
+- `STATUS0` has a bit for each sensor with a new sample, and a read clears it. The time stamp counts the samples of the faster sensor, and starts at 0 with the accelerometer. The temperature is in 1/256 °C, 8 times a second.
+- `INT2` rises at each sample unless `DRDY_DIS` is set, and is back low before the next. Outside the sync mode, `STATUSINT` bits 1 and 0 read the levels of `INT1` and `INT2`.
+- In the sync mode, `CTRL7` bit 7, a read of `STATUSINT` locks the sample that is there, and a read of the last byte of the enabled sensors ends the lock. Samples in between are dropped (§13). Outside it, a read that runs across a sample can take some bytes from each.
+- A command in `CTRL9` sets `CmdDone` in `STATUSINT`, and raises `INT1` unless `CTRL8` bit 7 is set. `00h` clears both. `10h` copies the firmware version and the chip's number, which a reset does too. `11h` and `12h`, the pull-ups and the clock gating, are taken and change nothing.
+- `B0h` in `RESET` (0x60) and a supply that comes back clear every register. The part acknowledges its address again after 200 µs, the start-up delay of §3.3.1. Any other value in `RESET` does nothing. After 14 ms it has started, and 0x4D reads 0x80. A register write before that is dropped, and is [`chip.protocol`](diagnostics.md#chipprotocol) rule `init_write`. A part that is powered as the run starts has started, since a run starts at the sketch, after the time a real board spends in its boot ROM and its bootloader.
+
+`VDD` draws the typicals of Tables 15 to 17 into `GND`: 132 to 182 µA with the accelerometer on, 30 to 55 µA in its low power, 651 to 908 µA with the gyroscope, 750 to 1004 µA with both, 15 µA with both off, 8 µA with both off at a low-power rate and 6 µA with `SensorDisable` set. The part starts once `VDD` and `VDDIO` are both 1.71 V, and stops once either falls below 1.54 V.
+
+`ratings.supply_voltage` is the ceiling on `VDD` and `VDDIO` over `GND`, 3.6 V in Table 5. `ratings.pin_margin` is how far any pin but `GND` may sit below `GND`, and how far each other pin may sit above `VDDIO`, 0.3 V.
+
+The QMI8658C is the same chip on paper, and parts sold under that name answer with 0x7C and take `CTRL9`'s acknowledge, as the QMI8658A sheet says. The QMI8658C Datasheet Rev 0.9 differs in this: it gives the revision 0x79, up to 150 ms to start, a gyroscope that is on after 60 ms, rates of 7520 Hz and its halves with the gyroscope on, idle currents of 20 to 50 µA, a `CmdDone` that a read of `STATUSINT` clears, and no enable bits for `INT1` and `INT2`. In the sync mode it holds `INT2` high until a read of `STATUS0`. It also has the AttitudeEngine, which `CTRL7` bit 3 turns on and which gives turns and velocities in 0x49 to 0x56. The QMI8658A sheet has that bit reserved.
+
+These are estimates, to check on a real chip:
+
+- The 14 ms to start after a reset. The datasheet gives 15 ms at most, and drivers wait just that.
+- The pulse on `INT2`, half a period. The datasheet says its width depends on the rate.
+- That the first samples are right. The datasheet says the filter needs 3 periods to give the right values, and not what it gives until then.
+- That both sensors sample on one clock, and where that clock starts.
+- That a command is done at once, and that a sample is locked at once. The datasheet gives a lock 2 to 270 µs.
+- The firmware version and the chip's number, which a driver only prints.
+- That `CmdDone` shows in `STATUSINT` also when `CTRL8` puts the handshake on `INT1`.
+- The 1.54 V it stops at.
+
+SPI, the FIFO, the AttitudeEngine, a magnetometer, the tap, step and motion engines, wake on motion, self-test, calibration and offsets are not modelled, and neither is the delay of the low-pass filters. Asking for one, or for a range or a rate the datasheet does not have, is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `motion_access`, or `attitude_engine` for the AttitudeEngine. A sensor with no such rate gives no samples, and the warning comes once it has been on for 20 ms, since a driver turns the accelerometer on some milliseconds before the gyroscope. The 200 kohm the datasheet has on `SCL` and `SDA` is left out, so a bus needs its own pull-ups.
+
+A part file cannot name this kind yet.
+
+### AXP2101
+
+`kind` is `axp2101`, an X-Powers AXP2101 power chip with a charger and a fuel gauge, AXP2101 Datasheet V1.4. It is an active chip with no clock of its own and an I2C target at address 0x34. Pins are `VBUS`, `BAT`, `VSYS`, `GND`, `DCDC1`, `ALDO1`, `SCK`, `SDA`, `IRQ`, `PWROK` and `PWRON`. Every pin is required.
+
+| Field | Unit | What it is |
+| --- | --- | --- |
+| `rails` | | Each rail as the chip starts, `{ "voltage": …, "on": … }` by its name: `DCDC1` to `DCDC5`, `ALDO1` to `ALDO4`, `BLDO1`, `BLDO2`, `CPUSLDO`, `DLDO1` and `DLDO2`. `DCDC1` and `ALDO1` are required. A rail left out is off, at its lowest voltage. |
+| `battery_charge` | `1` | A live input, how full the battery is, 0 to 1. |
+| `low_resistance` | `ohm` | From `SDA`, `IRQ` or `PWROK` to `GND` while it is low. |
+| `vbus_resistance` | `ohm` | From `VBUS` to `VSYS`. |
+| `battery_resistance` | `ohm` | From `BAT` to `VSYS`. |
+
+The rails' start values are burned into the chip in its factory, and a board maker orders a chip with its own. So they are fields of the part. The datasheet gives none. A `voltage` that the rail has no setting for is [`netlist.value`](diagnostics.md#netlistvalue), rule `step`. The world must declare a `temperature`, which the chip reports as its own.
+
+`VBUS` feeds `VSYS` while it is a supply, from 3.9 V until it falls under 3.75 V. Without it `BAT` does, from 2.5 V until it falls under 2.4 V. `DCDC1` and `ALDO1` are switches from `VSYS`. Each one needs a [`linear_regulator`](#linear-regulator) from its pin to the board's rail, with the rail's voltage as its `output_voltage`, and the current that rail can give as its limit. While a rail is off its pin is at `GND` through 100 ohm. With a `reverse_diode` on the regulator, the rail's capacitors empty through it, as the real chip empties them. A rail comes on softly (§6.5.4.2), through 10 ohm for 2 ms, so its capacitors take half an ampere at most. Where that is over what the rail can give for long, a `sustained` rating of the regulator's current with a `tau` of 1 ms leaves it out. The other 12 rails are registers alone.
+
+- A supply on `VBUS` turns the chip on. A battery alone does not, until `PWRON` is held for the 512 ms of `ONLEVEL` (§6.5.4). All rails come on together, and `PWROK` goes high after its delay.
+- `REG10` bit 0 turns the rails off, and bit 1 turns them off and on again. So does a hold of `PWRON` for `OFFLEVEL`, 6 s unless a sketch changes it, and a `VSYS` under 2.6 V. `PWROK` goes low 4 ms before the rails go. A rail that a write turns off loses its voltage, the ESP32's own too.
+- Holding `PWRON` low is a press. The chip pulls it up with 100 kohm (Table 4-1), here to `VSYS`. `REG49` has a bit for its fall, its rise, a short press and one of `IRQLEVEL` or longer, 1.5 s unless a sketch changes it. It also has the coming and going of `VBUS` and of the battery, `REG4A` the start and the end of a charge, and `REG48` the two low battery levels and a new percentage. A bit is set only while its enable bit in `REG40` to `REG42` is, a write of 1 clears it, and `IRQ` is low while one is set (§6.12).
+- The ADC measures `BAT`, `VBUS`, `VSYS` and the chip's temperature every 100 ms, on the channels `REG30` turns on. `TS` reads 25 °C. With no supply on `VBUS` its channel reads 16372, as M5Unified's authors measured on a CoreS3 with nothing connected ([`AXP2101_Class.inl`](https://github.com/m5stack/M5Unified/blob/9aac9ffe76ad186583d9a155dc45bb98e551976c/src/utility/power/AXP2101_Class.inl#L235-L240)). XPowersLib and M5Unified say 0 then, and a driver that reads the register alone says 16.4 V.
+- The charger runs while `VBUS` is over `BAT` and `REG18` has it on. It draws the trickle, precharge or constant current of its registers from `VBUS` into `BAT`, until `BAT` is at the target of `REG64`. It starts again 0.1 V under it. `REG01` tells its state, and never the constant voltage one.
+- `REGA4` is `battery_charge` in percent. The battery is the circuit's own, such as a voltage source, and neither charges nor drains.
+
+`ratings.vbus_voltage` is the ceiling on `VBUS` over `GND`, and `ratings.pin_voltage` the one on every other pin. `ratings.below_ground` is how far any pin may sit below `GND`. `ratings.vbus_max` is the most operating `VBUS`.
+
+These are estimates, to check on a real chip:
+
+- The 10 ms from what turns the chip on to its rails, their 2 ms of 10 ohm, and the 16 ms a press must last.
+- What the factory burns in besides the rails: `ONLEVEL` at 512 ms, a long hold that turns the chip off, `PWROK` after 8 ms, and the charge current of 300 mA.
+- That a battery that comes in does not turn the chip on.
+- The 100 ms between two rounds of the ADC, and 1 ms from a write that asks for one to it.
+- That a battery is there from 1 V to 0.3 V over the charge target.
+- 0.01 ohm in a rail's switch, 100 ohm from a rail that is off to `GND`, and the 40 µA the chip takes itself, which the datasheet gives for its rails off.
+- The scale of the chip's temperature, and the 0x4A of `REG03`, which drivers tell it by. Both are XPowersLib's.
+- That a burst goes on to the next register.
+- That `VBUS` reads the CoreS3's 16372 on every board, also with a little voltage left on the pin. The chip here takes nothing from a `VBUS` that is no supply, so the pin keeps its charge unless the board has something that drains it.
+
+A battery alone feeds `VSYS` here before `PWRON` is held, where the real chip keeps that switch open until then (§6.5.2). The rails are off either way.
+
+The chip does not limit the current from `VBUS`, does not add the battery's to it, and does not turn off on a rail that is short or on a `VBUS` over 7 V. The charge's timers, its fall at the end, the battery's thermistor, the sleep, the watchdog, `CHGLED`, `RTCLDO1`, `RTCLDO2` and the button cell's charger are not modelled. Asking for a feature that would change what the board does is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, `power_rail`, `power_charger`, `power_gauge` or `power_access`. A register that changes nothing here, such as the mode of `CHGLED`, holds what is written and stays quiet.
+
+A part file cannot name this kind yet.
+
+### DS3231
+
+`kind` is `ds3231`, a Maxim DS3231 real-time clock, 19-5170 Rev 10, 3/15. It is an active chip whose clock the netlist never sees and an I2C target at address 0x68. Pins are `VCC`, `GND`, `SCL`, `SDA` and `INT`, the sheet's `INT/SQW`. Every pin is required. `SDA` and `INT` are open drain into `GND` behind `low_resistance`, and the pull-ups are not part of this kind. The part reads `SCL` and `SDA` through `input_threshold`, fractions of `VCC`. It reads the netlist's `temperature`, which the netlist's `world` must declare.
+
+The cell behind the sheet's `VBAT` is a live input, `cell`, and no pin: 1 with a good cell in and 0 without. A session's `set` moves it while the run goes on.
+
+`time` is what the clock says at t = 0, in whole seconds from 1970-01-01 00:00:00 on the clock itself, which knows no zone. The part has then been counting on its cell since before the run. Without `time` it is new: it starts at 2000-01-01 00:00:00 when `VCC` first comes up, with `OSF` set.
+
+- The time registers count seconds to years in 12 or 24-hour mode, with the 29th of February each fourth year. A START, and the register pointer's step from 0x12 to 0x00, copies them for the master, so a read crosses no second. A write of the seconds starts the second again.
+- Each alarm is compared as a second begins, by its mask bits and `DY/DT`, and sets `A1F` or `A2F`. With `INTCN` set, `INT` pulls low while a flag and its enable bit are both set. With `INTCN` clear it is the square wave, at 1 Hz, 1.024 kHz, 4.096 kHz or 8.192 kHz, and at 1 Hz it falls as the second begins.
+- The flags in the status register take only a 0.
+- The thermometer reads the world in 0.25 °C steps 2 s after the chip starts, then each 64 s, and when `CONV` is set. A conversion takes 125 ms. A part with `time` has its first reading at t = 0.
+- The part runs on `VCC` from 2.3 V, and off it below 2.07 V. The sheet gives no level for that, so the 10 % band is a guess. On the cell alone it counts, compares and measures, and does not answer on I2C. The sheet lets a chip answer there while its bus is pulled up. Below 2.575 V, the power-fail voltage, `INT` lets go unless `BBSQW` is set. `EOSC` stops the clock on the cell alone, which sets `OSF`. With neither supply it loses every register.
+- `VCC` draws 100 µA into `GND`, between the sheet's typical 85 µA at 3.3 V and 120 µA at 5 V.
+
+The clock is exact, so the aging register is kept and changes nothing. The 32 kHz output, `RST` and the drain on the cell are not modelled. A write that turns the 32 kHz output on again is one [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) warning, feature `output_32khz`. `eeprom` says that an EEPROM sits beside the chip on its module, at address 0x57. Nothing answers there, and the first call to it is one warning, feature `module_eeprom`.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `time` | `s` | a whole number of the years 2000 to 2099, else rule `range`, and with no cell at t = 0 rule `no_cell`; optional |
+| `cell` | `1` | 0 or 1, a value object or a `steps` waveform |
+| `eeprom` | | true or false, false by default |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+`ratings.supply_voltage` is the ceiling on every pin over `GND`, whatever `VCC` is, and `ratings.pin_margin` how far one may sit below `GND`. `parts/ds3231` carries the sheet's 6 V and 0.3 V, its 2.3 V to 5.5 V supply and the DS3231SN's -40 to 85 degC. A `ds3231` has no `i`, `v`, or `p`. Its logic signals are `SCL` and `SDA`.
+
 ### 74HC595
 
 `kind` is `hc595`, a 74HC595 8-bit shift register with 3-state storage outputs. It is an active chip with no clock of its own. Pins, in DIP order, are `QB`, `QC`, `QD`, `QE`, `QF`, `QG`, `QH`, `GND`, `QHp`, `SRCLR`, `SRCLK`, `RCLK`, `OE`, `SER`, `QA` and `VCC`. `QHp` is the datasheet's QH'. Every pin is required.
@@ -1856,6 +2001,7 @@ A `pulses_replay` has no `ratings` object and no `i`, `v`, or `p`. It has no log
 | `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
 | `efuse` | a name | optional, `synthetic` when absent, one of the sets in `packages/socs/espressif/src/s3/efuse.txt`, else `netlist.syntax` |
 | `mac` | a MAC, such as `"02:a1:b2:c3:d4:e5"` | optional, the `efuse` set's MAC when absent; six pairs of hex digits joined by `:`, unicast, else `netlist.syntax` |
+| `flash_size` | `"16mb"` or `"32mb"` | optional, `"16mb"` when absent, else `netlist.syntax`; the size of the flash `firmware.flash` goes on. In a part file it is behind the preview gate |
 | `psram` | `"octal_8mb"` | optional, none when absent; attaches 8 MB octal DDR PSRAM on SPI0/SPI1 CS1, else `netlist.syntax` |
 | `ratings.rail_margin`, `ratings.supply_voltage` | `V` | optional `ratings` object; each greater than 0 or `null` |
 
@@ -1863,7 +2009,7 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 `firmware.elf` names a 32-bit little-endian Xtensa ELF executable. Parse loads each loadable segment with a nonzero memory size. A segment must lie inside one SRAM window, from `0x4037_0000` to `0x403e_0000` on the instruction bus or from `0x3fc8_8000` to `0x3fd0_0000` on the data bus, and no two segments may reach the same byte of SRAM through either window. The entry must lie in a segment on the instruction bus. A blob that is not such an executable is `netlist.firmware` rule `elf`, a segment or an entry outside those windows is rule `unmapped`, and two segments on one byte are rule `overlap`, each with `line` `null`. The function symbols and untyped labels of the symbol table name a PC in a diagnostic.
 
-`firmware.flash` places each region's blob on the 16 MB flash at its `offset`, a byte count from the flash's start, and every byte no region places reads `0xFF`. A region past the end of the flash, or on a byte an earlier region placed, is `netlist.firmware` rule `region`. The partition table is at `0x8000`. The app is the factory app partition, else `ota_0`, as ESP-IDF's second-stage bootloader picks it while otadata is blank. The app partition must hold an ESP-IDF app image for the ESP32-S3, chip ID 9, whose checksum holds, and whose SHA-256 holds when its header says one follows. A flash with no partition table, no such app partition, a partition past the flash's end, otadata that is not blank, or an image that breaks one of those rules is rule `image`. The table's MD5 row is not checked. Each image segment must lie inside the instruction or data cache window, `0x4200_0000` to `0x4400_0000` or `0x3c00_0000` to `0x3e00_0000`, an SRAM window, or RTC fast or slow memory, and the entry must lie in a segment in the instruction-bus SRAM window, else rule `unmapped`. Each of these has `line` `null`. The image has no symbol table here, so a diagnostic's `symbol` is `null`.
+`firmware.flash` places each region's blob on the flash, 16 MB or the 32 MB `flash_size` names, at its `offset`, a byte count from the flash's start, and every byte no region places reads `0xFF`. A region past the end of the flash, or on a byte an earlier region placed, is `netlist.firmware` rule `region`. The partition table is at `0x8000`. The app is the factory app partition, else `ota_0`, as ESP-IDF's second-stage bootloader picks it while otadata is blank. The app partition must hold an ESP-IDF app image for the ESP32-S3, chip ID 9, whose checksum holds, and whose SHA-256 holds when its header says one follows. A flash with no partition table, no such app partition, a partition past the flash's end, otadata that is not blank, or an image that breaks one of those rules is rule `image`. The table's MD5 row is not checked. Each image segment must lie inside the instruction or data cache window, `0x4200_0000` to `0x4400_0000` or `0x3c00_0000` to `0x3e00_0000`, an SRAM window, or RTC fast or slow memory, and the entry must lie in a segment in the instruction-bus SRAM window, else rule `unmapped`. Each of these has `line` `null`. The image has no symbol table here, so a diagnostic's `symbol` is `null`.
 
 `usb_host` may be absent, which keeps a host on the port. With `false` the port has none, as a board with nothing in the socket wired to GPIO19 and GPIO20: the host reads nothing the firmware sends there and starts no 1 ms frame, as [esp32s3.md](esp32s3.md#what-it-models) says. A scene writes `false` for a chip whose GPIO19 and GPIO20 reach a USB socket's `DM` and `DP` with no host mated with it, whichever of the socket and the plug the layout mates, and for a chip whose GPIO19 and GPIO20 share one net, which carries no USB. A host is a plug that holds a `usb-host-5v`, as each USB cable part does. The scene leaves the field out otherwise.
 
@@ -1965,6 +2111,9 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `ds3231` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `temperature` | `VCC`, `SCL`, `SDA` and `INT` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `qmi8658` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `axp2101` | `vbus_voltage`, `pin_voltage`, `below_ground`, optional `vbus_max`, `temperature` | every pin but `GND`, over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `st7789`, `ili9341`, `gc9a01` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `CS`, `SCLK`, `DIN`, `DC` and `RST` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |
@@ -1981,7 +2130,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
 | `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
-| `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
+| `cst816`, `cst9217`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `spi_replay`, `pulses_replay` | none | |
@@ -2006,7 +2155,7 @@ A resistor may also carry `voltage`, either as a single positive value object in
 "voltage": { "min": { "value": 3.0, "unit": "V" }, "max": { "value": 5.0, "unit": "V" } }
 ```
 
-The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and the `VDDIO` of a `bmp280` or `bme280` and `mpu6050`'s `VLOGIC` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
+The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and the `VDDIO` of a `bmp280`, a `bme280` or a `qmi8658`, and `mpu6050`'s `VLOGIC` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
 
 A transistor's limit between two pins is a positive magnitude, the sheet's absolute maximum. `collector_emitter_voltage`, `collector_base_voltage`, `drain_source_voltage` and `drain_gate_voltage` bound the side the transistor blocks, up on an `npn` or `nmos` and down on a `pnp` or `pmos`. `emitter_base_voltage` bounds the reverse of the base junction. `gate_source_voltage` bounds both ways. Every accepted step counts, so an inductive load's kick does. A left out key and `null` both leave the pair unchecked in a netlist, and a part file must write one or the other for each pair. The model has no breakdown, so once a transistor's collector or drain is past its limit, its other pairs give no warning from that kick.
 

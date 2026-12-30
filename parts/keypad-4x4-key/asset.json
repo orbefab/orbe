@@ -2,13 +2,13 @@
   "part": "keypad-4x4-key",
   "source": {
     "script": "model.py",
-    "sha256": "9f36155b529019396d50982b38855eb7b15862d3ddb96899bd04aecda1258a0a",
+    "sha256": "f69fd8357fe447a0c50618661a7cbddc82b4eba12c47b443bf22f826619690c4",
     "bytes": 1593
   },
   "files": {
     "keypad-4x4-key.glb": {
-      "sha256": "03376319412a8c684f0b92446d18860391a15edf4786b1d7b53be0d27d54bd65",
-      "bytes": 31780
+      "sha256": "46c9c8c4474e90953b3a4aa253c1779932a2057b829eddc7feffecdd0fb7c300",
+      "bytes": 13300
     },
     "keypad-4x4-key.anchors.json": {
       "sha256": "1850d985d83ea48e586bbdeadbb4eed02852d3f90dc2b35f03d6ee3b36d55791",

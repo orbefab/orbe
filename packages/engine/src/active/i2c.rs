@@ -46,11 +46,22 @@ pub(crate) struct Bus {
     pub(crate) scl: usize,
     pub(crate) sda: usize,
     pub(crate) reset: Option<usize>,
-    /// A high level on this watch selects `address + 1`. None keeps `address`.
-    pub(crate) address_high: Option<usize>,
+    /// The watch of the pin that picks the address, and the address while it reads high. None
+    /// keeps `address`.
+    pub(crate) address_high: Option<(usize, u8)>,
     /// Watches that read high while the target's supplies are up. Any one low holds the bus as
     /// in reset, so a target that loses its supply releases SDA at once.
     pub(crate) power: &'static [usize],
+}
+
+impl Bus {
+    /// The address it answers, with `high` the level of a watch.
+    pub(crate) fn answers(&self, high: impl Fn(usize) -> bool) -> u8 {
+        match self.address_high {
+            Some((pin, address)) if high(pin) => address,
+            _ => self.address,
+        }
+    }
 }
 
 /// What the engine calls for the bytes: a device's [`I2cTarget`], or a test's recorder.
@@ -73,6 +84,8 @@ pub(crate) trait Target {
     fn stop(&mut self, at: Time);
     /// The master talked to the target while the pin that holds its bus in reset was low.
     fn talked_while_held(&mut self, _at: Time, _talk: Talk) {}
+    /// The master sent the address of [`Engine::beside`].
+    fn talked_beside(&mut self, _at: Time) {}
 }
 
 /// A device's calls in one landing, in the environment they read.
@@ -116,6 +129,11 @@ impl<D: I2cTarget> Target for Calls<'_, D> {
         self.dev.call(self.env, at, |device, cx| {
             device.talked_while_held(cx, at, talk)
         });
+    }
+
+    fn talked_beside(&mut self, at: Time) {
+        self.dev
+            .call(self.env, at, |device, cx| device.talked_beside(cx, at));
     }
 }
 
@@ -228,8 +246,8 @@ impl Pending {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Engine {
     bus: Bus,
-    /// The address bit from [`Bus::address_high`] at the last input.
-    address_bit: bool,
+    /// The address it answered at the last input, by [`Bus::address_high`].
+    address: u8,
     phase: Phase,
     seen: bool,
     in_reset: bool,
@@ -247,13 +265,16 @@ pub(crate) struct Engine {
     /// When its supplies came up or its reset ended, until it hears a START in a record.
     up: Option<Time>,
     held: Held,
+    /// The address of a chip on the target's module that nothing models. The target hears of a
+    /// call to it, and nothing acknowledges it.
+    beside: Option<u8>,
 }
 
 impl Engine {
     pub(crate) const fn new(bus: Bus) -> Engine {
         Engine {
             bus,
-            address_bit: false,
+            address: bus.address,
             phase: Phase::Idle,
             seen: false,
             in_reset: false,
@@ -276,12 +297,15 @@ impl Engine {
                 address: None,
                 addressed: false,
             },
+            beside: None,
         }
     }
 
-    /// The address it answers now, by [`Bus::address_high`].
-    fn address(&self) -> u8 {
-        self.bus.address + u8::from(self.address_bit)
+    pub(crate) const fn beside(self, address: Option<u8>) -> Engine {
+        Engine {
+            beside: address,
+            ..self
+        }
     }
 
     /// Follows the pins while the reset pin holds the bus, before [`Engine::edge`] takes the
@@ -331,7 +355,7 @@ impl Engine {
                 if let Some((bits, left)) = self.held.address {
                     let bits = bits << 1 | u8::from(sda);
                     self.held.address = (left > 1).then_some((bits, left - 1));
-                    if left == 1 && bits >> 1 == self.address() {
+                    if left == 1 && bits >> 1 == self.address {
                         self.held.addressed = true;
                         dev.talked_while_held(at, Talk::Address);
                     }
@@ -349,7 +373,7 @@ impl Engine {
     fn take_ops(&mut self, at: Time, ops: &[I2cOp], dev: &mut impl Target) -> Option<u8> {
         if self.in_reset || !(self.scl && self.sda) {
             self.rec = Rec::Idle;
-            let own = |pair: &[I2cOp]| matches!(pair, [I2cOp::Start, I2cOp::Write(byte)] if byte >> 1 == self.address());
+            let own = |pair: &[I2cOp]| matches!(pair, [I2cOp::Start, I2cOp::Write(byte)] if byte >> 1 == self.address);
             if self.held.now && self.scl && self.sda && ops.windows(2).any(own) {
                 self.held.addressed = true;
                 dev.talked_while_held(at, Talk::Address);
@@ -367,7 +391,7 @@ impl Engine {
                     Rec::Address => {
                         let address = byte >> 1;
                         let read = byte & 1 == 1;
-                        let matched = address == self.address() && dev.awake();
+                        let matched = self.matches(at, address, dev);
                         self.rec = if !matched {
                             Rec::Idle
                         } else if read {
@@ -416,6 +440,7 @@ impl Engine {
                     sda,
                     low,
                     fell,
+                    ..
                 } => {
                     self.phase = self.on_pins(clocks, bits);
                     let mine = self.rec != Rec::Idle;
@@ -457,6 +482,14 @@ impl Engine {
         if std::mem::take(&mut self.sda_low) {
             self.after_hold = self.due.replace(Pending::Hold { at: next });
         }
+    }
+
+    /// Whether the target answers the `address` the master sent.
+    fn matches(&self, at: Time, address: u8, dev: &mut impl Target) -> bool {
+        if self.beside == Some(address) {
+            dev.talked_beside(at);
+        }
+        address == self.address && dev.awake()
     }
 
     /// Whether it came up after the START in `sent`, so it has not heard it, as on its pins.
@@ -600,7 +633,7 @@ impl Engine {
                     Recv::Address => {
                         let address = shifter >> 1;
                         let read = shifter & 1 == 1;
-                        let matched = address == self.address() && dev.awake();
+                        let matched = self.matches(at, address, dev);
                         let next = if !matched {
                             Next::Idle
                         } else if read {
@@ -751,11 +784,10 @@ impl<D: I2cTarget> Port<D> for Engine {
             scl,
             sda,
             reset,
-            address_high,
             power,
             ..
         } = self.bus;
-        self.address_bit = address_high.is_some_and(|pin| levels[pin]);
+        self.address = self.bus.answers(|pin| levels[pin]);
         let held = reset.is_some_and(|pin| !levels[pin]);
         let off = power.iter().any(|&pin| !levels[pin]);
         let dev = &mut Calls { dev, env };
@@ -1100,6 +1132,7 @@ mod tests {
                 sda: true,
                 low: held,
                 fell: Some(Time::from_ps(8_000_000)),
+                reset: true,
             };
             let ops = [I2cOp::Start, I2cOp::Write(0x15 << 1 | 1), I2cOp::Read, cut];
             pins.engine.take_ops(at, &ops, &mut pins.dev);

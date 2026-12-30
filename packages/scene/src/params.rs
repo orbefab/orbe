@@ -300,6 +300,9 @@ pub(crate) fn number(
     range: Range,
     node: &Node,
 ) -> Result<Value, (Code, String, String)> {
+    if unit == Unit::Date {
+        return date(node);
+    }
     let example = || {
         format!(
             "write a number and an optional prefix, such as {}",
@@ -336,6 +339,32 @@ pub(crate) fn number(
     })?;
     bounded(unit, range, &text, value)
 }
+
+/// The value of a [`Unit::Date`] param. The registers of a clock chip hold the years 2000 to 2099.
+fn date(node: &Node) -> Result<Value, (Code, String, String)> {
+    let seconds = node.str().and_then(crate::network::civil_seconds);
+    match seconds {
+        Some(seconds) if (YEAR_2000_S..YEAR_2100_S).contains(&seconds) => {
+            Ok(json!({ "value": seconds, "unit": "s" }))
+        }
+        _ => {
+            let written = node
+                .str()
+                .map_or_else(|| node.what().to_string(), |text| format!("`{text}`"));
+            Err(fail(
+                format!("{written} is not a date and time from 2000 to 2099"),
+                format!(
+                    "write the date, `T` and the time, such as {}, with no `Z` or zone, since a clock chip knows none",
+                    Unit::Date.example()
+                ),
+            ))
+        }
+    }
+}
+
+/// 2000-01-01 and 2100-01-01, in seconds from 1970-01-01.
+const YEAR_2000_S: u64 = 946_684_800;
+const YEAR_2100_S: u64 = 4_102_444_800;
 
 fn value_object(unit: Unit, range: Range, node: &Node) -> Result<Value, (Code, String, String)> {
     let shape = "a value object is { \"value\", \"unit\", \"source\" }";
