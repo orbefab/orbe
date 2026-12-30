@@ -1,0 +1,44 @@
+{
+  "part": "lm78m05-dpak",
+  "source": {
+    "script": "model.py",
+    "sha256": "6ef8c04450199a665c7eefa768559ae115aa934de91524f38494447792b0c9e5",
+    "bytes": 2274
+  },
+  "files": {
+    "lm78m05-dpak.glb": {
+      "sha256": "33da0063fe5833523cfafb58f077049dcdf2ca90d6456929c8f779c12d19a3d0",
+      "bytes": 10048
+    },
+    "lm78m05-dpak.anchors.json": {
+      "sha256": "88e7cbea958e637a29b3fe7ed63fef22d1fb1f0ab493c3182121899cd74bba62",
+      "bytes": 400
+    }
+  },
+  "box": {
+    "min": [-3.25, -5.65, 0],
+    "max": [3.25, 4.15, 2.32]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 4
+    }
+  }
+}

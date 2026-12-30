@@ -93,12 +93,15 @@ const CASES: &[Case] = &[
     case("ir-obstacle-fc51", 5.0, VCC, GND),
     either_way(case("joystick-ky023", 5.0, VCC, GND)),
     either_way(case("ky-040", 5.0, VCC, GND)),
+    case("l298", 5.0, &["VS", "VSS"], GND),
+    case("l298n-module", 5.0, &["12V"], GND),
     case("lcd-st7789-240x240", 3.3, VCC, GND),
     case("lcd1602", 5.0, &["VDD"], &["VSS"]),
     case("lcd1602-i2c", 5.0, VCC, GND),
     case("lm358-dip8", 5.0, VCC, GND),
     case("lm393-soic8", 5.0, VCC, GND),
     case("lm7805-to220", 9.0, &["IN"], GND),
+    case("lm78m05-dpak", 9.0, &["IN"], GND),
     case("lmv358-msop8", 5.0, VCC, GND),
     case("lp2985-sot23-5", 5.0, &["IN"], GND),
     case("max7219-8x8", 5.0, VCC, GND),
@@ -213,9 +216,9 @@ const NOT_CASES: &[(&str, &str)] = &[
 ];
 
 /// Pins that hold no signal to pull: a chip's own outputs of power, or no connection.
-const BARE: [&str; 16] = [
-    "OUT", "VOUT", "V3", "NC", "RESV", "CPOUT", "REGOUT", "BYPASS", "ISET", "VCC", "VBAT", "VCOMH",
-    "COM", "IREF", "E_PLUS", "E_MINUS",
+const BARE: [&str; 17] = [
+    "OUT", "VOUT", "V3", "5V", "NC", "RESV", "CPOUT", "REGOUT", "BYPASS", "ISET", "VCC", "VBAT",
+    "VCOMH", "COM", "IREF", "E_PLUS", "E_MINUS",
 ];
 
 /// Each of `id`'s pins by name, from its file.
@@ -308,6 +311,11 @@ fn write_scene(
     let signals = pins(project, case.id).into_iter().filter(|name| {
         !named.contains(&name.as_str())
             && !BARE.contains(&name.as_str())
+            && !(case.id == "l298n-module"
+                && matches!(
+                    name.as_str(),
+                    "ENA" | "ENB" | "OUT1" | "OUT2" | "OUT3" | "OUT4"
+                ))
             && !unsimulated.contains(name)
     });
     for (k, name) in signals.enumerate() {
@@ -407,11 +415,16 @@ fn a_supply_or_ground_wire_left_out_names_that_pin() {
             check(None, Vec::new());
             for pin in case.supplies.iter().chain(case.grounds) {
                 let want = if case.id == "hx711-module" && *pin == "GND" {
-                    "`u` has no wire on GND or E_MINUS".to_string()
+                    vec!["`u` has no wire on GND or E_MINUS".to_string()]
+                } else if case.id == "l298n-module" && *pin == "12V" {
+                    vec![
+                        "`u` has no wire on 12V".to_string(),
+                        "`u` has no wire on 12V or 5V".to_string(),
+                    ]
                 } else {
-                    format!("`u` has no wire on {pin}")
+                    vec![format!("`u` has no wire on {pin}")]
                 };
-                check(Some(pin), vec![want]);
+                check(Some(pin), want);
             }
             wrong
         },

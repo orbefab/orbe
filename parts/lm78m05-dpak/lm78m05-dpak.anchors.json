@@ -1,0 +1,9 @@
+{
+  "part": "lm78m05-dpak",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "leads", "also": [], "at": [-2.28, -5.65, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "pad"},
+    {"lead": 2, "node": "tab", "also": [], "at": [0.0, 3.2, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "pad"},
+    {"lead": 3, "node": "leads", "also": [], "at": [2.28, -5.65, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "pad"}
+  ]
+}

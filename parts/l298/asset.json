@@ -1,0 +1,44 @@
+{
+  "part": "l298",
+  "source": {
+    "script": "model.py",
+    "sha256": "56c2bb8c62aa8d04a468c1d31f6264961db7540c6d4053326432fa912db7c96f",
+    "bytes": 3003
+  },
+  "files": {
+    "l298.glb": {
+      "sha256": "60bde0d789a47391e5a04c044e6346b38f05e9db36ff6deba20acbbb579f052f",
+      "bytes": 43136
+    },
+    "l298.anchors.json": {
+      "sha256": "f9714d12ed73ecdd5aa1adf62201becf43da9a8e5a2850b0cbd89b3f41245d09",
+      "bytes": 1772
+    }
+  },
+  "box": {
+    "min": [-9.8, -2.79, -3.5],
+    "max": [9.8, 3.7, 22]
+  },
+  "kept_nodes": ["leads"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 15,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 4.5
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 4
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "part": "screw-terminal-2p-5mm",
+  "source": {
+    "script": "model.py",
+    "sha256": "d34a79d16a714ec69eb1fd9e67e315413ec3a508ac395be3ee05513de7eeca9f",
+    "bytes": 3187
+  },
+  "files": {
+    "screw-terminal-2p-5mm.glb": {
+      "sha256": "94d437481d071174ec8e26f5d0073806e919e69d5586d5b56ca4983b078c416a",
+      "bytes": 47260
+    },
+    "screw-terminal-2p-5mm.anchors.json": {
+      "sha256": "d4064b42c782cd154f0a37a02c8ee6553181ba6a6f7ae4a625c2ee30c782289b",
+      "bytes": 303
+    }
+  },
+  "box": {
+    "min": [-5, -3.8, 0],
+    "max": [5, 3.8, 10]
+  },
+  "kept_nodes": ["clamp-1", "clamp-2"],
+  "draw_calls": 5,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 5
+    }
+  }
+}

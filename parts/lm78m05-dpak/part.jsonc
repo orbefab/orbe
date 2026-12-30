@@ -1,0 +1,172 @@
+// ST L78M05CDT-TR (and equivalent 78M05 in TO-252 / DPAK), the 500 mA 5 V linear regulator on
+// generic red L298N motor driver modules.
+{
+  "format": 14,
+  "part": "lm78m05-dpak",
+  "version": "0.1.0",
+  "title": "78M05 5 V regulator, TO-252 (DPAK)",
+  "summary": "Fixed 5 V 500 mA linear regulator in TO-252 (DPAK). Typical 2 V dropout, 35 V absolute maximum input, 1.1 W bare-pad limit.",
+  "tags": ["regulator", "linear", "power", "smd", "78m05", "dpak", "to-252"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ST L78Mxx datasheet, DS0425 Rev 18": "https://www.st.com/resource/en/datasheet/l78m.pdf",
+    "TI LM78M05 datasheet, SNVS749": "https://www.ti.com/lit/ds/symlink/lm78m05.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": "STMicroelectronics",
+    "number": "L78M05CDT-TR",
+    "datasheet": "ST L78Mxx datasheet, DS0425 Rev 18",
+  },
+  "pins": { "IN": [1], "GND": [2], "OUT": [3] },
+  "model": {
+    "kind": "linear_regulator",
+    "output_voltage": {
+      "value": 5.0,
+      "unit": "V",
+      "source": {
+        "datasheet": {
+          "doc": "ST L78Mxx datasheet, DS0425 Rev 18",
+          "at": "Table 6, L78M05C electrical characteristics, VO typical at TJ = 25 C, VI = 10 V, IO = 350 mA (4.8 V to 5.2 V limits)",
+          "basis": "typical",
+        },
+      },
+    },
+    "line_regulation": {
+      "value": 0.00016666666666666666,
+      "unit": "1",
+      "source": {
+        "closed_form": {
+          "note": "TI LM78M05 SNVS749 Electrical Characteristics: 3 mV typical line regulation over 7 V <= VI <= 25 V at IO = 200 mA, divided by 18 V. ST DS0425 Table 6 gives only a 100 mV max.",
+        },
+      },
+    },
+    "output_resistance": {
+      "value": 0.04040404040404041,
+      "unit": "ohm",
+      "source": {
+        "closed_form": {
+          "note": "TI LM78M05 SNVS749 Electrical Characteristics: 20 mV typical load regulation over 5 mA <= IO <= 500 mA at TJ = 25 C, divided by 0.495 A. ST DS0425 Table 6 gives only a 100 mV max.",
+        },
+      },
+    },
+    "dropout_voltage": {
+      "value": 1.999,
+      "unit": "V",
+      "source": {
+        "estimate": {
+          "note": "2.0 V typical dropout at TJ = 25 C (ST DS0425 Table 6), minus 0.001 ohm * 0.5 A, matching the linear_regulator dropout law.",
+        },
+      },
+    },
+    "dropout_resistance": {
+      "value": 0.001,
+      "unit": "ohm",
+      "source": {
+        "estimate": {
+          "note": "0.001 ohm so the dropout stays near 2.0 V while keeping resistance positive; DS0425 Table 6 states a single typical 2 V dropout.",
+        },
+      },
+    },
+    "current_limit": {
+      "value": 0.7,
+      "unit": "A",
+      "source": {
+        "datasheet": {
+          "doc": "ST L78Mxx datasheet, DS0425 Rev 18",
+          "at": "Table 6, L78M05C short-circuit peak current IO_max typical 0.7 A at TJ = 25 C",
+          "basis": "typical",
+        },
+      },
+    },
+    "quiescent_current": {
+      "value": 0.0045,
+      "unit": "A",
+      "source": {
+        "datasheet": {
+          "doc": "TI LM78M05 datasheet, SNVS749",
+          "at": "Electrical Characteristics, quiescent current typical 4.5 mA at TJ = 25 C (ST DS0425 Table 6 gives 6 mA max)",
+          "basis": "typical",
+        },
+      },
+    },
+    "ground_current_ratio": {
+      "value": 0,
+      "unit": "1",
+      "source": {
+        "estimate": {
+          "note": "DS0425 Table 6 specifies quiescent current change up to 0.5 mA over load, without a 25 C typical slope, so ground current stays flat at 4.5 mA.",
+        },
+      },
+    },
+    "reverse_diode": {
+      "saturation_current": {
+        "value": 1e-13,
+        "unit": "A",
+        "source": { "estimate": { "note": "78M05 internal output-to-input parasitic junction, modelled as a silicon diode (0.63 V at 5 mA), matching lm7805-to220." } },
+      },
+      "emission_coefficient": {
+        "value": 1,
+        "unit": "1",
+        "source": { "estimate": { "note": "Ideal silicon junction; DS0425 gives no reverse-diode forward curve." } },
+      },
+      "series_resistance": {
+        "value": 0.1,
+        "unit": "ohm",
+        "source": { "estimate": { "note": "Scaled from lm7805-to220 (0.05 ohm on a 1.5 A die) for the smaller 0.5 A 78M05 die." } },
+      },
+    },
+    "ratings": {
+      "current": {
+        "value": 0.5,
+        "unit": "A",
+        "basis": "peak",
+        "source": {
+          "datasheet": {
+            "doc": "ST L78Mxx datasheet, DS0425 Rev 18",
+            "at": "Features and Table 6, output current up to 500 mA",
+            "basis": "max",
+          },
+        },
+      },
+      "power": {
+        "value": 1.087,
+        "unit": "W",
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "DS0425 gives no pulse power curve, so this uses the 10.2 ms default." } } } } },
+        "source": {
+          "closed_form": {
+            "note": "(125 C - 25 C) / 92 C/W. 125 C is the operating junction maximum and 92 C/W is typical TO-252 (DPAK) junction-to-ambient thermal resistance on a minimum PCB footprint (TI LM78M05 / ST DS0425 Table 2 DPAK 100 C/W max).",
+          },
+        },
+      },
+      "input_max": {
+        "value": 25.0,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "TI LM78M05 datasheet, SNVS749",
+            "at": "Recommended Operating Conditions, VI up to 25 V (ST DS0425 Table 6 characterizes line regulation up to 25 V)",
+            "basis": "max",
+          },
+        },
+      },
+      "input_voltage": {
+        "value": 35.0,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "ST L78Mxx datasheet, DS0425 Rev 18",
+            "at": "Table 1 Absolute Maximum Ratings, DC input voltage VI = 35 V for 5 V to 18 V versions",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "reverse_voltage": null,
+    },
+    "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
+  },
+  "not_simulated": [
+    { "what": "thermal shutdown", "why": "A real 78M05 shuts down when it overheats, and the simulated one keeps running while its power rating warns." },
+    { "what": "dropout shape", "why": "A real 78M05's dropout drops slightly at light load, and the simulated one holds the 2 V typical figure." },
+  ],
+}
