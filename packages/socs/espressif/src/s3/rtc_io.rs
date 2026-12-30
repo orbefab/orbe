@@ -3,8 +3,9 @@
 //!
 //! `MUX_SEL` in a pad's RTC_IO word gives it to the RTC's own GPIO, which drives it from
 //! `RTC_GPIO_OUT`, reads it into `RTC_GPIO_IN` and pulls it by `RUE` and `RDE`. The digital GPIO
-//! then neither drives the pad, pulls it nor reads it. The other RTC functions, touch and the
-//! settings a pad may switch to for a sleep are kept and do not run.
+//! then neither drives the pad, pulls it nor reads it. While asleep, `SLP_SEL` switches output
+//! and input enable to `SLP_OE` and `SLP_IE`. The other RTC functions and touch are kept and do
+//! not run.
 //!
 //! Each RTC pad has a hold bit of its own in `RTC_CNTL_PAD_HOLD_REG`, and each other pad one in
 //! `RTC_CNTL_DIG_PAD_HOLD_REG`. In a deep sleep the digital core has no power, so the pads with no
@@ -53,9 +54,14 @@ const PULL_DOWN: u32 = 1 << 28;
 const PULL_UP: u32 = 1 << 27;
 const MUX_SEL: u32 = 1 << 19;
 const FUN_SEL: u32 = 0x3 << 17;
+/// `RTC_IO_*_SLP_SEL`, `SLP_IE` and `SLP_OE` (ESP32-S3 TRM v1.8, Registers 6.52-6.55, pp. 521-524).
+const SLP_SEL: u32 = 1 << 16;
+const SLP_IE: u32 = 1 << 15;
+const SLP_OE: u32 = 1 << 14;
 const FUN_IE: u32 = 1 << 13;
 /// The bits of a pad's word that the model runs. `DRV` has the strength it has on the digital side.
-pub(crate) const WORD_RUN: u32 = DRV | PULL_DOWN | PULL_UP | MUX_SEL | FUN_IE;
+pub(crate) const WORD_RUN: u32 =
+    DRV | PULL_DOWN | PULL_UP | MUX_SEL | SLP_SEL | SLP_IE | SLP_OE | FUN_IE;
 pub(crate) const PIN_RUN: u32 = PAD_DRIVER | INT_TYPE | WAKEUP_ENABLE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,9 +160,14 @@ impl RtcIo {
     }
 
     /// What the RTC does with `pad`, which it has.
-    pub(crate) fn drive(&self, pad: usize) -> PadDrive {
+    pub(crate) fn drive(&self, pad: usize, sleeping: bool) -> PadDrive {
         let word = self.words[pad];
-        let on = word & FUN_SEL == 0 && self.enable >> pad & 1 != 0;
+        let oe = if sleeping && word & SLP_SEL != 0 {
+            word & SLP_OE != 0
+        } else {
+            self.enable >> pad & 1 != 0
+        };
+        let on = word & FUN_SEL == 0 && oe;
         match self.out >> pad & 1 != 0 {
             false if on => PadDrive::Low,
             true if on && self.pins[pad] & PAD_DRIVER == 0 => PadDrive::High,
@@ -170,8 +181,13 @@ impl RtcIo {
     }
 
     /// Whether the RTC reads `pad`, which it has.
-    pub(crate) fn listens(&self, pad: usize) -> bool {
-        self.words[pad] & FUN_IE != 0
+    pub(crate) fn listens(&self, pad: usize, sleeping: bool) -> bool {
+        let word = self.words[pad];
+        if sleeping && word & SLP_SEL != 0 {
+            word & SLP_IE != 0
+        } else {
+            word & FUN_IE != 0
+        }
     }
 
     /// `RTC_GPIO_PINn_REG` for RTC pad `pad` (`0..22`).

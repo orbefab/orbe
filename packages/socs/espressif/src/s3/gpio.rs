@@ -62,9 +62,16 @@ const PIN_BITS: u32 = (1 << 18) - 1;
 /// at the tick it changes, through no synchronizer.
 pub(crate) const PIN_UNRUN: u32 = 0x3 | 0x3 << 3 | 0x3 << 11;
 
+const MCU_OE: u32 = 1 << 0;
+const SLP_SEL: u32 = 1 << 1;
+const MCU_WPD: u32 = 1 << 2;
+const MCU_WPU: u32 = 1 << 3;
+const MCU_IE: u32 = 1 << 4;
+const MCU_DRV: u32 = 0x3 << 5;
 const FUN_WPD: u32 = 1 << 7;
 const FUN_WPU: u32 = 1 << 8;
 pub(crate) const FUN_IE: u32 = 1 << 9;
+const FUN_DRV: u32 = 0x3 << 10;
 const MCU_SEL_SHIFT: u32 = 12;
 pub(crate) const MCU_SEL: u32 = 0x7 << MCU_SEL_SHIFT;
 pub(crate) const FUNCTION_4: u32 = 4 << MCU_SEL_SHIFT;
@@ -133,8 +140,8 @@ pub(crate) struct Gpio {
     /// The RTC side of the pads and the words that hold them, and the pads those hold.
     rtc: RtcIo,
     held: Held<PADS>,
-    /// In a deep sleep, whether the RTC's side of the pads keeps its power.
-    asleep: Option<bool>,
+    /// Current sleep state of the pads.
+    asleep: SleepState,
     /// The pads GPIO has no say in.
     away: u64,
     /// Bitmask of netted pads (`pads[pad].is_some()`).
@@ -176,6 +183,15 @@ impl Default for Whole {
             only: 0,
         }
     }
+}
+
+/// How a sleep affects pad settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SleepState {
+    Awake,
+    Light,
+    /// Deep sleep, carrying whether the RTC's side of the pads keeps its power.
+    Deep(bool),
 }
 
 /// `GPIO_PINn`'s `INT_TYPE`.
@@ -262,7 +278,7 @@ impl Gpio {
             fspiq_out: false,
             rtc: RtcIo::new(),
             held: Held::none(),
-            asleep: None,
+            asleep: SleepState::Awake,
             away: 0,
             netted_mask,
             prev_off: 0,
@@ -314,8 +330,13 @@ impl Gpio {
             return Ok(false);
         }
         let pulls_down = |pad: usize| {
-            matches!(self.rtc.drive(pad), PadDrive::PullDown | PadDrive::PullBoth)
-                && (self.rtc.has() & self.netted_mask) >> pad & 1 != 0
+            (matches!(
+                self.rtc.drive(pad, false),
+                PadDrive::PullDown | PadDrive::PullBoth
+            ) || matches!(
+                self.rtc.drive(pad, true),
+                PadDrive::PullDown | PadDrive::PullBoth
+            )) && (self.rtc.has() & self.netted_mask) >> pad & 1 != 0
         };
         if !self.pull_down && (0..22).any(pulls_down) {
             self.rtc = before;
@@ -332,18 +353,48 @@ impl Gpio {
         }
     }
 
+    fn is_deep(&self) -> bool {
+        matches!(self.asleep, SleepState::Deep(_))
+    }
+
+    fn is_sleeping(&self) -> bool {
+        self.asleep != SleepState::Awake
+    }
+
+    /// The IO_MUX control bits for `pad`, shifting the `MCU_*` sleep bits into the `FUN_*`
+    /// positions while in light sleep with `IO_MUX_SLP_SEL` set (ESP32-S3 TRM v1.8, §6.8
+    /// Table 6.8-1, p. 480; Register 6.36, p. 514).
+    #[inline]
+    fn active_mux(&self, pad: usize) -> u32 {
+        let word = self.io_mux[pad];
+        if self.asleep == SleepState::Light && word & SLP_SEL != 0 {
+            (word & !(FUN_WPD | FUN_WPU | FUN_IE | FUN_DRV))
+                | ((word & (MCU_WPD | MCU_WPU | MCU_IE | MCU_DRV)) << 5)
+        } else {
+            word
+        }
+    }
+
+    /// The chip enters light sleep at `now`, switching unheld pads whose `SLP_SEL` bit is set
+    /// to their sleep settings (ESP32-S3 TRM v1.8, §6.8 Table 6.8-1, p. 480; Registers 6.36,
+    /// 6.52-6.55, pp. 514, 521-524).
+    pub(crate) fn enter_light_sleep(&mut self, now: Tick) {
+        self.asleep = SleepState::Light;
+        self.sync_off_drives(now);
+    }
+
     /// The chip goes into a deep sleep at `now`, with power on the RTC's side of the pads or not.
     pub(crate) fn sleep(&mut self, now: Tick, rtc_powered: bool) {
         // A hold begins while the pads still have their power.
         self.hold(true);
-        self.asleep = Some(rtc_powered);
+        self.asleep = SleepState::Deep(rtc_powered);
         self.settle_pads(now);
     }
 
     /// The chip wakes from a deep sleep at `now`, which reset GPIO and IO_MUX as it began. A hold
     /// bit still set holds its pad on as the sleep did, or as the reset leaves it.
     pub(crate) fn wake(&mut self, now: Tick) {
-        self.asleep = None;
+        self.asleep = SleepState::Awake;
         self.away = self.held.pads() | self.rtc.has();
         self.settle_pads(now);
     }
@@ -361,10 +412,11 @@ impl Gpio {
 
     /// Follows the holds and the RTC side from `now` on.
     fn settle_pads(&mut self, now: Tick) {
-        self.hold(self.asleep.is_some());
-        self.away = match self.asleep {
-            Some(_) => u64::MAX,
-            None => self.held.pads() | self.rtc.has(),
+        self.hold(self.is_deep());
+        self.away = if self.is_deep() {
+            u64::MAX
+        } else {
+            self.held.pads() | self.rtc.has()
         };
         self.sense();
         self.sync_off_drives(now);
@@ -379,8 +431,8 @@ impl Gpio {
         if let Some(frozen) = self.held.get(pad) {
             return frozen.drive;
         }
-        if self.rtc.has() >> pad & 1 != 0 && self.asleep != Some(false) {
-            return self.rtc.drive(pad);
+        if self.rtc.has() >> pad & 1 != 0 && self.asleep != SleepState::Deep(false) {
+            return self.rtc.drive(pad, self.is_sleeping());
         }
         PadDrive::Off
     }
@@ -391,8 +443,8 @@ impl Gpio {
             return [frozen.input; 2];
         }
         let rtc = self.rtc.has() >> pad & 1 != 0;
-        let gpio = self.io_mux[pad] & FUN_IE != 0 && !rtc && self.asleep.is_none();
-        [gpio, rtc && self.rtc.listens(pad)]
+        let gpio = self.active_mux(pad) & FUN_IE != 0 && !rtc && !self.is_deep();
+        [gpio, rtc && self.rtc.listens(pad, self.is_sleeping())]
     }
 
     /// The RTC's pads that read high, one bit each.
@@ -569,7 +621,7 @@ impl Gpio {
             let pad = turned_off.trailing_zeros() as usize;
             turned_off &= turned_off - 1;
             self.off_reads[pad] = None;
-            if self.is_interrupt_watching(pad) && self.io_mux[pad] & FUN_IE != 0 {
+            if self.is_interrupt_watching(pad) && self.active_mux(pad) & FUN_IE != 0 {
                 self.off_reads[pad] = Some(now);
             }
         }
@@ -673,13 +725,14 @@ impl Gpio {
 
     /// Writes the pad's IO_MUX word. `Ok(false)` for an offset that is not a pad. `Err` with
     /// `pull_down`, writing nothing, when the part names no pull-down and the word sets `FUN_WPD`
-    /// on a pad with a net.
+    /// (or `MCU_WPD` with `SLP_SEL`) on a pad with a net.
     pub(crate) fn write_io_mux(&mut self, offset: u32, value: u32) -> Result<bool, &'static str> {
         let Some(pad) = Self::io_mux_pad(offset) else {
             return Ok(false);
         };
         let value = value & 0xffff;
-        if !self.pull_down && self.pads[pad].is_some() && value & FUN_WPD != 0 {
+        let pulls_down = value & FUN_WPD != 0 || (value & SLP_SEL != 0 && value & MCU_WPD != 0);
+        if !self.pull_down && self.pads[pad].is_some() && pulls_down {
             return Err("pull_down");
         }
         self.io_mux[pad] = value;
@@ -714,8 +767,10 @@ impl Gpio {
     /// latches its edge once, and a pulse that fell and rose inside the sleep latches nothing.
     /// Measured on a DevKitC-1: a falling-edge pin pulled low in a light sleep and still low at
     /// the wake runs its handler once, 8 us before `esp_light_sleep_start` returns.
-    pub(crate) fn wake_from_sleep(&mut self) {
+    pub(crate) fn wake_from_sleep(&mut self, now: Tick) {
+        self.asleep = SleepState::Awake;
         self.sense();
+        self.sync_off_drives(now);
     }
 
     /// The level peripheral output `signal` drives from now on.
@@ -770,7 +825,7 @@ impl Gpio {
         let pad = (sel & IN_SEL) as usize;
         let read = sel & IN_INV_SEL == 0
             && pad < PADS
-            && self.io_mux[pad] & FUN_IE != 0
+            && self.active_mux(pad) & FUN_IE != 0
             && (!self.is_away(pad) || self.listens(pad)[0]);
         read.then_some(pad as u8)
     }
@@ -858,7 +913,7 @@ impl Gpio {
         };
         pads.iter()
             .find(|&&(pad, function)| {
-                self.function(pad) == function && self.io_mux[pad] & FUN_IE != 0
+                self.function(pad) == function && self.active_mux(pad) & FUN_IE != 0
             })
             .map(|&(pad, _)| pad)
     }
@@ -871,9 +926,16 @@ impl Gpio {
         if self.usb_pad_enable && matches!(pad, 19 | 20) {
             return (false, false);
         }
+        let sleep_oe = (self.asleep == SleepState::Light && self.io_mux[pad] & SLP_SEL != 0)
+            .then(|| self.io_mux[pad] & MCU_OE != 0);
+        if sleep_oe == Some(false) {
+            return (false, false);
+        }
         if let Some(signal) = self.direct(pad) {
             return match self.signals[usize::from(signal)] {
-                Some(level) if signal != FSPIQ || self.fspiq_out => (true, level),
+                Some(level) if signal != FSPIQ || self.fspiq_out => {
+                    (sleep_oe.unwrap_or(true), level)
+                }
                 _ => (false, false),
             };
         }
@@ -884,9 +946,11 @@ impl Gpio {
         let gpio_enable =
             (self.enable >> pad & 1 != 0) ^ (sel & OEN_SEL != 0 && sel & OEN_INV_SEL != 0);
         let (enable, level) = match (sel & OUT_SEL) as usize {
-            signal if signal == SIG_GPIO_OUT as usize => (gpio_enable, self.out >> pad & 1 != 0),
+            signal if signal == SIG_GPIO_OUT as usize => {
+                (sleep_oe.unwrap_or(gpio_enable), self.out >> pad & 1 != 0)
+            }
             signal => match self.signals.get(signal).copied().flatten() {
-                Some(level) => (sel & OEN_SEL == 0 || gpio_enable, level),
+                Some(level) => (sleep_oe.unwrap_or(sel & OEN_SEL == 0 || gpio_enable), level),
                 None => return (false, false),
             },
         };
@@ -908,15 +972,15 @@ impl Gpio {
         match self.output(pad) {
             (true, true) if !open_drain => PadDrive::High,
             (true, false) => PadDrive::Low,
-            _ => match (
-                self.io_mux[pad] & FUN_WPU != 0,
-                self.io_mux[pad] & FUN_WPD != 0,
-            ) {
-                (true, true) => PadDrive::PullBoth,
-                (true, false) => PadDrive::PullUp,
-                (false, true) => PadDrive::PullDown,
-                (false, false) => PadDrive::Off,
-            },
+            _ => {
+                let mux = self.active_mux(pad);
+                match (mux & FUN_WPU != 0, mux & FUN_WPD != 0) {
+                    (true, true) => PadDrive::PullBoth,
+                    (true, false) => PadDrive::PullUp,
+                    (false, true) => PadDrive::PullDown,
+                    (false, false) => PadDrive::Off,
+                }
+            }
         }
     }
 
@@ -930,7 +994,7 @@ impl Gpio {
                 if self.is_away(pad) {
                     self.listens(pad)[0]
                 } else {
-                    self.io_mux[pad] & FUN_IE != 0
+                    self.active_mux(pad) & FUN_IE != 0
                 }
             })
             .filter(|&pad| self.level(pad))
@@ -1454,7 +1518,7 @@ mod tests {
                 gpio.set_pad_sleeping(4, true);
             }
             assert_eq!(gpio.pending(), 0, "type {trigger}, pulse {pulse}: asleep");
-            gpio.wake_from_sleep();
+            gpio.wake_from_sleep(Tick(0));
             assert_eq!(
                 gpio.pending() != 0,
                 pending,
@@ -1564,5 +1628,112 @@ mod tests {
             .unwrap();
         assert_eq!(gpio.read_at(Tick(95), 0x40), Some(0));
         assert_eq!(gpio.off_read(40), Some(Tick(95)));
+    }
+
+    #[test]
+    fn slp_sel_switches_io_mux_and_rtc_pads_in_sleep_respects_holds_and_pull_down_omission() {
+        let mut gpio = Gpio::new(&[4, 5, 6, 7, 8, 9]);
+        // GPIO4: output HIGH awake, SLP_SEL with MCU_OE=0 and floating asleep.
+        gpio.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | SLP_SEL).unwrap();
+        gpio.write(0x08, 1 << 4).unwrap();
+        gpio.write(0x24, 1 << 4).unwrap();
+        // GPIO5: input disabled awake with GPIO_ENABLE=0, OUT=1, SLP_SEL | MCU_OE=1 asleep.
+        gpio.write_io_mux(0x4 + 4 * 5, GPIO_FUNC | SLP_SEL | MCU_OE)
+            .unwrap();
+        gpio.write(0x08, 1 << 5).unwrap();
+        // GPIO6: FUN_IE | FUN_WPU awake, SLP_SEL | MCU_WPD (MCU_IE=0) asleep.
+        gpio.write_io_mux(
+            0x4 + 4 * 6,
+            GPIO_FUNC | FUN_IE | FUN_WPU | SLP_SEL | MCU_WPD,
+        )
+        .unwrap();
+        // GPIO7: SLP_SEL=0 with MCU_WPD set keeps awake FUN_WPU in light sleep.
+        gpio.write_io_mux(0x4 + 4 * 7, GPIO_FUNC | FUN_IE | FUN_WPU | MCU_WPD)
+            .unwrap();
+        // GPIO8: output HIGH awake, SLP_SEL with MCU_OE=0, HELD -> hold overrides SLP_SEL.
+        gpio.write_io_mux(0x4 + 4 * 8, GPIO_FUNC | FUN_IE | SLP_SEL)
+            .unwrap();
+        gpio.write(0x08, 1 << 8).unwrap();
+        gpio.write(0x24, 1 << 8).unwrap();
+        gpio.take_holds(Tick(0), [0, 0, 1 << 8, 0]);
+        // GPIO9: given to RTC (MUX_SEL=1, RUE=1, RDE=0, FUN_IE=0), output HIGH awake,
+        // RTC_IO SLP_SEL=1, SLP_OE=0, SLP_IE=1 asleep.
+        gpio.write_rtc(Tick(0), 0x400, 1 << (10 + 9)).unwrap(); // RTC_GPIO_OUT
+        gpio.write_rtc(Tick(0), 0x40c, 1 << (10 + 9)).unwrap(); // RTC_GPIO_ENABLE
+        gpio.write_rtc(
+            Tick(0),
+            0x484 + 4 * 9,
+            (1 << 27) | (1 << 19) | (1 << 16) | (1 << 15),
+        )
+        .unwrap();
+
+        assert_eq!(gpio.drive(4), PadDrive::High);
+        assert_eq!(gpio.drive(5), PadDrive::Off);
+        assert_eq!(gpio.drive(6), PadDrive::PullUp);
+        assert_eq!(gpio.drive(7), PadDrive::PullUp);
+        assert_eq!(gpio.drive(8), PadDrive::High);
+        assert_eq!(gpio.drive(9), PadDrive::High);
+        assert!(gpio.listens(6)[0]);
+        assert!(!gpio.listens(9)[1]);
+
+        gpio.enter_light_sleep(Tick(100));
+        assert_eq!(gpio.drive(4), PadDrive::Off, "MCU_OE=0 lets go asleep");
+        assert_eq!(gpio.drive(5), PadDrive::High, "MCU_OE=1 enables output");
+        assert_eq!(gpio.drive(6), PadDrive::PullDown, "MCU_WPD asleep");
+        assert!(!gpio.listens(6)[0], "MCU_IE=0 disables input asleep");
+        assert_eq!(gpio.drive(7), PadDrive::PullUp, "SLP_SEL=0 stays awake");
+        assert_eq!(gpio.drive(8), PadDrive::High, "hold overrides SLP_SEL");
+        assert!(gpio.listens(8)[0], "hold keeps awake input enable");
+        assert_eq!(
+            gpio.drive(9),
+            PadDrive::PullUp,
+            "RTC SLP_SEL with SLP_OE=0 falls back to RUE"
+        );
+        assert!(gpio.listens(9)[1], "RTC SLP_IE=1 enables input asleep");
+
+        gpio.wake_from_sleep(Tick(200));
+        assert_eq!(gpio.drive(4), PadDrive::High);
+        assert_eq!(gpio.drive(5), PadDrive::Off);
+        assert_eq!(gpio.drive(6), PadDrive::PullUp);
+        assert!(gpio.listens(6)[0]);
+        assert_eq!(gpio.drive(9), PadDrive::High);
+        assert!(!gpio.listens(9)[1]);
+
+        // Deep sleep with RTC pads powered also honors RTC_IO SLP_SEL/SLP_OE/SLP_IE.
+        gpio.sleep(Tick(300), true);
+        assert_eq!(gpio.drive(9), PadDrive::PullUp);
+        assert!(gpio.listens(9)[1]);
+        gpio.wake(Tick(400));
+        assert_eq!(gpio.drive(9), PadDrive::High);
+
+        // A part without a pull-down refuses MCU_WPD with SLP_SEL on a netted pad,
+        // and refuses RTC SLP_SEL exposing RDE on a netted pad.
+        let mut no_pd = Gpio::new(&[4, 9]);
+        no_pd.omit_pull_down();
+        assert_eq!(
+            no_pd.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | MCU_WPD),
+            Ok(true),
+            "MCU_WPD without SLP_SEL never stamps"
+        );
+        assert_eq!(
+            no_pd.write_io_mux(0x4 + 4 * 4, GPIO_FUNC | SLP_SEL | MCU_WPD),
+            Err("pull_down")
+        );
+        assert_eq!(
+            no_pd.write_io_mux(0x4 + 4 * 5, GPIO_FUNC | SLP_SEL | MCU_WPD),
+            Ok(true),
+            "unnetted pad keeps sleep pull-down"
+        );
+        // RTC pad 9 driving HIGH with RDE=1 awake is allowed, but SLP_SEL with SLP_OE=0 exposes RDE.
+        no_pd.write_rtc(Tick(0), 0x400, 1 << (10 + 9)).unwrap();
+        no_pd.write_rtc(Tick(0), 0x40c, 1 << (10 + 9)).unwrap();
+        assert_eq!(
+            no_pd.write_rtc(Tick(0), 0x484 + 4 * 9, (1 << 28) | (1 << 19)),
+            Ok(true)
+        );
+        assert_eq!(
+            no_pd.write_rtc(Tick(0), 0x484 + 4 * 9, (1 << 28) | (1 << 19) | (1 << 16)),
+            Err("pull_down")
+        );
     }
 }

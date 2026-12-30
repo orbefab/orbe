@@ -654,7 +654,7 @@ impl Esp32s3 {
         let old = Box::new(self.soc.clone());
         self.start_over(After::DeepSleep(old, was.entered));
         self.dog = dog;
-        self.soc.enter_sleep(Tick(0));
+        self.soc.enter_sleep(Tick(0), true);
         self.sleeping = Some(self.soc.sleep.asleep(Tick(0), true, was.takes, None));
         self.drawn = self.load_at(Tick(0));
     }
@@ -1181,8 +1181,12 @@ impl Esp32s3 {
                 if asleep.deep {
                     self.down = Some(Down::Asleep(asleep));
                 } else {
-                    self.soc.enter_sleep(entered);
+                    let before = self.soc.image();
+                    self.soc.enter_sleep(entered, false);
                     self.sleeping = Some(asleep);
+                    if self.soc.image() != before {
+                        self.changed = Some(self.changed.map_or(entered, |at| at.min(entered)));
+                    }
                     self.note_load(entered);
                 }
                 // No core runs on that tick any more, so all of it is told before the sleep.
@@ -1301,6 +1305,7 @@ impl Esp32s3 {
     /// Ends the sleep `asleep` at `at`, for `sources`. After a deep one the chip boots there, as
     /// [`Esp32s3::go_down`] left it.
     fn wake(&mut self, asleep: Sleeping, at: Tick, sources: u32) {
+        let before = self.soc.image();
         self.sleeping = None;
         self.soc.wake_from_sleep(&asleep, at, sources);
         if asleep.deep {
@@ -1309,6 +1314,8 @@ impl Esp32s3 {
             if self.soc.image() != self.shown {
                 self.changed = Some(at);
             }
+        } else if self.soc.image() != before {
+            self.changed = Some(at);
         }
         self.cores.recounted(&self.soc);
         self.note_load(at);
@@ -4389,8 +4396,8 @@ mod tests {
         );
     }
 
-    /// The RTC side of the pads runs, and what of it does not, such as touch and the settings a pad
-    /// switches to for a sleep, is listed.
+    /// The RTC side of the pads runs, including its sleep-mode output and input enables, and what
+    /// of it does not, such as touch and other RTC functions, is listed.
     #[test]
     fn an_rtc_pad_setting_the_model_does_not_run_is_listed() {
         for (offset, write, value, listed) in [
@@ -4399,7 +4406,7 @@ mod tests {
             (0xb0, true, 1 << 27, false),
             (0xb0, true, 1 << 28, false),
             (0xb0, true, 2 << 29, false),
-            (0xb0, true, 1 << 16, true),
+            (0xb0, true, 1 << 16 | 1 << 15 | 1 << 14, false),
             (0xb0, true, 1 << 17, true),
             (0xb0, true, 1 << 20, true),
             (0x00, false, 0, false),
@@ -5625,6 +5632,128 @@ mod tests {
         assert_eq!(run_case(false), (crate::sleep::GPIO, 1));
         // Held low level: wakes by GPIO, reads LOW (0) when CPU resumes.
         assert_eq!(run_case(true), (crate::sleep::GPIO, 0));
+    }
+
+    /// With `IO_MUX_SLP_SEL` set (TRM v1.8 §6.8 Table 6.8-1, p. 480; Register 6.36, p. 514),
+    /// entering light sleep switches unheld pads to their `MCU_*` sleep settings on the entry
+    /// tick and restores their awake settings on the wake tick: an output with `MCU_OE = 0` lets
+    /// go, and a low-level wake pin pulled up awake and pulled down asleep enters sleep without
+    /// rejecting, drops low on entry, and wakes by `GPIO` well before a 20 ms timer.
+    #[test]
+    fn light_sleep_slp_sel_switches_drives_wakes_by_gpio_and_restores_on_wake() {
+        const SAVE: u32 = 0x3fc9_0020;
+        let wake_ena = (crate::sleep::GPIO | crate::sleep::TIMER) << 15;
+        let reject_conf = (1 << 30) | ((crate::sleep::GPIO | crate::sleep::TIMER) << 12);
+        // 20 ms at 136 kHz RC_SLOW_CLK = 2720 cycles.
+        let timer_20ms: u32 = 2720;
+        // GPIO5: awake FUN_IE | FUN_WPU (GPIO func 1), asleep SLP_SEL | MCU_IE | MCU_WPD.
+        let gpio5_mux = (1 << 12) | (1 << 9) | (1 << 8) | (1 << 4) | (1 << 2) | (1 << 1);
+        // GPIO6: awake GPIO func 1 output HIGH, asleep SLP_SEL with MCU_OE=0, floating.
+        let gpio6_mux = (1 << 12) | (1 << 1);
+        let mut program = Program::new(&[
+            IO_MUX + 4 + 4 * 5,
+            gpio5_mux,
+            IO_MUX + 4 + 4 * 6,
+            gpio6_mux,
+            GPIO + 0x08, // GPIO_OUT_W1TS
+            1 << 6,
+            GPIO + 0x24, // GPIO_ENABLE_W1TS
+            1 << 6,
+            GPIO + 0x74 + 4 * 5, // GPIO_PIN5: LOW_LEVEL | WAKEUP_ENABLE
+            (4 << 7) | (1 << 10),
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            wake_ena,
+            RTC_CNTL + sleep::SLP_REJECT_CONF,
+            reject_conf,
+            RTC_CNTL + sleep::TIMER5,
+            2 << 8, // MIN_SLP_VAL = 2 slow cycles (~15 us)
+            RTC_CNTL + sleep::SLP_TIMER0,
+            timer_20ms,
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16, // MAIN_TIMER_ALARM_EN
+            RTC_CNTL + sleep::STATE0,
+            1 << 31, // SLEEP_EN
+            RTC_CNTL + sleep::SLP_WAKEUP_CAUSE,
+            SAVE,
+            RTC_CNTL + sleep::SLP_REJECT_CAUSE,
+        ]);
+        for pair in 0..11 {
+            program
+                .l32r(2, pair * 2)
+                .l32r(3, pair * 2 + 1)
+                .rri8(6, 3, 2, 0);
+        }
+        // After wake, save wakeup cause at SAVE and reject cause at SAVE + 4.
+        program
+            .l32r(2, 22)
+            .rri8(2, 4, 2, 0)
+            .l32r(5, 23)
+            .rri8(6, 4, 5, 0)
+            .l32r(2, 24)
+            .rri8(2, 4, 2, 0)
+            .rri8(6, 4, 5, 4)
+            .raw(&LOOP);
+
+        let image = program.image();
+        let mut chip = Esp32s3::new(
+            &[5, 6],
+            program.entry(),
+            [(program.base, image.as_slice())],
+            None,
+        );
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        // Start with GPIO5 pulled high (matching its awake pull-up).
+        chip.input(Tick(0), [(5, true), (6, false)]);
+
+        // Drain initial awake drive changes (GPIO5 PullUp, GPIO6 High) until sleep entry.
+        let mut sleep_entry = None;
+        let mut now = Tick(0);
+        let limit = Tick(9_600_000); // 20 ms
+        while now < limit {
+            let Some(halt) = chip.run_until(limit) else {
+                break;
+            };
+            now = halt.at();
+            if chip.sleeping.is_some() {
+                sleep_entry = Some((now, chip.drive(5), chip.drive(6)));
+                // The circuit sees GPIO5 switch to PullDown and brings the net low at entry.
+                chip.input(now, [(5, false)]);
+                break;
+            }
+            if matches!(halt, Halt::Change { image: true, .. }) {
+                let l5 = matches!(chip.drive(5), PadDrive::High | PadDrive::PullUp);
+                let l6 = matches!(chip.drive(6), PadDrive::High | PadDrive::PullUp);
+                chip.input(now, [(5, l5), (6, l6)]);
+            }
+        }
+        let (entered, d5_asleep, d6_asleep) =
+            sleep_entry.expect("expected Halt::Change at light-sleep entry");
+        assert_eq!(d5_asleep, PadDrive::PullDown, "GPIO5 switches to MCU_WPD");
+        assert_eq!(d6_asleep, PadDrive::Off, "GPIO6 lets go when MCU_OE=0");
+
+        // Advance well short of the 20 ms timer (5 ms): GPIO5 low wakes the chip and restores drives.
+        let wake_halt = chip
+            .run_until(Tick(entered.0 + 2_400_000))
+            .expect("expected wake Halt::Change before 20 ms timer");
+        assert!(
+            matches!(wake_halt, Halt::Change { image: true, .. }),
+            "expected drive-restoring Halt::Change on wake, got {wake_halt:?}"
+        );
+        assert!(chip.sleeping.is_none(), "chip should be awake");
+        assert_eq!(chip.drive(5), PadDrive::PullUp, "GPIO5 restores FUN_WPU");
+        assert_eq!(chip.drive(6), PadDrive::High, "GPIO6 restores output High");
+        chip.input(wake_halt.at(), [(5, true), (6, true)]);
+        assert_eq!(chip.run_until(Tick(wake_halt.at().0 + 10_000)), None);
+        assert_eq!(
+            chip.load_word(SAVE),
+            Ok(crate::sleep::GPIO),
+            "should wake by GPIO, not timer"
+        );
+        assert_eq!(
+            chip.load_word(SAVE + 4),
+            Ok(0),
+            "sleep should enter and wake by GPIO, not reject"
+        );
     }
 
     #[test]

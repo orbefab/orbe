@@ -3261,7 +3261,10 @@ impl Soc {
     }
 
     /// Suspends the digital domain on entry into a sleep at `entered`.
-    pub(crate) fn enter_sleep(&mut self, entered: Tick) {
+    pub(crate) fn enter_sleep(&mut self, entered: Tick, deep: bool) {
+        if !deep {
+            self.gpio.enter_light_sleep(entered);
+        }
         let sources = self.sleep.sources();
         let ext0 = sources & EXT0 != 0;
         let gpio = sources & crate::sleep::GPIO != 0;
@@ -3298,7 +3301,7 @@ impl Soc {
             self.gpio.wake(wake);
             self.usb.drop_received(wake);
         } else {
-            self.gpio.wake_from_sleep();
+            self.gpio.wake_from_sleep(wake);
         }
         self.sleep.finish_wake(sources, asleep.deep);
         if let Some(radio) = self.radio.as_mut() {

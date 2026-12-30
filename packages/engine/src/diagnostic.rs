@@ -2159,9 +2159,9 @@ pub enum Diagnostic {
     ///   which stops it while low unless the quad enable bit in the flash turns the pin off, and
     ///   the model does not know that bit. GPIO28 ends the run so only before the program's first
     ///   own read of the flash, which shows the model how many lines are in use.
-    /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and
-    ///   the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with
-    ///   no net keeps the bit, because it is never stamped.
+    /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` (or `MCU_WPD` with
+    ///   `SLP_SEL`) on a pad with a net, and the part names no `pull_down_resistance`. The model
+    ///   has no resistor to stamp. A pad with no net keeps the bit, because it is never stamped.
     /// - `clock_off`, with `peripheral` `RNG`: a load reached `WDEV_RND_REG` while
     ///   `SYSTEM_WIFI_CLK_RNG_EN` was clear. No source says what the register reads then.
     /// - `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with
