@@ -211,7 +211,8 @@ fn farads(netlist: &Netlist, master: PartId, several: bool) -> Option<f64> {
             | Model::ChangeoverSwitch(_)
             | Model::OpAmp(_)
             | Model::AnalogTempSensor(_)
-            | Model::DcMotor(_) => return None,
+            | Model::DcMotor(_)
+            | Model::HBridge(_) => return None,
         }
     }
     Some(farads)
@@ -271,6 +272,10 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::SdCard(_)
         | ChipModel::Hd44780(_)
         | ChipModel::Cst816(_)
+        | ChipModel::Cst9217(_)
+        | ChipModel::Qmi8658(_)
+        | ChipModel::Axp2101(_)
+        | ChipModel::Ds3231(_)
         | ChipModel::Dht22(_)
         | ChipModel::Ds18b20(_)
         | ChipModel::HcSr501(_)
@@ -549,9 +554,10 @@ impl Extremes {
                 solves.push(settled);
             }
             let at = Conditions::NOMINAL.at;
-            let read =
-                |x: &Solution| observe::observe(circuit, &self.columns, x, at, Side::Before).ok();
-            let rows = solves.iter().map(|now| read(&now.iterate.solution));
+            let read = |x: &Solution, chips: &[crate::chip::State]| {
+                observe::observe(circuit, &self.columns, x, chips, at, Side::Before).ok()
+            };
+            let rows = (solves.iter()).map(|now| read(&now.iterate.solution, &now.chips));
             let rows: Vec<Vec<Finite>> = rows.collect::<Option<_>>()?;
             if high.is_empty() {
                 high = rows.clone();
@@ -562,7 +568,7 @@ impl Extremes {
                 .any(|(high, row)| self.moves(high, row));
             for (x, chips) in past_the_ends(&solves) {
                 let x = &x;
-                let row = read(x)?;
+                let row = read(x, chips)?;
                 let mut ratings = self.ratings.clone();
                 ratings.sample(at, &row, &walk.3, chips);
                 let warned: BTreeSet<_> = (ratings.findings().iter())
@@ -917,7 +923,6 @@ mod tests {
         "chip.unsettled",
         "chip.supply_cycling",
         "chip.restart",
-        "chip.power_on_restart",
         "chip.strap",
         "chip.floating_input",
         "chip.link_levels",

@@ -24,7 +24,7 @@ fn motor(changed: Option<(&str, &str, &str)>) -> String {
           "name": "m1",
           "kind": "dc_motor",
           "pins": {{ "a": "vin", "b": "gnd" }},
-          {}, {}, {}, {}, {}, {}, {}, {},
+          {}, {}, {}, {}, {}, {}, {}, {}, {},
           "ratings": {{ "current": {{ "value": 0.78, "unit": "A" }}, {} }}
         }}
       ]
@@ -37,6 +37,7 @@ fn motor(changed: Option<(&str, &str, &str)>) -> String {
         field("friction_torque", "N*m", "0.0001699"),
         field("viscous_friction", "N*m*s/rad", "1e-8"),
         field("load_torque", "N*m", "0.0002"),
+        field("gear_ratio", "1", "48.0"),
         field("voltage", "V", "6.0"),
     )
 }
@@ -73,6 +74,7 @@ fn a_motor_keeps_its_fields_and_has_i_v_p_and_rpm() {
     assert_eq!(m.friction_torque.si.get(), 0.0001699);
     assert_eq!(m.viscous_friction.si.get(), 1e-8);
     assert_eq!(m.load_torque.si.get(), 0.0002);
+    assert_eq!(m.gear_ratio.si.get(), 48.0);
     assert_eq!(m.max_voltage.as_ref().unwrap().si.get(), 6.0);
     assert_eq!(part.model.pin_names(), ["a", "b"]);
     assert_eq!(
@@ -96,6 +98,7 @@ fn each_constant_names_its_unit_and_must_be_positive() {
         ("loss_resistance", "ohm"),
         ("motor_constant", "V*s/rad"),
         ("inertia", "kg*m^2"),
+        ("gear_ratio", "1"),
     ] {
         assert_eq!(
             rejected(&motor(Some((field, "mH", "1.0")))),

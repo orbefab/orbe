@@ -73,8 +73,10 @@ case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=f" packages/view
 case_paths "rust=f engine=f wasm=T viewer=T site=T home=T speed=f" pnpm-lock.yaml
 case_paths "rust=f engine=f wasm=f viewer=T site=T home=f speed=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
 case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" README.md apps/orbe/src/main.rs
-# The engine circuit checks read the ROM, and a pytest there runs compare-runs.sh.
+# The engine circuit checks read the ROM and the stock sketches, and a pytest there runs
+# compare-runs.sh.
 case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/rom/esp32s3_rev0_rom.elf
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/tests/fixtures/esp32s3-stock-blink/app.bin
 case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" packages/scene/src/lib.rs
 case_paths "rust=f engine=T wasm=T viewer=T site=T home=f speed=T" scripts/compare-runs.sh
 # A Rust test lists every SKILL.md in the repo, and cargo-machete every Cargo.toml. The engine
@@ -209,10 +211,11 @@ tracked=$(git ls-files | awk -F/ '{
   }
 }' | LC_ALL=C sort)
 # Named and never read. The Rust files name these scripts in messages, and the two Blocks'
-# firmware runs in circuit tests that the Rust tests run and the engine circuit checks do not.
+# firmware and the programs of packages/scene/tests/fixtures run in circuit tests that the Rust
+# tests run and the engine circuit checks do not.
 declare -A not_read=(
   [rust]="scripts/bless.sh scripts/model.sh scripts/site.sh scripts/tone-cases.sh"
-  [engine]="blocks/nano-button-led/build/button.ino.hex blocks/nano-oled/build/hello.ino.hex"
+  [engine]="blocks/nano-button-led/build/button.ino.hex blocks/nano-oled/build/hello.ino.hex packages/scene/tests/fixtures"
 )
 reads() {
   local job=$1 path named

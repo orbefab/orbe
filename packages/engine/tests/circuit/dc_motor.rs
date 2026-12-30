@@ -60,6 +60,41 @@ fn the_motor_meets_its_sheet_at_no_load_maximum_efficiency_and_stall() {
     assert!(rpm.abs() < 0.1, "a stalled shaft turns at {rpm} rpm");
 }
 
+/// 48 turns of the rotor for one of the wheel. The wheel turns at a 48th of the speed, a load on
+/// it weighs a 48th on the rotor, and the winding cannot tell.
+#[test]
+fn a_gearbox_divides_the_speed_and_the_load() {
+    let run = |load: f64, gear: &str| {
+        let part = motor(load).replace(r#""load_torque""#, &format!(r#"{gear}"load_torque""#));
+        let source = crate::common::source(3.0);
+        let nets = r#""gnd", "vcc""#;
+        let results = simulate(&transient(
+            100_000_000_000,
+            1_000_000_000,
+            nets,
+            &[&source, &part],
+        ));
+        let trace = trace(&results);
+        ["#m1.i", "#m1.rpm"].map(|name| column(trace, name).to_vec())
+    };
+    let load = K * (0.093 - 0.022);
+    let [amps, rotor] = run(load, "");
+    let [geared, wheel] = run(
+        48.0 * load,
+        r#""gear_ratio": { "value": 48.0, "unit": "1" }, "#,
+    );
+    assert!(rotor[100] > 2_700.0);
+    for k in 0..=100 {
+        assert!(
+            (geared[k] - amps[k]).abs() < 1e-12,
+            "row {k}: {} A",
+            geared[k]
+        );
+        let want = rotor[k] / 48.0;
+        assert!((wheel[k] - want).abs() < 1e-9, "row {k}: {} rpm", wheel[k]);
+    }
+}
+
 /// The shaft starts at rest, so the first current is the winding's alone, `3 V / 7.692 ohm`
 /// less what the back-EMF builds while the inductance lets the current rise, and the speed
 /// rises to the no-load speed with the mechanical time constant `R J / K²`, 23.2 ms.

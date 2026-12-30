@@ -29,7 +29,7 @@ import build123d as bd
 from cad import glb, paint
 from cad.board import disc, rect, ring, under
 from cad.color import plastic
-from cad.geom import box, cyl_z
+from cad.geom import box
 from cad.header import PITCH, PLASTIC, SOLDER, solder
 from cad.mark import lines, strokes, track
 
@@ -127,6 +127,13 @@ _DRILL = plastic("#0B2A49")
 _WHITE = plastic("#F4F1E8")
 
 
+def _hole(x, y):
+    """A ten-sided drill, at a quarter of a round one's triangles."""
+    with bd.BuildSketch() as face:
+        bd.RegularPolygon(NANO_HOLE_D / 2.0, 10)
+    return bd.Pos(x, y, NANO_BOARD_Z - 0.4) * bd.extrude(face.sketch, amount=NANO_PCB_T + 0.8)
+
+
 def _board():
     z0, thick = NANO_BOARD_Z, NANO_PCB_T
     pcb = box(0, 0, z0 + thick / 2.0, NANO_PCB_L, NANO_PCB_W, thick)
@@ -134,7 +141,7 @@ def _board():
     hy = NANO_PCB_W / 2.0 - NANO_HOLE_INSET
     for sx in (-1.0, 1.0):
         for sy in (-1.0, 1.0):
-            pcb -= cyl_z(sx * hx, sy * hy, z0 - 0.4, z0 + thick + 0.4, NANO_HOLE_D / 2.0)
+            pcb -= _hole(sx * hx, sy * hy)
     return paint(pcb, "pcb", _BLUE)
 
 
@@ -156,7 +163,7 @@ def _top():
         for k, name in enumerate(row):
             x, y = (k - 7) * PITCH, side * NANO_ROW_Y
             joints += solder(x, y, top)
-            pads += [rect(x, y, pad_z, 1.75, 1.75)] if name in ("TX1", "VIN") else ring(x, y, pad_z, 0.6, 0.95)
+            pads += [rect(x, y, pad_z, 1.75, 1.75)] if name in ("TX1", "VIN") else ring(x, y, pad_z, 0.6, 0.95, 8)
             turn = 180.0 if side > 0 else 0.0
             names += lines(x, y - side * NANO_NAME_IN, print_z, name, NANO_NAME_SIZE, turn, fit=NANO_NAME_FIT)
     for name, y in NANO_LEDS:
@@ -199,8 +206,8 @@ def nano_board_shape():
     copper = [f for run in NANO_TRACES for f in track(run, top, 0.3)]
     drills = []
     for x, y in NANO_VIAS:
-        copper += ring(x, y, top + 0.02, 0.17, 0.42, 8)
-        drills.append(disc(x, y, top + 0.02, 0.17))
+        copper += ring(x, y, top + 0.02, 0.17, 0.42, 6)
+        drills.append(disc(x, y, top + 0.02, 0.17, 6))
     for run in NANO_TRACES[:17]:  # the same runs show underneath, mirrored by the turn
         copper.append(under(track([(-x, y) for x, y in run], 0.0, 0.3), NANO_BOARD_Z))
     children = [

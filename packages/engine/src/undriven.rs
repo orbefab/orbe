@@ -509,7 +509,7 @@ fn clock_drivers(netlist: &Netlist, actives: &[active::Chip], clock: NetId) -> V
         for (_, part) in netlist.parts() {
             let pins = part.model.pins();
             let passes = match &part.model {
-                Model::Chip(_) | Model::Capacitor(_) => continue,
+                Model::Chip(_) | Model::HBridge(_) | Model::Capacitor(_) => continue,
                 // Its coil passes nothing to its contacts.
                 Model::Relay(_) => &pins[Relay::COM..],
                 _ => pins,

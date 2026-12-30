@@ -25,9 +25,9 @@ use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware, WireRatings, WireTx,
-    chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
-    resolve_ratings, resolve_tx_draw,
+    BROWN_OUT_BAND_V, CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware,
+    WireRatings, WireTx, chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings,
+    resolve_cpu_draw, resolve_ratings, resolve_tx_draw,
 };
 
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
@@ -53,8 +53,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
-        // The supply watch below turns low at the brown-out threshold, where the chip powers
-        // down, so its pads read low there.
+        // The supply watch below turns low there, where the chip is off, so its pads read low.
         off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
@@ -77,8 +76,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     // - `rise` turns high once V(VCC) - V(GND) enters the recommended operating range
     //   (3.0 V min, ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2), from the least
     //   supply `rating.supply_low` takes as at it.
-    // - `fall` turns low at or below the brown-out threshold (2.44 V, ESP-IDF v5.5.5
-    //   `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`; ESP32-S3 Series Datasheet v2.2 Section 2.5.3).
+    // - `fall` turns low where the chip is off.
     let supply = |offset| Signal {
         terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],
         offset,
@@ -86,6 +84,12 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(least_quiet_supply(s3::OPERATING_SUPPLY_MIN_V) - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
+        guaranteed: None,
+    });
+    watches.push(Watch {
+        rise: supply(s3::BROWN_OUT_V + BROWN_OUT_BAND_V),
+        fall: supply(s3::BROWN_OUT_V),
         gate: None,
         guaranteed: None,
     });
@@ -98,7 +102,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     // release) is at least 0.75 * VDD and `VIL_nRST` (chip reset) at most 0.25 * VDD, the same
     // fractions as the GPIOs' `input_threshold`. The sheet gives no hysteresis figure, so the
     // band between the two is the hysteresis. Like a pad, it reads low, reset held, while the
-    // supply is at or below the brown-out threshold, where the chip is powered down.
+    // supply is at or below `MIN_SUPPLY_V`, where the chip is off.
     if let Some(chip_pu) = mcu.chip_pu() {
         signals.push(("CHIP_PU", watches.len()));
         watches.push(pads.input(chip_pu, &mcu.input_threshold));
@@ -226,9 +230,11 @@ pub struct Esp32s3 {
 /// from what it does, as [`s3::Load`] names it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Esp32s3Draw {
-    /// Unpowered, held by a brown-out, or stopped after its supply came back.
+    /// Unpowered, or held in reset.
     pub off: Value,
     pub light_sleep: Value,
+    /// The light sleep's where the part leaves it out.
+    pub deep_sleep: Value,
     /// The radio's RF receives and sends nothing.
     pub wifi_rx: Value,
     /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
@@ -243,6 +249,7 @@ impl Esp32s3Draw {
         match load {
             s3::Load::Off => &self.off,
             s3::Load::LightSleep => &self.light_sleep,
+            s3::Load::DeepSleep => &self.deep_sleep,
             s3::Load::Rx => &self.wifi_rx,
             s3::Load::Tx(modulation) => &self.wifi_tx[modulation as usize],
             s3::Load::Cpu { clock, running } => &self.cpu[clock as usize][usize::from(running)],
@@ -345,6 +352,9 @@ pub(crate) struct WireEsp32s3 {
     mac: Option<[u8; 6]>,
     #[serde(default)]
     psram: Option<WirePsram>,
+    /// Optional, so a netlist written before the flash had a size keeps the 16 MB one.
+    #[serde(default)]
+    flash_size: WireFlashSize,
     /// Optional, so a netlist written before a board decided its USB host keeps one.
     #[serde(default = "default_usb_host")]
     usb_host: bool,
@@ -358,12 +368,14 @@ pub(crate) struct WireEsp32s3 {
     ratings: Option<WireRatings>,
 }
 
-/// Every key is required.
+/// Every key but `deep_sleep` is required, which a part written before the chip slept deeply lacks.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireDraw {
     off: WireValue,
     light_sleep: WireValue,
+    #[serde(default)]
+    deep_sleep: Option<WireValue>,
     wifi_rx: WireValue,
     wifi_tx: WireTx,
     cpu: WireCpu,
@@ -379,6 +391,24 @@ impl From<WirePsram> for s3::PsramKind {
     fn from(wire: WirePsram) -> Self {
         match wire {
             WirePsram::Octal8mb => s3::PsramKind::Octal8Mb,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+enum WireFlashSize {
+    #[default]
+    #[serde(rename = "16mb")]
+    Mb16,
+    #[serde(rename = "32mb")]
+    Mb32,
+}
+
+impl From<WireFlashSize> for s3::FlashSize {
+    fn from(wire: WireFlashSize) -> Self {
+        match wire {
+            WireFlashSize::Mb16 => s3::FlashSize::Mb16,
+            WireFlashSize::Mb32 => s3::FlashSize::Mb32,
         }
     }
 }
@@ -447,7 +477,8 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         nets,
         out,
     );
-    let firmware = resolve_firmware(part_ref, wire.rom, wire.firmware, blobs, out);
+    let size = wire.flash_size.into();
+    let firmware = resolve_firmware(part_ref, wire.rom, wire.firmware, size, blobs, out);
     let output = resolve_output_stage(part_ref, wire.output, out);
     let pull_up = ohm("pull_up_resistance", wire.pull_up_resistance, out);
     let pull_down = match wire.pull_down_resistance {
@@ -497,12 +528,17 @@ fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option
     let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
     let off = amp("draw.off", wire.off);
     let light_sleep = amp("draw.light_sleep", wire.light_sleep);
+    let deep_sleep = match wire.deep_sleep {
+        Some(value) => amp("draw.deep_sleep", value),
+        None => light_sleep.clone(),
+    };
     let wifi_rx = amp("draw.wifi_rx", wire.wifi_rx);
     let wifi_tx = resolve_tx_draw(part, wire.wifi_tx, out);
     let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32s3Draw {
         off: off?,
         light_sleep: light_sleep?,
+        deep_sleep: deep_sleep?,
         wifi_rx: wifi_rx?,
         wifi_tx: wifi_tx?,
         cpu: cpu?,
@@ -563,6 +599,7 @@ fn resolve_firmware(
     part: &Ref,
     rom: Option<WireBlob>,
     wire: WireFirmware,
+    size: s3::FlashSize,
     blobs: &Blobs,
     out: &mut Vec<Diagnostic>,
 ) -> Option<Esp32s3Firmware> {
@@ -608,7 +645,7 @@ fn resolve_firmware(
                     (offset, &region.bytes[..])
                 })
                 .collect();
-            let rule = match s3::App::parse(&placed) {
+            let rule = match s3::App::parse(size, &placed) {
                 Ok(app) => return Some(Esp32s3Firmware::Flash { rom, regions, app }),
                 Err(s3::ImageRule::Region) => FirmwareRule::Region,
                 Err(s3::ImageRule::Image) => FirmwareRule::Image,

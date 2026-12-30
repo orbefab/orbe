@@ -40,7 +40,7 @@
       "children": 4,
       "lowest_node": "bias/(unnamed)",
       "z_mm": 2.06,
-      "draw_calls": 44
+      "draw_calls": 14
     }
   }
 }

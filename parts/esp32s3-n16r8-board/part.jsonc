@@ -27,8 +27,8 @@
   },
   "real": { "generic": true, "maker": "VCC-GND Studio", "number": "YD-ESP32-S3 N16R8", "datasheet": "YD-ESP32-S3-COREBOARD V1.4 schematic, 2022-09-23" },
   "uses": {
-    "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-sod123": "0.2.3",
-    "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.7", "pin-header-1x22": "0.2.1",
+    "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.6", "diode-sod123": "0.2.3",
+    "esp32s3-wroom-1-n16r8": "0.2.11", "led-0603": "0.2.4", "npn-l8050-sot23": "0.2.7", "pin-header-1x22": "0.2.2",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.5", "solder-jumper": "0.1.1", "tactile-switch-ntc013": "0.2.3",
     "usb-c-socket": "0.1.0", "ws2812b-5050": "0.1.5"
   },
@@ -256,7 +256,6 @@
     { "what": "the USB-OTG and USB-JTAG pads", "pins": ["GPIO3"], "why": "Two more pairs of pads feed the USB socket's 5 V out and pull GPIO3 up. The simulated board has them open, as sold." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." }
   ]
 }

@@ -3,13 +3,18 @@
 //! wire type and its [`Row`], which `Model::device` maps its parts to. The `hd44780_i2c`
 //! backpack has no `model.rs` of its own: its device sits beside the HD44780U controller it
 //! shares with `hd44780`, in `hd44780/backpack.rs`, which `hd44780/model.rs` includes.
+//! So does the `cst9217`, whose device is `cst816/cst9217.rs`, and the `qmi8658`, whose device is
+//! `mpu6050/qmi8658.rs`.
 
 pub(crate) mod ahct125;
+pub(crate) mod axp2101;
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
+pub(crate) mod cst9217;
 pub(crate) mod detent_knob;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
+pub(crate) mod ds3231;
 pub(crate) mod hc595;
 pub(crate) mod hc_sr04;
 pub(crate) mod hc_sr501;
@@ -18,6 +23,7 @@ pub mod hd44780_i2c;
 pub mod max7219;
 pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
+pub(crate) mod qmi8658;
 pub(crate) mod quadrature_encoder;
 pub mod sd_card;
 pub(crate) mod sg90;
@@ -30,11 +36,13 @@ pub mod tft;
 pub(crate) mod ws2812;
 
 pub use ahct125::Ahct125;
+pub use axp2101::Axp2101;
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use detent_knob::DetentKnob;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use ds3231::Ds3231;
 pub use hc_sr04::HcSr04;
 pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
@@ -43,6 +51,7 @@ pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
 pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
+pub use qmi8658::Qmi8658;
 pub use quadrature_encoder::QuadratureEncoder;
 pub use sd_card::SdCard;
 pub use sg90::Sg90;
@@ -70,7 +79,10 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "bme280" => bmp280::model::Bme280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "ds3231" => ds3231::model::Ds3231::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,
+        "qmi8658" => mpu6050::model::qmi8658::Qmi8658::WORLD,
+        "axp2101" => axp2101::model::Axp2101::WORLD,
         _ => &[],
     }
 }
@@ -219,8 +231,8 @@ pub(crate) enum FieldSpec {
 pub(crate) enum Mismatch {
     /// A field is missing, unknown, repeated, or of the wrong kind.
     Shape,
-    /// An integer is outside its span.
-    Span,
+    /// An integer is outside its span, 0 to `max`.
+    Span { max: i64 },
 }
 
 impl EventSpec {
@@ -240,7 +252,7 @@ impl EventSpec {
             };
             match (spec, *value) {
                 (FieldSpec::Int { max }, Value::Int(int)) if !(0..=max).contains(&int) => {
-                    return Err(Mismatch::Span);
+                    return Err(Mismatch::Span { max });
                 }
                 (FieldSpec::Int { .. }, Value::Int(_)) | (FieldSpec::Bool, Value::Bool(_)) => {}
                 _ => return Err(Mismatch::Shape),
@@ -529,7 +541,7 @@ pub(crate) fn resolve_events(
                     part: part.clone(),
                     field: format!("{}[{index}].{name}", spec.field).into(),
                     value: int as f64,
-                    rule: ValueRule::Span,
+                    rule: ValueRule::Span { max: *max },
                 });
             }
         }
@@ -570,8 +582,14 @@ mod tests {
         let event = POINT.declared(&fields(9, true)).unwrap();
         assert_eq!(event.fields().int("x"), Some(9));
         assert_eq!(event.fields().bool("on"), Some(true));
-        assert_eq!(POINT.declared(&fields(10, true)), Err(Mismatch::Span));
-        assert_eq!(POINT.declared(&fields(-1, true)), Err(Mismatch::Span));
+        assert_eq!(
+            POINT.declared(&fields(10, true)),
+            Err(Mismatch::Span { max: 9 })
+        );
+        assert_eq!(
+            POINT.declared(&fields(-1, true)),
+            Err(Mismatch::Span { max: 9 })
+        );
         let mut extra = fields(1, true);
         extra.push(("y".to_string(), Value::Int(1)));
         assert_eq!(POINT.declared(&extra), Err(Mismatch::Shape));

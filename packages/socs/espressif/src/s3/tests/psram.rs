@@ -118,7 +118,7 @@ pub(super) fn setup_chip(chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u
 }
 
 /// [`setup_chip`] with `flash` as the flash's bytes.
-fn setup_chip_with_flash(
+pub(super) fn setup_chip_with_flash(
     mut chip: Esp32s3,
     flash: Vec<u8>,
     with_psram: bool,
@@ -210,7 +210,7 @@ fn push_spi1_octal_cmd(
 }
 
 /// Programs SPI0 to ESP-IDF's 80 MHz octal DDR PSRAM configuration and switches CPU to 240 MHz.
-fn push_idf_80m_psram_regs(pairs: &mut Vec<(u32, u32)>) {
+pub(super) fn push_idf_80m_psram_regs(pairs: &mut Vec<(u32, u32)>) {
     // SYSTEM_SYSCLK_CONF_REG = PLL (1 << 10), SYSTEM_CPU_PER_CONF_REG = 240 MHz (2 | 1<<2).
     pairs.push((SYSTEM + 0x60, 1 << 10));
     pairs.push((SYSTEM + 0x10, 0x6));
@@ -1287,7 +1287,15 @@ fn gdma_sends_a_psram_buffer_from_the_array_not_the_cache() {
     let mut stale = psram_transfer(true, false, PSRAM_BUFFER, &[]);
     assert_eq!(sent(&mut stale), [vec![0; 8]]);
     let mut written = psram_transfer(true, true, PSRAM_BUFFER, &[]);
+    // `GDMA_OUTFIFO_STATUS_CH0_REG`, whose count the model has no value for while SPI2 sends.
+    let status = |chip: &mut Esp32s3, cycle| {
+        let read = chip.soc.bus().load(Cycle(cycle), GDMA + 0x78, Width::Word);
+        (read, chip.unmodeled().count())
+    };
+    let mut during = written.clone();
+    assert_eq!(status(&mut during, 61), (Err(Exit::Stop), 1));
     assert_eq!(sent(&mut written), [vec![1, 2, 3, 4, 5, 6, 7, 8]]);
+    assert_eq!(status(&mut written, 450), (Ok(0b10_10_10), 0), "empty");
     // The CPU reads its own bytes through the cache either way.
     assert_eq!(
         stale

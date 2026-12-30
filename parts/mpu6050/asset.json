@@ -2,13 +2,13 @@
   "part": "mpu6050",
   "source": {
     "script": "model.py",
-    "sha256": "75b70fdd573a1ab0f2fab1ee55ba8db81c882c9fb35b4508a89c7cae13d4b7b8",
-    "bytes": 1592
+    "sha256": "a3934af7225e23485076b72c863a06fa19ab76ddec9fc4792ec3b22a7f3c0e75",
+    "bytes": 1454
   },
   "files": {
     "mpu6050.glb": {
-      "sha256": "f7ef8dca92cb476cfd920ddfc61ccf2457f62abf1109c52a36d24c3982a278e6",
-      "bytes": 30024
+      "sha256": "d21a0308f7e9d764808f3fcec2845ff716036a9d27602048adda59a5595318df",
+      "bytes": 30164
     },
     "mpu6050.anchors.json": {
       "sha256": "79f14cca63f4ea44f8aa7827f1adaaf05192f3fe5835d442f076109ab590822d",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-2, -2, 0],
-    "max": [2, 2, 0.94]
+    "max": [2, 2, 0.92]
   },
   "kept_nodes": [],
   "draw_calls": 4,

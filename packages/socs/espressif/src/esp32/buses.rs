@@ -38,7 +38,7 @@ pub(crate) const INPUTS: u128 =
 
 /// One of the controllers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
+pub(crate) enum Part {
     I2c(usize),
     Spi(usize),
 }
@@ -89,8 +89,8 @@ pub(crate) struct Buses {
     /// The controllers a pad gives a level to, one bit each, I2C's first.
     listening: u8,
     /// The pads whose net clocks a part that takes SPI as whole bytes, and those that hold such a
-    /// part's CS or reset.
-    pub(crate) whole: [u64; 2],
+    /// part's CS or reset. Then those of the first whose part answers on MISO.
+    pub(crate) whole: [u64; 3],
     /// The buses whose targets take their events whole.
     pub(crate) armed: Option<Arc<Armed>>,
     /// What was sent whole that the run has yet to tell of, by its end.
@@ -111,7 +111,7 @@ impl Buses {
             i2c: [0, 1].map(|index| I2c::new(index, clock)),
             spi: [0, 1].map(|index| Spi::new(index, clock)),
             listening: 0,
-            whole: [0; 2],
+            whole: [0; 3],
             armed: None,
             told: VecDeque::new(),
             next: NEVER,
@@ -163,7 +163,8 @@ impl Buses {
             let reaches = |pads| signals.iter().any(|&line| pins.route(line) & pads != 0);
             let whole = pins.route(signals[0]) & self.whole[0] != 0 && !reaches(heard);
             let whole = whole.then(|| lines(pins, index)).flatten();
-            spi.watch(self.at, reaches(nets | heard), whole);
+            let asks = pins.route(signals[0]) & self.whole[2] != 0;
+            spi.watch(self.at, reaches(nets | heard), whole, asks);
         }
         self.gather();
         self.listening = 0b1111;
@@ -208,10 +209,15 @@ impl Buses {
         wires.map(|wire| wire.pads)
     }
 
-    /// The targets answer the last record of I2C controller `index` with `byte`.
-    pub(crate) fn answered(&mut self, index: usize, byte: u8) {
-        if let Some(wire) = self.i2c[index].wire_mut() {
-            wire.answered(byte);
+    /// The targets answer the last record of `part` with `answer`.
+    pub(crate) fn answered(&mut self, part: Part, answer: &[u8]) {
+        match part {
+            Part::I2c(index) => {
+                if let Some(wire) = self.i2c[index].wire_mut() {
+                    wire.answered(answer[0]);
+                }
+            }
+            Part::Spi(index) => self.spi[index].answered(answer),
         }
         self.plan();
     }
@@ -247,7 +253,7 @@ impl Buses {
         }
         for (index, spi) in self.spi.iter_mut().enumerate() {
             if self.listening >> (2 + index) & 1 != 0 {
-                spi.note(self.at, pins.input_signal(spi::MISO[index]));
+                spi.note(self.at, pins.input_signal(spi.reads()));
             }
         }
         self.gather();
@@ -325,9 +331,13 @@ impl Buses {
         let stored = match Part::at(base) {
             Part::I2c(index) => self.i2c[index].write(now, offset, value),
             Part::Spi(index) => {
+                let input = self.spi[index].reads();
+                if offset == spi::CMD && input != spi::MISO[index] {
+                    self.spi[index].note(now, reach.pins.input_signal(input));
+                }
                 let around = Around {
                     memory: reach.memory,
-                    matrix: reach.pins.through_matrix(spi::MISO[index]),
+                    matrix: reach.pins.through_matrix(input),
                     dma: reach.dma[index],
                 };
                 self.spi[index].write(now, offset, value, &around)

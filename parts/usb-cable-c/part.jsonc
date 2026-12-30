@@ -6,7 +6,7 @@
 // 4.14 above the header plastic, and the socket mouth 1.73 above the board. The cable
 // falls from there to the table.
 {
-  "format": 10, "part": "usb-cable-c", "version": "0.1.0", "title": "USB cable, USB-C plug", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-cable-c", "version": "0.1.1", "title": "USB cable, USB-C plug", "license": "MIT OR Apache-2.0",
   "summary": "USB cable with a USB-C plug, for a board with a USB-C socket. Mated into the socket, it brings a USB host's 5 V on VBUS, rated 500 mA.",
   "tags": ["usb", "cable", "usb-c", "type-c", "power", "5v", "host"],
   "docs": {

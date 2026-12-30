@@ -211,6 +211,12 @@ fn assemble(netlist: &Netlist, chips: Vec<PartId>) -> Layout {
 }
 
 impl Layout {
+    /// The state of `part`, a passive chip, in a solve's chip states.
+    pub(crate) fn chip<'s>(&self, part: PartId, states: &'s [chip::State]) -> &'s chip::State {
+        let slot = self.chips.binary_search(&part);
+        &states[slot.expect("only a chip reads its state")]
+    }
+
     /// The passive chips in slot order.
     pub(crate) fn chips(&self) -> &[PartId] {
         &self.chips
@@ -966,8 +972,7 @@ impl<'a> Stamp<'a> {
 
     /// This chip's state in the solve's conditions.
     pub(crate) fn chip(&self) -> &chip::State {
-        let slot = self.layout.chips.binary_search(&self.part);
-        &self.conditions.chips[slot.expect("only a chip reads its state")]
+        self.layout.chip(self.part, self.conditions.chips)
     }
 
     /// This part in another solution, such as the last accepted one.
@@ -977,6 +982,7 @@ impl<'a> Stamp<'a> {
             layout: self.layout,
             part: self.part,
             x,
+            chips: self.conditions.chips,
         }
     }
 
@@ -1056,9 +1062,16 @@ pub(crate) struct Probe<'a> {
     pub(crate) layout: &'a Layout,
     pub(crate) part: PartId,
     pub(crate) x: &'a Solution,
+    /// The chip states `x` was solved with.
+    pub(crate) chips: &'a [chip::State],
 }
 
 impl Probe<'_> {
+    /// This passive chip's state.
+    pub(crate) fn chip(&self) -> &chip::State {
+        self.layout.chip(self.part, self.chips)
+    }
+
     #[inline]
     pub(crate) fn v(&self, node: impl Into<Node>) -> f64 {
         self.x.node(node.into())

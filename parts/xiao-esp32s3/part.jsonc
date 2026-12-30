@@ -25,7 +25,7 @@
     { "seller": "Core Electronics", "url": "https://core-electronics.com.au/seeed-studio-xiao-esp32s3.html", "checked": "2026-12-26" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.4", "led-0603": "0.2.4", "pin-header-1x7": "0.1.0",
+    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.4", "led-0603": "0.2.4", "pin-header-1x7": "0.1.1",
     "resistor-0603": "0.2.0", "sgm6029c-wlcsp6": "0.1.1", "tactile-switch-skta": "0.1.0", "usb-c-socket": "0.1.0",
   },
   "params": { "app": {}, "partitions": {} },
@@ -146,7 +146,6 @@
     { "what": "the camera connector and the pads underneath", "why": "The real board has a 30-pin connector for the Sense's camera board, and pads for JTAG. The simulated one joins neither." },
     { "what": "download boot", "why": "Holding B while R releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "RMT trains and SPI transfers arrive whole. A part that can't take one stops the run, and one that misreads a level warns and ignores it." },
     { "what": "I2C0 and I2C1 edges", "why": "When the I2C hardware drives a bus of only pull-ups and I2C parts, a clock past about 1.6 MHz stops the run." },
   ],
 }

@@ -6,6 +6,7 @@ mod atmega328p;
 mod cst816;
 mod dc_motor;
 mod diagnostic;
+mod h_bridge;
 mod hc595;
 mod hc_sr501;
 mod hd44780_i2c;

@@ -40,7 +40,7 @@
       "children": 6,
       "lowest_node": "pcb",
       "z_mm": 2.54,
-      "draw_calls": 29
+      "draw_calls": 19
     }
   }
 }

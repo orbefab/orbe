@@ -7,7 +7,8 @@ From Worldsemi WS2812E-1313 V1.1 p2 Mechanical Dimensions: body 1.30 x 1.30,
 either side of the middle. The PIN Configuration's top view puts VDD (1) at
 -X +Y and DIN (4) at +X +Y. DOUT (2) at -X -Y and GND (3) at +X -Y follow
 the same counter-clockwise order (# verify: that figure is cut off below
-its top row).
+its top row). The window's driver and emitters are placed from the p2 drawing by eye (`# verify`);
+no corner is cut, as the drawing shows.
 """
 
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 import build123d as bd
 
 from cad import glb, paint
+from cad.chip import DIE, pixel_dies
 from cad.color import plastic, tin
 from cad.geom import box
 
@@ -40,7 +42,12 @@ def ws2812e_1313_shape():
     top = PAD_T + bh
     lens = box(0, 0, top - 0.05, LENS, LENS, 0.1)
     body = box(0, 0, PAD_T + bh / 2.0, bx, by, bh) - lens
-    children = [paint(body, "body", _WHITE), paint(box(0, 0, top - 0.05, LENS, LENS, 0.1), "lens", _LENS)]
+    dies = pixel_dies(top + 0.01, (-0.2, 0.0, 0.24, 0.24), ((0.16, -0.22), (0.16, 0.0), (0.16, 0.22)), 0.07)
+    children = [
+        paint(body, "body", _WHITE),
+        paint(box(0, 0, top - 0.05, LENS, LENS, 0.1), "lens", _LENS),
+        paint(dies, "chip", DIE),
+    ]
     for lead, x, y in PADS:
         children.append(paint(box(x, y, PAD_T / 2.0, PAD, PAD, PAD_T), f"lead-{lead}", _TIN))
     return bd.Compound(children=children, label="ws2812e_1313")

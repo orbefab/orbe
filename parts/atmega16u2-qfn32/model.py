@@ -27,7 +27,8 @@ QFN_EXPOSED = 3.1
 
 
 def _parts():
-    return ic.qfn(32, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL, exposed=QFN_EXPOSED)
+    words = ("ATMEL", "MEGA16U2", "MU")
+    return ic.qfn(32, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL, exposed=QFN_EXPOSED, words=words)
 
 
 def atmega16u2_qfn32_shape():

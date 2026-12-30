@@ -239,6 +239,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::OpAmp(_)
             | WirePart::AnalogTempSensor(_)
             | WirePart::DcMotor(_)
+            | WirePart::HBridge(_)
             | WirePart::Ne555(_)
             | WirePart::Atmega328p(_)
             | WirePart::SpiReplay(_)
@@ -251,12 +252,16 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Hd44780I2c(_)
             | WirePart::Hd44780(_)
             | WirePart::Cst816(_)
+            | WirePart::Cst9217(_)
             | WirePart::Dht22(_)
             | WirePart::Ds18b20(_)
             | WirePart::HcSr501(_)
             | WirePart::Bmp280(_)
             | WirePart::Bme280(_)
             | WirePart::Mpu6050(_)
+            | WirePart::Qmi8658(_)
+            | WirePart::Axp2101(_)
+            | WirePart::Ds3231(_)
             | WirePart::Ws2812(_)
             | WirePart::PulsesReplay(_)
             | WirePart::Hc595(_)
@@ -658,24 +663,27 @@ fn resolve_part(
 /// A field that is not a positive reciprocal, checked by `rule` after its unit. Zero can be legal.
 pub(crate) fn bounded(
     part: &Ref,
-    field: &'static str,
+    field: impl Into<Cow<'static, str>>,
     unit: &'static str,
     value: WireValue,
     rule: impl FnOnce(f64) -> Option<ValueRule>,
     out: &mut Vec<Diagnostic>,
 ) -> Option<Value> {
+    let field = field.into();
     let number = value.value.get();
-    resolve_value(part, field, unit, false, value, out).and_then(|value| match rule(number) {
-        Some(rule) => {
-            out.push(Diagnostic::NetlistValue {
-                part: part.clone(),
-                field: field.into(),
-                value: number,
-                rule,
-            });
-            None
+    resolve_value(part, field.clone(), unit, false, value, out).and_then(|value| {
+        match rule(number) {
+            Some(rule) => {
+                out.push(Diagnostic::NetlistValue {
+                    part: part.clone(),
+                    field,
+                    value: number,
+                    rule,
+                });
+                None
+            }
+            None => Some(value),
         }
-        None => Some(value),
     })
 }
 

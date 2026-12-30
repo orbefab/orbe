@@ -397,7 +397,7 @@ fn panel(chip: &mut Esp32, step: impl FnMut() -> u64) -> (Wired, Vec<Vec<(bool, 
 fn bytes_told_whole_come_out_as_their_edges_do() {
     let mut start = chip(&ROMS[1], flash("spimiddle"), &PANEL_NETS);
     let edges = panel(&mut start.clone(), || u64::MAX);
-    start.tell_transfers(&[14], &[4]);
+    start.tell_transfers(&[14], &[4], &[]);
     let whole = panel(&mut start.clone(), || u64::MAX);
     assert_eq!(whole.0.seen.app(), edges.0.seen.app());
     assert_eq!(whole.0.seen.app().last().unwrap(), "done");
@@ -420,7 +420,7 @@ fn bytes_told_whole_come_out_as_their_edges_do() {
 fn long_blocks_told_whole_come_out_as_their_edges_do() {
     let mut start = chip(&ROMS[1], flash("spidma"), &DMA_NETS);
     let edges = long_blocks(&mut start.clone(), || u64::MAX);
-    start.tell_transfers(&[14, 25], &[15, 32, 33]);
+    start.tell_transfers(&[14, 25], &[15, 32, 33], &[]);
     let whole = long_blocks(&mut start.clone(), || u64::MAX);
     // A device gives nothing back in a transfer told whole, so only what it got is the same.
     assert!(whole.1 == edges.1, "what the devices got");

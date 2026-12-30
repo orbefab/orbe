@@ -11,6 +11,7 @@ use orbe_engine::runner::{Envelope, RunReport, Status, run_file};
 pub use crate::common::examples;
 
 pub mod atmega;
+pub mod s3_board;
 
 /// What `orbe-run run <netlist> --out <out>` with `--blobs` for each of `blobs` exits with and
 /// prints, run in this process.

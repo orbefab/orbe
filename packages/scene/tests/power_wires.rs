@@ -74,6 +74,8 @@ const CASES: &[Case] = &[
     case("dht11", 5.0, &["VDD"], GND),
     case("dht22", 5.0, &["VDD"], GND),
     case("ds18b20", 5.0, &["VDD"], GND),
+    case("ds3231", 5.0, VCC, GND),
+    case("ds3231-module", 5.0, VCC, GND),
     case("flame-sensor-ky026", 5.0, VCC, GND),
     case("gas-sensor-mq2", 5.0, VCC, GND),
     case("gy-521", 5.0, VCC, GND),

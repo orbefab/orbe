@@ -31,8 +31,8 @@
     { "seller": "Waveshare", "url": "https://www.waveshare.com/1.3inch-lcd-module.htm", "checked": "2026-12-17" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.7", "pin-header-1x8": "0.1.1",
-    "resistor-0603": "0.2.0", "st7789-tft": "0.1.2", "st7789-tft-backlight": "0.1.1",
+    "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.7", "pin-header-1x8": "0.1.2",
+    "resistor-0603": "0.2.0", "st7789-tft": "0.1.3", "st7789-tft-backlight": "0.1.1",
   },
   "parts": {
     "j": { "type": "pin-header-1x8" },

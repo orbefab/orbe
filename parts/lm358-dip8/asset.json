@@ -2,13 +2,13 @@
   "part": "lm358-dip8",
   "source": {
     "script": "model.py",
-    "sha256": "a74df61adfb6cfdc96889b968a9165a5463c7cc2de9b8875fc74afb5084850de",
-    "bytes": 1606
+    "sha256": "432a102661bed240b492ca455352a3a7e93ef109f9db05b6491e3d44f1228bf0",
+    "bytes": 1633
   },
   "files": {
     "lm358-dip8.glb": {
-      "sha256": "78bde1b614dd1a719a893b1d5b0f662870e95903b2c3ade5c8ef29e4e05fbbe6",
-      "bytes": 12556
+      "sha256": "599eefe370985abd5937f5e85d49444fc576143f1812f2568b3053bebbda6183",
+      "bytes": 20940
     },
     "lm358-dip8.anchors.json": {
       "sha256": "262e6742f9d25bb9c014c25d760773ccf4b558c2bfc7f1c6d6be1ee9e40475b2",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-4.795, -3.935, -3.3],
-    "max": [4.795, 3.935, 5.08]
+    "max": [4.795, 3.935, 5.1]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8"],
-  "draw_calls": 9,
+  "draw_calls": 11,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 9,
-      "primitives_out": 9
+      "primitives_in": 12,
+      "primitives_out": 11
     }
   }
 }

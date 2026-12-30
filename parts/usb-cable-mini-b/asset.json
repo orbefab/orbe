@@ -7,8 +7,8 @@
   },
   "files": {
     "usb-cable-mini-b.glb": {
-      "sha256": "7654932c9c5a4773f661a91605c2646406577a2abc532539f11238e7be8fb379",
-      "bytes": 55704
+      "sha256": "2d5f724d5e51fff832dc313d878c8713d4819fae9860feee4741be31392afa87",
+      "bytes": 50828
     },
     "usb-cable-mini-b.anchors.json": {
       "sha256": "a499a741cb0ff8641564be32501a8347f53be40180561845af823f1dcc72bb0e",
@@ -17,7 +17,7 @@
   },
   "box": {
     "min": [-63.854501, -5.5, 0],
-    "max": [5.5, 5.5, 19.090001]
+    "max": [5.5, 5.5, 19.39]
   },
   "kept_nodes": [],
   "draw_calls": 4,
@@ -37,7 +37,7 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 9,
+      "primitives_in": 12,
       "primitives_out": 4
     },
     "composition": {

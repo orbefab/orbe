@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group};
+use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group, ValueRule};
 use orbe_engine::logic::Level as EngineLevel;
 use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
@@ -182,6 +182,8 @@ struct Open {
     judged: Vec<Diagnostic>,
     /// The supplies and grounds the reader is in doubt about, each as its pin and the message.
     doubts: Vec<(Vec<String>, String)>,
+    /// The open lines of I2C parts the reader found, the same way.
+    open_lines: Vec<(Vec<String>, String)>,
 }
 
 /// A pin of a board that reaches its chip and nothing else.
@@ -463,6 +465,7 @@ impl Live {
             leds: open.leds_seen(),
             unwired: open.driven_unwired(),
             doubts: open.doubts.clone(),
+            open_lines: open.open_lines.clone(),
         })
     }
 
@@ -608,9 +611,12 @@ impl Live {
             Group::of(w.code.as_str()) == Some(Group::BuildProblem)
                 && netlist.accept_of(w).is_none()
         };
-        let doubts: Vec<_> = (netlist.doubts.iter().filter(shows)).cloned().collect();
-        let mut found: Vec<_> = (netlist.warnings.iter().filter(shows)).cloned().collect();
-        found.extend(doubts.iter().cloned());
+        let shown_of = |of: &[orbe_scene::Diagnostic]| -> Vec<_> {
+            of.iter().filter(shows).cloned().collect()
+        };
+        let [doubts, open_lines] = [&netlist.doubts, &netlist.open_lines].map(|of| shown_of(of));
+        let mut found = shown_of(&netlist.warnings);
+        found.extend(doubts.iter().chain(&open_lines).cloned());
         let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
@@ -627,10 +633,8 @@ impl Live {
             refused
         })?;
         open.judged = judged;
-        open.doubts = doubts
-            .into_iter()
-            .map(|w| (scene_refs(&w.refs), w.message))
-            .collect();
+        [open.doubts, open.open_lines] = [doubts, open_lines]
+            .map(|of| (of.into_iter().map(|w| (scene_refs(&w.refs), w.message))).collect());
         open.wire_pins = wire_pins;
         open.own_grounds = netlist.own_grounds;
         let mut diagnostics =
@@ -1033,6 +1037,7 @@ impl Open {
             message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
+            open_lines: Vec::new(),
         };
         open.not_checked = open.simplified();
         open.inputs = open.find_inputs();
@@ -1643,13 +1648,13 @@ impl Open {
             .map_err(fail)?;
         let applied = self.engine.apply(&input).map_err(|e| {
             let error = match e {
-                Rejected::Value(_) => Error::new(
+                Rejected::Value(ValueRule::Span { max }) => Error::new(
                     Code::Value,
                     format!(
                         "the engine refused the point ({}, {}) for `{path}`",
                         finger.x, finger.y
                     ),
-                    "a touch controller takes x and y from 0 to 4095",
+                    format!("a touch controller takes x and y from 0 to {max}"),
                 ),
                 other => rejected(other, &path),
             };

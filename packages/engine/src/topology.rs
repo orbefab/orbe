@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 
-use crate::chip::Relay;
+use crate::chip::{HBridge, Relay};
 use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
@@ -332,6 +332,17 @@ impl Ways {
                     one(2, 3, 0.0);
                     one(4, 2, 0.0);
                 }
+                Model::HBridge(_) => {
+                    for out in HBridge::OUTPUTS {
+                        one(out, HBridge::VS, 0.0);
+                        one(HBridge::SENSE, out, 0.0);
+                    }
+                }
+                Model::Chip(Chip::Axp2101(_)) => {
+                    for (out, from) in crate::device::axp2101::FEEDS {
+                        one(out, from, 0.0);
+                    }
+                }
                 Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
             }
         }
@@ -535,7 +546,7 @@ pub(crate) fn scene_part(name: &Name) -> &str {
 }
 
 /// The supply pins of a chip that runs firmware, with their nets. `None` for any other chip.
-fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
+pub(crate) fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
     match chip {
         Chip::Atmega328p(mcu) => Some(mcu.supply_pins()),
         Chip::Esp32(mcu) => Some(mcu.supply_pins()),

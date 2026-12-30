@@ -470,6 +470,39 @@ fn a_stock_adafruit_ssd1306_sketch_draws_on_the_oled() {
     );
 }
 
+/// LovyanGFX draws on an ST7789 over SPI2 with DMA and on an SSD1306 over I2C0, with its own
+/// drivers for both. The full sprite is over 64 KB, which goes out as a segmented transfer. The
+/// library scans the SSD1306 the other way round from Adafruit's, so its (x, y) is the glass's
+/// (127 - x, 63 - y).
+#[test]
+fn a_stock_lovyangfx_sketch_draws_on_both_its_screens() {
+    play(
+        "esp32s3-stock-lovyangfx",
+        &[
+            r#"step --until serial contains "drawn" --timeout 2s"#,
+            r#"expect serial contains "lcd 1""#,
+            r#"expect serial contains "sprite 1""#,
+            r#"expect serial contains "oled 1""#,
+            "expect @lcd.display.screen pixel 0 0 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 20 10 rgb(255,0,0)",
+            "expect @lcd.display.screen pixel 80 29 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 100 10 rgb(255,0,0)",
+            "expect @lcd.display.screen pixel 115 25 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 204 14 rgb(0,255,255)",
+            "expect @lcd.display.screen pixel 236 7 rgb(255,255,255)",
+            "expect @lcd.display.screen pixel 235 7 rgb(0,0,255)",
+            "expect @lcd.display.screen pixel 9 40 rgb(0,255,0)",
+            "expect @lcd.display.screen pixel 10 40 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 120 177 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 229 239 rgb(255,255,0)",
+            "expect @lcd.display.screen pixel 239 239 rgb(255,0,255)",
+            "expect @oled.display.screen pixel 117 53 rgb(255,255,255)",
+            "expect @oled.display.screen pixel 98 34 rgb(255,255,255)",
+            "expect @oled.display.screen pixel 97 33 rgb(0,0,0)",
+        ],
+    );
+}
+
 /// One Wire write of 65 bytes and one read of 40, each one transaction over the 32-byte FIFO.
 /// The write lights GDDRAM page 0's first 64 columns, which the power-on scan puts at the
 /// glass's bottom right. The module answers the read with the released line, 0xFF, and its
@@ -672,7 +705,7 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
         "esp32s3-stock-rtcio",
         &[
             "step 300ms",
-            r#"expect serial contains "adc 1779 1178 2430 spi ff""#,
+            r#"expect serial contains "adc 1779 1178 2430 spi 00""#,
             r#"expect serial contains "ready""#,
             "expect @board.GPIO7 high",
             "expect @board.GPIO8 high",
@@ -738,32 +771,6 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Steps up to 300 ms and asserts the run faults with `chip.link_unsupported`, returning both
-/// the failed `step` text and the following `snapshot` text that a user sees.
-fn expect_link_unsupported(fixture: &str, scene: &str) -> (String, String) {
-    let (project, mut live) = open_scene(fixture, scene);
-    let path = project.path();
-    let step = Command::parse("step 300ms", path).unwrap().unwrap();
-    let reply = live.run(&step);
-    assert!(
-        !reply.ok(),
-        "expected step to fault with chip.link_unsupported, but it succeeded:\n{}",
-        reply.text()
-    );
-    let step_text = reply.text();
-    assert!(
-        step_text.contains("chip.link_unsupported"),
-        "step text:\n{step_text}"
-    );
-    let snapshot = Command::parse("snapshot", path).unwrap().unwrap();
-    let snap_text = live.run(&snapshot).text();
-    assert!(
-        snap_text.contains("error[chip.link_unsupported]"),
-        "snapshot text:\n{snap_text}"
-    );
-    (step_text, snap_text)
-}
-
 /// Runs each of `steps`, each of which succeeds, and asserts the snapshot then holds one
 /// `chip.link_levels` warning and no error, returning the project, the session and that line.
 fn expect_link_levels(
@@ -792,50 +799,41 @@ fn expect_link_levels(
     (project, live, warning)
 }
 
+/// Runs the stock NeoPixel sketch on `scene` to its first colours, which the stick shows.
+fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
+    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
+    let path = project.path();
+    run(&mut live, path, r#"step --until serial contains "first""#);
+    run(&mut live, path, "step 1ms");
+    for (k, color) in FIRST.iter().enumerate() {
+        run(
+            &mut live,
+            path,
+            &format!("expect @stick.px{} {color}", k + 1),
+        );
+    }
+    (project, live)
+}
+
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
-    // is not that.
-    assert!(
-        !snap_text
-            .lines()
-            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
-        "{snap_text}"
-    );
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO4"), "{text}");
-        assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("c1."), "{text}");
-        assert!(
-            text.contains(
-                "the data line may carry only resistors between the pin and the pixel's data input"
-            ),
-            "{text}"
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
         );
     }
 }
 
 #[test]
-fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported() {
+fn a_stock_neopixel_through_a_bss138_level_shifter_shows_its_colours() {
     let scene = r#"{
       "format": 4,
       "parts": {
@@ -856,25 +854,166 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
       ],
       "ground": "board.GND"
     }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
-    // is not that.
-    assert!(
-        !snap_text
-            .lines()
-            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
-        "{snap_text}"
+    shows_its_first_colours(scene);
+}
+
+/// Each start sends `0xA0` and its count to the 74HC595 and a green to the pixels behind the level
+/// shifter. A deep sleep cuts a longer SPI transfer, so no pin moves until the wake. The second
+/// start ends in a restart, after its transfer, which loads the count anew.
+#[test]
+fn a_stock_sketch_sends_again_after_a_deep_sleep_in_the_middle_of_a_transfer_and_after_a_restart() {
+    let (project, mut live) = open("esp32s3-stock-sendsleep");
+    let path = project.path();
+    for (boot, until) in [
+        (1u8, r#"--until serial contains "sent 1""#),
+        (2, r#"--until serial contains "sent 2""#),
+        (1, "75ms"),
+    ] {
+        run(&mut live, path, &format!("step {until}"));
+        run(&mut live, path, "step 1ms");
+        let shown = |live: &mut Live| {
+            for (bit, output) in ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"]
+                .iter()
+                .enumerate()
+            {
+                let level = match (0xa0 | boot) >> bit & 1 {
+                    1 => "> 3V",
+                    _ => "< 0.3V",
+                };
+                run(live, path, &format!("expect @shift.{output} {level}"));
+            }
+        };
+        shown(&mut live);
+        for pixel in 1..9 {
+            let want = format!("expect @stick.px{pixel} rgb(0,{},0)", 16 * boot);
+            run(&mut live, path, &want);
+        }
+        if boot == 2 {
+            continue;
+        }
+        run(&mut live, path, "step 40ms");
+        let asleep = Command::parse("step 30ms", path).unwrap().unwrap();
+        let text = live.run(&asleep).text();
+        assert!(!text.contains("edges"), "asleep: {text}");
+        shown(&mut live);
+    }
+}
+
+/// `Serial1` restarts and changes its baud with a line still on its way out, and the sketch runs on.
+/// `end()` turns off the clock of the port's FIFO and not the shifter's, so the byte under way goes
+/// out and the rest does not. The core reset of the next `begin()` drops the byte it finds.
+#[test]
+fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
+    let (project, mut live) = open("esp32s3-stock-serial1");
+    let path = project.path();
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.expect("the port sent").text.replace("\r", "")
+    };
+    // Each byte that `end()` cut is missing, as its line never carried it whole. So is each one that
+    // started after GPIO17 let go. Of the three short words, "UVW", only the second got its "U" out.
+    assert_eq!(
+        sent("UART1"),
+        "a lina lia line at 38400\na line ththe last line\n|U|"
     );
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO4"), "{text}");
-        assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("shifter."), "{text}");
-        assert!(
-            text.contains(
-                "the data line may carry only resistors between the pin and the pixel's data input"
-            ),
-            "{text}"
+    // The line falls for 20 us after the byte on Serial2. That is no start bit, so the byte still
+    // reaches the sketch. What Serial2 then sends has no pin to go out on.
+    assert_eq!(sent("UART2"), "K");
+    assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
+}
+
+/// The same sketch on a classic ESP32. Its ports show the same bytes, apart from where in a line each
+/// chip's `end()` comes.
+#[test]
+fn a_classic_esp32_s_serial1_shows_only_the_bytes_a_pin_sent_whole() {
+    let project = project("esp32s3-stock-serial1");
+    let path = project.path();
+    let scene = fs::read_to_string(path.join("scene.jsonc")).unwrap();
+    let scene = scene
+        .replace(
+            "esp32s3-devkitc-1\",",
+            "esp32-devkitc-v4\", \"bootloader\": \"bootloader.bin\",",
+        )
+        .replace("board.j2", "board.j1");
+    fs::write(path.join("scene.jsonc"), scene).unwrap();
+    let built = repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    for file in ["bootloader.bin", "partitions.bin"] {
+        fs::copy(built.join(file), path.join(file)).unwrap();
+    }
+    let fixture = repo().join("packages/scene/tests/fixtures/esp32s3-stock-serial1");
+    let app = orbe_scratch::program(&fixture.join("esp32.bin"));
+    fs::write(path.join("app.bin"), app).unwrap();
+    let mut live = Live::new("t", Files::disk());
+    run(&mut live, path, "open");
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.map(|port| port.text.replace("\r", ""))
+    };
+    assert_eq!(
+        sent("UART1").unwrap(),
+        "a lia lia line at 38400\na linthe last line\n|U|"
+    );
+    assert_eq!(sent("UART2"), None, "a port with no TX pin");
+    assert!(
+        sent("UART0")
+            .unwrap()
+            .ends_with("ended\n1 byte waits\ndone")
+    );
+}
+
+/// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as
+/// records and a 74HC595 as edges, and the wires are as slow for the one as for the other.
+#[test]
+fn a_stock_spi_clock_too_slow_for_its_wire_warns_on_records_as_on_edges() {
+    let slow = |part: &str, [clock, data, latch]: [&str; 3], more: &str, length: &str| {
+        let scene = format!(
+            r#"{{
+              "format": 4,
+              "parts": {{
+                "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+                "usb": {{ "type": "usb-cable-micro-b" }},
+                "r1": {{ "type": "resistor-axial", "resistance": "330" }},
+                "r2": {{ "type": "resistor-axial", "resistance": "330" }},
+                "to": {{ "type": "{part}" }}
+              }},
+              "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }} }},
+              "wires": [
+                ["board.GPIO12", "r1.a"],
+                ["r1.b", "to.{clock}", {{ "length": "{length}" }}],
+                ["board.GPIO11", "r2.a"],
+                ["r2.b", "to.{data}", {{ "length": "{length}" }}],
+                ["board.GPIO10", "to.{latch}"],{more}
+                ["board.3V3", "to.VCC"],
+                ["board.GND", "to.GND"]
+              ],
+              "ground": "board.GND"
+            }}"#
         );
+        let project = project("esp32s3-stock-hspi");
+        let path = project.path();
+        fs::write(path.join("scene.jsonc"), scene).unwrap();
+        let mut live = Live::new("t", Files::disk());
+        run(&mut live, path, "open");
+        run(&mut live, path, r#"step --until serial contains "ready""#);
+        let seen = live.seen(&[]).unwrap();
+        let slow = seen.warnings.iter().filter(|d| d.code == "net.slow_edge");
+        slow.count()
+    };
+    let on = r#"["board.3V3", "to.SRCLR"], ["board.GND", "to.OE"],"#;
+    for (part, pins, more) in [
+        ("max7219-matrix-8x8", ["CLK", "DIN", "CS"], ""),
+        ("hc595-dip16", ["SRCLK", "SER", "RCLK"], on),
+    ] {
+        assert_eq!(slow(part, pins, more, "20cm"), 0, "{part}");
+        assert_eq!(slow(part, pins, more, "2m"), 2, "{part}");
     }
 }
 
@@ -898,18 +1037,8 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
       ],
       "ground": "board.GND"
     }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    let path = project.path();
-    run(&mut live, path, r#"step --until serial contains "first""#);
-    run(&mut live, path, "step 1ms");
-    for (k, color) in FIRST.iter().enumerate() {
-        run(
-            &mut live,
-            path,
-            &format!("expect @stick.px{} {color}", k + 1),
-        );
-    }
-    only_supply_low(&mut live, path);
+    let (project, mut live) = shows_its_first_colours(scene);
+    only_supply_low(&mut live, project.path());
 }
 
 /// Five `tone(4, f, 200)` notes back to back with no `noTone()` between play each note's
@@ -1607,8 +1736,7 @@ fn a_stock_littlefs_sketch_formats_writes_appends_remounts_and_reads_back() {
 /// Written flash survives the board's USB supply dropping to 0 V for 500 us and returning inside
 /// a session, and a button-driven read-modify-write after it. The board's 3.3 V capacitors carry
 /// the chip's draw through the dip, down to about 2.93 V, above its 2.44 V brown-out. A loss of
-/// about 2 ms or more browns it out, and the run ends with `chip.power_on_restart` when the
-/// supply returns, since the `esp32s3` model does not boot again.
+/// about 2 ms or more browns it out, and the chip starts again when the supply returns.
 #[test]
 fn written_flash_survives_a_supply_dip_in_a_session() {
     let dir = project("esp32s3-stock-preferences");
@@ -1800,9 +1928,9 @@ fn schedule_devkit_usb_brownout(project_dir: &Path, drop_ps: u64, restore_ps: u6
 
 /// Dropping the DevKitC-1's 5 V rail to 0 V mid-run discharges 3V3 below 2.44 V: the LED turns
 /// off and stays off across blink periods, driven/pulled GPIO pins release to unpowered, serial
-/// stops, and restoring 5 V stops the run with `chip.power_on_restart`.
+/// stops, and restoring 5 V starts the sketch again.
 #[test]
-fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
+fn devkitc_supply_drop_stops_led_serial_and_pins_and_its_return_starts_them() {
     // Part 1: stock blink sketch with external 100 kohm pull-downs on TX (UART0 TXD driven high)
     // and GPIO20 (USB D+ 2.4 kohm pull-up) so we can verify pins release to unpowered.
     let blink_dir = project("esp32s3-stock-blink");
@@ -1865,33 +1993,16 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
     run(&mut live, blink_dir.path(), "expect @board.GPIO20 low");
     run(&mut live, blink_dir.path(), "expect @board.GPIO20 < 0.05V");
 
-    // Step past 1000 ms where 5 V returns: run must fault with chip.power_on_restart.
-    let step = Command::parse("step 100ms", blink_dir.path())
-        .unwrap()
-        .unwrap();
-    let reply = live.run(&step);
-    assert!(
-        !reply.ok(),
-        "restoring 5 V after power loss must stop with chip.power_on_restart: {}",
-        reply.text()
-    );
-    assert!(
-        reply.text().contains("chip.power_on_restart"),
-        "expected chip.power_on_restart, got:\n{}",
-        reply.text()
-    );
-    let snap = live
-        .run(
-            &Command::parse("snapshot", blink_dir.path())
-                .unwrap()
-                .unwrap(),
-        )
-        .text();
-    assert!(
-        snap.contains("error[chip.power_on_restart]")
-            && snap.contains("power-on restart of the ESP32-S3 is not simulated yet"),
-        "snapshot missing power-on restart error:\n{snap}"
-    );
+    // Past 1000 ms, where 5 V returns, the sketch starts again and lights the LED.
+    run(&mut live, blink_dir.path(), "step 300ms");
+    run(&mut live, blink_dir.path(), "expect @led1 lit");
+    run(&mut live, blink_dir.path(), "expect @board.GPIO4 high");
+    run(&mut live, blink_dir.path(), "expect @board.TX high");
+    run(&mut live, blink_dir.path(), "expect @board.GPIO20 high");
+    let Data::Snapshot(back) = run(&mut live, blink_dir.path(), "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(printed(&back).matches("ready").count(), 2);
 
     // Part 2: stock serial counter sketch (prints "tick" every 100 ms).
     let serial_dir = project("esp32s3-stock-serial");
@@ -1931,21 +2042,21 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
         "serial must stop while unpowered"
     );
 
-    // Step past 950 ms where 5 V returns: faults with chip.power_on_restart.
-    let step = Command::parse("step 100ms", serial_dir.path())
-        .unwrap()
-        .unwrap();
-    let reply = live.run(&step);
+    // Past 950 ms, where 5 V returns, the sketch starts again.
+    run(&mut live, serial_dir.path(), "step 300ms");
+    let Data::Snapshot(back) = run(&mut live, serial_dir.path(), "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let since = printed(&back)[printed(&after).len()..].to_string();
     assert!(
-        !reply.ok() && reply.text().contains("chip.power_on_restart"),
-        "expected chip.power_on_restart on power return, got:\n{}",
-        reply.text()
+        since.trim_start().starts_with("ready\ntick\ntick"),
+        "{since:?}"
     );
 }
 
 /// Stepping an ideal `3V3` rail on the DevKitC-1 from 0 V to exactly 3.0 V (which is both the
 /// ESP32-S3's Table 5-2 minimum and the onboard SK68XXMINI-HS RGB LED's 3.0 V `min_supply`)
-/// completes promptly, boots into `"ready"`, keeps ticking, and raises no `chip.power_on_restart`.
+/// completes promptly, boots into `"ready"` and keeps ticking.
 #[test]
 fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
     let dir = project("esp32s3-stock-serial");
@@ -2025,13 +2136,6 @@ fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
         printed(&after).matches("tick").count() >= 2,
         "expected chip to keep ticking after ready, got: {:?}",
         after.serial
-    );
-    let snap_text = live
-        .run(&Command::parse("snapshot", dir.path()).unwrap().unwrap())
-        .text();
-    assert!(
-        !snap_text.contains("chip.power_on_restart"),
-        "cold start to 3.0 V must not raise chip.power_on_restart:\n{snap_text}"
     );
 }
 

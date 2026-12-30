@@ -27,7 +27,7 @@ QFN_EXPOSED = 3.25
 
 
 def _parts():
-    return ic.qfn(28, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL, exposed=QFN_EXPOSED)
+    return ic.qfn(28, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL, exposed=QFN_EXPOSED, words=("CP2102N", "A02"))
 
 
 def cp2102n_qfn28_shape():

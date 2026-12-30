@@ -15,8 +15,8 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint, tht
-from cad.color import plastic, tin
+from cad import glb, tht
+from cad.color import plastic
 
 D_LENGTH = 5.2
 D_DIA = 2.7
@@ -26,11 +26,7 @@ D_BELOW = 1.6
 
 _BODY = plastic("#1A1A1A")
 _BAND = plastic("#C9CCD1")
-_TIN = tin()
-
-
-def _segment(x0, x1):
-    return bd.Pos((x0 + x1) / 2.0, 0, D_DIA / 2.0) * bd.Rot(0, 90, 0) * bd.Cylinder(D_DIA / 2.0, x1 - x0)
+_INK = plastic("#C9CCD1")
 
 
 def diode_do41_flush_anchors():
@@ -39,16 +35,7 @@ def diode_do41_flush_anchors():
 
 
 def diode_do41_flush_shape():
-    end = D_LENGTH / 2.0
-    w, inset = D_BAND
-    b0, b1 = end - inset - w, end - inset
-    children = [
-        paint(_segment(-end, b0), "body", _BODY),
-        paint(_segment(b0, b1), "band-cathode", _BAND),
-        paint(_segment(b1, end), "body-end", _BODY),
-    ]
-    anode, cathode = tht.axial_leads(D_LENGTH, D_DIA, D_LEAD_D, below=D_BELOW)
-    children += [paint(anode, "lead-1", _TIN), paint(cathode, "lead-2", _TIN)]
+    children = tht.diode(D_LENGTH, D_DIA, D_LEAD_D, D_BAND, _BODY, _BAND, "1N4007", 0.8, _INK, D_BELOW)
     return bd.Compound(children=children, label="diode_do41_flush")
 
 

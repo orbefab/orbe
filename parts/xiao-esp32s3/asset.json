@@ -40,7 +40,7 @@
       "children": 19,
       "lowest_node": "silk",
       "z_mm": 2.5,
-      "draw_calls": 79
+      "draw_calls": 55
     }
   }
 }

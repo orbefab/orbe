@@ -1,7 +1,7 @@
 //! The app on a flash the chip boots from: the regions a netlist places, and the app the
 //! second-stage bootloader would start there, as its entry and segments.
 //!
-//! The flash is 16 MB, and every byte no region places reads `0xFF`. The partition table is at
+//! The flash is 16 MB or 32 MB, and every byte no region places reads `0xFF`. The partition table is at
 //! `0x8000`. Otadata that is not blank is refused, since the model does not read it. With
 //! otadata absent or blank, the app is the factory partition, else `ota_0`. The app image is
 //! ESP-IDF's: a header with the ESP32-S3's chip ID, its segments, a checksum, and the SHA-256 of
@@ -20,7 +20,6 @@ use sha2::{Digest, Sha256};
 use super::Segment;
 use crate::built_for::{HEADER, built_for};
 
-const SIZE: u32 = 16 << 20;
 const PARTITION_TABLE: usize = 0x8000;
 const PARTITION_ROWS: usize = 0xc00 / 32;
 const PARTITION_MAGIC: [u8; 2] = [0xaa, 0x50];
@@ -42,6 +41,24 @@ const LOADED: [Range<u32>; 4] = [
     0x600f_e000..0x6010_0000,
     0x5000_0000..0x5000_2000,
 ];
+
+/// The size of the flash chip on SPI1's CS0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlashSize {
+    #[default]
+    Mb16,
+    Mb32,
+}
+
+impl FlashSize {
+    /// Its size in bytes.
+    pub const fn bytes(self) -> u32 {
+        match self {
+            FlashSize::Mb16 => 16 << 20,
+            FlashSize::Mb32 => 32 << 20,
+        }
+    }
+}
 
 /// Why a flash does not boot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,14 +84,15 @@ pub struct App {
 }
 
 impl App {
-    /// Places `regions`, each a flash offset and its bytes, and finds the app.
-    pub fn parse(regions: &[(u32, &[u8])]) -> Result<App, ImageRule> {
-        let mut bytes = vec![0xff; SIZE as usize];
+    /// Places `regions`, each a flash offset and its bytes, on a flash of `size`, and finds the
+    /// app.
+    pub fn parse(size: FlashSize, regions: &[(u32, &[u8])]) -> Result<App, ImageRule> {
+        let mut bytes = vec![0xff; size.bytes() as usize];
         let mut placed: Vec<Range<u64>> = Vec::new();
         for &(offset, region) in regions {
             let start = u64::from(offset);
             let span = start..start + region.len() as u64;
-            if span.end > u64::from(SIZE)
+            if span.end > bytes.len() as u64
                 || placed
                     .iter()
                     .any(|p| p.start < span.end && span.start < p.end)
@@ -107,7 +125,7 @@ fn app_partition(bytes: &[u8]) -> Result<Range<usize>, ImageRule> {
         let size = u32::from_le_bytes([row[8], row[9], row[10], row[11]]);
         // In u32, so a 32-bit build adds as a 64-bit one does.
         let span = match offset.checked_add(size) {
-            Some(end) if end <= SIZE => offset as usize..end as usize,
+            Some(end) if end as usize <= bytes.len() => offset as usize..end as usize,
             _ => return Err(ImageRule::Image),
         };
         match (kind, subtype) {
@@ -249,7 +267,7 @@ mod tests {
     }
 
     fn flash(table: Vec<u8>, image: Vec<u8>) -> Result<App, ImageRule> {
-        App::parse(&[(0x8000, &table), (0x10000, &image)])
+        App::parse(FlashSize::Mb16, &[(0x8000, &table), (0x10000, &image)])
     }
 
     #[test]
@@ -282,7 +300,10 @@ mod tests {
         assert_eq!(flash(table(), bad), Err(ImageRule::Image), "the hash");
         let (table, image, otadata) = (table(), image(true), [1; 32]);
         assert_eq!(
-            App::parse(&[(0x8000, &table), (0x10000, &image), (0xe000, &otadata)]),
+            App::parse(
+                FlashSize::Mb16,
+                &[(0x8000, &table), (0x10000, &image), (0xe000, &otadata)]
+            ),
             Err(ImageRule::Image),
             "a set otadata"
         );
@@ -314,8 +335,36 @@ mod tests {
     #[test]
     fn regions_lie_in_the_flash_and_apart() {
         let (table, image) = (table(), image(true));
-        let regions = |offset| App::parse(&[(0x8000, &table), (offset, &image)]);
-        assert_eq!(regions(SIZE - 16), Err(ImageRule::Region), "past the end");
-        assert_eq!(regions(0x8010), Err(ImageRule::Region), "on the table");
+        let regions = |size, offset| {
+            let placed: &[(u32, &[u8])] =
+                &[(0x8000, &table), (0x10000, &image), (offset, &[1; 32])];
+            App::parse(size, placed).map(|app| app.flash.len())
+        };
+        let (mb16, mb32) = (FlashSize::Mb16, FlashSize::Mb32);
+        assert_eq!(regions(mb16, 0x0100_0000 - 16), Err(ImageRule::Region));
+        assert_eq!(
+            regions(mb32, 0x0100_0000 - 16),
+            Ok(32 << 20),
+            "across 16 MB"
+        );
+        assert_eq!(regions(mb32, 0x0200_0000 - 16), Err(ImageRule::Region));
+        assert_eq!(
+            regions(mb16, 0x8010),
+            Err(ImageRule::Region),
+            "on the table"
+        );
+    }
+
+    /// A partition past 16 MB is one of a 32 MB flash alone.
+    #[test]
+    fn a_partition_past_16_mb_needs_the_32_mb_flash() {
+        let mut table = table();
+        table.truncate(64);
+        table.extend(row(DATA, 0x82, 0x0100_0000, 0x0100_0000));
+        table.extend([0xff; 32]);
+        let image = image(true);
+        let on = |size| App::parse(size, &[(0x8000, &table), (0x10000, &image)]).map(|_| ());
+        assert_eq!(on(FlashSize::Mb16), Err(ImageRule::Image));
+        assert_eq!(on(FlashSize::Mb32), Ok(()));
     }
 }

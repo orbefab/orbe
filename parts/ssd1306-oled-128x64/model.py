@@ -11,6 +11,8 @@ mechanical drawing. The panel is 26.70 x 19.26 x 1.45. The active area is
 FPC. The FPC has 30 pins on 0.70. The tail's length and the pad size here
 are not on the drawing; the real tail folds behind the module's board.
 
+The front has the glass's clear rim and the driver chip on the ledge at the tail's edge.
+
 `glass` is the active area, its own node, so a viewer can draw the screen on
 it. Its top is the panel's top, in a pocket cut from the body.
 """
@@ -20,7 +22,7 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, paint, panel
 from cad.color import copper, plastic
 from cad.geom import box
 
@@ -33,6 +35,8 @@ FPC_TAIL = 3.0  # verify
 FPC_T = 0.1  # verify
 PAD = (0.4, 1.2)  # verify
 PAD_T = 0.03  # verify, under the tail, so each pad's underside is its anchor
+LEDGE = 4.2  # verify, from product photos
+DRIVER = (13.0, 1.1)  # verify
 # Every FPC pin is a lead, numbered as section 1.5 numbers it.
 LEADS = tuple(range(1, 31))
 
@@ -64,6 +68,7 @@ def ssd1306_oled_128x64_shape():
     for lead in LEADS:
         x, y = _pad_xy(lead)
         children.append(paint(box(x, y, PAD_T / 2.0, PAD[0], PAD[1], PAD_T), f"lead-{lead}", _COPPER))
+    children += panel.front(PANEL, ACTIVE, gy, LEDGE, DRIVER, tail_w)
     return bd.Compound(children=children, label="ssd1306_oled_128x64")
 
 

@@ -188,7 +188,7 @@ fn the_stock_light_sleep_app_draws_the_row_it_stands_in() {
 /// A 3.3 V regulator that limits at 50 mA. The sheet's busiest CPU row, 66.2 mA at 240 MHz, sags
 /// it to about 2.5 V, over the 2.44 V brown-out, and its receive row, 88 mA, to about 1.9 V,
 /// under it. So the chip browns out inside the ramp to its receive row, where the radio first
-/// receives, and the run ends when the supply comes back.
+/// receives, starts again when the supply comes back, and browns out there again.
 #[test]
 fn a_supply_limited_to_50_ma_browns_out_where_the_radio_first_receives() {
     let draw = draw();
@@ -223,6 +223,13 @@ fn a_supply_limited_to_50_ma_browns_out_where_the_radio_first_receives() {
         netlist["parts"][0]["pins"]["p"] = "v5".into();
         netlist["parts"][0]["voltage"]["value"] = 5.0.into();
         netlist["parts"][1]["draw"] = draw.clone();
+        netlist["parts"][1]["ratings"] = serde_json::json!({
+            "pin_current": { "value": 0.04, "unit": "A", "characterized": true },
+            "supply_current": { "value": 1.5, "unit": "A" },
+            "rail_margin": { "value": 0.3, "unit": "V" },
+            "supply_voltage": { "value": 3.6, "unit": "V" },
+            "supply_min": { "value": 3.0, "unit": "V" }
+        });
         netlist["parts"]
             .as_array_mut()
             .unwrap()
@@ -259,8 +266,13 @@ fn a_supply_limited_to_50_ma_browns_out_where_the_radio_first_receives() {
         (BROWN_OUT..2.55).contains(&lowest),
         "{lowest} V before the radio"
     );
+    let falls = vdd
+        .windows(2)
+        .filter(|pair| pair[0].1 > BROWN_OUT && pair[1].1 <= BROWN_OUT)
+        .count();
+    assert!(falls > 1, "browns out {falls} times");
     let codes: Vec<&str> = diagnostics.iter().map(|d| d.code()).collect();
-    assert_eq!(codes.last(), Some(&"chip.power_on_restart"), "{codes:?}");
+    assert_eq!(codes, ["rating.supply_low", "regulator.current_limit"]);
 }
 
 /// The stock light-sleep app with the catalog `draw`, advanced in seeded chunks that end on the

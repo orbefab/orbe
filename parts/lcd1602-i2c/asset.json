@@ -40,7 +40,7 @@
       "children": 5,
       "lowest_node": "backlight-jumper",
       "z_mm": 0,
-      "draw_calls": 32
+      "draw_calls": 26
     }
   }
 }
