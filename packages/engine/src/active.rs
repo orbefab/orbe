@@ -28,8 +28,8 @@ pub(crate) mod spi_pins;
 
 use crate::device::{
     ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, ds3231, hc_sr04, hc595, hd44780,
-    hd44780_i2c, max7219, mpu6050, pulses_replay, qmi8658, sg90, spi_replay, ssd1306, st77916, tft,
-    ws2812,
+    hd44780_i2c, max7219, mpu6050, neo6m, pulses_replay, qmi8658, sg90, spi_replay, ssd1306,
+    st77916, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use looks::Looks;
@@ -1024,6 +1024,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Qmi8658(dev) => qmi8658::chip(part, dev),
         Active::Axp2101(dev) => axp2101::chip(part, dev),
         Active::Ds3231(dev) => ds3231::chip(part, dev),
+        Active::Neo6m(dev) => neo6m::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),

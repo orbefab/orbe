@@ -54,6 +54,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "hc-sr04": "Sensors",
   "hc-sr501": "Sensors",
   "gy-521": "Sensors",
+  "gy-neo6mv2": "Sensors",
   "ir-obstacle-fc51": "Sensors",
   "ldr-5mm": "Sensors",
   "reed-switch-14mm": "Sensors",

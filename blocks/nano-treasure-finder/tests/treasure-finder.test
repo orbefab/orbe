@@ -1,0 +1,23 @@
+# No sky, then a place 1 km from the treasure, then beside it, then no sky again.
+open
+set @gps.fix false
+step 5s
+expect @lcd.backlight lit
+expect @lcd.text line 0 "Looking for"
+expect @lcd.text line 1 "satellites..."
+expect @gps.led off
+set @gps.fix true
+step 5s
+expect @lcd.text line 0 "Treasure 1001 m"
+expect @lcd.text line 1 "Walk N"
+expect @led1 off
+set @gps.latitude 47.2941
+step 2s
+expect @lcd.text line 0 "Treasure 11 m"
+expect @lcd.text line 1 "Dig here!"
+expect @led1 lit
+set @gps.fix false
+step 3500ms
+expect @lcd.text line 0 "Looking for"
+expect @led1 off
+expect no diagnostics

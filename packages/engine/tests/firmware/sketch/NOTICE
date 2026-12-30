@@ -41,6 +41,12 @@ Their notices are in LICENSE-onewire and LICENSE-dallastemperature in this direc
 notices are in the `nano-plant-light` Block, `blocks/nano-plant-light/firmware/LICENSE-rtclib` and
 `LICENSE-busio`. `packages/engine/scripts/sketches.sh` pins both archives.
 
+`gps_port.hex` also links the runtime's SoftwareSerial library, from the same archive and under the same
+license, and TinyGPSPlus 1.0.3, under the GNU Lesser General Public License, version 2.1 or any
+later version. Its notice and the license text are in the `nano-treasure-finder` Block,
+`blocks/nano-treasure-finder/firmware/LICENSE-tinygpsplus`. `packages/engine/scripts/sketches.sh`
+pins that archive.
+
 `every_board.hex` also links the runtime's SPI library, from the same archive and under the same
 license, Adafruit NeoPixel 1.15.5, under the GNU Lesser General Public License, version 3 or any
 later version, whose text is in `blocks/nano-neopixel-stick/firmware/LICENSE-neopixel`, OneWire

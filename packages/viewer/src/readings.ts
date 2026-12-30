@@ -4,7 +4,7 @@
 
 import type { FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
 import { instanceAt } from "./refs";
-import { formatValue } from "./world";
+import { formatDegrees, formatValue } from "./world";
 
 /** A value in engineering form, such as `6.78 mA` or `3.34 V`, four significant digits. */
 export function fmt(value: number, unit: string): string {
@@ -137,7 +137,10 @@ export function frameReadings(scene: SceneMessage, frame: FrameMessage | null, p
   (scene.params ?? []).forEach((param, k) => {
     if (!within(param.ref)) return;
     const unit = param.unit === "1" || param.bool === true ? "" : ` ${param.unit}`;
-    push(name(param.ref, param.ref), frame.params?.[k], (value) => (param.bool === true ? String(value !== 0) : `${formatValue(value)}${unit}`));
+    push(name(param.ref, param.ref), frame.params?.[k], (value) => {
+      if (param.bool === true) return String(value !== 0);
+      return param.unit === "deg" ? formatDegrees(value) : `${formatValue(value)}${unit}`;
+    });
   });
   return out;
 }

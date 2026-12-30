@@ -191,7 +191,7 @@ struct WireRatings {
 }
 
 /// A time field in picoseconds: a whole number from `min` to `max`, else rule `range`.
-fn resolve_ps(
+pub(super) fn resolve_ps(
     ctx: &mut ParseCtx<'_>,
     field: &'static str,
     wire: WireValue,
