@@ -1580,9 +1580,13 @@ pub enum Diagnostic {
     /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
     /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives a
     /// level. A line that a reset or a lost supply lets go doesn't count until the chip's program
-    /// drives it again. When the netlist has a `wiring`, the check judges only the nets it names,
-    /// which the scene reader writes for each net the maker wires, so a line inside one part's
-    /// design is left to that part.
+    /// drives it again. On a line that is not I2C, an edge no chip output drives, such as a rise
+    /// through a pull-up, counts only if the clock's next edge comes before the line settles,
+    /// within four times the edge's time with twice the wiring. So the rise of a pin with its
+    /// pull-up on after `SPI.end()` doesn't warn, and an open-drain clock with a weak pull-up does.
+    /// When the netlist has a `wiring`, the check judges only the nets it names, which the scene
+    /// reader writes for each net the maker wires, so a line inside one part's design is left to
+    /// that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///

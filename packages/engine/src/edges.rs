@@ -30,7 +30,10 @@
 //! move it. A line is judged only from the edge after a chip output on it first drives a level,
 //! so a button's pull-up alone is not a bus, and neither is a pin's pull-up at power-on. A reset
 //! or a lost supply lets a line go at any moment of its clock, so its edges don't count from there
-//! until the chip's program drives it again.
+//! until the chip's program drives it again. An edge no chip output drives, on a line that is not
+//! I2C, counts only if its clock's next edge comes before it has settled. So an open-drain clock
+//! with a weak pull-up warns, and the one rise of a pin with its pull-up on after `SPI.end()` does
+//! not.
 //!
 //! Each chip on a line counts its pin's capacitance as the netlist's `pin_capacitance` gives it
 //! from the part's card, the typical value where its sheet gives one, or else [`PIN_FARADS`].
@@ -349,6 +352,9 @@ struct Watched {
     period: Option<u64>,
     /// The highest resistance an edge on it counted, and when.
     worst: Option<(f64, Time)>,
+    /// The last edge no chip output drove, on a line that is not I2C, and its resistance, until the
+    /// next edge of the line's clock.
+    loose: Option<(f64, Time)>,
     /// Whether a chip output on its line has driven a level at one of its edges.
     driven: bool,
     /// Whether an I2C bus has run on it as records, which move no pad.
@@ -580,6 +586,7 @@ impl Edges {
             shortest: None,
             period: None,
             worst: None,
+            loose: None,
             driven: false,
             recorded: false,
             warned: false,
@@ -727,6 +734,7 @@ impl Edges {
             if !watched.is_clock || !on {
                 continue;
             }
+            self.settle(index, Time::from_ps(at.as_ps().saturating_sub(gap.as_ps())));
             let gap = gap.as_ps();
             let watched = &mut self.watched[index];
             watched.shortest = Some(watched.shortest.map_or(gap, |s| s.min(gap)));
@@ -761,10 +769,14 @@ impl Edges {
             self.last_gap[signal] = Some(gap);
         }
         self.last[signal] = Some(at);
+        self.settle(index, at);
+        let i2c = self.i2c(index);
         let watched = &mut self.watched[index];
         if let Some((ohms, driven)) = drive {
             watched.driven |= driven;
-            if was_driven && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
+            if was_driven && !driven && !i2c {
+                watched.loose = Some((ohms, at));
+            } else if was_driven && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
                 watched.worst = Some((ohms, at));
             }
         }
@@ -772,6 +784,32 @@ impl Edges {
         for other in 0..self.watched.len() {
             if self.watched[other].clock == Some(index) {
                 self.check(other, at);
+            }
+        }
+    }
+
+    /// Whether the watched net at `index` is a line of an I2C bus.
+    fn i2c(&self, index: usize) -> bool {
+        let clock = self.watched[index].clock.unwrap_or(index);
+        self.watched[clock].i2c
+    }
+
+    /// The watched net at `index` has an edge at `at`. Where that is a clock's, each loose edge
+    /// before it on the clock and on its data lines counts if it had not settled by then, with
+    /// [`LONG_WIRING`] times its wiring. A data line's own edge ends its loose one.
+    fn settle(&mut self, index: usize, at: Time) {
+        let is_clock = self.watched[index].is_clock;
+        for (k, watched) in self.watched.iter_mut().enumerate() {
+            if k != index && !(is_clock && watched.clock == Some(index)) {
+                continue;
+            }
+            let Some((ohms, from)) = watched.loose.take_if(|loose| loose.1 < at) else {
+                continue;
+            };
+            let gap = at.as_ps().saturating_sub(from.as_ps()) as f64 * 1e-12;
+            let slow = TO_THRESHOLD * ohms * watched.farads(LONG_WIRING) > gap / 4.0;
+            if is_clock && slow && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
+                watched.worst = Some((ohms, from));
             }
         }
     }
@@ -978,6 +1016,7 @@ mod tests {
                 shortest: Some(5_000_000),
                 period: Some(10_000_000),
                 worst: Some((4_000.0, Time::ZERO)),
+                loose: None,
                 driven: true,
                 recorded: false,
                 warned: false,
@@ -1009,6 +1048,74 @@ mod tests {
         );
     }
 
+    /// A clock through 45 kohm into 20 pF takes 1.08 us to 0.7 of a step, and 1.9 us with twice its
+    /// wiring.
+    #[test]
+    fn an_edge_no_output_drives_counts_only_where_the_clock_goes_on_before_it_settles() {
+        let warns = |rest: u64, records: bool| {
+            let line = |clock| Watched {
+                net: NetId::GROUND,
+                name: Name::new("line").unwrap(),
+                pins: 5e-12,
+                parts: Vec::new(),
+                wiring: 15e-12,
+                clock,
+                is_clock: clock.is_none(),
+                i2c: false,
+                line: vec![NetId::GROUND],
+                outputs: Vec::new(),
+                resistors: Vec::new(),
+                shortest: None,
+                period: None,
+                worst: None,
+                loose: None,
+                driven: false,
+                recorded: false,
+                warned: false,
+            };
+            let mut edges = Edges {
+                watched: vec![line(None), line(Some(0))],
+                last: vec![None; 2],
+                last_gap: vec![None; 2],
+                ..Edges::default()
+            };
+            let mut at = 0;
+            let mut edge = |line: usize, after: u64, drive| {
+                at += after;
+                edges.edge(line, line, Time::from_ps(at), Some(drive));
+            };
+            let (hard, loose) = ((25.0, true), (45_000.0, false));
+            for _ in 0..3 {
+                edge(1, 0, hard);
+                edge(0, 125_000, hard);
+            }
+            // Both lines rest on their pull-ups, and the clock goes on after `rest`.
+            edge(1, 0, loose);
+            edge(0, 125_000, loose);
+            if records {
+                // The first gap of the clock a record carries ends one gap after its first edge.
+                let end = Time::from_ps(at + rest + 125_000);
+                edges.recorded_gap(NetId::GROUND, Time::from_ps(125_000), end, &[]);
+            } else {
+                edge(0, rest, hard);
+            }
+            let found = edges.findings();
+            let limit =
+                |d: &Diagnostic| matches!(d, Diagnostic::NetSlowEdge(e) if e.limit == 31.25e-9);
+            assert!(found.iter().all(limit), "{found:?}");
+            found.len()
+        };
+        for records in [false, true] {
+            let rested = warns(1_000_000_000, records);
+            assert_eq!(rested, 1, "the data line rose 125 ns before the clock did");
+            assert_eq!(
+                warns(125_000, records),
+                2,
+                "an open drain with a weak pull-up"
+            );
+        }
+    }
+
     #[test]
     fn an_i2c_line_is_held_to_its_mode_s_rise_time() {
         let mut edges = Edges {
@@ -1028,6 +1135,7 @@ mod tests {
                 shortest: Some(1_124_000),
                 period: Some(2_500_000),
                 worst: Some((4_153.0, Time::ZERO)),
+                loose: None,
                 driven: true,
                 recorded: false,
                 warned: false,

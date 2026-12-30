@@ -256,7 +256,8 @@ shiftmatrix  packages/engine/tests/pack/s3-max7219-shifter
 oledframes   packages/engine/tests/pack/s3-sh1106-redraw
              app 338304 0335ed3c545bfb653fef8bd1d6183cc524b1f21859ac856ff64962c0d529b876
 every_board  packages/scene/tests/fixtures/every-board
-             app 354688 109c5f187bc487ad5e15b84702b6d321b6240d9636b7ca90b06547ca8a091914
+             app 355104 e8048c2b0c3625995c82226e121e27da28b3782f3e1a6bdda920a988fd45e866
+             esp32 337264 9333f43ca290d907ff997745a2fcdc2a17fe8e44b7da2b4568a46aadfcd9b2eb
 pin48        packages/scene/tests/fixtures/esp32s3-pin48
              app 306368 ea4ebf6c797508bbc8f43ef1dd9bf2c9550c944d24bb08f85fe279029924fb1b
 wiresupply   packages/scene/tests/fixtures/two-buses
