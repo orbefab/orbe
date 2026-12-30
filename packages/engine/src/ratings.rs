@@ -629,8 +629,11 @@ struct Window {
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
-    /// What a [`Role::Reversed`] window's supply diode carries.
+    /// What a clamped pin's ground diode (or a chipless module's supply pin) carries while under
+    /// its floor.
     diode: DiodeLoad,
+    /// How a dip under the floor is judged for charge.
+    clamp: FloorClamp,
     /// A [`Role::Reversed`] window's supply under its ground, whether past its floor or not.
     under: Under,
     /// How long the voltage stays outside before it counts, 0 to count at once.
@@ -708,15 +711,33 @@ impl Behind {
     }
 }
 
-/// What a chip's own diode carries while its supply is under its ground.
+/// What a chip's own diode (or a chipless module's supply pin) carries while under its floor.
 #[derive(Clone, Default)]
 struct DiodeLoad {
-    /// Its current at the last sample.
+    /// Its current at the last sample, positive leaving the pin into the external circuit.
     amps: f64,
-    /// What it carried since the supply went under its floor.
+    /// What it carried since the pin went under its floor.
     coulombs: f64,
-    /// It carried more than a chip takes without harm, so the supply counts as reversed.
+    /// Whether the previous sample sat under the floor on this clamp.
+    under: bool,
+    /// Whether the present spell under the floor crossed its harm threshold.
+    spell_harmed: bool,
+    /// At least one spell crossed its harm threshold.
     harmed: bool,
+}
+
+/// How a window judges a dip under its floor.
+#[derive(Clone, Default)]
+enum FloorClamp {
+    /// Every sample below the floor counts at once.
+    #[default]
+    None,
+    /// A chip's ground-to-pin diode (supply or signal pin): counts diode charge against
+    /// [`HARMLESS_C`], or conduction at the operating point.
+    Diode { blocked: bool },
+    /// A board with no chip: the signed terms whose sum is the current coming back out of its
+    /// supply pin.
+    Module(Arc<[(Read, f64)]>),
 }
 
 /// What a window's voltage is, which its warning says.
@@ -1214,6 +1235,84 @@ fn polarized(model: &Model) -> bool {
     )
 }
 
+/// Signed terms whose sum is the current coming back out of `module`'s supply pin on `net`
+/// (positive leaving the module into `net`).
+fn module_supply_out(
+    netlist: &Netlist,
+    columns: &Columns,
+    module: &str,
+    net: NetId,
+) -> Arc<[(Read, f64)]> {
+    let mut terms = Vec::new();
+    let mut pair_index = 0usize;
+    for (_, part) in netlist.parts() {
+        let contacts = contact_pins(&part.model);
+        let pair = pair_index;
+        if contacts.is_some() {
+            pair_index += 1;
+        }
+        if scene_part(&part.name) != module {
+            continue;
+        }
+        let col = |quantity| {
+            let quantity = Ref::Quantity(part.name.clone(), quantity);
+            columns.index(&quantity).map(Read::Column)
+        };
+        let mut push = |read: Option<Read>, sign: f64| {
+            if sign != 0.0
+                && let Some(read) = read
+            {
+                terms.push((read, sign));
+            }
+        };
+        match &part.model {
+            Model::Npn(Npn(bjt)) | Model::Pnp(Pnp(bjt)) => {
+                let [c, b, e] = bjt.pins;
+                let ic_sign = f64::from(u8::from(e == net)) - f64::from(u8::from(c == net));
+                let ib_sign = f64::from(u8::from(e == net)) - f64::from(u8::from(b == net));
+                push(col(Quantity::Ic), ic_sign);
+                push(col(Quantity::Ib), ib_sign);
+            }
+            Model::Nmos(Nmos(fet)) | Model::Pmos(Pmos(fet)) => {
+                let [d, _, s] = fet.pins;
+                let id_sign = f64::from(u8::from(s == net)) - f64::from(u8::from(d == net));
+                push(col(Quantity::Id), id_sign);
+            }
+            Model::Relay(relay) => {
+                let coil_sign = f64::from(u8::from(relay.pins[Relay::COIL_B] == net))
+                    - f64::from(u8::from(relay.pins[Relay::COIL_A] == net));
+                push(col(Quantity::I), coil_sign);
+                let com = relay.pins[Relay::COM];
+                for (k, pin) in [Relay::NO, Relay::NC].into_iter().enumerate() {
+                    let sign = f64::from(u8::from(relay.pins[pin] == net))
+                        - f64::from(u8::from(com == net));
+                    push(Some(Read::Contact { pair, k }), sign);
+                }
+            }
+            Model::ChangeoverSwitch(switch) => {
+                let com = switch.pins[ChangeoverSwitch::COM];
+                for (k, pin) in [ChangeoverSwitch::A, ChangeoverSwitch::B]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let sign = f64::from(u8::from(switch.pins[pin] == net))
+                        - f64::from(u8::from(com == net));
+                    push(Some(Read::Contact { pair, k }), sign);
+                }
+            }
+            model => {
+                let pins = model.pins();
+                if pins.len() == 2 {
+                    let sign =
+                        f64::from(u8::from(pins[1] == net)) - f64::from(u8::from(pins[0] == net));
+                    push(col(Quantity::I), sign);
+                }
+            }
+        }
+    }
+    terms.into()
+}
+
 /// A window on each supply pin that warns when the pin sits under its ground. The floor is the
 /// pin's own where `windows` rates one, which then leaves the floor to this window, and
 /// [`REVERSED_SUPPLY_V`] elsewhere. A module with no chip is judged by its own pins, when a part
@@ -1250,6 +1349,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let own = rated.is_some();
             let floor = rated.map_or(REVERSED_SUPPLY_V, |window| {
                 window.floor_elsewhere = true;
+                window.clamp = FloorClamp::None;
                 window.below.expect("the window has a floor")
             });
             let role = Role::Reversed {
@@ -1260,6 +1360,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
                 role,
+                clamp: FloorClamp::Diode { blocked },
                 ..Window::new(pin, [net, gnd, gnd], Some(floor), None)
             });
         }
@@ -1279,17 +1380,14 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 continue;
             }
             let gnd = columns.net(ground);
+            let terms = module_supply_out(netlist, columns, name.as_str(), *net);
             windows.push(Window {
                 role: Role::Reversed {
                     blocked: false,
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
                 },
-                // No chip's diode takes a dip here, so any reversal counts.
-                diode: DiodeLoad {
-                    harmed: true,
-                    ..DiodeLoad::default()
-                },
+                clamp: FloorClamp::Module(terms),
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
                     [columns.net(*net), gnd, gnd],
@@ -1520,8 +1618,14 @@ impl Ratings {
                     let line = lines.iter().position(|&line| line == window.net)?;
                     Some((slot, line))
                 });
+                let clamp = if window.below.is_some() {
+                    FloorClamp::Diode { blocked: false }
+                } else {
+                    FloorClamp::None
+                };
                 windows.push(Window {
                     line,
+                    clamp,
                     ..Window::new(
                         pin(window.pin),
                         [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
@@ -3058,23 +3162,70 @@ impl Rated for Watch {
     }
 }
 
+fn read_signed(read: Read, step: &Step, row: &[Finite]) -> f64 {
+    match read {
+        Read::Column(column) => row[column].get(),
+        Read::Given(column) => (-row[column].get()).max(0.0),
+        Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
+        Read::Contact { pair, k } => step.contacts[pair].current(k, row),
+    }
+}
+
 impl DiodeLoad {
-    /// The supply sits `volts` over its ground, `under` its floor or not, `blocked` by a series
-    /// diode or not.
-    fn sample(&mut self, step: &Step, volts: f64, under: bool, blocked: bool) {
-        let before = std::mem::replace(&mut self.amps, package_diode::amps(volts));
-        let ps = step.last.map_or(0, |last| step.at.as_ps() - last.as_ps());
-        self.coulombs = if under {
-            self.coulombs + (before + self.amps) / 2.0 * ps as f64 / 1e12
-        } else {
-            0.0
+    /// Integrates current through a pin's ground diode (or out of a chipless module's supply pin)
+    /// over this step while `under` its floor. `change` is the located crossing when `under`
+    /// flipped inside the step. Returns whether the spell under the floor crossed the harm bar.
+    fn sample(
+        &mut self,
+        step: &Step,
+        volts: f64,
+        under: bool,
+        change: Option<Time>,
+        clamp: &FloorClamp,
+        row: &[Finite],
+    ) -> bool {
+        let amps = match clamp {
+            FloorClamp::None => return under,
+            FloorClamp::Diode { .. } => package_diode::amps(volts),
+            FloorClamp::Module(terms) => terms
+                .iter()
+                .map(|&(read, sign)| sign * read_signed(read, step, row))
+                .sum::<f64>()
+                .max(0.0),
         };
-        self.harmed |= if blocked {
-            volts < -BLOCKED_REVERSED_V
-        } else {
-            // The first sample reads the operating point, whose current is steady.
-            self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
+        let was_under = self.under;
+        let before = std::mem::replace(&mut self.amps, amps);
+        let span = step.span(was_under, under, change);
+        if let Some((from, to)) = span {
+            let ps = to.as_ps().saturating_sub(from.as_ps());
+            let a = if was_under { before } else { 0.0 };
+            let b = if under { amps } else { 0.0 };
+            self.coulombs += (a + b) / 2.0 * ps as f64 / 1e12;
+        }
+        let crossed = match clamp {
+            FloorClamp::None => under,
+            FloorClamp::Diode { blocked: true } => under && volts < -BLOCKED_REVERSED_V,
+            FloorClamp::Diode { blocked: false } => {
+                // The first sample reads the operating point, whose current is steady.
+                self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
+            }
+            FloorClamp::Module(_) => {
+                // A chipless board may block reverse current at DC (e.g. an LED), so a reversed
+                // supply at the operating point counts on voltage alone; a transient dip counts
+                // once 10 nC has come back out of its supply pin.
+                self.coulombs > HARMLESS_C || step.last.is_none() && under
+            }
         };
+        let harmed = self.spell_harmed || crossed;
+        self.harmed |= harmed;
+        self.under = under;
+        if under {
+            self.spell_harmed = harmed;
+        } else {
+            self.coulombs = 0.0;
+            self.spell_harmed = false;
+        }
+        harmed
     }
 }
 
@@ -3102,6 +3253,7 @@ impl Window {
             ended: false,
             own_fault: false,
             diode: DiodeLoad::default(),
+            clamp: FloorClamp::None,
             under: Under {
                 now: false,
                 began: Time::ZERO,
@@ -3256,12 +3408,16 @@ impl Window {
         self.gnd == other.gnd && (same_chip || feeds)
     }
 
-    /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at`.
-    fn settle(&mut self, at: Time) {
-        let held = |spell: &Spell| {
-            at.as_ps().saturating_sub(spell.excursion.first.as_ps()) >= self.hold_ps
+    /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at` or when a
+    /// clamped spell crossed its charge limit.
+    fn settle(&mut self, at: Time, clamped_harmed: bool) {
+        let ready = |spell: &mut Spell| match self.clamp {
+            FloorClamp::None => {
+                at.as_ps().saturating_sub(spell.excursion.first.as_ps()) >= self.hold_ps
+            }
+            _ => clamped_harmed,
         };
-        let Some(spell) = self.spell.take_if(|spell| held(spell)) else {
+        let Some(spell) = self.spell.take_if(ready) else {
             return;
         };
         if let (Some(over_ps), Some(more)) = (
@@ -3370,8 +3526,14 @@ impl Rated for Window {
         if over && !was {
             self.began = first;
         }
-        if let Role::Reversed { blocked, .. } = self.role {
-            self.diode.sample(step, reading.v, over, blocked);
+        let below_clamped = !matches!(self.clamp, FloorClamp::None) && reading.below;
+        let clamped_harmed = if matches!(self.clamp, FloorClamp::None) {
+            false
+        } else {
+            self.diode
+                .sample(step, reading.v, below_clamped, change, &self.clamp, row)
+        };
+        if matches!(self.role, Role::Reversed { .. }) {
             self.sample_under(step, row, reading.v);
         }
         if over {
@@ -3382,9 +3544,15 @@ impl Rated for Window {
             self.until = change.unwrap_or(step.at);
         }
         if !over {
-            self.settle(change.unwrap_or(step.at));
+            self.settle(change.unwrap_or(step.at), clamped_harmed);
             self.spell = None;
             return;
+        }
+        // If a pin jumped straight from a harmless below-ground spell to above its ceiling, drop
+        // the unharmed below-ground spell before recording the positive over-voltage.
+        if !below_clamped && !matches!(self.clamp, FloorClamp::None) {
+            self.settle(change.unwrap_or(step.at), clamped_harmed);
+            self.spell = None;
         }
         let past = reading.margin();
         let found = VoltageExcursion {
@@ -3410,9 +3578,10 @@ impl Rated for Window {
                 _ => VoltageLimit::Rated,
             },
         };
-        let holds = self.hold_ps > 0 && step.timing == Timing::Run;
+        let holds =
+            self.hold_ps > 0 && step.timing == Timing::Run || below_clamped && !clamped_harmed;
         match &mut self.spell {
-            None if holds && !was => {
+            None if holds && (!was || below_clamped) => {
                 self.spell = Some(Spell {
                     excursion: found,
                     worst: past,
@@ -3425,7 +3594,7 @@ impl Rated for Window {
                 spell.excursion = kept.expect("a spell has a reading");
             }
         }
-        self.settle(step.at);
+        self.settle(step.at, clamped_harmed);
     }
 
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {

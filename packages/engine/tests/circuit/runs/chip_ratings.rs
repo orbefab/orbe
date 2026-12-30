@@ -274,9 +274,9 @@ fn six_pins_inside_their_rating_put_vcc_over_its_own() {
     assert!(high_into(120.0) < 0.04);
 }
 
-/// 9 V through 1 kohm into PD2, and -9 V into PD3: an off pin holds what the circuit drives,
-/// with no clamp, so each is outside -0.5 V to VCC + 0.5 V from the operating point on. The
-/// closed form leaves out the solver's gmin, about 9 nV here.
+/// 9 V through 1 kohm into PD2, and -9 V into PD3: PD2 has no clamp to VCC so it holds what the
+/// circuit drives, while PD3's ground diode clamps it near -0.63 V. Both are outside -0.5 V to
+/// VCC + 0.5 V from the operating point on.
 #[test]
 fn a_pin_past_either_rail_is_outside_its_window() {
     let mut netlist = rated();
@@ -300,11 +300,12 @@ fn a_pin_past_either_rail_is_outside_its_window() {
         unreachable!()
     };
     let held = |volts: f64| (volts / 1000.0 + 5.0 / LEAKAGE) / (1.0 / 1000.0 + 2.0 / LEAKAGE);
-    for (window, volts) in [(high, 9.0), (low, -9.0)] {
-        assert_eq!((window.low, window.high), (Some(-0.5), Some(5.5)));
-        assert!((window.peak - held(volts)).abs() < 1e-7, "{}", window.peak);
-        assert_eq!((window.first, window.over_ps), (Time::ZERO, None));
-    }
+    assert_eq!((high.low, high.high), (Some(-0.5), Some(5.5)));
+    assert!((high.peak - held(9.0)).abs() < 1e-7, "{}", high.peak);
+    assert_eq!((high.first, high.over_ps), (Time::ZERO, None));
+    assert_eq!((low.low, low.high), (Some(-0.5), Some(5.5)));
+    assert!((-0.65..-0.60).contains(&low.peak), "{}", low.peak);
+    assert_eq!((low.first, low.over_ps), (Time::ZERO, None));
     let message = serde_json::to_value(&found[0]).unwrap()["message"].clone();
     assert_eq!(
         message,
@@ -388,7 +389,7 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
         serde_json::json!([
             source("vhi", "v5", "gnd", 5.0),
             resistor("rhi", "v5", "gpio4", 1000.0),
-            source("vlo", "vm1", "gnd", -0.6),
+            source("vlo", "vm1", "gnd", -0.8),
             resistor("rlo", "vm1", "gpio5", 1000.0),
         ]),
     );
@@ -416,7 +417,7 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
     assert!((high.peak - 5.0).abs() < 1e-3, "{}", high.peak);
     assert_eq!(low.low, Some(-0.3));
     assert!((low.high.unwrap() - 3.6).abs() < 1e-12, "{:?}", low.high);
-    assert!((low.peak + 0.6).abs() < 1e-3, "{}", low.peak);
+    assert!((-0.65..-0.60).contains(&low.peak), "{}", low.peak);
 
     // Supply above 3.6 V warns on VCC only when GPIOs sit within VCC + 0.3 V.
     part(&mut netlist, "v1")["voltage"]["value"] = 3.8.into();

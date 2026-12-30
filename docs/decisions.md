@@ -246,7 +246,7 @@ Checking a scene and running it are separate.
 ## Supply (Dec 3 2026)
 - A chip that runs firmware whose supply pins reach no source is `warning[scene.no_supply]`, from `orbe check` and every run. It never refuses the scene. The chip does what an unpowered chip does, which is nothing, as on the bench. Its supply pins are the ones its engine model draws from. `orbe check` reports it once the scene has no other finding, since a part or a wire that failed may be its supply.
 - A source is a voltage source or a current source, and it feeds its `p` net. Its `n` does not count.
-- Reach is a walk from the supply pins upstream, the way the supply's current comes. The walk never enters ground and never crosses a chip's pins. The engine leaves out signal-pin protection diodes, so a chip fed only through one stays off.
+- Reach is a walk from the supply pins upstream, the way the supply's current comes. The walk never enters ground and never crosses a chip's pins. The engine leaves out a signal pin's protection diode to the supply, so a chip fed only through one stays off.
 - The message names the chip and its supply pins and says it will not run. The hint lists the scene part's own pins and sockets on the nets that would feed it, nearest first, with a socket's usual cable first.
 
 ## Motors (Dec 8 2026, changed Dec 16 2026)

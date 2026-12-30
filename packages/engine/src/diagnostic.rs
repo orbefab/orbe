@@ -3030,15 +3030,17 @@ pub enum Diagnostic {
     /// is `ratings.rail_margin` below ground. The ceiling is `ratings.rail_margin` above the chip's
     /// own `VCC`, so it follows the supply. `VCC`'s ceiling is `ratings.supply_voltage`, and
     /// `PC6`'s is `ratings.reset_voltage` while it is `RESET`. A pin exactly on the edge is inside.
-    /// The model has no clamp diodes, so a pin outside the window draws no clamp current and its
-    /// voltage is what the circuit drives. A real pin conducts into its clamp there, which is the
-    /// damage the rating guards against.
+    /// Every chip signal pin has a protection diode from its ground (assumed 0.6 V and 1 ohm),
+    /// which holds a pin pulled under ground near -0.6 V; a dip under ground warns once that diode
+    /// has carried 10 nC in one go, or conducts at an operating point, as supply pins do. There is
+    /// no clamp diode to the supply, so a pin above its ceiling draws no clamp current and holds
+    /// what the circuit drives.
     ///
     /// A `bmp280` checks Table 3 the same way, and a `bme280` the same windows from its Table 5.
     /// `VDD` and `VDDIO` warn below -0.3 V or above 4.25 V over `GND`. `CSB`, `SDI`, `SCK` and
     /// `SDO` warn below -0.3 V or above `VDDIO` + 0.3 V. A pin exactly on the edge is inside. The
-    /// part keeps answering past either edge. The model has no clamp diodes, so a pin outside the
-    /// window draws no clamp current.
+    /// part keeps answering past either edge. There is no clamp diode to the supply, so a pin above
+    /// its ceiling draws no clamp current.
     ///
     /// A `qmi8658` checks its sheet's Table 5 the same way. `VDD` and `VDDIO` warn below -0.3 V or
     /// above 3.6 V over `GND`, and every other pin below -0.3 V or above `VDDIO` + 0.3 V.
@@ -3054,17 +3056,17 @@ pub enum Diagnostic {
     /// An `hc595` checks `SER`, `SRCLK`, `RCLK`, `SRCLR` and `OE` against `ratings.input_margin`,
     /// and `QA` to `QH` and `QHp` against `ratings.output_margin`. The floor is that margin below
     /// the chip's ground and the ceiling is that margin above its `VCC`. A pin exactly on the edge
-    /// is inside, and the part keeps shifting. The model has no clamp diode, so a pin outside the
-    /// window draws no clamp current. Section 6.1 of SCLS041J limits that current, IIK on an input
-    /// and IOK on an output, to ±20 mA.
+    /// is inside, and the part keeps shifting. There is no clamp diode to the supply, so a pin
+    /// above its ceiling draws no clamp current. Section 6.1 of SCLS041J limits that current, IIK
+    /// on an input and IOK on an output, to ±20 mA.
     ///
     /// An `ahct125` checks every pin but `GND`. The floor is `ratings.rail_margin` below the
     /// chip's ground. `VCC`'s ceiling is `ratings.supply_voltage`, each `An` and `OEn`'s is
     /// `ratings.input_voltage` over ground whatever `VCC` is, so a 5 V input on an unpowered part
     /// is inside, and each `Yn`'s is `ratings.rail_margin` above `VCC`. A pin exactly on the edge
-    /// is inside, and the part keeps buffering. The model has no clamp diode, so a pin outside the
-    /// window draws no clamp current. Section 5.1 of SCLS264R limits that current, IIK below
-    /// ground on an input and IOK on an output, to 20 mA.
+    /// is inside, and the part keeps buffering. There is no clamp diode to the supply, so a pin
+    /// above its ceiling draws no clamp current. Section 5.1 of SCLS264R limits that current, IIK
+    /// below ground on an input and IOK on an output, to 20 mA.
     ///
     /// A `linear_regulator`'s `ratings.input_voltage` is the ceiling on `#<part>.pin.in` over its
     /// `gnd`, and an op-amp's `ratings.supply_voltage` the ceiling on `#<part>.pin.vcc`, as
@@ -3227,8 +3229,10 @@ pub enum Diagnostic {
     /// dip without harm, such as the one a transistor's own charge gives a module's supply as it
     /// switches off. So a reversal warns once that diode has carried 10 nC in one go, or conducts at
     /// an operating point, the one a run starts from too. No sheet of a catalog part gives the
-    /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. An `hc_sr501` has the series diode,
-    /// and its supply warns once it is more than 2.5 V under its ground, a figure orbe assumes too.
+    /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. A module with no chip counts the
+    /// charge that comes back out of its supply pin against the same 10 nC, or warns at an
+    /// operating point. An `hc_sr501` has the series diode, and its supply warns once it is more
+    /// than 2.5 V under its ground, a figure orbe assumes too.
     ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
     /// warning stands for the rest. It covers the other supply pins of the same chip and of the
