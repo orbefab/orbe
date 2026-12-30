@@ -167,10 +167,48 @@ fn microsd_module_cards_name_inner_card_reads_and_live_param() {
         );
         let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
         assert_eq!(code, 0, "{id}: {stderr}");
-        let refs = card_json(&stdout)["reads"]["refs"].as_array().unwrap().clone();
+        let refs = card_json(&stdout)["reads"]["refs"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert_eq!(refs[0], "@<name>.card", "{id}: {refs:?}");
         assert_eq!(refs[1], "@<name>.card.inserted", "{id}: {refs:?}");
     }
+}
+
+/// The 5 V microSD modules set `buffer` on their inner `microsd-card`, which raises its
+/// `input_voltage` rating to 6.5 V (SN74LVC125A); `orbe part` shows that override, while the
+/// 3.3 V module leaves `input_voltage` unrated.
+#[test]
+fn five_volt_microsd_modules_show_the_input_voltage_rating_their_buffer_sets() {
+    for id in ["microsd-module-5v", "microsd-module-5v-shared-bus"] {
+        let (code, stdout, stderr) = orbe(&["part", id, "--sources"]);
+        assert_eq!(code, 0, "{id}: {stderr}");
+        assert!(
+            stdout.contains("    input_voltage  6.5 V\n"),
+            "{id}:\n{stdout}"
+        );
+        assert!(stdout.contains("TI SN74LVC125A"), "{id}:\n{stdout}");
+        let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+        assert_eq!(code, 0, "{id}: {stderr}");
+        let data = card_json(&stdout);
+        let card_entry = data["child_ratings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "microsd-card")
+            .unwrap();
+        let ratings = card_entry["ratings"].as_array().unwrap();
+        assert!(
+            ratings
+                .iter()
+                .any(|r| r["name"] == "input_voltage" && r["value"] == 6.5),
+            "{id}: {ratings:?}"
+        );
+    }
+    let (code, stdout, stderr) = orbe(&["part", "microsd-module-3v3"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("  input_voltage  unrated\n"), "{stdout}");
 }
 
 #[test]
