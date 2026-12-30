@@ -3043,8 +3043,8 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                     out.push(
                         Code::Param,
                         unit.span,
-                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, m/s, g, deg, deg/s, date and 1",
-                        "use one of ohm, F, H, V, A, s, Hz, W, m, m/s, g, deg, deg/s, date or 1".into(),
+                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, kg, m/s, g, deg, deg/s, date and 1",
+                        "use one of ohm, F, H, V, A, s, Hz, W, m, kg, m/s, g, deg, deg/s, date or 1".into(),
                     );
                     continue;
                 };

@@ -223,6 +223,23 @@ fn files_come_out_and_the_card_goes_out_and_in() {
     assert!(shown.contains("out, 2 files"), "{shown}");
     run(&["set", "@sd.card", "in"]).ok();
     until("saved 7,");
+
+    let wrong_get = run(&["get", "@sd"]);
+    assert_ne!(wrong_get.code, 0);
+    assert!(
+        wrong_get.stdout.contains("`@sd.card` (its files)")
+            && wrong_get.stdout.contains("`@sd.card.inserted`"),
+        "{}",
+        wrong_get.stdout
+    );
+    let wrong_set = run(&["set", "@sd", "out"]);
+    assert_ne!(wrong_set.code, 0);
+    assert!(
+        wrong_set.stdout.contains("`@sd.card.inserted`")
+            && wrong_set.stdout.contains("`set @sd.card out`"),
+        "{}",
+        wrong_set.stdout
+    );
     run(&["close"]).ok();
 }
 

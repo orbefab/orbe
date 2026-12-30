@@ -100,7 +100,7 @@ pub(crate) fn at_pins(circuit: &Circuit, id: PartId) -> Vec<(&'static str, Optio
     let (model, nets, names) = (&part.model, part.model.pins(), part.model.pin_names());
     let contacts = match model.conduction() {
         Conduction::Contacts(pairs) => pairs,
-        _ if matches!(model, Model::Potentiometer(_)) => model.dc_paths(),
+        _ if matches!(model, Model::Potentiometer(_) | Model::LoadCell(_)) => model.dc_paths(),
         _ => &[],
     };
     // Between two pins on one net a contact or a resistor passes nothing.

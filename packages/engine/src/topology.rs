@@ -343,6 +343,17 @@ impl Ways {
                         one(out, from, 0.0);
                     }
                 }
+                Model::Chip(Chip::Hx711(_)) => {
+                    let (out, from) = crate::device::hx711::FEEDS;
+                    one(out, from, 0.0);
+                }
+                // Its arms are far too large to bring a part its supply.
+                Model::LoadCell(cell) => {
+                    let ohm = cell.resistance.si.get();
+                    for &(a, b) in part.model.dc_paths() {
+                        both(a, b, ohm);
+                    }
+                }
                 Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
             }
         }

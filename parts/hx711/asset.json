@@ -1,0 +1,44 @@
+{
+  "part": "hx711",
+  "source": {
+    "script": "model.py",
+    "sha256": "0fabb0fbae160caa969b99539741febe79e1e7245a4a9ce65648ba29181b6430",
+    "bytes": 1260
+  },
+  "files": {
+    "hx711.glb": {
+      "sha256": "f3b73097e5909a35d2e79322443fe1cd5313a9ce216caba668b109ef33c95623",
+      "bytes": 32068
+    },
+    "hx711.anchors.json": {
+      "sha256": "59f70ad5699788401be126e3c251b4f5e72dd9b44ac7a2411f9601cfdf6adafc",
+      "bytes": 1928
+    }
+  },
+  "box": {
+    "min": [-4.95, -3, 0],
+    "max": [4.95, 3, 1.62]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 16,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.2
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 19,
+      "primitives_out": 4
+    }
+  }
+}

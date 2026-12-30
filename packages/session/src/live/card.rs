@@ -85,15 +85,19 @@ impl Open {
 
     /// The card `r` names: its label and its engine name.
     pub(super) fn card_target(&self, r: &Ref) -> Result<(String, String), Error> {
-        if let Target::Part(path) = self.resolve(r)?
-            && let Some(engine) = engine(&self.refs.parts[&path])
-        {
-            return Ok((path, engine.to_string()));
+        let mut hint = "name the card, such as `@sd.card` of the module `sd`".to_string();
+        if let Target::Part(path) = self.resolve(r)? {
+            if let Some(engine) = engine(&self.refs.parts[&path]) {
+                return Ok((path, engine.to_string()));
+            }
+            if let Some(card) = crate::target::inner_cards(&self.refs, &path).first() {
+                hint = format!("name the card inside `{path}`, such as `@{path}.{card}`");
+            }
         }
         Err(Error::new(
             Code::NoReading,
             format!("{r} is not an SD card"),
-            "name the card, such as `@sd.card` of the module `sd`",
+            hint,
         ))
     }
 

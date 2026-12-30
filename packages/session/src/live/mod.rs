@@ -222,36 +222,12 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 /// can take 70 ms and its button's bounce to see a change.
 pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
-/// A rating over now and the same rating's window warning are two keys, so a step lists the
-/// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
-/// something else then does. Each kind of crash of a chip is its own, and each start of a screen
-/// without its glass's settings.
-type Key = (
-    &'static str,
-    Vec<EngineRef>,
-    bool,
-    bool,
-    bool,
-    bool,
-    bool,
-    Option<&'static str>,
-    Option<u32>,
-);
+/// What tells two engine diagnostics apart while a session steps, from one place in the engine
+/// so every variant's distinguishing fields stay in sync.
+type Key = orbe_engine::diagnostic::Key;
 
 fn key(d: &EngineDiagnostic) -> Key {
-    (
-        d.code(),
-        d.refs(),
-        d.over_now(),
-        d.peak(),
-        d.input_range(),
-        d.operating_supply(),
-        d.pulled_up(),
-        d.crash(),
-        d.start(),
-    )
+    d.key()
 }
 
 impl Live {
@@ -1882,13 +1858,23 @@ impl Open {
             Target::Param { path, param, spec } => (path, param, spec),
             Target::Part(path) => {
                 let live = live_params(&self.refs.parts[&path]);
+                let hint = if let Some(param) = live.first() {
+                    format!("name the param, such as `{r}.{param}`")
+                } else {
+                    let inner = crate::target::inner_live_params(&self.refs, &path);
+                    let cards = crate::target::inner_cards(&self.refs, &path);
+                    match (inner.first(), cards.first()) {
+                        (Some(param), Some(card)) => format!(
+                            "name the param, such as `{r}.{param}`, or `set {r}.{card} out` / `in`"
+                        ),
+                        (Some(param), None) => format!("name the param, such as `{r}.{param}`"),
+                        (None, _) => format!("`{path}` has no live param"),
+                    }
+                };
                 return Err(Error::new(
                     code,
                     format!("{r} is a part, not one of its params"),
-                    match live.first() {
-                        Some(param) => format!("name the param, such as `{r}.{param}`"),
-                        None => format!("`{path}` has no live param"),
-                    },
+                    hint,
                 ));
             }
             _ => {
@@ -2131,18 +2117,30 @@ impl Open {
                             Some(hole) if self.holed(&path) => {
                                 format!("read one of its holes, such as `{path}.{hole}`")
                             }
-                            _ => format!(
-                                "read one of its {}",
-                                names(
+                            _ => {
+                                let mut lead: Vec<String> =
+                                    crate::target::inner_cards(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|card| format!("`@{path}.{card}` (its files)"))
+                                        .collect();
+                                lead.extend(
+                                    crate::target::inner_live_params(&self.refs, &path)
+                                        .into_iter()
+                                        .map(|param| format!("`@{path}.{param}`")),
+                                );
+                                let offered = names(
                                     Some(&self.refs),
                                     &path,
                                     &self.refs.parts[&path],
                                     &[],
-                                    &|engine| {
-                                        self.reports.get(engine).cloned().unwrap_or_default()
-                                    },
-                                )
-                            ),
+                                    &|engine| self.reports.get(engine).cloned().unwrap_or_default(),
+                                );
+                                if lead.is_empty() {
+                                    format!("read one of its {offered}")
+                                } else {
+                                    format!("read {}, or one of its {offered}", lead.join(", "))
+                                }
+                            }
                         },
                     )
                 })?;
