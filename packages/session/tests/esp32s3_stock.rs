@@ -815,42 +815,21 @@ fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Into 1 nF the pad falls a nanosecond slower than it rises, which takes the sketch's 400 ns
-/// high past the longest a pixel reads as a 0. So the sketch runs on and each pixel it sends
-/// colours to warns, as on an ESP32.
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_with_a_capacitor_on_its_data_line_runs_on_and_warns() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    run(
-        &mut live,
-        project.path(),
-        r#"step --until serial contains "first""#,
-    );
-    let snapshot = Command::parse("snapshot", project.path()).unwrap().unwrap();
-    let text = live.run(&snapshot).text();
-    assert!(!text.contains("error["), "{text}");
-    assert!(
-        text.contains("warning[chip.protocol] stick.px1") && text.contains("broke rule bit"),
-        "{text}"
-    );
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
+        );
+    }
 }
 
 #[test]
@@ -945,6 +924,49 @@ fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
     // reaches the sketch. What Serial2 then sends has no pin to go out on.
     assert_eq!(sent("UART2"), "K");
     assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
+}
+
+/// The same sketch on a classic ESP32. Its ports show the same bytes, apart from where in a line each
+/// chip's `end()` comes.
+#[test]
+fn a_classic_esp32_s_serial1_shows_only_the_bytes_a_pin_sent_whole() {
+    let project = project("esp32s3-stock-serial1");
+    let path = project.path();
+    let scene = fs::read_to_string(path.join("scene.jsonc")).unwrap();
+    let scene = scene
+        .replace(
+            "esp32s3-devkitc-1\",",
+            "esp32-devkitc-v4\", \"bootloader\": \"bootloader.bin\",",
+        )
+        .replace("board.j2", "board.j1");
+    fs::write(path.join("scene.jsonc"), scene).unwrap();
+    let built = repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    for file in ["bootloader.bin", "partitions.bin"] {
+        fs::copy(built.join(file), path.join(file)).unwrap();
+    }
+    let fixture = repo().join("packages/scene/tests/fixtures/esp32s3-stock-serial1");
+    let app = orbe_scratch::program(&fixture.join("esp32.bin"));
+    fs::write(path.join("app.bin"), app).unwrap();
+    let mut live = Live::new("t", Files::disk());
+    run(&mut live, path, "open");
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.map(|port| port.text.replace("\r", ""))
+    };
+    assert_eq!(
+        sent("UART1").unwrap(),
+        "a lia lia line at 38400\na linthe last line\n|U|"
+    );
+    assert_eq!(sent("UART2"), None, "a port with no TX pin");
+    assert!(
+        sent("UART0")
+            .unwrap()
+            .ends_with("ended\n1 byte waits\ndone")
+    );
 }
 
 /// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as

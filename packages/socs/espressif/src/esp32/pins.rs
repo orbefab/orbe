@@ -542,6 +542,12 @@ impl Pins {
         self.routes[usize::from(signal)]
     }
 
+    /// Whether a pad puts out peripheral output `signal`. One that is held or that the RTC has does
+    /// not.
+    pub(crate) fn carried(&self, signal: u8) -> bool {
+        pads(self.route(signal)).any(|pad| self.output(pad).is_some())
+    }
+
     /// Takes the peripheral output `pad` is given to, whether its output is on or not.
     fn take_source(&mut self, pad: usize) {
         let modeled = |signal: u32| {

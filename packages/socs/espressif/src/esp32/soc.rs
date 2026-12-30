@@ -372,7 +372,8 @@ impl Soc {
     /// and they take its levels at theirs.
     fn route(&mut self, now: Tick) {
         let parts = now.max(self.parts);
-        for (uart, signal) in self.uarts.iter().zip(UART_SIGNALS) {
+        for (uart, signal) in self.uarts.iter_mut().zip(UART_SIGNALS) {
+            uart.carry(parts, self.pins.carried(signal));
             self.pins.set_signal(signal, uart.txd());
         }
         for (index, uart) in self.uarts.iter_mut().enumerate() {
@@ -500,8 +501,8 @@ impl Soc {
 
     /// Has the SPI transfers whose clock is on a pad of `clocks` told whole. `frames` has the pads
     /// that hold a CS or a reset of a part they go to.
-    pub(crate) fn tell_transfers(&mut self, clocks: u64, frames: u64) {
-        self.buses.whole = [clocks, frames];
+    pub(crate) fn tell_transfers(&mut self, whole: [u64; 3]) {
+        self.buses.whole = whole;
         self.watch(self.latest);
     }
 

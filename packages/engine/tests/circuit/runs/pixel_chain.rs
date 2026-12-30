@@ -298,7 +298,7 @@ fn train(random: &mut Random, bits: u64, odd: u64) -> Vec<(bool, u64)> {
         let mut low = 1_250_000 - high;
         if random.below(odd) == 0 {
             high = random.one_of(&[
-                219_999, 220_000, 400_000, 400_001, 579_999, 580_000, 1_000_000, 1_000_001, LONG,
+                149_999, 150_000, 430_000, 430_001, 579_999, 580_000, 1_000_000, 1_000_001, LONG,
             ]);
         }
         if random.below(odd) == 0 {
