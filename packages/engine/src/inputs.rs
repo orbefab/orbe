@@ -294,6 +294,7 @@ impl Drivers {
                     | Chip::Qmi8658(_)
                     | Chip::Axp2101(_)
                     | Chip::Ds3231(_)
+                    | Chip::Hx711(_)
                     | Chip::Hc595(_)
                     | Chip::Ahct125(_)
                     | Chip::HcSr04(_)

@@ -1878,6 +1878,18 @@ impl Ratings {
                         ));
                     }
                 }
+                Model::LoadCell(cell) => {
+                    if let Some(max) = &cell.max_voltage {
+                        let limit = max.si.get();
+                        let ground = columns.net(cell.pins[1]);
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(cell.pins[0]), ground, ground],
+                            Some(limit),
+                            Some(Ceiling::Fixed(limit)),
+                        ));
+                    }
+                }
                 Model::Switch(switch) => {
                     if let Some(max) = &switch.max_voltage {
                         let limit = max.si.get();

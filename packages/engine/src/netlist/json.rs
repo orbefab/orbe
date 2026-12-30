@@ -221,6 +221,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             WirePart::SdCard(card) => card.blob_names(),
             WirePart::Resistor(_)
             | WirePart::Potentiometer(_)
+            | WirePart::LoadCell(_)
             | WirePart::VoltageSource(_)
             | WirePart::CurrentSource(_)
             | WirePart::Diode(_)
@@ -262,6 +263,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Qmi8658(_)
             | WirePart::Axp2101(_)
             | WirePart::Ds3231(_)
+            | WirePart::Hx711(_)
             | WirePart::Ws2812(_)
             | WirePart::PulsesReplay(_)
             | WirePart::Hc595(_)

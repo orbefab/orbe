@@ -627,10 +627,16 @@ pub enum ProtocolRule {
     /// A motion sensor's register was written before its start-up was over, and the write was
     /// dropped.
     InitWrite,
+    /// An HX711 was clocked with no reading ready, or past the 27 pulses of a read.
+    ReadEarly,
+    /// A read of an HX711 stopped before its 25th pulse.
+    ReadShort,
+    /// An input of an HX711 was outside the voltages it can measure at.
+    CommonMode,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 24] = [
+    pub(crate) const ALL: [ProtocolRule; 27] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -655,6 +661,9 @@ impl ProtocolRule {
         ProtocolRule::MisoHeld,
         ProtocolRule::CsInTransfer,
         ProtocolRule::InitWrite,
+        ProtocolRule::ReadEarly,
+        ProtocolRule::ReadShort,
+        ProtocolRule::CommonMode,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -687,6 +696,9 @@ impl ProtocolRule {
             ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::CsInTransfer => "cs_in_transfer",
             ProtocolRule::InitWrite => "init_write",
+            ProtocolRule::ReadEarly => "read_early",
+            ProtocolRule::ReadShort => "read_short",
+            ProtocolRule::CommonMode => "common_mode",
             ProtocolRule::Timing => "timing",
             ProtocolRule::Bus => "bus",
         }
@@ -1488,6 +1500,9 @@ pub enum Diagnostic {
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
     /// | `cs_in_transfer` | The `CS` of an `st77916`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
+    /// | `read_early` | An `hx711` was clocked for 24 pulses with no reading ready, or got a 28th pulse in one read. The bits are high and no reading. |
+    /// | `read_short` | An `hx711` got 1 to 24 pulses and then none for a whole conversion time. It drops the rest and starts again with its next reading. |
+    /// | `common_mode` | An `hx711` converted with an input of the channel it reads under 1.2 V over `AGND` or over 1.3 V under `AVDD`, the sheet's common mode range. The reading is still the volts between the two inputs. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -4997,6 +5012,31 @@ impl Diagnostic {
                 format!(
                     "{} {what} at {}, the first time",
                     namer(part),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule:
+                    rule
+                    @ (ProtocolRule::ReadEarly | ProtocolRule::ReadShort | ProtocolRule::CommonMode),
+            } => {
+                let what = match rule {
+                    ProtocolRule::ReadEarly => {
+                        "was clocked while it had no reading ready, so the sketch read bits that are no reading. Wait until its data pin goes low before each read"
+                    }
+                    ProtocolRule::ReadShort => {
+                        "got fewer than 25 clock pulses for a reading, so its data pin never went back high. Send 25 pulses, or 26 or 27 for another gain"
+                    }
+                    _ => {
+                        "converted with an input outside the voltages it can measure at, 1.2 V over its ground to 1.3 V under its analog supply, so the reading means nothing. A wire of the load cell is loose or on the wrong pin"
+                    }
+                };
+                format!(
+                    "{} {what}, breaking rule {} at {}, the first time",
+                    namer(part),
+                    rule_text(rule),
                     time(at.as_ps())
                 )
             }
