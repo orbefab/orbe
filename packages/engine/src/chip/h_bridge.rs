@@ -898,7 +898,7 @@ impl Kind for HBridge {
     }
     fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let state = state(probe);
-        let mut update = Update::default();
+        let (mut limited, mut worst) = (false, 0.0f64);
         for (k, ends) in HBridge::ENDS.iter().enumerate() {
             let [from, to] = ends.map(|pin| probe.v(self.pins[pin]));
             let volts = from - to;
@@ -907,10 +907,16 @@ impl Kind for HBridge {
                 let line = self.line(k, state.on[k], at);
                 line.siemens * volts + line.amps
             };
-            update.limited |= !self.holds(k, state.on[k], prior[k], volts);
-            update.mismatch = update.mismatch.max(mismatch(amps(prior[k]), amps(volts)));
+            limited |= !self.holds(k, state.on[k], prior[k], volts);
+            worst = worst.max(mismatch(amps(prior[k]), amps(volts)));
         }
-        update
+        Update::whole(limited, worst)
+    }
+    fn linearise(&self, probe: &Probe<'_>, _prior: &[f64], next: &mut [f64]) {
+        for (k, ends) in HBridge::ENDS.iter().enumerate() {
+            let [from, to] = ends.map(|pin| probe.v(self.pins[pin]));
+            next[k] = from - to;
+        }
     }
     /// A stage off its knee stamps the same line wherever it is.
     fn stamp_settled(

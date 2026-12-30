@@ -12,6 +12,7 @@
 #   site    the site build and its suites
 #   home    the home page's build and its browser tests
 #   speed   the Block speed check
+#   cad     the part model helper tests in `packages/cad/tests`
 # With two commits, the diff is the changes <head> made since the merge base of the two
 # commits; an empty diff prints every name false. With --worktree, it compares committed,
 # staged, unstaged and untracked files against the merge base of <base> and HEAD; an empty diff
@@ -29,7 +30,7 @@
 # Sourced, it only defines NAMES and the functions below, which is how scripts/ci-scope.test.sh
 # asks about one path at a time.
 
-NAMES=(rust engine wasm viewer site home speed)
+NAMES=(rust engine wasm viewer site home speed cad)
 
 under() {
   local path=$1 prefix=$2
@@ -186,6 +187,23 @@ free_speed() {
   local path=$1
   none "$path" || site_own "$path" || home_own "$path" || web_only "$path" || node_packages "$path" || contributor_skills "$path" && return 0
   under "$path" docs || under "$path" packages/viewer
+}
+
+# Files the part model helper tests in packages/cad/tests never read. They read packages/cad
+# and the parts/*/model.py modules they import.
+free_cad() {
+  local path=$1
+  under "$path" packages/cad && return 1
+  [[ $path == parts/*/model.py ]] && return 1
+  case $path in
+    playwright.config.ts | knip.jsonc | ruff.toml) return 0 ;;
+  esac
+  none "$path" || site_own "$path" || home_own "$path" || node_packages "$path" || contributor_skills "$path" && return 0
+  local folder
+  for folder in apps blocks docs e2e packages parts scripts skills; do
+    under "$path" "$folder" && return 0
+  done
+  return 1
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
