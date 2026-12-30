@@ -56,10 +56,12 @@ pub struct Seen {
     /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
     #[serde(default)]
     pub unwired: Vec<String>,
-    /// Each supply or ground the wiring leaves in doubt, and each open line of an I2C part, as its
-    /// pin and what `orbe check` says.
+    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe check` says.
     #[serde(default)]
     pub doubts: Vec<(Vec<String>, String)>,
+    /// Each open line of an I2C part, the same way.
+    #[serde(default)]
+    pub open_lines: Vec<(Vec<String>, String)>,
 }
 
 /// What one of the scene's LEDs saw over a run.
@@ -92,7 +94,7 @@ pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
 /// cause.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fact {
-    /// `led_reversed`, `pin_unwired` or `power_doubt`, which an I2C part with one line open has too.
+    /// `led_reversed`, `pin_unwired`, `power_doubt` or `line_open`.
     pub kind: &'static str,
     pub refs: Vec<String>,
     pub message: String,
@@ -100,7 +102,7 @@ pub struct Fact {
 
 /// The facts of every run of one scene: each LED that no run lit and that only ever saw
 /// reverse voltage, then the board pins the sketch drove with nothing wired to them, then each
-/// supply or ground the wiring leaves in doubt.
+/// supply or ground the wiring leaves in doubt, then each open line of an I2C part.
 pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
     let mut found = Vec::new();
     let mut names: Vec<&str> = Vec::new();
@@ -140,11 +142,13 @@ pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
         });
     }
     let mut told: Vec<&str> = Vec::new();
-    for (refs, message) in runs.iter().flat_map(|seen| &seen.doubts) {
+    let doubts = (runs.iter().flat_map(|seen| &seen.doubts)).map(|doubt| ("power_doubt", doubt));
+    let lines = (runs.iter().flat_map(|seen| &seen.open_lines)).map(|line| ("line_open", line));
+    for (kind, (refs, message)) in doubts.chain(lines) {
         if !told.contains(&message.as_str()) {
             told.push(message);
             found.push(Fact {
-                kind: "power_doubt",
+                kind,
                 refs: refs.clone(),
                 message: message.clone(),
             });

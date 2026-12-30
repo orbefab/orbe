@@ -660,6 +660,17 @@ fn an_i2c_part_with_one_line_open_is_a_seen_line_and_a_lint() {
         let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         let line = format!("warning[scene.unconnected]: {want}\n");
         assert!(lint.stdout.contains(&line), "{want}: {}", lint.stdout);
+        let record = orbe(dir.path(), &["test", "--json"]).json();
+        let facts = record["data"]["verdicts"][0]["facts"].as_array().unwrap();
+        let fact = facts.iter().find(|fact| fact["message"] == want).unwrap();
+        assert_eq!(fact["kind"], "line_open", "{fact}");
+    }
+    // A sensor wired for SPI, its chip select on a pin or on ground, has no I2C line to miss. One
+    // with it on its supply runs on I2C.
+    for (select, spi) in [("nano.D10", true), ("nano.GND", true), ("nano.3V3", false)] {
+        let wired = open(&format!(r#"["nano.D13", "u.SCL"], ["{select}", "u.CSB"]"#));
+        let told = seen(&wired).iter().any(|fact| fact.contains("I2C"));
+        assert_eq!(told, !spi, "{select}");
     }
     let whole = open(r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#);
     assert!(!seen(&whole).iter().any(|fact| fact.contains("I2C")));

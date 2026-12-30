@@ -114,7 +114,7 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 
 /// A second target with one line on the bus and pull-ups alone on its other hears nothing, so the
 /// bus arms past it, whichever line that is. A part that can move its other line keeps the edges,
-/// and so does a line no pull-up holds.
+/// and so does a line no pull-up holds, or a part with a resistor in its ground or its supply.
 #[test]
 fn a_target_with_one_line_open_leaves_the_bus_armed() {
     for (line, pin) in [("pc5", "SCL"), ("pc4", "SDA")] {
@@ -129,9 +129,18 @@ fn a_target_with_one_line_open_leaves_the_bus_armed() {
             "{pin}"
         );
         assert!(
-            !armed(&bus(2200.0, &[open.clone(), pulled, moves])),
+            !armed(&bus(2200.0, &[open.clone(), pulled.clone(), moves])),
             "{pin}"
         );
+        for (rail, power) in [("gnd", "GND"), ("vcc", "VCC")] {
+            let lifted = open.replace(
+                &format!("\"{power}\": \"{rail}\""),
+                &format!("\"{power}\": \"vp\""),
+            );
+            let feed = resistor("rfeed", "vp", rail, 100.0);
+            let parts = [lifted, pulled.clone(), feed];
+            assert!(!armed(&bus(2200.0, &parts)), "{pin} {power}");
+        }
         assert!(!armed(&bus(2200.0, &[open])), "{pin}");
     }
 }

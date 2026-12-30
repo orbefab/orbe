@@ -233,14 +233,14 @@ impl<'p> Circuit<'p> {
     }
 
     /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware. What
-    /// [`doubtful_power`] and [`half_wired_i2c`] find goes to `doubts`.
+    /// [`doubtful_power`] finds goes to `doubts`, and what [`half_wired_i2c`] finds to `open_lines`.
     pub(super) fn judged_lint(
         &mut self,
         nets: &BTreeMap<usize, String>,
         engine: &Netlist,
         apart: Option<(&BTreeMap<usize, String>, &Netlist)>,
         out: &mut Findings,
-        doubts: &mut Findings,
+        [doubts, open_lines]: [&mut Findings; 2],
     ) {
         let (root, wired, tops) = self.lint_base();
         let scope = Scope {
@@ -263,7 +263,7 @@ impl<'p> Circuit<'p> {
             rule(&scope, out);
         }
         doubtful_power(&scope, doubts);
-        half_wired_i2c(&scope, doubts);
+        half_wired_i2c(&scope, open_lines);
         if scope.without_firmware.is_empty() {
             for rule in JUDGED_CHIP_RULES {
                 rule(&scope, out);

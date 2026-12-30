@@ -335,9 +335,11 @@ pub struct Netlist {
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
     /// The `scene.unconnected` warnings the lint alone gives about a supply or a ground, as
-    /// the wiring does not settle them, and about one open line of an I2C bus. A test states each
-    /// as a fact.
+    /// the wiring does not settle them. A test states each as a fact.
     pub doubts: Vec<crate::Diagnostic>,
+    /// The `scene.unconnected` warnings the lint alone gives about an I2C part with one line open.
+    /// A test states each as a fact.
+    pub open_lines: Vec<crate::Diagnostic>,
     /// The `scene.two_supplies` errors, which stop a run and nothing else.
     pub(crate) two_supplies: Vec<crate::Diagnostic>,
     /// Each world quantity a part's model reads that the scene does not set, in table order.
@@ -459,14 +461,22 @@ pub(crate) fn compile(
         if supply {
             circuit.check_supply(&nets, &engine, warnings);
         }
-        let mut doubts = Findings::default();
+        let [mut doubts, mut open_lines] = [Findings::default(), Findings::default()];
         let apart = apart.as_ref().map(|engine| (&named, engine));
-        circuit.judged_lint(&nets, &engine, apart, warnings, &mut doubts);
+        circuit.judged_lint(
+            &nets,
+            &engine,
+            apart,
+            warnings,
+            [&mut doubts, &mut open_lines],
+        );
         if let Some(lint) = lint {
             circuit.lint(&nets, &engine, lint);
             lint.extend_from(&doubts.copied_since(0));
+            lint.extend_from(&open_lines.copied_since(0));
         }
         netlist.doubts = doubts.into_diagnostics(&project.sources);
+        netlist.open_lines = open_lines.into_diagnostics(&project.sources);
     }
     Some(netlist)
 }
@@ -2384,6 +2394,7 @@ impl<'p> Circuit<'p> {
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
             doubts: Vec::new(),
+            open_lines: Vec::new(),
             two_supplies: two_supplies.into_diagnostics(&self.project.sources),
             made_up,
             seats,

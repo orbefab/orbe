@@ -10,7 +10,8 @@
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
 //!   line has a pull-up, and every pull-up on it goes to a fixed rail other than ground.
 //!   A target with only one of its pins on the bus may be there too, while pull-ups alone hold its
-//!   other line. It hears no START or no clock, so it takes no record and answers nothing.
+//!   other line, its ground is the scene's own and its supplies are fixed rails. It hears no START
+//!   or no clock, so it takes no record and answers nothing.
 //! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
 //!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
 //!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
@@ -92,10 +93,10 @@ use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
-use crate::chip::{Kind, kind};
+use crate::chip::{Active, Kind, kind};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
-use crate::ratings::Ceiling;
+use crate::ratings::{Ceiling, power_pins};
 use crate::topology::{firmware_supply, scene_part};
 use crate::watch::{Signal, Watch};
 
@@ -443,16 +444,27 @@ type Target = (usize, PartId, [usize; 2]);
 /// The targets with one pin on its line of the bus `nets`, `[scl, sda]`, and the other on a line
 /// that only pull-ups hold, as when its wire is missing. Without `SDA` it hears no START, and
 /// without `SCL` no clock, so it never answers. It loads its line, and drives nothing.
+///
+/// Its ground is the scene's own and its supplies are fixed rails. Its ratings read the line
+/// against those two, and on a records line no low shows. Behind a switch, a diode or a resistor in
+/// its ground it rises with the line, and each low is under its ground.
 fn deaf(netlist: &Netlist, lines: &NetLines, actives: &[Chip], nets: [NetId; 2]) -> Vec<Target> {
+    let powered = |part: PartId| {
+        power_pins(&netlist.part(part).model).is_some_and(|power| {
+            let mut supplies = power.supplies.iter();
+            power.ground == NetId::GROUND
+                && supplies.all(|&(_, vcc, gnd)| gnd == NetId::GROUND && lines.fixed(vcc))
+        })
+    };
     let targets = (actives.iter().enumerate())
         .filter_map(|(j, chip)| Some((j, chip.part?, chip.takes.i2c?)))
-        .filter(|(_, _, take)| {
+        .filter(|(_, part, take)| {
             let own = [take.scl, take.sda];
             let held = |lane: usize| {
                 let pull_ups = pull_ups_alone(netlist, lines, actives, own[lane], lane);
                 pull_ups.is_some_and(|count| count > 0)
             };
-            (0..2).any(|lane| own[lane] == nets[lane] && held(1 - lane))
+            powered(*part) && (0..2).any(|lane| own[lane] == nets[lane] && held(1 - lane))
         });
     targets
         .map(|(j, part, take)| (j, part, take.pins))
@@ -486,10 +498,12 @@ fn pull_ups_alone(
 
 /// Each part of the scene with an I2C target that has one line on a pin of a chip that runs
 /// firmware, and the net of its other line, which reaches nothing but pull-ups and other targets.
-/// Such a target never answers.
+/// Such a target never answers. A BMP280 or BME280 whose `CSB` is on ground or on such a chip's pin
+/// is wired for SPI, and is left out.
 pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<(String, NetId)> {
     let mut chips = Vec::new();
     let mut masters = Vec::new();
+    let mut selects = Vec::new();
     for (id, part) in netlist.parts() {
         let Model::Chip(chip) = &part.model else {
             continue;
@@ -497,16 +511,24 @@ pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<(String, NetId)> {
         if firmware_supply(chip).is_some() {
             masters.extend(part.model.pins());
         } else if let Kind::Active(kind) = kind(chip) {
+            if let Active::Bmp280(dev) | Active::Bme280(dev) = kind {
+                selects.push((id, dev.chip_select()));
+            }
             chips.push(crate::active::chip(id, kind, false, netlist));
         }
     }
     take_i2c(netlist, &mut chips);
     let lines = NetLines::new(netlist);
+    let on_board = |net: NetId| masters.iter().any(|&pin| lines.same(pin, net));
     let mut open = BTreeSet::new();
     for (part, take) in (chips.iter()).filter_map(|chip| Some((chip.part?, chip.takes.i2c?))) {
+        let mut select = selects.iter().filter(|(id, _)| *id == part);
+        if select.any(|&(_, net)| net == NetId::GROUND || on_board(net)) {
+            continue;
+        }
         let own = [take.scl, take.sda];
         for (lane, net) in own.into_iter().enumerate() {
-            if masters.iter().any(|&pin| lines.same(pin, own[1 - lane]))
+            if on_board(own[1 - lane])
                 && pull_ups_alone(netlist, &lines, &chips, net, lane).is_some()
             {
                 open.insert((scene_part(&netlist.part(part).name).to_string(), net));

@@ -1277,9 +1277,10 @@ fn a_part_without_its_sda_or_scl_wire_is_named_and_costs_no_steps() {
         let scene: Vec<&str> = whole.lines().filter(|line| !wire(line)).collect();
         let files = Files::over_disk([(&path, scene.join("\n").into_bytes().into())]);
         let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
-        let doubts: Vec<&str> = read.doubts.iter().map(|d| d.message.as_str()).collect();
+        let open: Vec<&str> = read.open_lines.iter().map(|d| d.message.as_str()).collect();
         let want = format!("`{part}` has no wire on {pin}, so `{part}` never answers on I2C");
-        assert_eq!(doubts, [want]);
+        assert_eq!(open, [want]);
+        assert!(read.doubts.is_empty(), "{:?}", read.doubts);
 
         let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
         json["analysis"]["transient"]["stop_ps"] = 1_200_000_000_000u64.into();
@@ -1287,5 +1288,63 @@ fn a_part_without_its_sda_or_scl_wire_is_named_and_costs_no_steps() {
         let netlist = parse_with(&json, &read.blobs).unwrap();
         let (_, stats) = orbe_engine::simulate_stats(&netlist);
         assert!(stats.landings < 10_000, "{part}.{pin}: {}", stats.landings);
+    }
+}
+
+/// An LCD without its `SDA` wire beside a clock on an Uno. With a switch, a diode or 100 ohm in its
+/// ground the LCD rises with the line, and the bus keeps its edges, whose lows warn that `SCL` is
+/// under the LCD's ground. So it does with the switch in its supply.
+#[test]
+fn a_part_without_its_sda_wire_keeps_the_edges_unless_its_power_is_solid() {
+    let parts = r#""m": { "type": "ds3231-module" }, "x": { "type": "lcd1602-i2c" }"#;
+    let on = "[\"b.5V\", \"m.VCC\"], [\"b.A5\", \"x.SCL\"]";
+    let supply = r#"["b.5V", "x.VCC"]"#;
+    let ground = r#"["x.GND", "b.GND"]"#;
+    let switch = r#", "s": { "type": "slide-switch-ss12d00", "position": 3 }"#;
+    let diode = r#", "s": { "type": "diode-1n4007" }"#;
+    let resistor = r#", "s": { "type": "resistor-axial", "resistance": "100" }"#;
+    let cases = [
+        ("", format!("{supply}, {ground}"), true, None),
+        (
+            switch,
+            format!(r#"{supply}, ["x.GND", "s.1"], ["s.2", "b.GND"]"#),
+            false,
+            Some(-4.9),
+        ),
+        (
+            diode,
+            format!(r#"{supply}, ["x.GND", "s.anode"], ["s.cathode", "b.GND"]"#),
+            false,
+            Some(-0.5),
+        ),
+        (
+            resistor,
+            format!(r#"{supply}, ["x.GND", "s.a"], ["s.b", "b.GND"]"#),
+            false,
+            Some(-2.0),
+        ),
+        (
+            switch,
+            format!(r#"{ground}, ["b.5V", "s.1"], ["s.2", "x.VCC"]"#),
+            false,
+            None,
+        ),
+    ];
+    for (part, power, records, under) in cases {
+        let wires = format!("{on}, {power}");
+        let netlist = module_on("uno", &format!("{parts}{part}"), &wires, "i2c_scan", 100);
+        assert_eq!(armed(&netlist), records, "{wires}");
+        let results = orbe_engine::simulate(&netlist);
+        let lows: Vec<f64> = (results.diagnostics().iter())
+            .map(|d| serde_json::to_value(d).unwrap())
+            .filter(|d| {
+                d["code"] == "rating.voltage" && d["refs"][0].as_str().unwrap().ends_with("pin.SCL")
+            })
+            .filter_map(|d| d["data"]["peak"].as_f64().filter(|&volts| volts < 0.0))
+            .collect();
+        match under {
+            Some(under) => assert!(lows.iter().any(|&volts| volts < under), "{wires}: {lows:?}"),
+            None => assert!(lows.is_empty(), "{wires}: {lows:?}"),
+        }
     }
 }
