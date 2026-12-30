@@ -451,10 +451,14 @@ impl Esp32 {
     /// the tick it entered the sleep and whether it is deep.
     pub(crate) fn asleep_no_wake(&self) -> Option<(Tick, bool)> {
         let asleep = self.sleeping?;
-        (self.fault.is_none()
-            && self.soc.rtc.wake_sources() == Ok(0)
-            && self.soc.rtc.resets_asleep().is_none())
-        .then_some((asleep.entered, asleep.deep))
+        let sources = self.soc.rtc.wake_sources().ok()?;
+        let wakes = crate::sleep::any_wake(
+            sources,
+            self.soc.rtc.ext1_pads(),
+            self.soc.pins.has_light_sleep_wake(),
+        );
+        (self.fault.is_none() && !wakes && self.soc.rtc.resets_asleep().is_none())
+            .then_some((asleep.entered, asleep.deep))
     }
 
     /// How its program stands, for a [`Drove`] that counts from `boot`.

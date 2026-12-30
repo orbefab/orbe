@@ -1333,3 +1333,112 @@ fn esp32_sleep_with_no_wake_is_seen_once() {
 fn esp32s3_sleep_with_no_wake_is_seen_once() {
     check_esp32_sleep_seen(true);
 }
+
+fn check_ext1_empty_mask(s3: bool) {
+    let boot = "open\nstep 250ms\nexpect no diagnostics\n";
+
+    // Mode 5: `esp_sleep_enable_ext1_wakeup(0, ...)` alone — empty mask cannot fire, so seen once.
+    let empty = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&empty);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into deep sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // Mode 7: empty ext1 mask plus a timer wake source stays quiet.
+    let with_timer = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO14", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_timer);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+}
+
+fn check_gpio_wake_no_pin(s3: bool) {
+    let boot = "open\nstep 250ms\nexpect no diagnostics\n";
+
+    // Mode 6: `esp_sleep_enable_gpio_wakeup()` with no pin configured, then light sleep — seen.
+    let empty = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO14", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&empty);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into light sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // Mode 8: GPIO wake with GPIO4 configured (held low by a 10 kohm pull-down) stays quiet.
+    let with_pin = esp32_sleep_project(
+        s3,
+        r#", "r1": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["board.GPIO21", "board.GND"], ["board.GPIO4", "r1.a"], ["r1.b", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_pin);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+
+    // Mode 9: GPIO wake with no pin plus a timer wake source stays quiet.
+    let with_timer = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO21", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_timer);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+}
+
+/// Classic ESP32: `esp_sleep_enable_ext1_wakeup(0, ...)` sleeps with nothing able to wake it.
+#[test]
+fn esp32_ext1_empty_mask_is_seen_unless_another_source_is_on() {
+    check_ext1_empty_mask(false);
+}
+
+/// ESP32-S3: `esp_sleep_enable_ext1_wakeup(0, ...)` sleeps with nothing able to wake it.
+#[test]
+fn esp32s3_ext1_empty_mask_is_seen_unless_another_source_is_on() {
+    check_ext1_empty_mask(true);
+}
+
+/// Classic ESP32: `esp_sleep_enable_gpio_wakeup()` with no pin configured sleeps in light sleep
+/// with nothing able to wake it.
+#[test]
+fn esp32_gpio_wake_with_no_pin_is_seen_unless_a_pin_or_other_source_is_on() {
+    check_gpio_wake_no_pin(false);
+}
+
+/// ESP32-S3: `esp_sleep_enable_gpio_wakeup()` with no pin configured sleeps in light sleep with
+/// nothing able to wake it.
+#[test]
+fn esp32s3_gpio_wake_with_no_pin_is_seen_unless_a_pin_or_other_source_is_on() {
+    check_gpio_wake_no_pin(true);
+}

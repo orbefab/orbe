@@ -673,7 +673,12 @@ impl Esp32s3 {
         } else {
             self.soc.watchdogs.rtc_sleep_deadline()
         };
-        (self.fault.is_none() && self.soc.sleep.sources() == 0 && dog.is_none())
+        let has_wake = crate::sleep::any_wake(
+            self.soc.sleep.sources(),
+            self.soc.sleep.ext1_pads(),
+            self.soc.gpio.has_light_sleep_wake(),
+        );
+        (self.fault.is_none() && !has_wake && dog.is_none())
             .then_some((asleep.entered, asleep.deep))
     }
 
