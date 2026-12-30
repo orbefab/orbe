@@ -24,6 +24,11 @@
 //! IDF holds each transmitter with `UART_FORCE_XOFF` around a light sleep. The byte on its way out
 //! ends, and the next waits for `UART_FORCE_XON`.
 //!
+//! A byte is logged once a pad drove it from its start bit to its stop bit. `Serial1.end()` takes
+//! the pad from TXD first (Arduino-ESP32 3.3.12, `_uartDetachPins`), so the byte under way is cut.
+//! The bytes that wait reach no pad, and the reset in the next `begin()` drops what is left of them.
+//! A port with no TX pin logs none.
+//!
 //! The model refuses other flow control, RS-485, IrDA, a break, baud rate detection and a FIFO larger
 //! than 128 bytes.
 //!
@@ -172,6 +177,9 @@ struct Sending {
     next: u8,
     /// Half bits from the start to the end of the stop bits.
     halves: u64,
+    /// No pad drove TXD at some moment from the start bit to the stop bit, so no line carried the
+    /// whole byte, and it is not logged.
+    cut: bool,
 }
 
 impl Sending {
@@ -192,6 +200,8 @@ struct Taking {
     /// The bits sampled so far, the start bit in bit 0.
     levels: u16,
     next: u8,
+    /// The timeout its start bit stopped, which a fall that is no start bit gives back.
+    times_out: Option<Tick>,
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +229,8 @@ pub(crate) struct Uart {
     sending: Option<Sending>,
     /// TXD, before its inversion.
     wire: bool,
+    /// A pad drives TXD.
+    on_pad: bool,
     /// Until when the line rests before the next byte.
     rests: Tick,
     taking: Option<Taking>,
@@ -251,6 +263,7 @@ impl Uart {
             rx_pointers: [0; 2],
             sending: None,
             wire: true,
+            on_pad: true,
             rests: Tick(0),
             taking: None,
             line: true,
@@ -306,10 +319,11 @@ impl Uart {
         if let Some(sending) = &mut self.sending {
             sending.frame.reclock(now, clock);
         }
-        if let Some(taking) = &mut self.taking {
+        let waited = self.taking.as_mut().and_then(|taking| {
             taking.frame.reclock(now, clock);
-        }
-        for at in self.times_out.iter_mut().chain([&mut self.rests]) {
+            taking.times_out.as_mut()
+        });
+        for at in (self.times_out.iter_mut().chain(waited)).chain([&mut self.rests]) {
             at.0 = now.0 + at.0.saturating_sub(now.0) * clock / before;
         }
     }
@@ -319,10 +333,11 @@ impl Uart {
         if let Some(sending) = &mut self.sending {
             sending.frame.origin += delta as i64;
         }
-        if let Some(taking) = &mut self.taking {
+        let waited = self.taking.as_mut().and_then(|taking| {
             taking.frame.origin += delta as i64;
-        }
-        for at in self.times_out.iter_mut().chain([&mut self.rests]) {
+            taking.times_out.as_mut()
+        });
+        for at in (self.times_out.iter_mut().chain(waited)).chain([&mut self.rests]) {
             at.0 += delta;
         }
     }
@@ -383,7 +398,18 @@ impl Uart {
             bits,
             next: 1,
             halves: 2 * u64::from(bits - 1) + self.stop_halves(),
+            cut: !self.on_pad,
         });
+    }
+
+    /// Takes whether a pad drives TXD from `now` on. A byte that loses it before its stop bit is cut.
+    pub(crate) fn carry(&mut self, now: Tick, on_pad: bool) {
+        self.on_pad = on_pad;
+        if let Some(sending) = &mut self.sending
+            && now < sending.frame.at(2 * u64::from(sending.bits - 1))
+        {
+            sending.cut |= !on_pad;
+        }
     }
 
     /// Takes a new divider at `now`, for the bytes under way too.
@@ -446,11 +472,13 @@ impl Uart {
                 sending.next += 1;
             }
             Some(sending) => {
-                self.sent.push_back(Sent {
-                    start: sending.start,
-                    end: at,
-                    byte: sending.byte,
-                });
+                if !sending.cut {
+                    self.sent.push_back(Sent {
+                        start: sending.start,
+                        end: at,
+                        byte: sending.byte,
+                    });
+                }
                 self.sending = None;
                 if self.tx.is_empty() {
                     self.raw |= TX_DONE;
@@ -474,11 +502,11 @@ impl Uart {
         };
         let level = level ^ (self.conf0 & RXD_INV != 0);
         if self.line && !level && self.taking.is_none() {
-            self.times_out = None;
             self.taking = Some(Taking {
                 frame: self.frame(at),
                 levels: 0,
                 next: 0,
+                times_out: self.times_out.take(),
             });
         }
         self.line = level;
@@ -497,6 +525,7 @@ impl Uart {
         if taking.levels & 1 != 0 {
             // The fall was shorter than half a bit.
             self.taking = None;
+            self.times_out = taking.times_out.filter(|_| !self.rx.is_empty());
             return;
         }
         let data = self.data_bits();
@@ -807,6 +836,43 @@ mod tests {
         assert!(uart.interrupts());
         write(&mut uart, 2_000, INT_CLR, TOUT);
         assert!(!uart.interrupts());
+    }
+
+    /// A bit is 60 ticks, so the first byte's stop bit starts at 640.
+    #[test]
+    fn a_byte_is_logged_once_a_pad_drove_it_up_to_its_stop_bit() {
+        for (off, on, logged) in [
+            (639, 5_000, vec![]),
+            (640, 5_000, vec![(Tick(700), 0x55)]),
+            (300, 400, vec![(Tick(1300), 0xff)]),
+            (0, 5_000, vec![]),
+        ] {
+            let mut uart = uart();
+            uart.carry(Tick(0), off != 0);
+            for byte in [0x55, 0xff] {
+                write(&mut uart, 100, FIFO, byte);
+            }
+            run(&mut uart, off);
+            uart.carry(Tick(off), false);
+            run(&mut uart, on);
+            uart.carry(Tick(on), true);
+            run(&mut uart, 5_000);
+            assert_eq!(uart.take_sent(), logged, "off its pad from {off} to {on}");
+        }
+    }
+
+    #[test]
+    fn a_fall_that_is_no_start_bit_leaves_the_timeout_as_it_was() {
+        let mut uart = uart();
+        write(&mut uart, 0, CONF1, RX_TOUT_EN | 2 << 24 | 0x60);
+        write(&mut uart, 0, INT_ENA, TOUT);
+        write(&mut uart, 0, FIFO, 0x00);
+        uart.note(Tick(0), false);
+        run(&mut uart, 700);
+        uart.note(Tick(700), false);
+        uart.note(Tick(710), true);
+        run(&mut uart, 600 + 16 * 60);
+        assert!(uart.interrupts());
     }
 
     #[test]

@@ -353,13 +353,12 @@ impl Bridge {
 
     /// Has what a peripheral sends to parts that take it whole told as records, by the outputs
     /// whose nets those parts are on, as [`Esp32::tell_transfers`] and [`Esp32::tell_pulses`] say.
-    pub fn tell(&mut self, clocks: &[usize], frames: &[usize], pulses: &[usize]) {
+    pub fn tell(&mut self, [clocks, frames, answers]: [&[usize]; 3], pulses: &[usize]) {
         let pads = |outputs: &[usize]| -> Vec<u8> {
             outputs.iter().map(|&output| self.gpios[output]).collect()
         };
-        let (clocks, frames, pulses) = (pads(clocks), pads(frames), pads(pulses));
-        self.chip.tell_transfers(&clocks, &frames);
-        self.chip.tell_pulses(&pulses);
+        (self.chip).tell_transfers(&pads(clocks), &pads(frames), &pads(answers));
+        self.chip.tell_pulses(&pads(pulses));
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
@@ -399,6 +398,7 @@ impl Bridge {
             Record::Spi(transfer) => {
                 let output = |pad: Option<u8>| pad.and_then(|pad| self.output(pad));
                 let name = ["SPI2", "SPI3"][transfer.spi];
+                let miso = output(transfer.pads.miso).filter(|_| transfer.asks);
                 let kind = SentKind::Spi {
                     spi: Spi {
                         phases: Vec::new(),
@@ -406,13 +406,17 @@ impl Bridge {
                         data: transfer.bytes.into(),
                         clock_hz: (TICK_HZ / transfer.period) as u32,
                         cs: Cs::Released,
-                        miso: Miso::None,
+                        miso: if transfer.asks {
+                            Miso::Duplex
+                        } else {
+                            Miso::None
+                        },
                     },
                     // The levels of a CS are on its net, whose edges the run solves.
                     pins: SpiPins {
                         cs: None,
                         sclk: output(transfer.pads.sck),
-                        data: [output(transfer.pads.mosi), None, None, None],
+                        data: [output(transfer.pads.mosi), miso, None, None],
                     },
                     bang: None,
                 };
@@ -605,7 +609,7 @@ impl Mcu for Bridge {
     }
 
     fn answered(&mut self, _at: Time, answer: &[u8]) {
-        self.chip.answered(answer[0]);
+        self.chip.answered(answer);
     }
 
     /// Each record ends 1 ps past `at`, so a part that ends the run at `at` has what came by then.

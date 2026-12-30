@@ -142,7 +142,7 @@ pub fn wire_split(
                         let answers = wires.devices.iter_mut().map(|device| device.told(&events));
                         let answer = answers.fold(0xff, |all, one| all & one);
                         if events.reads() {
-                            wires.chip.answered(answer);
+                            wires.chip.answered(&[answer]);
                         }
                         lines.extend(events.lines());
                     }
