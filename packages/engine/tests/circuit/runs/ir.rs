@@ -142,7 +142,11 @@ fn short_press_mid_frame_finishes_complete_nec_frame_with_delay_and_stretch() {
             source(json!({ "value": 5.0, "unit": "V" })),
             receiver("rx", "vcc", "out"),
             // Press k5 (0x1C) at 10 ms, release at 25 ms (middle of 68 ms frame).
-            remote("rem", 0x00, &[(10 * MS, 0x1C, true), (25 * MS, 0x1C, false)]),
+            remote(
+                "rem",
+                0x00,
+                &[(10 * MS, 0x1C, true), (25 * MS, 0x1C, false)],
+            ),
         ],
     );
     let (edges, diags) = sample_edges(&nl, "out", 10 * US);
@@ -151,7 +155,10 @@ fn short_press_mid_frame_finishes_complete_nec_frame_with_delay_and_stretch() {
     assert_eq!(edges[0], (10_270 * US, true));
     // Header mark 9000 us + 50 us stretch = 9050 us -> ends at 19.311 ms (sampled at 19.320 ms).
     let hdr_mark = edges[1].0 - edges[0].0;
-    assert!((9_040 * US..=9_060 * US).contains(&hdr_mark), "hdr mark {hdr_mark}");
+    assert!(
+        (9_040 * US..=9_060 * US).contains(&hdr_mark),
+        "hdr mark {hdr_mark}"
+    );
     let (frames, repeats) = decode_nec(&edges);
     assert_eq!(frames, vec![(0x00, 0x1C)]);
     assert_eq!(repeats, 0);
@@ -167,7 +174,11 @@ fn hold_emits_repeats_every_108ms() {
             source(json!({ "value": 5.0, "unit": "V" })),
             receiver("rx", "vcc", "out"),
             // Hold CH- (0x45) for 260 ms -> 1 data frame + 2 repeats (at +108 ms and +216 ms).
-            remote("rem", 0x00, &[(10 * MS, 0x45, true), (270 * MS, 0x45, false)]),
+            remote(
+                "rem",
+                0x00,
+                &[(10 * MS, 0x45, true), (270 * MS, 0x45, false)],
+            ),
         ],
     );
     let (edges, diags) = sample_edges(&nl, "out", 25 * US);
@@ -200,7 +211,10 @@ fn two_keys_simultaneous_are_inhibited_and_mid_frame_blocks_repeats() {
         ],
     );
     let (edges, _) = sample_edges(&nl_simul, "out", 50 * US);
-    assert!(edges.is_empty(), "simultaneous press must send nothing: {edges:?}");
+    assert!(
+        edges.is_empty(),
+        "simultaneous press must send nothing: {edges:?}"
+    );
 
     let nl_mid = netlist(
         260 * MS,
@@ -265,9 +279,17 @@ fn two_receivers_both_receive_and_two_remotes_overlap_as_light() {
             source(json!({ "value": 5.0, "unit": "V" })),
             receiver("rx1", "vcc", "out1"),
             receiver("rx2", "vcc", "out2"),
-            remote("rem1", 0x00, &[(10 * MS, 0x0C, true), (20 * MS, 0x0C, false)]),
+            remote(
+                "rem1",
+                0x00,
+                &[(10 * MS, 0x0C, true), (20 * MS, 0x0C, false)],
+            ),
             // Second remote starts 4 ms into rem1's 9 ms header -> merged header is 13 ms!
-            remote("rem2", 0x00, &[(14 * MS, 0x18, true), (24 * MS, 0x18, false)]),
+            remote(
+                "rem2",
+                0x00,
+                &[(14 * MS, 0x18, true), (24 * MS, 0x18, false)],
+            ),
         ],
     );
     let (e1, _) = sample_edges(&nl, "out1", 25 * US);
@@ -291,11 +313,18 @@ fn power_edge_cases_unpowered_ramps_and_sag_recovery() {
         vec![
             source(json!({ "value": 0.0, "unit": "V" })),
             receiver("rx", "vcc", "out"),
-            remote("rem", 0x00, &[(10 * MS, 0x1C, true), (20 * MS, 0x1C, false)]),
+            remote(
+                "rem",
+                0x00,
+                &[(10 * MS, 0x1C, true), (20 * MS, 0x1C, false)],
+            ),
         ],
     );
     let (edges, diags) = sample_edges(&nl_off, "out", 500 * US);
-    assert!(diags.is_empty(), "unpowered at t=0 must not warn: {diags:?}");
+    assert!(
+        diags.is_empty(),
+        "unpowered at t=0 must not warn: {diags:?}"
+    );
     // Unpowered OUT sits at 0 V (no pull-up drive), never rises.
     assert_eq!(edges, vec![(0, true)]);
 
@@ -319,7 +348,10 @@ fn power_edge_cases_unpowered_ramps_and_sag_recovery() {
             ],
         );
         let (_, diags) = sample_edges(&nl_ramp, "out", 2 * MS);
-        assert!(diags.is_empty(), "clean ramp should be silent at step {max_step}: {diags:?}");
+        assert!(
+            diags.is_empty(),
+            "clean ramp should be silent at step {max_step}: {diags:?}"
+        );
     }
 
     // 3. Supply sag below 2.43 V warns rating.supply_low and recovers cleanly.
@@ -368,7 +400,11 @@ fn split_steps_and_live_presses_match_scheduled_batch_bit_for_bit() {
         vec![
             source(json!({ "value": 5.0, "unit": "V" })),
             receiver("rx", "vcc", "out"),
-            remote("rem", 0x00, &[(15 * MS, 0x1C, true), (150 * MS, 0x1C, false)]),
+            remote(
+                "rem",
+                0x00,
+                &[(15 * MS, 0x1C, true), (150 * MS, 0x1C, false)],
+            ),
         ],
     );
     let live = netlist(
@@ -409,17 +445,27 @@ fn split_steps_and_live_presses_match_scheduled_batch_bit_for_bit() {
         let t = ms * MS;
         if ms == 16 {
             assert_eq!(sl.advance_to(Time::from_ps(15 * MS)), Status::Running);
-            assert_eq!(sl.apply(&key_input(15 * MS, true)).unwrap().at, Time::from_ps(15 * MS));
+            assert_eq!(
+                sl.apply(&key_input(15 * MS, true)).unwrap().at,
+                Time::from_ps(15 * MS)
+            );
         }
         if ms == 151 {
             assert_eq!(sl.advance_to(Time::from_ps(150 * MS)), Status::Running);
-            assert_eq!(sl.apply(&key_input(150 * MS, false)).unwrap().at, Time::from_ps(150 * MS));
+            assert_eq!(
+                sl.apply(&key_input(150 * MS, false)).unwrap().at,
+                Time::from_ps(150 * MS)
+            );
         }
         sb.advance_to(Time::from_ps(t));
         sl.advance_to(Time::from_ps(t));
         let vb = sb.probe().unwrap().get(&out).unwrap().get();
         let vl = sl.probe().unwrap().get(&out).unwrap().get();
-        assert_eq!(vb.to_bits(), vl.to_bits(), "mismatch at {ms} ms: {vb} vs {vl}");
+        assert_eq!(
+            vb.to_bits(),
+            vl.to_bits(),
+            "mismatch at {ms} ms: {vb} vs {vl}"
+        );
     }
     assert_eq!(sb.diagnostics(), sl.diagnostics());
 }

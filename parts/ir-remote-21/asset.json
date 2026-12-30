@@ -2,8 +2,8 @@
   "part": "ir-remote-21",
   "source": {
     "script": "model.py",
-    "sha256": "9de88dcd99ff5e0236e105a1eb6ada13b9571128b7f521ed694480e32d1d1bd8",
-    "bytes": 3399
+    "sha256": "7ca72557f708c3d3e0afa9751dd596cce8d28865a8a81ad6e3e7f5da80c67c9c",
+    "bytes": 3374
   },
   "files": {
     "ir-remote-21.glb": {

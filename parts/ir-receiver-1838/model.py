@@ -20,6 +20,7 @@ def _cyl_y(cx: float, y0: float, y1: float, cz: float, radius: float):
     length = y1 - y0
     return bd.Pos(cx, y0 + length / 2.0, cz) * bd.Rot(90.0, 0.0, 0.0) * bd.Cylinder(radius, length)
 
+
 BODY_W = 6.4
 BODY_D = 3.3
 BODY_H = 7.3

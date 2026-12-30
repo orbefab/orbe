@@ -2,8 +2,8 @@
   "part": "ir-receiver-1838",
   "source": {
     "script": "model.py",
-    "sha256": "80a1d258d7799dd007081190fabec85ec71c52b2d3254f66ab9eb83bf788fc13",
-    "bytes": 3781
+    "sha256": "9e4d87a617e895034fc4a324eaa16c554f11f51aef8908521fb45b3a8e3b33a0",
+    "bytes": 3782
   },
   "files": {
     "ir-receiver-1838.glb": {

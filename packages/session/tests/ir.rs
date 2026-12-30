@@ -92,7 +92,11 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
         .map(|v| v.as_str().unwrap())
         .filter(|s| s.starts_with("@remote."))
         .collect();
-    assert_eq!(switches.len(), 21, "remote must expose all 21 keys: {switches:?}");
+    assert_eq!(
+        switches.len(),
+        21,
+        "remote must expose all 21 keys: {switches:?}"
+    );
     for key in [
         "@remote.ch_minus",
         "@remote.ch",
@@ -134,7 +138,10 @@ fn ir_remote_exposes_all_21_keys_with_printed_labels_and_accepts_viewer_clicks()
 
     // Drive viewer click commands (short press released mid-frame) and verify decode.
     run(&mut live, "step 150ms");
-    let (r1, _) = viewer::answer(&mut live, r#"{"id": 1, "cmd": "press", "ref": "@remote.k1"}"#);
+    let (r1, _) = viewer::answer(
+        &mut live,
+        r#"{"id": 1, "cmd": "press", "ref": "@remote.k1"}"#,
+    );
     assert!(r1.ok(), "{}", r1.text());
     run(&mut live, "step 25ms");
     let (r2, _) = viewer::answer(
@@ -228,7 +235,10 @@ fn two_receivers_both_receive_and_unwired_gnd_produces_no_false_damage() {
     let s2 = run(&mut live, "get @ir2.S").json()["data"]["value"]["v"]
         .as_f64()
         .unwrap();
-    assert!(s1 > 4.5 && s2 > 4.5, "idle S must rest high: s1={s1}, s2={s2}");
+    assert!(
+        s1 > 4.5 && s2 > 4.5,
+        "idle S must rest high: s1={s1}, s2={s2}"
+    );
 
     // During the 9 ms leader mark, both receivers pull S low simultaneously.
     run(&mut live, "press @remote.k5");

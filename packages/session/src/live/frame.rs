@@ -601,10 +601,16 @@ pub(super) fn contacts(json: &str) -> BTreeMap<String, (bool, Vec<(u64, bool)>)>
         .flatten()
         .filter(|part| part["kind"] == "ir_remote")
     {
-        let Some(name) = part["name"].as_str() else { continue };
-        let Some(keymap) = part["keymap"].as_object() else { continue };
+        let Some(name) = part["name"].as_str() else {
+            continue;
+        };
+        let Some(keymap) = part["keymap"].as_object() else {
+            continue;
+        };
         for (key, def) in keymap {
-            let Some(code) = def["code"].as_u64() else { continue };
+            let Some(code) = def["code"].as_u64() else {
+                continue;
+            };
             let events = part["keys"]
                 .as_array()
                 .into_iter()

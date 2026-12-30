@@ -15,7 +15,6 @@ import build123d as bd
 
 from cad import board, glb, mark, paint
 from cad.color import plastic
-from cad.geom import box
 
 W, H, T, R = 40.0, 86.0, 6.0, 4.5  # spec: 86 x 40 x 6 mm; corner R verify
 COL_XS = (-10.5, 0.0, 10.5)  # verify

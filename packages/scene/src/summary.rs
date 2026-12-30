@@ -943,13 +943,21 @@ fn build<'a>(
 }
 
 fn remote_keys(tree: &Node) -> Vec<CardKey> {
-    let Some(keymap) = tree.get("model").and_then(|m| m.get("keymap")).and_then(Node::props) else {
+    let Some(keymap) = tree
+        .get("model")
+        .and_then(|m| m.get("keymap"))
+        .and_then(Node::props)
+    else {
         return Vec::new();
     };
     let mut by_name: BTreeMap<&str, CardKey> = BTreeMap::new();
     for prop in keymap {
-        let Some(code) = prop.value.get("code").and_then(Node::number) else { continue };
-        let Some(label) = prop.value.get("label").and_then(Node::str) else { continue };
+        let Some(code) = prop.value.get("code").and_then(Node::number) else {
+            continue;
+        };
+        let Some(label) = prop.value.get("label").and_then(Node::str) else {
+            continue;
+        };
         if code.fract() == 0.0 && (0.0..=255.0).contains(&code) {
             by_name.insert(
                 prop.key.as_str(),
