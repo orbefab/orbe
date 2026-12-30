@@ -222,33 +222,12 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 /// can take 70 ms and its button's bounce to see a change.
 pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
-/// A rating over now and the same rating's window warning are two keys, so a step lists the
-/// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
-/// something else then does. Each kind of crash of a chip is its own.
-type Key = (
-    &'static str,
-    Vec<EngineRef>,
-    bool,
-    bool,
-    bool,
-    bool,
-    bool,
-    Option<&'static str>,
-);
+/// What tells two engine diagnostics apart while a session steps, from one place in the engine
+/// so every variant's distinguishing fields stay in sync.
+type Key = orbe_engine::diagnostic::Key;
 
 fn key(d: &EngineDiagnostic) -> Key {
-    (
-        d.code(),
-        d.refs(),
-        d.over_now(),
-        d.peak(),
-        d.input_range(),
-        d.operating_supply(),
-        d.pulled_up(),
-        d.crash(),
-    )
+    d.key()
 }
 
 impl Live {
