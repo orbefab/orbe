@@ -371,10 +371,6 @@ pub(crate) struct Soc {
     /// ticks that one run past the limit does not. Each such stamp is at or before the tick the
     /// cores reached, and every later access is at or after that tick, so it moves no access.
     latest: Tick,
-    /// The first tick after the last halt the run reported. The other core may still have a step on
-    /// that halt's tick, or before it when a refetch put the halt's store late. What the step
-    /// changes halts the run here at the soonest, so no two halts share a tick.
-    pub(crate) free: Tick,
     /// A CPU cycle after each core's last store that changed a pad, the soonest its next one lands.
     apart: [Tick; 2],
 }
@@ -657,7 +653,6 @@ impl Soc {
             boots_again: false,
             steer: None,
             latest: Tick(0),
-            free: Tick(0),
             apart: [Tick(0); 2],
         };
         soc.plain.insert(RTC_CNTL + OPTIONS0, 0);
@@ -1298,6 +1293,11 @@ impl Soc {
         let tick = self.clock.tick(cycle).max(self.latest);
         self.latest = tick;
         tick
+    }
+
+    /// Gives no later access a tick before `closed`.
+    pub(crate) fn stamp_from(&mut self, closed: Tick) {
+        self.latest = self.latest.max(closed);
     }
 
     /// `RTC_CNTL_OPTIONS0_REG` and `RTC_CNTL_SW_CPU_STALL_REG`, which hold both cores' RTC
@@ -3740,7 +3740,7 @@ impl Soc {
         }
         // The other core's late access can have stamped a tick past this store's cycle, and the next
         // store's too. They still land a cycle apart, or a pulse between them would have no length.
-        let now = now.max(self.free).max(self.apart[step.core as usize]);
+        let now = now.max(self.apart[step.core as usize]);
         self.latest = now;
         self.settle_pwm(now);
         self.rmt.settle(now);
@@ -4036,7 +4036,6 @@ const _: fn(Soc) = |soc| {
         steer: _,
         // `ran` stamps it as the steps would have.
         latest: _,
-        free: _,
         apart: _,
     } = soc;
 };
