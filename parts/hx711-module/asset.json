@@ -1,0 +1,50 @@
+{
+  "part": "hx711-module",
+  "source": {
+    "script": "model.py",
+    "sha256": "4bc34c9f2ef32f0d5a3aade55b9b26a4d8a5dc6aedf2685a05bf4db5e5f5cffe",
+    "bytes": 6168
+  },
+  "files": {
+    "hx711-module.glb": {
+      "sha256": "cfabe15f71500da6595ea4ed54aa105c8635fde25bb2ca179685693ef5359c54",
+      "bytes": 129416
+    },
+    "hx711-module.anchors.json": {
+      "sha256": "ee00a5e8d6b4457126b573aa5f98c8a9a02b3883512e35a97a3d35367a30ae26",
+      "bytes": 1241
+    }
+  },
+  "box": {
+    "min": [-17.000001, -10.5, -0.45],
+    "max": [17.000001, 10.5, 10.14]
+  },
+  "kept_nodes": ["housing-10", "housing-7", "housing-8", "housing-9", "pin-10", "pin-7", "pin-8", "pin-9"],
+  "draw_calls": 12,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 10,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 12,
+      "primitives_out": 12
+    },
+    "composition": {
+      "children": 11,
+      "lowest_node": "pcb",
+      "z_mm": 0,
+      "draw_calls": 37
+    }
+  }
+}

@@ -1,0 +1,70 @@
+// 5 kg parallel-beam aluminium load cell bar (HT Sensor TAL220), 80 x 12.7 x 12.7 mm.
+// Four-wire full Wheatstone bridge: red E+, black E-, green A+, white A-.
+// Rated output 1.0 mV/V at 5 kg, 1000 ohm input and output resistance, 5 to 10 V excitation.
+{
+  "format": 14,
+  "part": "load-cell-5kg",
+  "version": "0.1.0",
+  "title": "5 kg load cell (TAL220)",
+  "summary": "5 kg aluminium bar load cell, 1.0 mV/V full bridge, 1 kohm arms, up to 10 V excitation. Set `weight` live in kg or g.",
+  "tags": ["load cell", "weight", "scale", "strain gauge", "force", "tal220", "hx711", "sensor", "bridge"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "HT Sensor Technology TAL220": "https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/TAL220M4M5Update.pdf",
+  },
+  "real": { "generic": true, "maker": "HT Sensor Technology", "number": "TAL220-5kg", "datasheet": "HT Sensor Technology TAL220" },
+  "buy": [
+    { "seller": "SparkFun (TAL220B, same 5 kg bridge)", "url": "https://www.sparkfun.com/load-cell-5kg-straight-bar-tal220b.html", "checked": "2026-12-30" },
+  ],
+  "pins": { "E_PLUS": [1], "E_MINUS": [2], "A_PLUS": [3], "A_MINUS": [4] },
+  // HT Sensor TAL220 datasheet, Electrical connection: exc.+(red), exc.-(black), sig.+(green), sig.-(white).
+  "marks": [
+    { "what": "red wire", "pin": "E_PLUS" },
+    { "what": "black wire", "pin": "E_MINUS" },
+    { "what": "green wire", "pin": "A_PLUS" },
+    { "what": "white wire", "pin": "A_MINUS" },
+  ],
+  "params": {
+    // Load on the bar, live in kg or g (for example "0.25", "250g", or "-0.5kg").
+    // Bounds cover ±150% (7.5 kg ultimate overload) with no step so any gram value is accepted.
+    "weight": { "unit": "kg", "default": 0, "min": -7.5, "max": 7.5, "sets": "/weight", "live": true },
+  },
+  "model": {
+    "kind": "load_cell",
+    "pins": { "e_plus": "E_PLUS", "e_minus": "E_MINUS", "a_plus": "A_PLUS", "a_minus": "A_MINUS" },
+    "resistance": {
+      "value": 1000.0,
+      "unit": "ohm",
+      "source": { "datasheet": { "doc": "HT Sensor Technology TAL220", "at": "Specifications, input resistance 1000 +/- 15 ohm and output resistance 1000 +/- 10 ohm", "basis": "nominal" } },
+    },
+    "rated_output": {
+      "value": 0.001,
+      "unit": "1",
+      "source": { "datasheet": { "doc": "HT Sensor Technology TAL220", "at": "Specifications, rated output 1.0 +/- 0.15 mV/V at capacity", "basis": "nominal" } },
+    },
+    "zero_balance": {
+      "value": 0.0,
+      "unit": "1",
+      "source": { "datasheet": { "doc": "HT Sensor Technology TAL220", "at": "Specifications, zero unbalance +/- 0.1 %FS (typical 0)", "basis": "typical" } },
+    },
+    "capacity": {
+      "value": 5.0,
+      "unit": "kg",
+      "source": { "datasheet": { "doc": "HT Sensor Technology TAL220", "at": "Specifications, capacity 5 kg (aluminium)", "basis": "nominal" } },
+    },
+    "weight": { "value": 0.0, "unit": "kg", "source": "user" },
+    "ratings": {
+      "voltage": {
+        "value": 10.0,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "HT Sensor Technology TAL220", "at": "Specifications, excitation voltage 5 ~ 10 Vdc", "basis": "max" } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "swapped green and white wires", "why": "Some sellers swap green (A+) and white (A-), flipping the sign; swap them or negate your calibration factor.", "look": true },
+    { "what": "mounting and arrow direction", "why": "Fix the M5 end and load the M4 end in the arrow's direction; mounting upside down reads negative.", "look": true },
+    { "what": "sensitivity tolerance and zero offset", "why": "Real bars vary up to 15% in gain and 0.1% FS at zero, so tare and calibrate each bar with a known weight." },
+    { "what": "creep, hysteresis and mechanical overload", "why": "Creep, non-linearity, warming, and permanent bending past 6 kg safe / 7.5 kg ultimate load are not simulated." },
+  ],
+}

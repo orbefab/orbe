@@ -108,6 +108,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn shifted(&self) -> Option<Shifted> {
         None
     }
+    /// [`orbe_model::Device::sampling`].
+    fn sampling(&self) -> u32 {
+        0
+    }
     /// Each time what an LED chain shows changed, in time order. A core keeps every one only
     /// once [`keep_shown`](Self::keep_shown) asked it to, and otherwise the last alone.
     fn shown(&self) -> Vec<Shown>;
@@ -911,6 +915,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn shifted(&self) -> Option<Shifted> {
         self.dev.device.shifted()
+    }
+
+    fn sampling(&self) -> u32 {
+        self.dev.device.sampling()
     }
 
     fn shown(&self) -> Vec<Shown> {

@@ -427,6 +427,7 @@ impl Model {
             | Chip::Qmi8658(_)
             | Chip::Axp2101(_)
             | Chip::Ds3231(_)
+            | Chip::Hx711(_)
             | Chip::Neo6m(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
@@ -463,6 +464,7 @@ impl Model {
             Chip::Qmi8658(dev) => Some((&crate::device::qmi8658::ROW, no_events, &dev.inputs)),
             Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, no_events, &dev.inputs)),
             Chip::Ds3231(dev) => Some((&crate::device::ds3231::ROW, no_events, &dev.inputs)),
+            Chip::Hx711(_) => Some((&crate::device::hx711::ROW, no_events, no_inputs)),
             Chip::Neo6m(dev) => Some((&crate::device::neo6m::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::Ahct125(_) => Some((&crate::device::ahct125::ROW, no_events, no_inputs)),
@@ -526,6 +528,7 @@ impl Model {
             | Chip::Qmi8658(_)
             | Chip::Axp2101(_)
             | Chip::Ds3231(_)
+            | Chip::Hx711(_)
             | Chip::Neo6m(_)
             | Chip::Hc595(_)
             | Chip::Ahct125(_)
@@ -563,7 +566,8 @@ impl Model {
             Chip::Axp2101(dev) => Some((&crate::device::axp2101::ROW, &mut dev.inputs)),
             Chip::Ds3231(dev) => Some((&crate::device::ds3231::ROW, &mut dev.inputs)),
             Chip::Neo6m(dev) => Some((&crate::device::neo6m::ROW, &mut dev.inputs)),
-            Chip::Ne555(_)
+            Chip::Hx711(_)
+            | Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
             | Chip::SpiReplay(_)
@@ -800,6 +804,7 @@ pub enum Chip {
     Qmi8658(Box<crate::device::Qmi8658>),
     Axp2101(Box<crate::device::Axp2101>),
     Ds3231(Box<crate::device::Ds3231>),
+    Hx711(Box<crate::device::Hx711>),
     Neo6m(Box<crate::device::Neo6m>),
     Hc595(Box<crate::device::Hc595>),
     Ahct125(Box<crate::device::Ahct125>),
