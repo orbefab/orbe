@@ -716,8 +716,6 @@ pub enum Feature {
     Read,
     /// A TFT's partial or idle mode, refresh order bit or flipped gate scan.
     PanelMode,
-    /// A byte clocked into a TFT on its pins with no SPI record.
-    BitBang,
     /// A `ds18b20` saw a bus reset with `VDD` at or below 0.1 V, parasite power.
     ParasitePower,
     /// An `mpu6050`'s FIFO.
@@ -759,14 +757,13 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 25] = [
+    pub(crate) const ALL: [Feature; 24] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
         Feature::Scroll,
         Feature::Read,
         Feature::PanelMode,
-        Feature::BitBang,
         Feature::ParasitePower,
         Feature::Fifo,
         Feature::Dmp,
@@ -811,9 +808,6 @@ impl Feature {
             Feature::Read => "took a read, so what it answers is not its own data",
             Feature::PanelMode => {
                 "took a command for a panel mode, which is partial mode, idle mode, a refresh order or a gate scan, so its picture does not show that mode"
-            }
-            Feature::BitBang => {
-                "was clocked on its pins with no SPI peripheral, so it shows nothing of those bits"
             }
             Feature::ParasitePower => {
                 "saw a 1-Wire reset with VDD at or below 0.1 V, which is parasite power, so it did not answer"
@@ -1512,7 +1506,6 @@ pub enum Diagnostic {
     /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
     /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller or an `st77916` took a command that reads it back, which answers nothing. |
     /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
-    /// | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
     /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
     /// | `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
     /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
@@ -1570,6 +1563,12 @@ pub enum Diagnostic {
     /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for
     /// 50 µs, one is 580 ns or longer, and the line reaches neither `VIH` nor 95% of the level that
     /// output and the line's resistors would settle at. `t_ps` and `volts` are its highest peak's.
+    ///
+    /// An SPI display that reads its bus by its edges, with `CS` low, also warns when `SCLK` has not
+    /// reached the switch point of the level it is driven to by the time it is driven back, or
+    /// `DIN` by the rise of `SCLK` that takes its bit. So does its `CS` that is driven low and has
+    /// not reached it by such a rise, or by a record's end, and its `DC` that has not by the last bit
+    /// of a byte, or by a record's end. `t_ps` and `volts` are the line's then.
     ///
     /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
     /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
@@ -1677,14 +1676,17 @@ pub enum Diagnostic {
     /// takes that record.
     ///
     /// `data` holds `kind` (`"spi"` or `"pulses"`) and `peripheral`, the peripheral that sent the
-    /// record. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
+    /// record, and `clock_hz`, its SPI clock, where `other` is a capacitor too large for it. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's
     /// pin and every net that net reaches through resistors, stopping at ground and fixed supply
     /// rails. The line may hold only the sender's pin, parts that take that record kind on that
     /// pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
-    /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
-    /// capacitor, a transistor or another chip's pin, stops the run at the first record. An ESP32
-    /// or an ESP32-S3 sends edges there instead, unless a display or an SD card is on the clock.
+    /// supply or ground, reads nothing and is fine too. So is a capacitor to a rail, where the
+    /// line is through its edges in a quarter of the transfer's shortest gap and the current that
+    /// charges it keeps to the pin's rating. Any other element on it, such as a larger capacitor,
+    /// a transistor or another chip's pin, stops the run at the first record. An ESP32 or an
+    /// ESP32-S3 sends edges there instead, unless an SD card or a QSPI panel is on the clock, or
+    /// a display beside a capacitor.
     /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
     /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
     /// diagnostic.
@@ -1694,6 +1696,7 @@ pub enum Diagnostic {
         at: Time,
         peripheral: &'static str,
         kind: LinkKind,
+        clock_hz: Option<u32>,
     },
     /// A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other`
     /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
@@ -1717,8 +1720,8 @@ pub enum Diagnostic {
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
     /// the line's sources settles into the capacitance the edge check counts on the taker's net,
     /// each chip pin's capacitance the record reaches there and the netlist's `wiring`, as
-    /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
-    /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
+    /// [`net.slow_edge`](#netslow_edge) says, and each capacitor on the line. The solver itself
+    /// models no pin, input or wire capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
     /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
     /// takes nothing, as a panel wired that way stays dark on the bench. On a pulse record's line
     /// it is the level the line reaches in the train's shortest whole pulse, so a pixel behind
@@ -3410,8 +3413,7 @@ pub struct InputLevel {
     pub at: Time,
     /// Volt over the chip's ground.
     pub volts: f64,
-    /// Whether `volts` is the highest a train of pulses rose to, and not a level that held.
-    pub peak: bool,
+    pub kind: InputKind,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -3420,6 +3422,20 @@ pub struct InputLevel {
     pub fall: f64,
     /// Where the typical part reads high, above, in volts there.
     pub rise: f64,
+}
+
+/// What [`InputLevel::volts`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    /// A level that held.
+    Held,
+    /// The highest a train of pulses rose to.
+    Train,
+    /// Where a line that a clock paces was when its clock moved on, too low for the high it was
+    /// driven to.
+    Rise,
+    /// The same, too high for the low it was driven to.
+    Fall,
 }
 
 impl InputLevel {
@@ -4813,15 +4829,27 @@ impl Diagnostic {
                         }
                         limit
                     });
-                if level.peak {
+                let at = time(level.at.as_ps());
+                let slow = match level.kind {
+                    InputKind::Held => None,
+                    InputKind::Train => Some(format!(
+                        "rose only to {volts} V at {at}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further"
+                    )),
+                    InputKind::Rise => Some(format!(
+                        "rose only to {volts} V by {at}, under its guaranteed high of {high} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it rise in time"
+                    )),
+                    InputKind::Fall => Some(format!(
+                        "fell only to {volts} V by {at}, over its guaranteed low of {low} V, before the clock moved on, so bits read wrong or not at all. The resistance and capacitance on the line are too much for this clock. A smaller resistor or capacitor there, or a slower clock, lets it fall in time"
+                    )),
+                };
+                if let Some(slow) = slow {
                     return format!(
-                        "{pin} rose only to {volts} V at {}, under its guaranteed high of {high} V, so its bits may read wrong or not at all. A smaller resistor or capacitor on the line lets it rise further. orbe runs a typical part, switching near {rise} V rising and {fall} V falling",
-                        time(level.at.as_ps()),
+                        "{pin} {slow}. orbe runs a typical part, switching near {rise} V rising and {fall} V falling"
                     );
                 }
                 format!(
                     "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
-                    time(level.at.as_ps()),
+                    at,
                 )
             }
             Diagnostic::ChipProtocol {
@@ -5018,9 +5046,17 @@ impl Diagnostic {
                 at,
                 peripheral,
                 kind,
+                clock_hz,
             } => {
                 let pin = namer(pin);
                 let other = namer(other);
+                if let Some(hz) = clock_hz {
+                    return format!(
+                        "{pin} sent an SPI record from {peripheral} at {} with its clock at {} MHz, and the capacitor at {other} is too large for that clock; the model sends {peripheral} output there as records rather than pin edges, so the line has to settle well inside each half of the clock; this is orbe's limit, not a fault it found in the build; it runs with a smaller capacitor or a slower clock, but ask the maker before you change the build",
+                        time(at.as_ps()),
+                        significant(f64::from(*hz) / 1e6),
+                    );
+                }
                 match kind {
                     LinkKind::Spi => format!(
                         "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output there as records rather than pin edges; this is orbe's limit, not a fault it found in the build; it runs without {other} on that net, but ask the maker before you change the build",
@@ -5821,9 +5857,16 @@ impl Diagnostic {
                 serde_json::json!({ "sender": sender.as_str() })
             }
             Diagnostic::ChipLinkUnsupported {
-                peripheral, kind, ..
+                peripheral,
+                kind,
+                clock_hz,
+                ..
             } => {
-                serde_json::json!({ "kind": kind, "peripheral": peripheral })
+                let mut data = serde_json::json!({ "kind": kind, "peripheral": peripheral });
+                if let Some(hz) = clock_hz {
+                    data["clock_hz"] = (*hz).into();
+                }
+                data
             }
             Diagnostic::ChipLinkLevels(levels) => serde_json::json!({
                 "kind": levels.kind,

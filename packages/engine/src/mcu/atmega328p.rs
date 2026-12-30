@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::active::route::{HeldLoad, LedLoad, NetLines, gauss, led_loads};
+use crate::active::route::{
+    HeldLoad, LedLoad, NetLines, capacitors, gauss, leave_on_edges, led_loads,
+};
 use crate::active::{Chip, Core, Output, Supply};
 use crate::device::sd_card;
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
@@ -204,9 +206,9 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// its bursts as records. A line is a net and every net it reaches through resistors, stopping
 /// at fixed supply and ground rails, as `active/route.rs` has it. Every part on the lines of its
 /// `SCK` and its `MOSI` is one of those targets, a resistor, or an LED a resistor feeds from the
-/// pin to the chip's own `VCC` or `GND` with nothing else between them. So a series resistor or
-/// a divider that brings the levels down to a target on another supply keeps the records. Each
-/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none but an
+/// pin to the chip's own `VCC` or `GND` with nothing else between them, or a capacitor to a rail
+/// that [`capacitors`] finds too small to matter. So a series resistor or a divider that brings
+/// the levels down to a target on another supply keeps the records. Each target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none but an
 /// SD card, with a `CS` a port pin drives, is on `MISO`. Each target's `CS` is on the line of
 /// one port pin of its own, with nothing but targets' `CS` pins and resistors there, or is tied:
 /// on a fixed rail, or on a line of only targets' `CS` pins and resistors. A tied target takes
@@ -214,10 +216,10 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// no path to a rail floats, so it is not tied. Each target reads on the chip's own ground, and
 /// on the chip's own supply reads its highs and lows. A target on another supply, or behind a
 /// resistor, takes the records too, held to their levels at each record's end. Any other part on
-/// those lines, such as a capacitor, a part that reads the edges or another pin of the chip,
-/// keeps the edges, and so does a line whose resistors or LED loads could break a rating at a
-/// level the records never put on it, as [`within_ratings`] says. An SD card on a bus that keeps
-/// its edges reads them.
+/// those lines, such as a larger capacitor, a part that reads the edges or another pin of the
+/// chip, keeps the edges, which a TFT and an SD card then read, and so does a line whose resistors
+/// or LED loads could break a rating at a level the records never put on it, as
+/// [`within_ratings`] says.
 ///
 /// A bus of shift registers, each of which shifts on every clock whatever its `CS` reads, as a
 /// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. So does a bus of them
@@ -237,6 +239,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     }
     let lines = NetLines::new(netlist);
     let mut shift_clocks = Vec::new();
+    let mut sends = Vec::new();
     let [sck, mosi, _] = Bridge::spi_outputs();
     for k in 0..actives.len() {
         let spi = Wires {
@@ -291,7 +294,10 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
                 host.mcu.hold_shift_spi(&latch, draws);
                 shift_clocks.push(chip.outputs[sck].pin);
             }
-            (None, Some((cs, tied, reads))) => host.mcu.hold_spi(&cs, tied, &reads),
+            (None, Some((cs, tied, reads))) => {
+                host.mcu.hold_spi(&cs, tied, &reads);
+                sends.push((k, sck));
+            }
             (None, None) if bangs.is_empty() => continue,
             (None, None) => {}
         }
@@ -307,6 +313,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
         }
         chip.sends = true;
     }
+    leave_on_edges(&lines, actives, host, &sends);
     for chip in actives.iter_mut() {
         if let Some(target) = chip.takes.spi
             && target.shifts.is_some()
@@ -755,6 +762,11 @@ fn record_bus(
         let output = &chip.outputs[output];
         (loads.iter()).any(|load| load.led == id && load.on(net, [output.vcc, output.gnd]))
     };
+    let Model::Chip(crate::netlist::Chip::Atmega328p(model)) = &netlist.part(part).model else {
+        return None;
+    };
+    // The shortest gap between two edges of `SCK`, as [`shift_bus`] has it.
+    let shortest = 1.0 / model.clock_hz.value as f64;
     // Every part on the line of `output`'s own pin, which an LED load hangs from.
     let only = |output: usize, lane: usize| {
         let net = net(output);
@@ -763,14 +775,13 @@ fn record_bus(
                 || target_pin(lane, pin)
                 || resistor(pin)
                 || lights(net, output, pin)
-        })
+                || matches!(netlist.part(pin.0).model, Model::Capacitor(_))
+        }) && capacitors(netlist, lines, &loads, chip, &chip.outputs[output])
+            .is_some_and(|held| held.gap <= shortest)
     };
     if !only(sck, 1) || !only(mosi, 2) {
         return None;
     }
-    let Model::Chip(crate::netlist::Chip::Atmega328p(model)) = &netlist.part(part).model else {
-        return None;
-    };
     let ratings = model.ratings.as_ref();
     let volts = ratings.and_then(|r| r.supply_voltage.as_ref().map(|v| v.si.get()));
     let pin_current = ratings.and_then(|r| r.pin_current.as_ref().map(|r| r.si.get()));

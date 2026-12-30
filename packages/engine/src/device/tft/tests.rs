@@ -2,8 +2,9 @@ use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, S
 
 use super::Port;
 use super::model::{
-    BGR, CASET, COLMOD, DISPON, Gc9a01, INVON, Ili9341, LCMCTRL, MADCTL, MH, ML, MV, MX, MY, NOP,
-    OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, Sheet, St7789v, Tft, VSCRDEF, VSCRSADD,
+    BGR, CASET, COLMOD, DISPOFF, DISPON, Gc9a01, INVON, Ili9341, LCMCTRL, MADCTL, MH, ML, MV, MX,
+    MY, NOP, OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, Sheet, St7789v, Tft, VSCRDEF,
+    VSCRSADD,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
@@ -31,8 +32,8 @@ struct Row {
 /// reported so far.
 struct Host<C: Sheet> {
     native: Native<Tft<C>, Port>,
-    /// `DC`, `RST`, the supply, `CS` and `SCLK`.
-    levels: [bool; 5],
+    /// `DC`, `RST`, the supply, `CS`, `SCLK` and `DIN`.
+    levels: [bool; 6],
     rows: Vec<Row>,
 }
 
@@ -45,6 +46,12 @@ impl<C: Sheet> Host<C> {
             data: [DIN; 4],
             reset: Some(super::model::WATCH_RST),
             miso,
+            clocked: Some(spi::Clocked {
+                cs: super::model::WATCH_CS,
+                sclk: super::model::WATCH_SCLK,
+                data: super::model::WATCH_DIN,
+                power: super::model::WATCH_VCC,
+            }),
         };
         Host {
             native: Native::new(
@@ -52,14 +59,14 @@ impl<C: Sheet> Host<C> {
                 (spi::Engine::new(bus), duty::Pin),
                 OUTPUTS,
             ),
-            levels: [false, true, false, true, false],
+            levels: [false, true, false, true, false, false],
             rows: Vec::new(),
         }
     }
 
     fn set(&mut self, at: Time, dc: bool, rst: bool, vcc: bool) {
-        let [_, _, _, cs, sclk] = self.levels;
-        self.levels = [dc, rst, vcc, cs, sclk];
+        let [_, _, _, bus @ ..] = self.levels;
+        self.levels = [dc, rst, vcc, bus[0], bus[1], bus[2]];
         let levels = self.levels;
         self.native
             .input(Env::world_only(&World::default()), at, &levels);
@@ -67,7 +74,7 @@ impl<C: Sheet> Host<C> {
 
     fn dc(&mut self, at: Time, dc: bool) {
         if self.levels[0] != dc {
-            let [_, rst, vcc, _, _] = self.levels;
+            let [_, rst, vcc, ..] = self.levels;
             self.set(at, dc, rst, vcc);
         }
     }
@@ -81,13 +88,26 @@ impl<C: Sheet> Host<C> {
             .input(Env::world_only(&World::default()), at, &levels);
     }
 
-    /// `count` clocks on `SCLK` as pin edges with `CS` at `cs`, the `k`th rising at `at + k` µs.
-    fn clocks(&mut self, at: Time, cs: bool, count: u64) {
+    /// The top `count` bits of `byte` as pin edges with `CS` at `cs`, one each µs from `at`, each
+    /// on `DIN` half a microsecond before `SCLK` rises.
+    fn clocks(&mut self, at: Time, cs: bool, byte: u8, count: u64) {
         for k in 0..count {
-            let rise = Time::from_ps(at.as_ps() + k * 1_000_000);
-            self.pins(rise, cs, true);
-            self.pins(Time::from_ps(rise.as_ps() + 500_000), cs, false);
+            let half = |n: u64| Time::from_ps(at.as_ps() + k * 1_000_000 + n * 500_000);
+            self.levels[5] = byte >> (7 - k) & 1 != 0;
+            self.pins(half(0), cs, false);
+            self.pins(half(1), cs, true);
         }
+        self.pins(Time::from_ps(at.as_ps() + count * 1_000_000), cs, false);
+    }
+
+    /// `bytes` as pin edges with `DC` at `dc`, in one selection of the chip.
+    fn clocked(&mut self, at: Time, dc: bool, bytes: &[u8]) {
+        self.dc(at, dc);
+        for (k, &byte) in (0..).zip(bytes) {
+            self.clocks(Time::from_ps(at.as_ps() + k * 10_000_000), false, byte, 8);
+        }
+        self.pins(Time::from_ps(at.as_ps() + 500_000_000), true, false);
+        self.collect();
     }
 
     fn take(&mut self, at: Time, record: LinkRow) {
@@ -97,6 +117,10 @@ impl<C: Sheet> Host<C> {
             &[record],
             &mut Answers::default(),
         );
+        self.collect();
+    }
+
+    fn collect(&mut self) {
         let rows = &mut self.rows;
         self.native.drain_rows(&mut |at, drawn: Drawn| {
             rows.push(Row {
@@ -544,45 +568,58 @@ fn lcmctrl_flips_madctl_and_an_xgs_is_not_modeled() {
     assert_eq!(core.broke(), []);
 }
 
-/// A byte clocked on the pins with `CS` low, as bit-banged SPI or a host that is not sending
-/// records clocks it, reaches the panel as no record. The model cannot read those bits, so
-/// it says `bit_bang` once, at the eighth rise, and the glass keeps what it had.
+/// The same commands and pixels by the edges of the pins and by records give the same glass, the
+/// same registers and the same rows.
 #[test]
-fn a_byte_clocked_on_the_pins_with_cs_low_is_not_modeled() {
-    let mut core = ready();
-    let before = core.frame();
-    core.clocks(ms(140), false, 7);
-    assert_eq!(core.unmodeled(), []);
-    core.clocks(ms(141), false, 1);
-    core.clocks(ms(142), false, 64);
-    assert_eq!(core.unmodeled(), [(Feature::BitBang, ms(141))]);
-    assert_eq!(core.broke(), []);
-    assert_eq!(core.frame(), before);
+fn a_picture_on_the_pins_is_the_one_in_records() {
+    let steps: [(bool, &[u8]); 7] = [
+        (false, &[CASET]),
+        (true, &[0, 3, 0, 5]),
+        (false, &[RASET]),
+        (true, &[0, 7, 0, 8]),
+        (false, &[RAMWR]),
+        (true, &[0xf8, 0x01, 0x07, 0xe0, 0xa5]),
+        (true, &[0x5a, 0x00, 0x1f]),
+    ];
+    let (mut edges, mut records) = (ready(), ready());
+    for (k, (dc, bytes)) in (140..).zip(steps) {
+        edges.clocked(ms(k), dc, bytes);
+        records.dc(ms(k), dc);
+        records.take(ms(k), record(bytes, Cs::Released));
+    }
+    assert!(edges.frame() == records.frame());
+    assert!(edges.frame().iter().any(|&byte| byte != 0));
+    assert_eq!(edges.panel(), records.panel());
+    let drew = |core: &Core| -> Vec<_> { core.rows.iter().map(|r| (r.window, r.bytes)).collect() };
+    assert_eq!(drew(&edges), drew(&records));
+    assert_eq!((edges.broke(), edges.unmodeled()), (vec![], vec![]));
 }
 
-/// Clocks with `CS` high are for another target, a record between clocks is the byte they
-/// carried, and `CS` rising starts the count again, so none of these count.
+/// Clocks with `CS` high are for another target, a rise of `CS` drops a byte that is not whole,
+/// and so does a record, so none of these bits joins a later byte.
 #[test]
-fn clocks_with_cs_high_or_a_record_between_them_break_nothing() {
+fn bits_of_no_whole_byte_reach_no_command() {
     let mut core = ready();
-    core.clocks(ms(140), true, 64);
-    core.clocks(ms(141), false, 7);
+    core.clocks(ms(140), true, INVON, 8);
+    core.clocks(ms(141), false, 0xff, 7);
     core.pins(ms(142), true, false);
-    core.clocks(ms(143), false, 7);
-    core.command(ms(144), INVON, &[]);
-    core.clocks(ms(145), false, 7);
-    assert_eq!(core.unmodeled(), []);
+    core.clocks(ms(143), false, 0xff, 7);
+    core.command(ms(144), DISPOFF, &[]);
+    assert!(!core.panel().inverted);
+    core.clocks(ms(145), false, INVON, 8);
     assert!(core.panel().inverted);
+    assert_eq!((core.broke(), core.unmodeled()), (vec![], vec![]));
 }
 
 /// An unpowered panel, or one held in reset, reads no clock.
 #[test]
 fn clocks_while_unpowered_or_in_reset_break_nothing() {
     let mut core = Core::new(false);
-    core.clocks(ms(1), false, 16);
+    core.clocks(ms(1), false, INVON, 8);
     core.set(ms(2), false, false, true);
-    core.clocks(ms(3), false, 16);
-    assert_eq!(core.unmodeled(), []);
+    core.clocks(ms(3), false, INVON, 8);
+    assert!(!core.panel().inverted);
+    assert_eq!((core.broke(), core.unmodeled()), (vec![], vec![]));
 }
 
 /// An Arduino write on the S3 or an AVR is full duplex, so its record reads MISO, here a lane

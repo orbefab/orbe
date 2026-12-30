@@ -48,7 +48,8 @@ export function HoldButton({
     const onKeyUp = (event: globalThis.KeyboardEvent) => current.keyUp(event.key);
     const onPointerUp = (event: globalThis.PointerEvent) => {
       const under = event.target;
-      current.pointerEnd(event.pointerId, under instanceof Node && (button.current?.contains(under) ?? false));
+      const onControl = event.type === "pointerup" && under instanceof Node && (button.current?.contains(under) ?? false);
+      current.pointerEnd(event.pointerId, onControl, event.timeStamp);
     };
     window.addEventListener("blur", onWindowBlur);
     document.addEventListener("visibilitychange", onVisibility);
@@ -70,9 +71,13 @@ export function HoldButton({
     event.preventDefault();
     gesture.current?.keyDown(event.key, event.repeat);
   };
+  // The gesture holds for the key, so the key makes no click, which some browsers fire as it lifts.
+  const onKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === " ") event.preventDefault();
+  };
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     at.current = { x: event.clientX, y: event.clientY };
-    gesture.current?.pointerDown(event.pointerId, event.button);
+    gesture.current?.pointerDown(event.pointerId, event.button, event.nativeEvent.timeStamp);
   };
   const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
     at.current = { x: event.clientX, y: event.clientY };
@@ -91,8 +96,9 @@ export function HoldButton({
       data-testid="hold-to-press"
       ref={button}
       onBlur={() => gesture.current?.blur()}
-      onClick={() => gesture.current?.click()}
+      onClick={(event) => gesture.current?.click(event.detail, event.nativeEvent.timeStamp)}
       onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       onPointerDown={onPointerDown}
       onPointerLeave={onPointerLeave}
       onPointerMove={onPointerMove}

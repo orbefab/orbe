@@ -185,6 +185,7 @@ fn bus(netlist: &Netlist) -> SpiTarget {
         shifts: None,
         cs_watch: None,
         reset_watch: None,
+        edges: false,
     }
 }
 
