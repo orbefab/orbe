@@ -6,12 +6,14 @@
 //! and what the engine keeps.
 
 mod fault;
+mod place;
 mod sent;
 
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Drive, Quantity, Readings, Stop, Time};
 
 pub use fault::{Crash, Fault, FlashRefusal, Note, Pc, ResetReason, Setting, Unsupported};
+pub use place::{Caller, Doing, Place};
 pub use sent::{
     BangClock, I2cEdge, I2cHold, I2cOp, I2cSent, I2cTargetWatches, I2cWatches, Sent, SentKind,
     SpiPins,
@@ -232,6 +234,9 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// The outputs [`read`](Self::read) is ever asked of, named once before the run. A chip may
     /// leave the reads of any other pin out, so a load that could tell nothing new costs nothing.
     fn reads_asked(&mut self, _outputs: &[usize]) {}
+    /// Where each of its CPUs that runs a program stands now. Reading it changes nothing, so a run
+    /// that is asked is the run that is not. A chip that never says names none.
+    fn places(&self, _saw: impl FnMut(Place)) {}
     /// What it noted at or before `through`, each at its time, in the order the engine reports
     /// them.
     fn notes(&self, _through: Time) -> Vec<(Time, Note)> {

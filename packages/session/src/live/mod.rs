@@ -23,8 +23,8 @@ use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
 use orbe_engine::finite::Finite;
 use orbe_engine::{
-    DeviceEvent, EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status,
-    SupplyMark, WorldChange,
+    DeviceEvent, EdgeCursor, Input, Places, Planned, Probe, Refused, Rejected, Session, Setting,
+    Status, SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
 use orbe_scene::{Files, MapAccept, MapParam, OwnGround, RefMap, View};
@@ -386,6 +386,27 @@ impl Live {
         self.reply(data, None)
     }
 
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run stays
+    /// the same.
+    pub fn look_at_chips(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.engine.look_at_chips();
+        }
+    }
+
+    /// Ends the looks, and gives `each` the scene part of each chip, how often its CPUs
+    /// stood at each place, and the images it runs.
+    pub fn end_looks(&mut self, mut each: impl FnMut(&str, &Places, &[&[u8]])) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        for (chip, places, images) in open.engine.end_looks() {
+            if let Some(part) = network::scene_part(&open.refs, chip.as_str()) {
+                each(&part, &places, &images);
+            }
+        }
+    }
+
     /// The files on an SD card that `data`, the reply to a `get`, is of. `None` when it is of
     /// something else.
     pub fn taken(&self, data: &Data) -> Option<Result<Taken, Error>> {
@@ -592,6 +613,7 @@ impl Live {
             previous_crash: None,
             pace: None,
             film: None,
+            chip_time: None,
         }
     }
 
@@ -1758,7 +1780,8 @@ impl Open {
         Ok((param, input))
     }
 
-    /// The value `set` gives its param, in the param's unit, inside its range and on its step.
+    /// The value `set` gives its param, in the param's unit, inside its range. A count, such as an
+    /// encoder's detents, also sits on its step.
     fn param_value(&self, set: &ParamSet, label: &str, spec: &MapParam) -> Result<f64, Error> {
         if spec.is_bool {
             return match set.text.trim() {
@@ -1793,22 +1816,17 @@ impl Open {
                 format!("set {label} to a value {bounds}"),
             ));
         }
-        if let Some(step) = spec.step {
+        if spec.unit == "1"
+            && let Some(step) = spec.step
+        {
             let lower = spec.min.or(spec.above);
             let anchor = lower.unwrap_or(0.0);
             if !orbe_scene::on_step(value, anchor, step) {
-                let fmt = |v: f64| match spec.unit.as_str() {
-                    "" | "1" => v.to_string(),
-                    u => format!("{v} {u}"),
-                };
-                let step_text = fmt(step);
-                let from = lower
-                    .map(|lo| format!(" from {}", fmt(lo)))
-                    .unwrap_or_default();
+                let from = lower.map(|lo| format!(" from {lo}")).unwrap_or_default();
                 return Err(Error::new(
                     Code::Value,
-                    format!("{label} moves in steps of {step_text}{from}, not {value}"),
-                    format!("set {label} to a multiple of {step_text}{from}"),
+                    format!("{label} moves in steps of {step}{from}, not {value}"),
+                    format!("set {label} to a multiple of {step}{from}"),
                 ));
             }
         }

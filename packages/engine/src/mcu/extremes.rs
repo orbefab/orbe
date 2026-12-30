@@ -276,6 +276,7 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::Qmi8658(_)
         | ChipModel::Axp2101(_)
         | ChipModel::Ds3231(_)
+        | ChipModel::Neo6m(_)
         | ChipModel::Dht22(_)
         | ChipModel::Ds18b20(_)
         | ChipModel::HcSr501(_)

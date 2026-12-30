@@ -240,6 +240,19 @@ impl Cores {
         &self.lane(id).expect("a started core").core
     }
 
+    /// Where each started core stands, its stack read with `word`.
+    pub(crate) fn places(
+        &self,
+        word: impl Fn(u32) -> Option<u32>,
+        mut saw: impl FnMut(orbe_mcu::Place),
+    ) {
+        for id in [CoreId::Pro, CoreId::App] {
+            if let Some(lane) = self.lane(id) {
+                saw(crate::host::place(id, &lane.core, &word));
+            }
+        }
+    }
+
     fn lane(&self, id: CoreId) -> Option<&Lane> {
         match (id, &self.app) {
             (CoreId::Pro, _) => Some(&self.pro),

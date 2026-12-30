@@ -98,7 +98,8 @@ pub struct MapParam {
     pub above: Option<f64>,
     /// The value is below this, from `max_exclusive`.
     pub below: Option<f64>,
-    /// Allowed increment from the lower bound (or 0 when unbounded below), from `step`.
+    /// From `step`. With unit `1`, the increment the value takes from the lower bound, or from 0
+    /// when unbounded below. With another unit, how far a page's slider moves.
     pub step: Option<f64>,
     /// `"live": true`: `set` changes it while the session runs, as a person turns a knob.
     pub live: bool,

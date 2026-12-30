@@ -756,10 +756,12 @@ pub enum Feature {
     Output32Khz,
     /// The EEPROM beside a `ds3231` on its module.
     ModuleEeprom,
+    /// A setting a sketch sends a `neo6m`.
+    GpsCommand,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 24] = [
+    pub(crate) const ALL: [Feature; 25] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -784,6 +786,7 @@ impl Feature {
         Feature::PowerAccess,
         Feature::Output32Khz,
         Feature::ModuleEeprom,
+        Feature::GpsCommand,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -864,6 +867,9 @@ impl Feature {
             }
             Feature::ModuleEeprom => {
                 "has an EEPROM beside it on the module, at address 0x57, which the firmware addressed. orbe has no model of it, so nothing answered there"
+            }
+            Feature::GpsCommand => {
+                "took a setting or a request over its serial port, in UBX or a $PUBX line, which it did not follow. It goes on as it left the factory: 9600 baud, each sentence once a second"
             }
         }
     }
@@ -1527,6 +1533,7 @@ pub enum Diagnostic {
     /// | `power_access` | An `axp2101` took a write that starts its watchdog, puts it to sleep or wakes it, turns on the restart by `PWROK`, the 16 s hold of `PWRON`, the wake by `IRQ`, the fast power-on or an ADC test mode, sets a `VSYS` limit over 2.6 V, or goes to a register its datasheet does not have. It does nothing of that. A read of such a register gives 0. |
     /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
     /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
+    /// | `gps_command` | A `neo6m` took a whole UBX message or `$PUBX` line with a right checksum on `RXD`. It keeps its settings and answers nothing. |
     /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
@@ -1577,13 +1584,13 @@ pub enum Diagnostic {
     /// and low at or below its typical falling one, both on its card.
     ///
     /// Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's
-    /// supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it
-    /// within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for
-    /// 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft
-    /// power-up, does not count. `t_ps` is the last sample at the held level, or the sample
-    /// 10 ms into the hold. An
-    /// input that records reach, such as a bus run as records, warns at the record whose level
-    /// sits in the band, by the level the line settles to.
+    /// supply, for at least 100 ns, or half a bit on the serial input of a `neo6m`. It counts when
+    /// an edge of at least 10% of the supply ends it within 100 ns, as a driver's edge does, or
+    /// when it holds within 0.1% of the supply for 10 ms. So an edge passing through the band, or a
+    /// slow one such as a reset's RC on a soft power-up, does not count. `t_ps` is the last sample
+    /// at the held level, or the sample 10 ms into the hold. An input that records reach, such as a
+    /// bus run as records, warns at the record whose level sits in the band, by the level the line
+    /// settles to.
     ///
     /// A `ws2812` reads a bit by the length of its high, and a line too slow for its bits holds no
     /// level. Its `DIN` also warns when, of the highs an output drives until it rests low for

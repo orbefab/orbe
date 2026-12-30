@@ -399,7 +399,7 @@ export interface LiveParam {
   readonly ref: Ref;
   /** The value the scene gives it at t = 0 (`0` or `1` for a bool param). */
   readonly start: number;
-  /** Allowed increment from the lower bound, the param's `step`. */
+  /** The param's `step`: from one count to the next with unit `1`, else how far a slider moves. */
   readonly step?: number;
   /** The unit of the bounds, `step`, `start` and a frame's values, as the part file writes it,
    * such as `1` or `m`. Empty for a bool param. */

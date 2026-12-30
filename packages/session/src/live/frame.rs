@@ -222,7 +222,7 @@ pub(crate) struct LiveParam {
     /// The value stays below this, the param's `max_exclusive`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) below: Option<f64>,
-    /// Allowed increment from the lower bound, the param's `step`.
+    /// The param's `step`: from one count to the next with unit `1`, else how far a slider moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) step: Option<f64>,
     /// The value the scene gives it at t = 0 (`0` or `1` for a bool param).
