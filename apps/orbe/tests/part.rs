@@ -680,7 +680,11 @@ fn a_board_prints_ratings_from_its_chips() {
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
     assert!(!ratings.contains("capacitor-0603"), "{ratings}");
-    assert!(!ratings.contains("resistor-0603"), "{ratings}");
+    assert!(
+        ratings
+            .contains("  resistor-0603\n    power  100 mW, mean with a 10.2 ms est. time constant"),
+        "{ratings}"
+    );
     assert!(!ratings.contains("unrated"), "{ratings}");
 
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);

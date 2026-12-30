@@ -29,12 +29,12 @@
   ],
   "uses": {
     "battery-9v-cell": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-internal": "0.1.0",
   },
   "parts": {
     "cell": { "type": "battery-9v-cell" },
     "r_int": {
-      "type": "resistor-0603",
+      "type": "resistor-internal",
       "resistance": {
         "value": 1.7,
         "unit": "ohm",

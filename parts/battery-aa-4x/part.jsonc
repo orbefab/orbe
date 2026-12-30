@@ -28,12 +28,12 @@
   ],
   "uses": {
     "battery-aa-4x-cell": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-internal": "0.1.0",
   },
   "parts": {
     "cell": { "type": "battery-aa-4x-cell" },
     "r_int": {
-      "type": "resistor-0603",
+      "type": "resistor-internal",
       "resistance": {
         "value": 0.9,
         "unit": "ohm",

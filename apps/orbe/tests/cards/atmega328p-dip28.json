@@ -38,7 +38,7 @@
     },
     {
       "what": "clamp diodes",
-      "why": "A real pin's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current."
+      "why": "A real pin's diode to VCC conducts when it is pulled above VCC, and the simulated pin leaves that diode out so it draws no clamp current there."
     },
     {
       "what": "ADC settling",

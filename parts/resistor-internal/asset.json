@@ -1,0 +1,44 @@
+{
+  "part": "resistor-internal",
+  "source": {
+    "script": "model.py",
+    "sha256": "df144ff59001740bf7889578260b9b596342bc52f6c912c8d56ee1f763a5ee13",
+    "bytes": 922
+  },
+  "files": {
+    "resistor-internal.glb": {
+      "sha256": "0fcac055a2ed4fa4375d25ac98f15457cacb2fa67146e568c7bf2536e1f04d99",
+      "bytes": 3896
+    },
+    "resistor-internal.anchors.json": {
+      "sha256": "bec2b8eabe012d456c51808a2be01e9662f6576b702d789b513a94e6f00a464c",
+      "bytes": 295
+    }
+  },
+  "box": {
+    "min": [-0.8, -0.4, 0],
+    "max": [0.8, 0.4, 0.48]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}

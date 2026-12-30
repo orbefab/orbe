@@ -1,7 +1,7 @@
 // Four resistors in one chip. Resistor A joins leads 1 and 8, B 2 and 7, C 3 and 6, D 4 and 5,
 // so each takes its own value and cites its own designator, such as RN2A.
 {
-  "format": 1, "part": "resistor-array-4x0603", "version": "0.2.1", "title": "Resistor array, 4 x 0603 in 1206", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "resistor-array-4x0603", "version": "0.2.1", "title": "Resistor array, 4 x 0603 in 1206", "license": "MIT OR Apache-2.0",
   "summary": "Bourns CAY16, four isolated resistors in one 1206 chip. Eight terminations. Resistor k joins lead k to lead 9-k.",
   "tags": ["resistor", "passive", "smd"],
   "docs": { "Bourns CAY16-J4": "https://www.bourns.com/docs/Product-Datasheets/CATCAY.pdf" },
@@ -14,9 +14,9 @@
     "resistance_d": { "unit": "ohm", "required": true, "example": 220, "min_exclusive": 0, "sets": "/d/resistance" },
   },
   "model": {
-    "a": { "kind": "resistor", "ratings": { "power": null }, "pins": { "a": "1", "b": "8" } },
-    "b": { "kind": "resistor", "ratings": { "power": null }, "pins": { "a": "2", "b": "7" } },
-    "c": { "kind": "resistor", "ratings": { "power": null }, "pins": { "a": "3", "b": "6" } },
-    "d": { "kind": "resistor", "ratings": { "power": null }, "pins": { "a": "4", "b": "5" } },
+    "a": { "kind": "resistor", "ratings": { "power": { "value": 0.0625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's short-time overload is a pass-or-fail test, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Bourns CAY16-J4", "at": "General Specifications, Power Rating per Resistor at 70 °C, 0.0625 W (1/16 W; 250 mW per package)", "basis": "absolute_max" } } } }, "pins": { "a": "1", "b": "8" } },
+    "b": { "kind": "resistor", "ratings": { "power": { "value": 0.0625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's short-time overload is a pass-or-fail test, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Bourns CAY16-J4", "at": "General Specifications, Power Rating per Resistor at 70 °C, 0.0625 W (1/16 W; 250 mW per package)", "basis": "absolute_max" } } } }, "pins": { "a": "2", "b": "7" } },
+    "c": { "kind": "resistor", "ratings": { "power": { "value": 0.0625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's short-time overload is a pass-or-fail test, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Bourns CAY16-J4", "at": "General Specifications, Power Rating per Resistor at 70 °C, 0.0625 W (1/16 W; 250 mW per package)", "basis": "absolute_max" } } } }, "pins": { "a": "3", "b": "6" } },
+    "d": { "kind": "resistor", "ratings": { "power": { "value": 0.0625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's short-time overload is a pass-or-fail test, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Bourns CAY16-J4", "at": "General Specifications, Power Rating per Resistor at 70 °C, 0.0625 W (1/16 W; 250 mW per package)", "basis": "absolute_max" } } } }, "pins": { "a": "4", "b": "5" } },
   },
 }

@@ -1,0 +1,26 @@
+{
+  "format": 14,
+  "part": "resistor-0805",
+  "version": "0.1.0",
+  "title": "Resistor, 0805 chip",
+  "summary": "0805 chip resistor, 2.0 x 1.25 mm, 1/8 W. Set its resistance. Lead 1 and lead 2 are the end caps.",
+  "tags": ["resistor", "passive", "smd"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Yageo RC_L series (PYu-RC_Group_51_RoHS_L)": null },
+  "real": { "generic": true, "maker": "Yageo", "number": "RC0805", "datasheet": "Yageo RC_L series (PYu-RC_Group_51_RoHS_L)" },
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "resistance": { "unit": "ohm", "required": true, "example": 220, "min_exclusive": 0, "sets": "/resistance" },
+  },
+  "model": {
+    "kind": "resistor",
+    "ratings": {
+      "power": {
+        "value": 0.125,
+        "unit": "W",
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's short-time overload is a pass-or-fail test, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "source": { "datasheet": { "doc": "Yageo RC_L series (PYu-RC_Group_51_RoHS_L)", "at": "Table 2, Electrical Characteristics, RC0805 Power Rating at 70 °C, 1/8 W", "basis": "absolute_max" } },
+      },
+    },
+  },
+}

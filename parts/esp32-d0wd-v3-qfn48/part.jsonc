@@ -111,7 +111,7 @@
     { "what": "VDD_SDIO", "pins": ["VDD_SDIO"], "why": "The real chip powers its flash and GPIO16 and GPIO17 from this pin, and the simulated chip powers them from VCC, so this pin does nothing." },
     { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio works through this pin, and the simulated radio reaches the netlist's network without it, so this pin does nothing." },
     { "what": "crystal and RTC capacitor pins", "pins": ["XTAL_N", "XTAL_P", "CAP1", "CAP2"], "why": "A crystal sets the real chip's clock and CAP1 and CAP2 hold its RTC filter, and the simulated chip runs from a fixed 40 MHz without them." },
-    { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "clamp diodes", "why": "A real GPIO's diode to VCC conducts when it is pulled above VCC, and the simulated pin leaves that diode out so it draws no clamp current there." },
     { "what": "running current", "why": "The sheet gives a range for each clock speed, and the simulated chip draws its low end with both cores idle and its high end with both busy." },
     { "what": "transmit current", "why": "A real chip's transmit current follows its power and rate, and the simulated chip draws the sheet's full-power figure for the rate's kind." },
     { "what": "deep-sleep current", "why": "A real chip's deep-sleep current follows what it keeps powered, and the simulated chip draws the sheet's 10 uA figure throughout." },

@@ -33,6 +33,7 @@
     "capacitor-0603": "0.2.0",
     "diode-cd1206": "0.2.2",
     "resistor-0603": "0.2.0",
+    "resistor-internal": "0.1.0",
     "soil-moisture-capacitive-timer": "0.1.0",
     "xc6206-sot23": "0.1.4",
   },
@@ -49,7 +50,7 @@
   "parts": {
     "u2": { "type": "xc6206-sot23" },
     "c5": { "type": "capacitor-0603", "capacitance": "10uF" },
-    "load": { "type": "resistor-0603", "resistance": 750 },
+    "load": { "type": "resistor-internal", "resistance": 750 },
     "u1": { "type": "soil-moisture-capacitive-timer", "position": { "param": "moisture" } },
     "r1": { "type": "resistor-0603", "resistance": 10000 },
     "t4": { "type": "diode-cd1206" },
