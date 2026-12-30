@@ -815,42 +815,21 @@ fn shows_its_first_colours(scene: &str) -> (tempfile::TempDir, Live) {
     (project, live)
 }
 
-/// Into 1 nF the pad falls a nanosecond slower than it rises, which takes the sketch's 400 ns
-/// high past the longest a pixel reads as a 0. So the sketch runs on and each pixel it sends
-/// colours to warns, as on an ESP32.
+/// About a metre of cable is 100 pF, and ten times that still moves a high by some nanoseconds
+/// alone. Every pixel shows its colour.
 #[test]
-fn a_stock_neopixel_with_a_capacitor_on_its_data_line_runs_on_and_warns() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
-        "stick": { "type": "neopixel-stick-8" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO4", "stick.DIN"],
-        ["board.GPIO4", "c1.a"],
-        ["c1.b", "board.GND"],
-        ["board.3V3", "stick.5V"],
-        ["board.GND", "stick.GND"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-neopixel", scene);
-    run(
-        &mut live,
-        project.path(),
-        r#"step --until serial contains "first""#,
-    );
-    let snapshot = Command::parse("snapshot", project.path()).unwrap().unwrap();
-    let text = live.run(&snapshot).text();
-    assert!(!text.contains("error["), "{text}");
-    assert!(
-        text.contains("warning[chip.protocol] stick.px1") && text.contains("broke rule bit"),
-        "{text}"
-    );
+fn a_stock_rmt_write_with_a_capacitor_on_its_data_line_lights_every_pixel() {
+    for capacitance in ["100pF", "1nF"] {
+        let part = format!(
+            r#""c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{capacitance}" }},"#
+        );
+        let wires =
+            r#"["board.GPIO4", "stick.DIN"], ["board.GPIO4", "c1.a"], ["c1.b", "board.GND"]"#;
+        stick_frames(
+            "esp32s3-stock-rmtstrip",
+            &stick_scene("board.3V3", &part, wires),
+        );
+    }
 }
 
 #[test]
@@ -945,6 +924,151 @@ fn a_stock_serial1_restarts_and_changes_its_baud_in_the_middle_of_a_line() {
     // reaches the sketch. What Serial2 then sends has no pin to go out on.
     assert_eq!(sent("UART2"), "K");
     assert_eq!(sent("UART0"), "ended\n1 byte waits\ndone");
+}
+
+/// The fixture `name` with a classic ESP32 in the board's place, on the same sketch.
+fn on_classic(name: &str) -> tempfile::TempDir {
+    let project = project(name);
+    let path = project.path();
+    let scene = fs::read_to_string(path.join("scene.jsonc")).unwrap();
+    let scene = scene
+        .replace(
+            "esp32s3-devkitc-1\",",
+            "esp32-devkitc-v4\", \"bootloader\": \"bootloader.bin\",",
+        )
+        .replace("board.j2", "board.j1");
+    fs::write(path.join("scene.jsonc"), scene).unwrap();
+    let built = repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    for file in ["bootloader.bin", "partitions.bin"] {
+        fs::copy(built.join(file), path.join(file)).unwrap();
+    }
+    let fixture = repo().join("packages/scene/tests/fixtures").join(name);
+    let app = orbe_scratch::program(&fixture.join("esp32.bin"));
+    fs::write(path.join("app.bin"), app).unwrap();
+    project
+}
+
+/// The bytes a line of 2,000,000 baud carried, each with the edge of its start bit, read from the
+/// line's `edges` alone.
+fn bytes_on(edges: &[(u64, bool)]) -> Vec<(u64, u8)> {
+    const BIT: u64 = 500_000;
+    let level = |at: u64| {
+        let after = edges.partition_point(|&(edge, _)| edge <= at);
+        after == 0 || edges[after - 1].1
+    };
+    let mut bytes = Vec::new();
+    let mut idle = 0;
+    for &(start, high) in edges {
+        if high || start < idle || !level(start + 9 * BIT + BIT / 2) {
+            continue;
+        }
+        let bits = (0..8).map(|k| u8::from(level(start + (k + 1) * BIT + BIT / 2)) << k);
+        bytes.push((start, bits.sum()));
+        idle = start + 9 * BIT + BIT / 2;
+    }
+    bytes
+}
+
+/// Two ports print 30 lines each at 2,000,000 baud while SPI sends one short transfer after another,
+/// so now and then a transfer ends on the tick a stop bit does. Each port's text holds each byte its
+/// pads carried, with its time, and nothing else. A port that `hears` also shows what it receives, and
+/// Serial2 receives what Serial1 sends.
+fn each_byte_on_a_pad_is_in_its_ports_text(project: &Path, hears: bool) {
+    let netlist = orbe_scene::read(&Files::disk(), &project.join("scene.jsonc"))
+        .unwrap_or_else(|e| panic!("scene read failed: {e:?}"));
+    let mut session = orbe_engine::Session::open_json(netlist.json.as_bytes(), &netlist.blobs)
+        .unwrap_or_else(|e| panic!("open_json failed: {e:?}"));
+    let usarts: Vec<&str> = session.usarts().iter().map(|&(_, name)| name).collect();
+    let log = |session: &orbe_engine::Session, usart: &str| -> Vec<(u64, u8)> {
+        let (bytes, _) = session
+            .serial_since(orbe_engine::SerialCursor::default())
+            .expect("serial bytes");
+        let on = bytes
+            .iter()
+            .filter(|b| usarts[usize::from(b.usart)] == usart);
+        let mut bytes: Vec<_> = on.map(|b| (b.at.as_ps(), b.byte)).collect();
+        bytes.sort_unstable();
+        bytes
+    };
+    let text = |bytes: &[(u64, u8)]| -> String {
+        bytes.iter().map(|&(_, byte)| char::from(byte)).collect()
+    };
+    let mut ms = 0;
+    while !text(&log(&session, "UART0")).contains("done") {
+        ms += 10;
+        assert!(ms <= 400, "the sketch never ended");
+        session.advance_to(orbe_model::Time::from_ps(ms * 1_000_000_000));
+    }
+    let (changes, _) = session
+        .edges_since(orbe_engine::EdgeCursor::default())
+        .expect("edges");
+    let carried = |pad: &str| {
+        let signal = session.signals().iter().position(|signal| {
+            matches!(signal, orbe_engine::name::Ref::Logic(_, name) if name.as_str() == pad)
+        });
+        let on = changes.iter().filter(|c| Some(c.signal) == signal);
+        let edges: Vec<_> = on
+            .map(|c| (c.at.as_ps(), c.level == orbe_engine::logic::Level::High))
+            .collect();
+        bytes_on(&edges)
+    };
+    let (one, two) = (carried("GPIO17"), carried("GPIO15"));
+    let lines = |line: &dyn Fn(u32) -> String| (0..30).map(line).collect::<String>();
+    let ones = lines(&|i| format!("one {i:03} abcdefghijklmnopqrstuvwxyz\n"));
+    assert_eq!(text(&one), ones, "GPIO17");
+    assert_eq!(text(&two), lines(&|i| format!("two {i:03} 0123456789\n")));
+    let mut heard = [two, if hears { one.clone() } else { Vec::new() }].concat();
+    heard.sort_unstable();
+    for (usart, on_pads) in [("UART1", one), ("UART2", heard)] {
+        let shown = log(&session, usart);
+        // A copy that Serial2 received starts 1 ps before the edge it came with.
+        let has = |&&(at, byte): &&(u64, u8)| {
+            shown.contains(&(at, byte)) || shown.contains(&(at - 1, byte))
+        };
+        let lost: Vec<_> = on_pads.iter().filter(|byte| !has(byte)).collect();
+        assert!(lost.is_empty(), "{usart} lost {lost:?}");
+        assert_eq!(shown.len(), on_pads.len(), "{usart}");
+    }
+}
+
+#[test]
+fn each_byte_an_esp32s3_pad_carried_is_in_its_ports_text_while_spi_runs() {
+    let project = project("esp32s3-stock-seriallines");
+    each_byte_on_a_pad_is_in_its_ports_text(project.path(), true);
+}
+
+#[test]
+fn each_byte_a_classic_esp32_pad_carried_is_in_its_ports_text_while_spi_runs() {
+    let project = on_classic("esp32s3-stock-seriallines");
+    each_byte_on_a_pad_is_in_its_ports_text(project.path(), false);
+}
+
+/// The same sketch on a classic ESP32. Its ports show the same bytes, apart from where in a line each
+/// chip's `end()` comes.
+#[test]
+fn a_classic_esp32_s_serial1_shows_only_the_bytes_a_pin_sent_whole() {
+    let project = on_classic("esp32s3-stock-serial1");
+    let path = project.path();
+    let mut live = Live::new("t", Files::disk());
+    run(&mut live, path, "open");
+    run(&mut live, path, r#"step --until serial contains "done""#);
+    let Data::Snapshot(snapshot) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    let sent = |usart: &str| {
+        let port = snapshot.serial.iter().find(|port| port.port == usart);
+        port.map(|port| port.text.replace("\r", ""))
+    };
+    assert_eq!(
+        sent("UART1").unwrap(),
+        "a lia lia line at 38400\na linthe last line\n|U|"
+    );
+    assert_eq!(sent("UART2"), None, "a port with no TX pin");
+    assert!(
+        sent("UART0")
+            .unwrap()
+            .ends_with("ended\n1 byte waits\ndone")
+    );
 }
 
 /// The sketch's 4 MHz clock through 330 ohm and 2 m of wire. The chip sends a MAX7219 its bytes as

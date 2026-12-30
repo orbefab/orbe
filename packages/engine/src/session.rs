@@ -1630,6 +1630,7 @@ impl Session {
                     let at = Time::from_ps(row.record.start.as_ps() + half.as_ps());
                     let cores = self.actives.cores();
                     (self.edge_check).recorded_spi(nets, half, at, netlist, chips, cores);
+                    self.inputs.recorded_spi(nets);
                 }
                 crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
                     let (lines, end) = ([*scl, *sda], row.record.end);
@@ -2291,6 +2292,7 @@ impl Session {
         self.inputs.sample(
             &step.now,
             &landing.row,
+            &landing.converged.iterate.solution,
             &self.circuit.drivers,
             |k, output| self.actives.read(k, output),
             &mut rows,

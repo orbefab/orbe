@@ -1,0 +1,27 @@
+// Two ports that print while SPI runs, with Serial1's TX wired to Serial2's RX. The app is the stock
+// sketch packages/engine/tests/firmware/esp32s3/arduino/stock/seriallines.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+    "matrix": { "type": "max7219-matrix-8x8" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" }
+  },
+  "ground": "board.GND",
+  "wires": [
+    ["board.GPIO17", "board.GPIO16"],
+    ["board.GPIO15", "r1.a"],
+    ["r1.b", "board.GND"],
+    ["board.GPIO4", "matrix.CLK"],
+    ["board.GPIO5", "matrix.DIN"],
+    ["board.GPIO18", "matrix.CS"],
+    ["board.5V", "matrix.VCC"],
+    ["board.GND", "matrix.GND"]
+  ],
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

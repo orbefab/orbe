@@ -6,7 +6,7 @@ use std::sync::Arc;
 use orbe_espressif::s3::Whole;
 use serde::Deserialize;
 
-use crate::active::route::{LedLoad, NetLines, led_loads, passes_on_edges};
+use crate::active::route::{LedLoad, NetLines, leave_on_edges, led_loads, passes_on_edges};
 use crate::active::{Chip, Core, Output, Supply};
 use crate::blob::{Blob, Blobs, Role, Sha256};
 use crate::diagnostic::{BlobRule, Diagnostic};
@@ -100,8 +100,12 @@ struct Takers<'a> {
     leds: Vec<LedLoad>,
     /// The package pins `[CS, SCLK, D0..D3]` of each part that takes SPI transfers.
     spi: Vec<(PartId, [usize; 6])>,
+    /// Those of them that are shift registers.
+    shifters: Vec<PartId>,
     /// The `SCLK` of each part that takes them, and whether it reads them no other way.
     clocks: Vec<(NetId, bool)>,
+    /// The `SCLK` of each SD card, which answers on MISO.
+    cards: Vec<NetId>,
     /// `CS` and `RST` of each part that reads SPI no other way.
     frames: Vec<NetId>,
     /// The `DIN` of each LED strip.
@@ -153,8 +157,9 @@ impl Takers<'_> {
     }
 
     /// Whether `output`'s line, or with `driven` false its net alone, holds only the SPI inputs
-    /// `pins` of parts that take transfers, resistors and LEDs that show its level, as
-    /// [`crate::active::route`] has a transfer's lines.
+    /// `pins` of parts that take transfers, resistors, LEDs that show its level and capacitors,
+    /// as [`crate::active::route`] has a transfer's lines. That judges each capacitor by the clock
+    /// a transfer runs at. A shift register reads its edges past any capacitor.
     fn takes_spi(
         &self,
         chip: &Chip,
@@ -170,11 +175,28 @@ impl Takers<'_> {
             driven || ends.iter().any(|&end| end != net && self.lines.fixed(end))
         };
         let rails = [output.vcc, output.gnd];
+        let shifts = (self.shifters.iter())
+            .any(|&part| (self.netlist.part(part).model.pins().iter()).any(|n| nets.contains(n)));
+        let load = |part: PartId| {
+            driven && !shifts && matches!(self.netlist.part(part).model, Model::Capacitor(_))
+        };
         self.alone(chip, nets, |part, pin| {
             let mut spi = self.spi.iter();
             spi.any(|(taker, at)| *taker == part && at[pins.clone()].contains(&pin))
                 || self.resistor(part) && pulls(part)
+                || load(part)
                 || (self.leds.iter()).any(|led| led.led == part && led.on(net, rails))
+        })
+    }
+
+    /// Whether each part that takes transfers clocked by `output` has its data from an output of
+    /// `chip` in `data`, one bit each.
+    fn feeds(&self, chip: &Chip, output: &Output, data: u64) -> bool {
+        self.spi.iter().all(|&(part, pins)| {
+            let own = |pin: usize| self.net(part, pins[pin]);
+            let on = |other: &Output| self.lines.same(other.pin, own(2));
+            !self.lines.same(own(1), output.pin)
+                || (chip.outputs.iter().enumerate()).all(|(k, o)| !on(o) || data >> k & 1 != 0)
         })
     }
 
@@ -189,11 +211,11 @@ impl Takers<'_> {
 /// Has each ESP32 and ESP32-S3 send as records what the parts on its pads take whole, and the
 /// rest by the edges of its pads.
 ///
-/// - The bytes of an SPI bus whose clock a display or an SD card reads. It has no other way to
-///   take them, so another part on its clock or data line ends the run with
-///   `chip.link_unsupported`. Its `CS` and `RST` stay plain levels on an ESP32, and each move of
-///   one starts its next byte anew. An ESP32-S3 also sends a MAX7219 its bytes, where nothing
-///   else is on the lines.
+/// - The bytes of an SPI bus whose clock a display or an SD card reads. Another part on its clock
+///   or data line that needs the edges leaves a TFT to read its pins. An SD card or a QSPI panel
+///   has no other way to take them, so there it ends the run with `chip.link_unsupported`. Its
+///   `CS` and `RST` stay plain levels on an ESP32, and each move of one starts its next byte
+///   anew. An ESP32-S3 also sends a MAX7219 its bytes, where nothing else is on the lines.
 /// - The levels of an RMT send to a line that holds only LED strips' `DIN` and resistors. A line
 ///   after a strip that needs edges, such as one through a level shifter, needs them from the
 ///   start.
@@ -208,29 +230,34 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
         lines: NetLines::new(netlist),
         leds: led_loads(netlist),
         spi: Vec::new(),
+        shifters: Vec::new(),
         clocks: Vec::new(),
+        cards: Vec::new(),
         frames: Vec::new(),
         strips: Vec::new(),
     };
     let on_edges = passes_on_edges(netlist, actives);
     for (slot, chip) in actives.iter().enumerate() {
         if let Some(target) = &chip.takes.spi {
-            (takers.clocks).push((target.sclk, target.shifts.is_none()));
+            (takers.clocks).push((target.sclk, !target.edges));
+            let card = crate::device::sd_card::card(netlist, chip).map(|_| target.sclk);
+            takers.cards.extend(card);
         }
         let Some(part) = chip.part else {
             continue;
         };
         if let Some((target, pins)) = chip.takes.spi.and_then(|spi| Some((spi, spi.pins?))) {
-            let only = target.shifts.is_none();
+            let framed = target.shifts.is_none();
             takers.spi.push((part, pins));
+            takers.shifters.extend((!framed).then_some(part));
             let model = &netlist.part(part).model;
             let reset =
-                |name: &str| only && name == "RST" && chip.signals.iter().any(|s| s.0 == name);
+                |name: &str| framed && name == "RST" && chip.signals.iter().any(|s| s.0 == name);
             let names = model.pin_names().iter().zip(model.pins());
             let resets = names.filter(|(name, _)| reset(name)).map(|(_, &net)| net);
             takers
                 .frames
-                .extend(only.then_some(target.cs).into_iter().chain(resets));
+                .extend(framed.then_some(target.cs).into_iter().chain(resets));
         }
         // A part that samples its supply, such as a servo, acts while a level lasts, so it takes
         // the edges.
@@ -242,7 +269,11 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
                 .map(|din| (part, din)),
         );
     }
-    for chip in actives.iter_mut().filter(|chip| host(chip)) {
+    let mut sends = Vec::new();
+    for (slot, chip) in actives.iter_mut().enumerate() {
+        if !host(chip) {
+            continue;
+        }
         let only = Takers::outputs(chip, |output| takers.clocks(output, true));
         let pulses = Takers::outputs(chip, |output| takers.takes_pulses(chip, output));
         let spi = |pins: std::ops::Range<usize>, driven| {
@@ -258,22 +289,29 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             pulses,
             only,
         };
-        let framed = |output: &Output| {
-            takers
-                .frames
-                .iter()
-                .any(|&net| takers.lines.same(net, output.pin))
+        let on = |nets: &[NetId]| {
+            Takers::outputs(chip, |output| {
+                (nets.iter()).any(|&net| takers.lines.same(net, output.pin))
+            })
         };
-        let frames = Takers::outputs(chip, framed);
+        let (frames, answers) = (on(&takers.frames), on(&takers.cards));
+        // An ESP32 tells its transfers whole by their clock alone.
+        let clocks = Takers::outputs(chip, |output| {
+            takers.clocks(output, false) && takers.feeds(chip, output, whole.data)
+        });
+        let clocks = only | clocks & whole.clock;
+        sends.extend((0..64).filter(|k| clocks >> k & 1 != 0).map(|k| (slot, k)));
         match &mut chip.core {
-            Core::Mcu(Esp32(esp32)) if only | pulses != 0 => {
+            Core::Mcu(Esp32(esp32)) if clocks | pulses != 0 => {
                 let list = |bits: u64| (0..64).filter(|k| bits >> k & 1 != 0).collect::<Vec<_>>();
-                esp32.mcu.tell(&list(only), &list(frames), &list(pulses));
+                let spi = [clocks, frames, answers].map(list);
+                (esp32.mcu).tell(spi.each_ref().map(Vec::as_slice), &list(pulses));
             }
             Core::Mcu(Esp32s3(esp32s3)) => esp32s3.mcu.tell(whole),
             _ => {}
         }
     }
+    leave_on_edges(&takers.lines, actives, host, &sends);
 }
 
 /// A part's ratings on `VCC` and each wired GPIO, from its nets and their pins' names.

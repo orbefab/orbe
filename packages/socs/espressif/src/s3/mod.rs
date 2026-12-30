@@ -1881,6 +1881,7 @@ impl Esp32s3 {
 
     /// The next UART byte, sent or received, whose stop bit ended at or before `through`.
     pub(crate) fn take_uart(&mut self, through: Tick) -> Option<uart::Sent> {
+        self.soc.uart.log_ended(through.min(self.now()));
         self.soc.uart.take_sent(through)
     }
 
