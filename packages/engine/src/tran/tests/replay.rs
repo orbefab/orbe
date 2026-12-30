@@ -155,7 +155,7 @@ fn cycles(at: Time) -> u64 {
 
 /// A rewind runs the core again from where it was kept near the last call's target, so a
 /// contact after any number of quiet frames or slices runs the cycles of one step at most, not
-/// those since power-on, and exactly those `replay_spans` names. Frames 9 and 10 of the
+/// those since power-on, and exactly those `replay_spans` names. Frames 4 and 16 of the
 /// charging scene end on steps a retry landed short of the copy. At 1 ms slices, 16 ms and
 /// 37 ms end calls that took no landing, after a landing at which the core was not kept.
 #[test]
@@ -179,6 +179,8 @@ fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
                 .unwrap();
             let what = format!("{name} {calls} calls of {call_ps} ps");
             assert_eq!(applied.at, lands, "{what}");
+            // A landing past `now`, where a retry landed short of the copy, is not taken yet.
+            session.advance_to(lands);
             let after = committed_cycles(&session);
             let kept: Vec<Time> = session.actives.kept().collect();
             assert!(kept.contains(&lands), "{what}: the contact landed no chip");

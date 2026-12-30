@@ -17,6 +17,12 @@ impl Finite {
     }
 }
 
+impl From<Finite> for f64 {
+    fn from(finite: Finite) -> f64 {
+        finite.0
+    }
+}
+
 impl<'de> Deserialize<'de> for Finite {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = f64::deserialize(deserializer)?;

@@ -484,6 +484,14 @@ impl Kind for OpAmp {
             } else {
                 f64::INFINITY
             },
+            settled: false,
+        }
+    }
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        let vcc = probe.v(self.pins[VCC]);
+        for (k, input) in [IN_P, IN_N].into_iter().enumerate() {
+            let room = vcc - probe.v(self.pins[input]) - INPUT_HEADROOM;
+            next[k] = limit_room(room, prior[k]);
         }
     }
     fn stamp_settled(
