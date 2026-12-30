@@ -55,10 +55,11 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, then each pin's edge count and each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges.
 - `orbe step 3s --out ball.gif` films the screen at the board's speed. A next step to that file goes on with the film, so a `press` between them lands in it.
+- `orbe step 1s --chip-time` lists what takes a slow sketch's time, by function, from the `.elf` beside the firmware.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
-- A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
+- A world `set` drops that quantity's later scheduled steps, even when its value is already in force.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 106ms`.
 - A serial byte reaches the session when its stop bit ends.
 - A session stops at 2 hours. Reads still work, and inputs and steps fail with `ended` or `past_stop`. `orbe open` restarts.
@@ -83,7 +84,7 @@ A flag such as `--json` counts wherever the command reads no text. A word where 
 
 ## The page
 
-Run `orbe open --headed` once, before testing, when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`, which pauses the page at t = 0 and undoes the user's turns, so `orbe play` after it. One that fails leaves the old build playing.
+Run `orbe open --headed` once, before testing, when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches. Later edits reload in place with `orbe open`, which pauses the page at t = 0 and undoes the user's turns, so `orbe play` after it. One that fails leaves the old build playing.
 
 `orbe open` ends with the address of a 3D page, and `--headed` also opens it in the default browser, unless a viewer is connected. `orbe get` alone prints every part's state, the serial text, the warnings and that address. A click on a button is `press`, and letting go is `release`, at least 80 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
 

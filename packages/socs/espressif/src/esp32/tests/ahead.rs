@@ -377,3 +377,49 @@ fn a_core_that_waits_sees_what_a_late_access_settles() {
         });
     }
 }
+
+/// The APP CPU sets and clears GPIO4 every cycle, while the PRO CPU reads a register in steps that
+/// land a cycle after they start, so a store of the APP CPU can take the tick of its next one. Every
+/// store still moves the pad, at least a cycle after the one before.
+#[test]
+fn a_late_access_of_the_other_core_takes_no_pulse_from_a_pad() {
+    const LOOP: [u8; 3] = [0x06, 0xff, 0xff];
+    for lead in 0..4 {
+        let mut pro = Program::at(BOARD.code[0], &[pins::GPIO]);
+        pro.l32r(5, 0).delay(8, 60);
+        for _ in 0..lead {
+            pro.nop();
+        }
+        for _ in 0..40 {
+            let straddling = (pro.pc() + 3 + 4) & !3 | 2;
+            pro.j(straddling);
+            while pro.pc() < straddling {
+                pro.raw(&[0]);
+            }
+            pro.l32i(6, 5, 0x04);
+        }
+        pro.raw(&LOOP);
+        let mut app = Program::at(BOARD.code[1], &[pins::GPIO, 1 << 4]);
+        app.l32r(2, 0).l32r(3, 1).s32i(3, 2, 0x24);
+        for _ in 0..200 {
+            app.s32i(3, 2, 0x08).s32i(3, 2, 0x0c);
+        }
+        app.raw(&LOOP);
+        let handlers = [0, 1].map(|id| handler(&BOARD, id, &[]));
+        let pad = vec![(pins::IO_MUX + 0x48, 2 << 12)];
+        let mut chip = chip_of(&[pro, app], &handlers, [LEVEL; 2], pad);
+        let halts = std::iter::from_fn(|| chip.run_until(Tick(20_000)));
+        let changes: Vec<Tick> = halts
+            .map(|halt| match halt {
+                Halt::Change(change) => change.at,
+                halt => panic!("{halt:?}"),
+            })
+            .collect();
+        assert_eq!(changes.len(), 1 + 2 * 200);
+        let cycle = chip.soc.clock.source.cpu();
+        assert!(
+            changes.windows(2).all(|w| w[0].0 + cycle <= w[1].0),
+            "{lead}: {changes:?}"
+        );
+    }
+}

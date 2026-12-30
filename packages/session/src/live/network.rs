@@ -97,7 +97,7 @@ impl Names {
 }
 
 /// The scene's top-level part whose subtree holds the engine part `engine_name`.
-fn scene_part(refs: &RefMap, engine_name: &str) -> Option<String> {
+pub(super) fn scene_part(refs: &RefMap, engine_name: &str) -> Option<String> {
     refs.parts
         .iter()
         .find(|(_, part)| part.engine.iter().any(|e| e.name == engine_name))

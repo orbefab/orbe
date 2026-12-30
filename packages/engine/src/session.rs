@@ -24,7 +24,7 @@ use crate::serial::{Serial as Delivered, SerialByte};
 
 use crate::RunStats;
 use crate::active::native::Hosted;
-use crate::active::{self, Actives};
+use crate::active::{self, Actives, Places};
 use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
@@ -1038,6 +1038,20 @@ impl Session {
             ),
             _ => (None, false, None),
         }
+    }
+
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run and
+    /// its readings stay the same.
+    pub fn look_at_chips(&mut self) {
+        let now = self.now();
+        self.actives.look(&self.circuit, now);
+    }
+
+    /// Ends the looks, and gives each chip's part, how often its CPUs stood at each place, and the
+    /// images it runs, such as its flash.
+    pub fn end_looks(&mut self) -> Vec<(Name, Places, Vec<&[u8]>)> {
+        let now = self.now();
+        self.actives.end_looks(&self.circuit, now)
     }
 
     /// The error that ended a faulted session. `None` while it runs and once it stops.

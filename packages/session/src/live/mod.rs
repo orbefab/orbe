@@ -23,8 +23,8 @@ use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
 use orbe_engine::finite::Finite;
 use orbe_engine::{
-    DeviceEvent, EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status,
-    SupplyMark, WorldChange,
+    DeviceEvent, EdgeCursor, Input, Places, Planned, Probe, Refused, Rejected, Session, Setting,
+    Status, SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
 use orbe_scene::{Files, MapAccept, MapParam, OwnGround, RefMap, View};
@@ -383,6 +383,27 @@ impl Live {
         self.reply(data, None)
     }
 
+    /// Looks at where each chip's CPUs stand from now on, until [`Self::end_looks`]. The run stays
+    /// the same.
+    pub fn look_at_chips(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.engine.look_at_chips();
+        }
+    }
+
+    /// Ends the looks, and gives `each` the scene part of each chip, how often its CPUs
+    /// stood at each place, and the images it runs.
+    pub fn end_looks(&mut self, mut each: impl FnMut(&str, &Places, &[&[u8]])) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        for (chip, places, images) in open.engine.end_looks() {
+            if let Some(part) = network::scene_part(&open.refs, chip.as_str()) {
+                each(&part, &places, &images);
+            }
+        }
+    }
+
     /// The files on an SD card that `data`, the reply to a `get`, is of. `None` when it is of
     /// something else.
     pub fn taken(&self, data: &Data) -> Option<Result<Taken, Error>> {
@@ -589,6 +610,7 @@ impl Live {
             previous_crash: None,
             pace: None,
             film: None,
+            chip_time: None,
         }
     }
 
