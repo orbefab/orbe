@@ -501,8 +501,8 @@ impl Soc {
 
     /// Has the SPI transfers whose clock is on a pad of `clocks` told whole. `frames` has the pads
     /// that hold a CS or a reset of a part they go to.
-    pub(crate) fn tell_transfers(&mut self, clocks: u64, frames: u64) {
-        self.buses.whole = [clocks, frames];
+    pub(crate) fn tell_transfers(&mut self, whole: [u64; 3]) {
+        self.buses.whole = whole;
         self.watch(self.latest);
     }
 
