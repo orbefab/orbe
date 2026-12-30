@@ -649,6 +649,54 @@ fn a_rail_with_charged_capacitors_settles_after_a_chip_s_edge_in_few_steps() {
     assert!(stats.landings <= 2_000, "{} steps", stats.landings);
 }
 
+/// A sketch that prints with a 10 kohm pull-up on its `TX`, as many boards have, moves a rail of
+/// 4 mohm by 2 uV at each bit. The rail follows each edge in few steps, and stays within half a
+/// microvolt of a run at 0.5 us steps, a tenth of the 5 uV `docs/engine/bars.md` keeps a net an
+/// ADC reads to.
+#[test]
+fn a_pull_up_on_a_line_a_chip_prints_on_costs_few_steps_an_edge() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/circuits/atmega-analog-serial/netlist.json"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let run = |max_step_ps: u64| {
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        json["analysis"]["transient"] = serde_json::json!({
+            "stop_ps": 40_000_000_000u64, "max_step_ps": max_step_ps, "grid_ps": 1_000_000,
+        });
+        json["nets"].as_array_mut().unwrap().push("five".into());
+        let parts = json["parts"].as_array_mut().unwrap();
+        let supply = parts.iter_mut().find(|part| part["name"] == "v1").unwrap();
+        supply["pins"]["p"] = "five".into();
+        // A capacitor inside a board, which is charged when the board's plug goes in.
+        parts.extend(
+            [
+                resistor("rs", "five", "vcc", 4e-3),
+                resistor("r_pull", "pd1", "vcc", 10e3),
+                capacitor("board__c", "vcc", "gnd", 66e-6),
+            ]
+            .map(|part| serde_json::from_str(&part).unwrap()),
+        );
+        let netlist = orbe_engine::netlist::parse(json.to_string().as_bytes()).unwrap();
+        orbe_engine::simulate_stats(&netlist)
+    };
+    let ((own, stats), (fine, _)) = (run(1_000_000_000), run(500_000));
+    let (own, fine) = (trace(&own), trace(&fine));
+    let (own, fine) = (column(own, "#net.vcc"), column(fine, "#net.vcc"));
+    let ripple = span(&fine[1..]);
+    assert!((1e-6..4e-6).contains(&ripple), "{ripple} V of ripple");
+    let worst = own
+        .iter()
+        .zip(fine)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(worst <= 5e-7, "{worst:e} V off");
+    let edge = stats.landings as f64 / stats.restarts as f64;
+    assert!(stats.restarts >= 40, "{} edges", stats.restarts);
+    assert!(edge <= 15.0, "{edge} steps an edge");
+}
+
 /// A chip's `AVCC` and a divider of it on `A0` stay within the microvolt `docs/engine/bars.md` keeps
 /// a net an ADC reads to, at every row while a PWM pin switches a load, since a conversion can sample
 /// at any of them. The errors of the steps after an edge add up: at 0.2 uV a step the rail is 3.2 uV

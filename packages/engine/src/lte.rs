@@ -43,22 +43,35 @@ const CHGTOL: f64 = 2e-16;
 const DEVICE_SHARE: f64 = 3e-6;
 
 /// Volt. What a capacitor part's voltage may be off by on one step for [`RIPPLE_PS`] after a chip's
-/// or a core's edge, up to [`RIPPLE_SHARE`] of its range. A supply's capacitor sits charged and
-/// moves a few millivolts with each load a chip switches, and at [`SHARE`] of so small a range the
-/// rail took about 50 steps to settle after every edge.
+/// or a core's edge, however little it has moved since t = 0. A supply's capacitor sits charged and
+/// moves a few microvolts to millivolts with each load a chip switches, and at [`SHARE`] of so small
+/// a range the rail took about 50 steps to settle after every edge.
 ///
 /// The errors of the steps after an edge add up, so this is far under the 5 uV that
 /// `docs/engine/bars.md` keeps a supply an ADC measures against to. With a 100 mA load that a Nano's
 /// pin switches at 31 kHz, its 5 V stays within 0.9 uV of a run at 0.5 us steps. At 30 nV it leaves
 /// it by 1.2 uV, and at 0.2 uV by 5.2 uV, which moved 2 of 15000 codes by one.
+///
+/// A capacitor's current is read as a share of its own swing. A 1.5 mV step through 10 ohm onto
+/// 1 uF at 5 V stays within 3.2e-4 of its closed form at twice this, a third of the 1e-3 the ngspice
+/// references allow.
 const RIPPLE: f64 = 2.2e-8;
 
-/// The share of its range a capacitor part may be off by on one step, when [`RIPPLE`] is more. A
-/// capacitor's current is read as a share of its own swing, whatever the level under it. A
-/// 1.5 mV step through 10 ohm onto 1 uF at 5 V, held to this share, stays within 3.2e-4 of its
-/// closed form, a third of the 1e-3 the ngspice references allow. Held to 0.5 uV, 11 times this
-/// share, it leaves that bound at 2.0e-3.
-const RIPPLE_SHARE: f64 = 3e-5;
+/// Volt. While a capacitor part answers an edge and stays this near the voltage the edge found it
+/// at, a step of backward Euler or BDF2 is not held to its estimate. Both settle a fast mode within
+/// the step, so the voltage at the step's end is off by less than it has moved. The estimate reads
+/// the slope the edge gave it as if it lasted the whole step, and holds the step to a share of the
+/// mode. A 10 kohm pull-up on a UART's line moves an ESP32 board's 3.3 V by 1.2 uV at each bit, and
+/// the rail took about 28 steps to follow it.
+///
+/// A dip that comes back cannot hide in such a step. The first one is at most the time the
+/// capacitor takes to move half of this at the slope the edge gave it, and each step after it at
+/// most doubles. A ring needs an inductor, whose current keeps its own check.
+///
+/// It is under the 5 uV `docs/engine/bars.md` keeps a net an ADC reads to. With that pull-up the
+/// 3.3 V stays within 0.22 uV and the 5 V within 0.63 uV of a run at 0.5 us steps. An edge that
+/// moves the capacitor further leaves it after its first microvolts, and [`RIPPLE`] holds the rest.
+const NEAR_EDGE: f64 = 4e-6;
 
 /// How long, in ps, a capacitor part is held to [`RIPPLE`] after a chip's or a core's edge, twice
 /// the 24 us an Uno's 47 uF takes behind its 0.5 ohm. As for [`ANSWER_PS`], the chip's clock times
@@ -201,20 +214,33 @@ impl Store {
         !self.inductor && self.charge == 0.0
     }
 
-    /// How far off a capacitor part's voltage may be on one step for a swing of `range` while it
-    /// `answers` a chip's or a core's edge: [`RIPPLE`], up to [`RIPPLE_SHARE`] of the swing. 0
-    /// otherwise.
-    fn ripple(&self, range: f64, answers: bool) -> f64 {
+    /// How far off a capacitor part's voltage may be on one step while it `answers` a chip's or a
+    /// core's edge: [`RIPPLE`]. 0 otherwise.
+    fn ripple(&self, answers: bool) -> f64 {
         match answers && self.is_part() {
-            true => RIPPLE.min(RIPPLE_SHARE * range),
+            true => RIPPLE,
             false => 0.0,
+        }
+    }
+
+    /// The ratio of a step of `order` from `last` to `next` that ends within [`NEAR_EDGE`] of
+    /// `edge`, the voltage the last edge found a capacitor part at. At most 1 when the step moved
+    /// it by no more than the rest of the way out, and the power makes the plan's next step move
+    /// it by that at most. Infinite outside, and on an order that may feed a ring.
+    fn near_edge(&self, order: usize, edge: f64, last: f64, next: f64) -> f64 {
+        let left = NEAR_EDGE - (next - edge).abs();
+        let moved = (next - last).abs() / left;
+        match (left > 0.0, order) {
+            (true, 1) => moved * moved,
+            (true, 2) => moved * moved * moved,
+            _ => f64::INFINITY,
         }
     }
 
     /// `SHARE` of the range `lo` to `hi` plus the floor, or the ripple's when that is more.
     fn tolerance(&self, (lo, hi): (f64, f64), answers: bool) -> f64 {
         let range = hi - lo;
-        (SHARE * range + self.floor(range, answers)).max(self.ripple(range, answers))
+        (SHARE * range + self.floor(range, answers)).max(self.ripple(answers))
     }
 
     /// Whether the slope at `held` left the one at `step` by more than Newton's tolerance on
@@ -327,14 +353,20 @@ impl Stores {
     ) -> (u64, Option<usize>) {
         let mut seconds = f64::INFINITY;
         let mut set_by = None;
-        for (k, (store, (&range, &until))) in self
+        for (k, (store, (&range, answer))) in self
             .stores
             .iter()
-            .zip(ranges.spans.iter().zip(&ranges.until))
+            .zip(ranges.spans.iter().zip(&ranges.answers))
             .enumerate()
         {
-            let tolerance = store.tolerance(range, at.as_ps() < until);
-            let decays = tolerance / store.slope(held).abs();
+            let answers = at.as_ps() < answer.until;
+            let tolerance = store.tolerance(range, answers);
+            // Half of `NEAR_EDGE` leaves as much for the next step, as `near_edge` asks.
+            let moves = match answers && store.is_part() {
+                true => tolerance.max(NEAR_EDGE / 2.0),
+                false => tolerance,
+            };
+            let decays = moves / store.slope(held).abs();
             // A store allows at least `decays`, so one at or past the shortest yet is not it.
             if decays >= seconds {
                 continue;
@@ -579,13 +611,23 @@ impl Past {
     }
 }
 
-/// Each store's lowest and highest state since t = 0, in `Stores` order, and the time in ps
-/// before which a step that starts is held to its charge floor, or to a capacitor part's ripple.
-/// The tolerance is a share of that range, so it does not depend on the level the store sits at.
+/// Each store's lowest and highest state since t = 0, in `Stores` order, and its answer to the last
+/// edge. The tolerance is a share of that range, so it does not depend on the level the store sits
+/// at.
 #[derive(Clone, Debug)]
 pub(crate) struct Ranges {
     spans: Vec<(f64, f64)>,
-    until: Vec<u64>,
+    answers: Vec<Answer>,
+}
+
+/// How a store answers a chip's or a core's edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Answer {
+    /// The time in ps before which a step that starts is held to a device capacitance's charge
+    /// floor, or to a capacitor part's ripple.
+    until: u64,
+    /// The state the last such edge found the store at.
+    edge: f64,
 }
 
 impl Ranges {
@@ -596,7 +638,7 @@ impl Ranges {
                 .iter()
                 .map(|store| (store.state(x), store.state(x)))
                 .collect(),
-            until: vec![0; stores.stores.len()],
+            answers: vec![Answer::default(); stores.stores.len()],
         }
     }
 
@@ -613,7 +655,7 @@ impl Ranges {
                     (lo.min(state), hi.max(state))
                 })
                 .collect(),
-            until: self.until.clone(),
+            answers: self.answers.clone(),
         }
     }
 
@@ -630,14 +672,17 @@ impl Ranges {
         let end = |ps: u64| at.as_ps().saturating_add(ps);
         Ranges {
             spans: self.spans.clone(),
-            until: stores
+            answers: stores
                 .stores
                 .iter()
-                .zip(self.spans.iter().zip(&self.until))
-                .map(|(store, (&(lo, hi), &until))| match store.is_part() {
-                    true => until.max(end(RIPPLE_PS)),
-                    false if store.answers(step, held, hi - lo) => until.max(end(ANSWER_PS)),
-                    false => until,
+                .zip(self.spans.iter().zip(&self.answers))
+                .map(|(store, (&(lo, hi), &Answer { until, .. }))| Answer {
+                    until: match store.is_part() {
+                        true => until.max(end(RIPPLE_PS)),
+                        false if store.answers(step, held, hi - lo) => until.max(end(ANSWER_PS)),
+                        false => until,
+                    },
+                    edge: store.state(held),
                 })
                 .collect(),
         }
@@ -778,7 +823,7 @@ impl Taken<'_> {
     /// The step's error. Each store's state is held to `SHARE` of its range, the step's end
     /// included, plus its floor, so a store whose range is still 0 is held to a few nanovolts. A
     /// device capacitance that answers a chip's or a core's edge at `at` may use its charge
-    /// floor, and a capacitor part its ripple's. On a nonlinear circuit the step is also allowed
+    /// floor, and a capacitor part its ripple's, or none within [`NEAR_EDGE`] of the edge. On a nonlinear circuit the step is also allowed
     /// how far the solve's last iteration moved it: Newton stops within its own tolerance of the
     /// level, and an error under that is the solve's, not the step's.
     ///
@@ -838,14 +883,18 @@ impl Taken<'_> {
     fn worst(&self, estimate: &Estimate) -> (f64, Option<usize>) {
         let mut ratio = 0.0f64;
         let mut worst = None;
-        let ranges = self.ranges.spans.iter().zip(&self.ranges.until);
-        for (k, (store, (&(lo, hi), &until))) in self.stores.stores.iter().zip(ranges).enumerate() {
+        let ranges = self.ranges.spans.iter().zip(&self.ranges.answers);
+        for (k, (store, (&(lo, hi), answer))) in self.stores.stores.iter().zip(ranges).enumerate() {
             let x = store.state(self.next);
-            let answers = self.at.as_ps() < until;
+            let answers = self.at.as_ps() < answer.until;
             let tolerance =
                 store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(self.moved);
             let error = estimate.departure(store, self.past, self.last, x) * estimate.share;
-            let over = error.abs() / tolerance;
+            let mut over = error.abs() / tolerance;
+            if answers && store.is_part() {
+                let last = store.state(self.last);
+                over = over.min(store.near_edge(estimate.order, answer.edge, last, x));
+            }
             if over > ratio {
                 worst = Some(k);
             }
@@ -920,8 +969,8 @@ mod tests {
     impl Ranges {
         /// Spans with no store answering an edge.
         fn of(spans: Vec<(f64, f64)>) -> Ranges {
-            let until = vec![0; spans.len()];
-            Ranges { spans, until }
+            let answers = vec![Answer::default(); spans.len()];
+            Ranges { spans, answers }
         }
     }
 
@@ -1143,11 +1192,11 @@ mod tests {
         assert_eq!(cap(21e-12, CHGTOL).floor(3.3, false), 2.0 * VNTOL);
     }
 
-    /// A capacitor part that ripples after a chip's edge is held to a share of its own swing, up to
-    /// 22 nV, at any level. One that swings more than 0.21 V keeps `SHARE` of it, and so does each
+    /// A capacitor part that ripples after a chip's edge is held to 22 nV, at any level and however
+    /// little it has swung. One that swings more than 0.21 V keeps `SHARE` of it, and so does each
     /// outside an edge's answer. A device's capacitance and an inductor keep their floors.
     #[test]
-    fn a_capacitor_part_that_ripples_is_held_to_a_share_of_its_swing() {
+    fn a_capacitor_part_that_ripples_is_held_to_22_nv() {
         let store = |inductor: bool, charge: f64| Store {
             ends: [Node::Row(0), Node::Ground],
             branch: 1,
@@ -1161,8 +1210,7 @@ mod tests {
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-6 * want;
         for level in [0.0, 5.0, 60.0] {
             let of = |swing: f64| part.tolerance((level, level + swing), true);
-            assert_eq!(of(0.0), VNTOL);
-            assert!(near(of(5e-4), 1.5e-8), "{level} V: {}", of(5e-4));
+            assert_eq!(of(0.0), RIPPLE);
             assert!(near(of(0.1), 2.2e-8), "{level} V: {}", of(0.1));
             assert!(near(of(5.0), 5e-7 + VNTOL), "{level} V: {}", of(5.0));
             let idle = part.tolerance((level, level + 0.1), false);
@@ -1170,6 +1218,34 @@ mod tests {
         }
         let coil = store(true, 0.0).tolerance((0.0, 0.1), true);
         assert!(near(coil, 1e-8 + ABSTOL), "{coil}");
+    }
+
+    /// Within `NEAR_EDGE` of the voltage an edge found it at, a capacitor part's step may move it by
+    /// half of what is left, on an order that settles a fast mode.
+    #[test]
+    fn a_capacitor_part_near_the_edge_s_voltage_may_move_half_the_way_out() {
+        let part = Store {
+            ends: [Node::Row(0), Node::Ground],
+            branch: 1,
+            size: 1e-5,
+            inductor: false,
+            charge: 0.0,
+            part: 0,
+            abstol: ABSTOL,
+        };
+        let ratio = |order: usize, last: f64, next: f64| {
+            part.near_edge(order, 0.0, last * NEAR_EDGE, next * NEAR_EDGE)
+        };
+        for (order, last, next) in [(1, 0.0, 0.5), (2, 0.0, -0.5), (2, 0.5, 0.75)] {
+            let all = ratio(order, last, next);
+            assert!((all - 1.0).abs() < 1e-12, "{all}");
+        }
+        assert!(ratio(1, 0.0, 0.51) > 1.0);
+        // One that has settled there may grow its step by the most.
+        assert_eq!(ratio(2, 0.5, 0.5), 0.0);
+        for (order, next) in [(1, 1.0), (2, -1.5), (3, 0.1), (4, 0.1)] {
+            assert_eq!(ratio(order, 0.0, next), f64::INFINITY);
+        }
     }
 
     /// A device's capacitance whose slope a chip's or a core's edge moved, by enough to move
@@ -1194,17 +1270,20 @@ mod tests {
         let step = Solution::from(vec![1.0, 0.0, 1e-6, 0.0, 0.0]);
         let held = Solution::from(vec![1.0, 1e-6, 1e-6, 1e-6, 1e-9]);
         let at = Time::from_ps(7_000);
+        let until = |ranges: &Ranges| -> Vec<u64> {
+            ranges.answers.iter().map(|answer| answer.until).collect()
+        };
         let ranges = Ranges::of(vec![(0.0, 3.3); 4]).answer(&stores, &step, &held, at);
-        assert_eq!(ranges.until, [7_000 + ANSWER_PS, 0, 7_000 + RIPPLE_PS, 0]);
+        assert_eq!(until(&ranges), [7_000 + ANSWER_PS, 0, 7_000 + RIPPLE_PS, 0]);
         let later = ranges.answer(&stores, &held, &held, Time::from_ps(9_000));
-        assert_eq!(later.until, [7_000 + ANSWER_PS, 0, 9_000 + RIPPLE_PS, 0]);
+        assert_eq!(until(&later), [7_000 + ANSWER_PS, 0, 9_000 + RIPPLE_PS, 0]);
         let again = ranges.answer(&stores, &step, &held, Time::from_ps(9_000));
-        assert_eq!(again.until, [9_000 + ANSWER_PS, 0, 9_000 + RIPPLE_PS, 0]);
+        assert_eq!(until(&again), [9_000 + ANSWER_PS, 0, 9_000 + RIPPLE_PS, 0]);
         // 5 mV is over a tenth of a 40 mV range.
         let small = Ranges::of(vec![(0.0, 3.3), (0.0, 3.3), (0.0, 3.3), (1.0, 1.04)]);
         let nudged = small.answer(&stores, &step, &held, at);
         assert_eq!(
-            nudged.until,
+            until(&nudged),
             [7_000 + ANSWER_PS, 0, 7_000 + RIPPLE_PS, 7_000 + ANSWER_PS]
         );
     }
