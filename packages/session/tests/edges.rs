@@ -483,3 +483,48 @@ fn a_slow_input_level_warning_names_a_slow_line_fix() {
     );
     assert!(!reply.contains("level shifter"), "{reply}");
 }
+
+/// A line that runs as edges, such as a servo, a NeoPixel stick driven by an ATmega328P or a
+/// display whose sketch never starts SPI, is never noted as running as whole records.
+#[test]
+fn a_line_that_runs_as_edges_is_not_noted_as_whole_records() {
+    let (mut live, opened) = open("nano-servo-sweep", |text| text);
+    assert!(!opened.contains("not checked"), "{opened}");
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(seen.not_checked.is_empty(), "{:?}", seen.not_checked);
+    let signal = run(&mut live, "get @servo.SIGNAL").text();
+    assert!(!signal.contains("note:"), "{signal}");
+
+    let (mut live, _) = open("nano-neopixel-stick", |text| text);
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(
+        seen.not_checked
+            .iter()
+            .all(|note| !note.contains("as whole records")),
+        "{:?}",
+        seen.not_checked
+    );
+    let din = run(&mut live, "get @stick.DIN").text();
+    assert!(!din.contains("note:"), "{din}");
+
+    let blink =
+        std::fs::read(repo().join("blocks/devkitc-button-led/build/button.ino.bin")).unwrap();
+    let (mut live, _) = open_with(
+        "devkitc-lcd-st7789",
+        |text| text,
+        &[("build/hello.ino.bin", &blink)],
+    );
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(
+        seen.not_checked
+            .iter()
+            .all(|note| !note.contains("as whole records")),
+        "{:?}",
+        seen.not_checked
+    );
+    let clk = run(&mut live, "get @lcd.CLK").text();
+    assert!(!clk.contains("note:"), "{clk}");
+}

@@ -180,13 +180,12 @@ type Difference = (
     Why,
 );
 
-const FALSE_NOTE: &str = "notes messages it does not send";
-
 #[rustfmt::skip]
 const DIFFERENCES: &[Difference] = &[
     (&["neopixels", "neopixels with a pull-up to 5 V"], &[DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
     (&["neopixels with an LED on the data line"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("the LED pulls its 3.3 V high further under the 3.5 V a pixel on 5 V guarantees to read")),
     (&["neopixels with a pull-up to 5 V"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO4"], Real("the resistor lifts a 3.3 V pin over its supply")),
+    (&["neopixels with a pull-up to 5 V"], &[DEVKIT], &["runs as messages"], Real("its simulated 5 V rail joins VBUS straight, so a pull-up to it stays on one line of messages")),
     (&["single neopixels in a row", "single neopixels with a resistor between two", "single neopixels with a level shifter between two", "single neopixels on two supplies", "single neopixels, one without its ground"], &[DEVKIT, N16R8], &["warns chip.input_level@m1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
     (&["spi max7219", "shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["spi max7219 chain at 8 MHz", "spi max7219 chain at 8 MHz on a long wire"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m1__matrix.pin.CLK", "warns chip.input_level@m2__matrix.pin.CLK", "warns chip.input_level@m1__matrix.pin.DIN", "warns chip.input_level@m1__matrix.pin.LOAD", "warns chip.input_level@m2__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
@@ -201,16 +200,13 @@ const DIFFERENCES: &[Difference] = &[
     (&["spi 74hc595 after its pins rested on pull-ups"], &[NANO], &["warns chip.input_level@m.pin.SRCLK"], Real("the LED on D13 holds the pin's pull-up between the levels the register guarantees to read")),
     (&["spi display", "spi display with 22 pF on its clock", "spi display with 22 pF on its data line", "spi display with 10 nF on its clock", "spi display with a slow CS", "spi display with a slow DC", "spi display with an LED on its data line", "spi display with a 74hc595 on its clock and data", "spi display behind a level shifter"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
-    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends the first pixel no message, and the note says it does")),
-    (&["neopixels with 100 pF on their line", "neopixels with 1 nF on their line", "neopixels behind a level shifter", "neopixels with an LED on the data line", "neopixels with a pull-up to 5 V", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["servo"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P sends the first pixel no message")),
     (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
     (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
-    (&["spi max7219 behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["spi display with a slow CS"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P sends no message past a capacitor this large on CS")),
     (&["spi display with 10 nF on its clock"], &[CLASSIC, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32 sends the display messages alone, which this capacitor is too large for, so the run stops and names it")),
     (&["spi display behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@m__display.pin.DIN", "warns rating.voltage@m__display.pin.SCLK"], Real("the shifter gives 5 V to a panel that runs on 3.3 V")),
-    (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
+    (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
     (&["shiftOut 74hc595"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
     (&["open input beside the one read"], &[CLASSIC], &["warns chip.floating_input@b__mod__u1.pin.GPIO25"], Fault("reading one pin of a port counts as reading them all")),
     (&["open input beside the one read"], &[DEVKIT, N16R8], &["warns chip.floating_input@b__mod__u1.pin.GPIO6"], Fault("reading one pin of a port counts as reading them all")),
@@ -508,24 +504,42 @@ fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec
     }
 
     if !case.way.is_empty() {
+        let (part_name, pin_name) = case.line.split_once(".logic.").unwrap();
+        let line_net = netlist["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["name"].as_str() == Some(part_name))
+            .and_then(|part| part["pins"][pin_name].as_str())
+            .unwrap();
+        let line_ref = Ref::Net(Name::new(line_net).unwrap());
         let (changes, _) = session.edges_since(EdgeCursor::default()).unwrap();
         let line =
             |signal: usize| session.signals()[signal].to_string() == format!("#{}", case.line);
         let edges = changes.iter().any(|change| line(change.signal));
-        let sent =
-            session.sent_spi_records() || session.sent_bang_records() || session.sent_i2c_records();
+        let sent = session.sent_records_on(&line_ref);
         let way = if sent || !edges { "messages" } else { "edges" };
         if way != case.way {
             found.push(format!("runs as {way}"));
         }
-        let noted = session.coverage().iter().any(|covered| match covered.kind {
-            Covering::PulseRecords => true,
-            Covering::SpiRecords => session.spi_records_now(),
-            Covering::BangRecords => session.bang_records_now(),
-            _ => false,
+        let noted = session.coverage().iter().any(|covered| {
+            matches!(
+                covered.kind,
+                Covering::PulseRecords
+                    | Covering::SpiRecords
+                    | Covering::BangRecords
+                    | Covering::I2cRecords
+            ) && covered.nets.contains(&line_ref)
+                && session.covered_ran(covered)
         });
+        let wired = netlist["wiring"]
+            .as_object()
+            .is_none_or(|wiring| wiring.contains_key(line_net));
         if noted && way == "edges" {
-            found.push(FALSE_NOTE.into());
+            found.push("notes messages it does not send".into());
+        }
+        if wired && !noted && way == "messages" {
+            found.push("misses messages note".into());
         }
     }
 

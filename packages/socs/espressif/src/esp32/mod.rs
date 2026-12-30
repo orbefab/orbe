@@ -379,6 +379,11 @@ impl Esp32 {
         self.soc.buses.driven()
     }
 
+    /// The pads currently routed to HSPI or VSPI clock outputs, one bit per pad.
+    pub(crate) fn spi_clock_pads(&self) -> u64 {
+        self.soc.spi_clock_pads()
+    }
+
     /// What the last [`Halt::Record`] told of.
     pub fn take_record(&mut self) -> Record {
         self.recorded().expect("a record the run halted at")

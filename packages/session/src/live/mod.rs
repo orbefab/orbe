@@ -449,14 +449,10 @@ impl Live {
             module_lights,
             read,
             near: open.near(),
-            // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
-            // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
-            // A bit-banged bus runs as records only once the firmware shifts bits out on it, and
-            // an I2C bus only once its I2C hardware drives the pins.
+            // A record simplification counts only once matching records have actually run on one
+            // of its nets. An unjudged line is always listed.
             not_checked: (open.not_checked.iter())
-                .filter(|n| !n.i2c || open.engine.sent_i2c_records())
-                .filter(|n| !n.spi || open.engine.sent_spi_records())
-                .filter(|n| !n.bang || open.engine.sent_bang_records())
+                .filter(|n| open.engine.covered_ran(&n.covered))
                 .map(|n| n.message.clone())
                 .collect(),
             ran_ps: open.engine.now().as_ps(),
@@ -2181,24 +2177,32 @@ impl Open {
             Target::Part(path) | Target::Brightness { path } => parts(path),
             _ => Vec::new(),
         };
-        // An I2C bus runs as records only while its I2C hardware drives the pins, so its note
-        // goes beside a reading only then.
-        let i2c: Vec<String> = if self.not_checked.iter().any(|n| n.i2c) {
+        // An I2C bus runs as records only while its I2C hardware drives the pins, an SPI bus while
+        // its SPI hardware drives `SCK` and `MOSI`, a bit-banged bus while its port drives its
+        // clock and data pins, and a pulse line once pulse records run on it.
+        use orbe_engine::coverage::Covering;
+        let i2c: Vec<String> = if self
+            .not_checked
+            .iter()
+            .any(|n| n.covered.kind == Covering::I2cRecords)
+        {
             (self.engine.i2c_records_nets().iter())
                 .map(ToString::to_string)
                 .collect()
         } else {
             Vec::new()
         };
-        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`, and a bit-banged
-        // bus while its port drives its clock and data pins.
         let spi = self.engine.spi_records_now();
         let bang = self.engine.bang_records_now();
         (self.not_checked.iter())
             .filter(|n| read.iter().any(|r| n.affects.contains(r)))
-            .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
-            .filter(|n| !n.spi || spi)
-            .filter(|n| !n.bang || bang)
+            .filter(|n| match n.covered.kind {
+                Covering::I2cRecords => read.iter().any(|r| i2c.contains(r)),
+                Covering::SpiRecords | Covering::IdleLoads => spi,
+                Covering::BangRecords | Covering::BangIdleLoads => bang,
+                Covering::PulseRecords => self.engine.covered_ran(&n.covered),
+                Covering::UnjudgedEdges => true,
+            })
             .map(|n| n.message.clone())
             .collect()
     }
@@ -2746,17 +2750,7 @@ fn not_checked_of(
         .map(|covered| NotChecked {
             message: covered.message_in(&|r| scene_name(names, r)),
             affects: covered.refs().map(ToString::to_string).collect(),
-            i2c: covered.kind == orbe_engine::coverage::Covering::I2cRecords,
-            spi: matches!(
-                covered.kind,
-                orbe_engine::coverage::Covering::SpiRecords
-                    | orbe_engine::coverage::Covering::IdleLoads
-            ),
-            bang: matches!(
-                covered.kind,
-                orbe_engine::coverage::Covering::BangRecords
-                    | orbe_engine::coverage::Covering::BangIdleLoads
-            ),
+            covered: covered.clone(),
         })
         .collect()
 }
@@ -2767,21 +2761,14 @@ struct NotChecked {
     message: String,
     /// The engine refs, as text, whose readings it affects: nets and parts.
     affects: BTreeSet<String>,
-    /// An I2C bus that runs as records, which affects a reading only while its I2C hardware
-    /// drives the pins.
-    i2c: bool,
-    /// An SPI bus that runs as records, or a load on one, which affects a reading only while
-    /// an SPI master's hardware drives the pins.
-    spi: bool,
-    /// A bit-banged bus that runs as records, or a load on one, which affects a reading only
-    /// while its port drives its clock and data pins.
-    bang: bool,
+    /// The underlying engine coverage entry, for checking what actually ran.
+    covered: orbe_engine::coverage::Covered,
 }
 
 impl NotChecked {
     /// Whether it applies only once a bus runs as records.
     fn records(&self) -> bool {
-        self.i2c || self.spi || self.bang
+        self.covered.kind != orbe_engine::coverage::Covering::UnjudgedEdges
     }
 }
 
