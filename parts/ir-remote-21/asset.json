@@ -1,0 +1,50 @@
+{
+  "part": "ir-remote-21",
+  "source": {
+    "script": "model.py",
+    "sha256": "fdfed978b6b0f1e77a23a27660d79aea1e61ab5d645a031a8b91095220f510fe",
+    "bytes": 4839
+  },
+  "files": {
+    "ir-remote-21.glb": {
+      "sha256": "54ba4588d6c165d940a7691bc10c11c7e7887c4f9a36e4238ca7f6cc0ae2fcdd",
+      "bytes": 148152
+    },
+    "ir-remote-21.anchors.json": {
+      "sha256": "87ce755b2ec91d0e5975db45132f67462da4b9115a131197a3358400022598ef",
+      "bytes": 67
+    }
+  },
+  "box": {
+    "min": [-20, -43.000001, -0.005],
+    "max": [20, 45.1, 6.57]
+  },
+  "kept_nodes": [],
+  "draw_calls": 7,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "trim",
+      "z_mm": -0.005
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 7
+    },
+    "composition": {
+      "children": 21,
+      "lowest_node": "trim",
+      "z_mm": -0.005,
+      "draw_calls": 28
+    }
+  }
+}

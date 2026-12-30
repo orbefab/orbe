@@ -2145,6 +2145,18 @@ The table gives them at the most of the pad's four drive strengths, and so do `o
 
 With `draw`, the chip draws the current of the row it stands in, at 3.3 V, as [esp32.md](esp32.md#its-supply-draw) says. Without it, the chip draws only what its pins pass.
 
+### Infrared receiver
+
+`kind` is `ir_receiver`, a 38 kHz infrared demodulator such as a TL1838 or VS1838B. Pins are `OUT`, `GND` and `VCC`. Every `ir_remote` in the netlist reaches every `ir_receiver` in it as room light (logical OR of all remotes' active marks), with no wire.
+
+`pull_up_resistance` (`ohm`), `output_resistance` (`ohm`), `quiescent_current` (`A`), `delay` (`s`, turn-on delay) and `pulse_stretch` (`s`, added mark width) follow their unit rules. When `V(VCC) - V(GND)` is above the supply gate (`supply_min`, 2.7 V default, with 10% turn-off hysteresis), `OUT` rests high through `pull_up_resistance` to `VCC` and pulls low through `output_resistance` to `GND` during each received burst (delayed by `delay` and stretched by `pulse_stretch`), drawing `quiescent_current` from `VCC` to `GND`. When unpowered, `OUT` is high impedance and draws no quiescent current. Its logic signal is `OUT`. `ratings` is optional with `supply_min`, `supply_max`, `supply_voltage`, `pin_margin` and `pin_current`.
+
+### Infrared remote
+
+`kind` is `ir_remote`, a self-powered NEC infrared remote control with no electrical pins (`pins` omitted or empty).
+
+`protocol` is `"nec"` and `address` is an 8-bit integer (`0` to `255`). `keys` is an optional scheduled list of `{ "t_ps", "code", "down" }` key-press events; a live session also sends `Setting::Event("key", ...)` with `{ "code", "down" }`. An optional `keymap` maps key names to `{ "code", "label" }` for scene tooling. Pressing a key emits a complete 108 ms NEC frame (9 ms mark, 4.5 ms space, 32 LSB-first bits, 562.5 us stop mark) even if released mid-frame, followed by repeat frames (9 ms mark, 2.25 ms space, 562.5 us stop) every 108 ms while held; holding two keys at once is inhibited until all keys are released.
+
 ### Blobs
 
 A blob is an input file the document names instead of holding, such as a firmware image. It is `{ "sha256", "bytes" }`. `sha256` is the file's SHA-256 as 64 lowercase hex digits, and `bytes` is its length, an unsigned integer. The document never holds a blob's contents.
@@ -2195,6 +2207,8 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
+| `ir_receiver` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `pin_current` | `VCC` and `OUT` voltage over `GND`, and `OUT` current, each named `#<part>.pin.<pin>` |
+| `ir_remote` | none | |
 | `sd_card` | optional `rail_margin`, `input_voltage`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
