@@ -1766,7 +1766,7 @@ impl Soc {
             SYSTEM if gates::OFFSETS.contains(&offset) => {
                 self.gates.write(offset, value).for_each(drop);
                 self.sync_timg(now);
-                self.sync_uart_gates();
+                self.sync_uart_gates(now);
                 self.sync_pcnt_gates(now);
                 self.sync_rsa_power(now);
             }
@@ -2401,9 +2401,9 @@ impl Soc {
                     self.reset(now, block);
                 }
                 self.sync_timg(now);
-                // A gated UART keeps its registers. A frame that was shifting stops, and a later
-                // FIFO write completes without leaving the port.
-                self.sync_uart_gates();
+                // A gated UART keeps its registers, and a later FIFO write completes without
+                // leaving the port.
+                self.sync_uart_gates(now);
                 self.sync_pcnt_gates(now);
                 self.sync_rsa_power(now);
                 true
@@ -2913,21 +2913,29 @@ impl Soc {
         self.gpio.set_signal(uart::SIGNAL[index], true);
     }
 
-    /// A UART with its module clock off, or with a reset bit set, does not shift. The line
-    /// returns to mark. Register loads and stores still complete.
-    fn sync_uart_gates(&mut self) {
+    /// A UART held in reset does not shift, and its line returns to mark. The module clock is the
+    /// APB clock of its registers and FIFOs (TRM v1.8, 26.4.1 and 26.5.2.1). With it off, the byte
+    /// under way goes out if the crystal clocks the shifter, and the next one stays in the FIFO.
+    /// Register loads and stores still complete.
+    fn sync_uart_gates(&mut self, now: Tick) {
         self.uart.set_mem_clock(self.gates.uart_mem_clock());
         for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
             .into_iter()
             .enumerate()
         {
-            let runs = self.gates.clocked(block) && !self.gates.held(block);
-            if !runs {
-                self.uart.halt(index);
-                self.gpio.set_signal(uart::SIGNAL[index], true);
+            let (clocked, held) = (self.gates.clocked(block), self.gates.held(block));
+            if held || !clocked && self.uart.uses_apb(index) {
+                self.halt_uart(index);
+            } else if !clocked {
+                self.uart.unclock(index);
             }
-            self.uart.set_runs(index, runs);
+            self.uart.set_runs(index, now, clocked && !held);
         }
+    }
+
+    fn halt_uart(&mut self, index: usize) {
+        self.uart.halt(index);
+        self.gpio.set_signal(uart::SIGNAL[index], true);
     }
 
     fn sync_pcnt_gates(&mut self, now: Tick) {
@@ -3181,6 +3189,15 @@ impl Soc {
         if let Some((_, block, setting)) = busy {
             self.ending = Some(Ending::Refused(Refused::Register(block, setting)));
             return;
+        }
+        // The crystal stops in the sleep, and with it a byte whose UART's module clock is off.
+        for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
+            .into_iter()
+            .enumerate()
+        {
+            if !self.gates.clocked(block) {
+                self.halt_uart(index);
+            }
         }
         self.sleep_request = Some(asleep);
     }
@@ -3735,6 +3752,10 @@ impl Soc {
         }
         if self.image() != before {
             self.changed = Some(now);
+        }
+        // A UART store moves no pad.
+        if !uart {
+            self.uart.note_pads(now, &self.gpio);
         }
         if let Some(due) = rmt_due {
             let after = self.rmt.next_event();

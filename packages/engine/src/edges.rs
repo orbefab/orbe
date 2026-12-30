@@ -672,6 +672,48 @@ impl Edges {
         }
     }
 
+    /// Notes a record an SPI peripheral sent on `nets` to a part that shifts its bits in on edges
+    /// too, such as a MAX7219, so its lines are held to what the edges would have shown. The clock
+    /// has one each `half`, and its first gap ends at `at`. No pad moves for a record, so each line
+    /// it drives takes the resistance its pad drives it with then.
+    pub(crate) fn recorded_spi(
+        &mut self,
+        nets: &crate::link::SpiNets,
+        half: Time,
+        at: Time,
+        netlist: &Netlist,
+        chips: &[Chip],
+        cores: &[Core],
+    ) {
+        let Some(sclk) = nets.sclk else {
+            return;
+        };
+        // A display or an SD card takes no edges, and its lines are held to the levels it reads.
+        let driven = |w: &Watched| {
+            (w.outputs.iter()).any(|on| chips[on.chip].outputs[on.output].pin == sclk)
+        };
+        let shifts = |net: NetId| {
+            let mut spi = chips.iter().filter_map(|chip| chip.takes.spi);
+            spi.any(|target| target.shifts.is_some() && target.sclk == net)
+        };
+        if !self.watched.iter().any(|w| driven(w) && shifts(w.net)) {
+            return;
+        }
+        let lines = |net: NetId| net == sclk || nets.data.contains(&Some(net));
+        for watched in &mut self.watched {
+            let mut outputs = watched.outputs.iter();
+            if !outputs.any(|on| lines(chips[on.chip].outputs[on.output].pin)) {
+                continue;
+            }
+            if let Some((ohms, true)) = drive_of(watched, at, netlist, chips, cores, None)
+                && watched.worst.is_none_or(|(worst, _)| ohms > worst)
+            {
+                watched.worst = Some((ohms, at));
+            }
+        }
+        self.recorded_gap(sclk, half, at, chips);
+    }
+
     /// Notes the shortest gap, `gap`, between two edges of the clock of a bit-banged bus that
     /// runs as records, on the line of `sclk`, whose record shows it from `at`. No pad moves
     /// while it runs as records, so each clock on that line and each data line it clocks is
