@@ -1205,18 +1205,19 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     }
 }
 
-/// A chip's supply rails: its draw's, or else its first output's. Every output shares them, or
-/// drives from a level of its own over their ground alone, as a module's regulated output does:
-/// an output whose `vcc` is its `gnd`.
+/// A chip's supply rails: its draw's, or else its first output's. Every output shares that ground;
+/// a chip with a second positive rail (such as an `hx711`'s `VSUP` beside `DVDD`) names its gated
+/// rail in `draw`.
 fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
     let (vcc, gnd) = chip
         .draw
         .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
     debug_assert!(
         chip.outputs.iter().all(|other| {
-            (other.vcc, other.gnd) == (vcc, gnd) || (other.vcc == gnd && other.gnd == gnd)
+            other.gnd == gnd
+                && (chip.draw.is_some() || other.vcc == vcc || other.vcc == gnd)
         }),
-        "a chip's outputs share its rails, or sit over its ground alone"
+        "a chip's outputs share its ground, and its supply unless `draw` names the gated rail"
     );
     Some((vcc, gnd))
 }

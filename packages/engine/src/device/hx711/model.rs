@@ -301,6 +301,15 @@ impl Device for Hx711 {
         }
     }
 
+    /// What it draws on powering up, faded below [`MIN_SUPPLY_V`], so a supply too weak for
+    /// [`RUNNING_A`] settles below the gate at t = 0 rather than bouncing across it.
+    fn released_draw(&self) -> Draw {
+        Draw {
+            amps: RUNNING_A,
+            holds_above_v: MIN_SUPPLY_V,
+        }
+    }
+
     fn supply_released(&mut self) {
         self.restart();
         self.gated = false;

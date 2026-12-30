@@ -405,19 +405,25 @@ impl<'p> Circuit<'p> {
             // An internal series resistor behind an unused `open` pin leaves the pin's inner net
             // floating beside it. Quiet that inner net too while it stays inside this part and
             // reaches no other external pin of it.
-            let resistors: Vec<[usize; 2]> = self
-                .built
-                .iter()
-                .filter(|&(&child, (model, _))| {
+            let resistors: Vec<[usize; 2]> = (1..self.insts.len())
+                .filter(|&child| {
                     child != inst
                         && self.insts[child].dropped.is_none()
                         && inside(self, child, inst)
-                        && model.get("kind").and_then(Value::as_str) == Some("resistor")
                 })
-                .filter_map(|(&child, _)| {
-                    let a = self.keys.get(&(child, "a".to_string()))?;
-                    let b = self.keys.get(&(child, "b".to_string()))?;
-                    Some([root_of[*a], root_of[*b]])
+                .flat_map(|child| {
+                    let Some(part) = self.part(child) else {
+                        return Vec::new();
+                    };
+                    part.bodies
+                        .iter()
+                        .filter(|body| body.kind == "resistor" && body.pins.len() == 2)
+                        .filter_map(|body| {
+                            let a = self.keys.get(&(child, body.pins[0].1.clone()))?;
+                            let b = self.keys.get(&(child, body.pins[1].1.clone()))?;
+                            Some([root_of[*a], root_of[*b]])
+                        })
+                        .collect()
                 })
                 .collect();
             let mut grew = true;

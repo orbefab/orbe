@@ -1158,7 +1158,7 @@ fn unrated_power_pins(model: &Model) -> Option<PowerPins> {
             .collect()
     };
     let &(_, ground) = on(GROUND_PINS).first()?;
-    let supplies: Vec<_> = on(&["VCC", "VDD", "VDDIO", "VLOGIC", "vcc"])
+    let supplies: Vec<_> = on(&["VCC", "VDD", "VDDIO", "VLOGIC", "DVDD", "vcc"])
         .into_iter()
         .filter(|&(_, net)| net != ground)
         .map(|(name, net)| (name, net, ground))
@@ -1190,7 +1190,7 @@ pub fn power_refs(netlist: &Netlist) -> [BTreeSet<String>; 2] {
 }
 
 /// The names a chip kind gives its ground pin.
-const GROUND_PINS: &[&str] = &["GND", "VSS", "GND_8", "gnd"];
+const GROUND_PINS: &[&str] = &["GND", "VSS", "GND_8", "AGND", "gnd"];
 
 /// Whether a part of `kind` answers for its own power: it has a ground pin, or it is a source.
 /// [`power_pins`] finds those of the first.

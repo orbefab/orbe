@@ -1,0 +1,128 @@
+// The common green HX711 load cell amplifier breakout board, ~34 x 21 mm.
+// Left 6 pads (P2): E+, E-, A-, A+, B-, B+ for the load cell wires.
+// Right 4-pin header (P1): GND, DT, SCK, VCC for the microcontroller.
+// On-board passives from Avia's Fig. 4 reference and board photos: S8550 (2TY) + 20k/8.2k giving
+// 4.30 V at E+, 1k series resistor on A+ and B+ (read from board photo, estimate), 100 nF across
+// each differential pair, 10 uF on VCC and E+, and 100 nF VBG bypass (not simulated).
+{
+  "format": 14,
+  "part": "hx711-module",
+  "version": "0.1.0",
+  "title": "HX711 load cell amplifier",
+  "summary": "24-bit amplifier for a 4-wire load cell, 10 or 80 Hz via `rate`. Drives E+ at 4.3 V (~3.2 V on 3.3 V), 2.6 to 5.5 V.",
+  "tags": ["hx711", "load cell", "weight", "scale", "strain gauge", "adc", "amplifier", "module", "breakout"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Avia Semiconductor HX711, V2.0": "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/73/HX711.pdf",
+  },
+  "real": { "generic": true, "maker": null, "number": "HX711 breakout", "datasheet": "Avia Semiconductor HX711, V2.0" },
+  "buy": [
+    { "seller": "SparkFun (red board, same HX711 pins plus RATE jumper)", "url": "https://www.sparkfun.com/sparkfun-load-cell-amplifier-hx711.html", "checked": "2026-12-30" },
+  ],
+  "uses": {
+    "capacitor-0603": "0.2.0",
+    "hx711": "0.1.0",
+    "hx711-regulator": "0.1.0",
+    "resistor-0603": "0.2.0",
+  },
+  "pins": {
+    "E_PLUS": [1], "E_MINUS": [2], "A_MINUS": [3], "A_PLUS": [4], "B_MINUS": [5], "B_PLUS": [6],
+    "GND": [7], "DT": [8], "SCK": [9], "VCC": [10],
+  },
+  "params": {
+    // Output data rate: "10" (default, 10 Hz, 400 ms settling) or "80" (80 Hz, 50 ms settling).
+    "rate": { "default": "10" },
+  },
+  "parts": {
+    "u1": { "type": "hx711", "rate": { "param": "rate" } },
+    "q1": { "type": "hx711-regulator" },
+    "r1": {
+      "type": "resistor-0603",
+      "resistance": { "value": 20000, "unit": "ohm", "source": { "estimate": { "note": "Marked 203 (20 kohm) on green HX711 breakout board photos; Avia Fig. 1 R1." } } },
+    },
+    "r2": {
+      "type": "resistor-0603",
+      "resistance": { "value": 8200, "unit": "ohm", "source": { "estimate": { "note": "Marked 822 (8.2 kohm) on green HX711 breakout board photos; Avia Fig. 1 R2." } } },
+    },
+    "r3": {
+      "type": "resistor-0603",
+      "resistance": { "value": 1000, "unit": "ohm", "source": { "estimate": { "note": "Marked 102 (1 kohm) in the A+ line on green HX711 breakout board photos." } } },
+    },
+    "r4": {
+      "type": "resistor-0603",
+      "resistance": { "value": 1000, "unit": "ohm", "source": { "estimate": { "note": "Marked 102 (1 kohm) in the B+ line on green HX711 breakout board photos." } } },
+    },
+    "c1": {
+      "type": "capacitor-0603",
+      "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Fig. 4, C4 = 0.1 uF across INPA and INNA", "basis": "nominal" } } },
+    },
+    "c2": {
+      "type": "capacitor-0603",
+      "capacitance": { "value": 1e-7, "unit": "F", "source": { "estimate": { "note": "Matches C1 (0.1 uF) on channel B inputs across INPB and INNB." } } },
+    },
+    "c3": {
+      "type": "capacitor-0603",
+      "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Fig. 4, C2 = 10 uF on AVDD (E+)", "basis": "nominal" } } },
+    },
+    "c4": {
+      "type": "capacitor-0603",
+      "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Fig. 4, C3 = 0.1 uF on VBG", "basis": "nominal" } } },
+      "not_simulated": "VBG reference bypass capacitor; VBG is left out of the chip model.",
+    },
+    "c5": {
+      "type": "capacitor-0603",
+      "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Fig. 4, C1 = 10 uF on VSUP/DVDD", "basis": "nominal" } } },
+    },
+  },
+  "wires": [
+    ["VCC", "u1.DVDD", { "kind": "trace" }],
+    ["VCC", "u1.VSUP", { "kind": "trace" }],
+    ["VCC", "c5.a", { "kind": "trace" }],
+    ["GND", "E_MINUS", { "kind": "trace" }],
+    ["GND", "u1.AGND", { "kind": "trace" }],
+    ["GND", "q1.GND", { "kind": "trace" }],
+    ["GND", "r2.b", { "kind": "trace" }],
+    ["GND", "c3.b", { "kind": "trace" }],
+    ["GND", "c5.b", { "kind": "trace" }],
+    ["u1.BASE", "q1.IN", { "kind": "trace" }],
+    ["E_PLUS", "q1.OUT", { "kind": "trace" }],
+    ["E_PLUS", "u1.AVDD", { "kind": "trace" }],
+    ["E_PLUS", "r1.a", { "kind": "trace" }],
+    ["E_PLUS", "c3.a", { "kind": "trace" }],
+    ["r1.b", "r2.a", { "kind": "trace" }],
+    ["A_PLUS", "r3.a", { "kind": "trace" }],
+    ["r3.b", "u1.INPA", { "kind": "trace" }],
+    ["r3.b", "c1.a", { "kind": "trace" }],
+    ["A_MINUS", "u1.INNA", { "kind": "trace" }],
+    ["A_MINUS", "c1.b", { "kind": "trace" }],
+    ["B_PLUS", "r4.a", { "kind": "trace" }],
+    ["r4.b", "u1.INPB", { "kind": "trace" }],
+    ["r4.b", "c2.a", { "kind": "trace" }],
+    ["B_MINUS", "u1.INNB", { "kind": "trace" }],
+    ["B_MINUS", "c2.b", { "kind": "trace" }],
+    ["DT", "u1.DOUT", { "kind": "trace" }],
+    ["SCK", "u1.PD_SCK", { "kind": "trace" }],
+  ],
+  "layout": {
+    "u1": { "at": [-1.5, 1.5, 1.6], "rotate": [0, 0, 270] },
+    "q1": { "at": [-9.2, 7.6, 1.6], "rotate": [0, 0, 270] },
+    "r1": { "at": [-9.2, 3.3, 1.6] },
+    "r2": { "at": [-9.2, 1.2, 1.6] },
+    "r3": { "at": [-9.2, -3.8, 1.6], "rotate": [0, 0, 90] },
+    "c1": { "at": [-7.2, -3.8, 1.6], "rotate": [0, 0, 90] },
+    "c4": { "at": [-3.0, -5.8, 1.6] },
+    "c3": { "at": [0.0, -5.8, 1.6] },
+    "c2": { "at": [4.5, -3.8, 1.6], "rotate": [0, 0, 90] },
+    "r4": { "at": [6.5, -3.8, 1.6], "rotate": [0, 0, 90] },
+    "c5": { "at": [5.0, 7.6, 1.6] },
+  },
+  "open": ["B_PLUS", "B_MINUS"],
+  "not_simulated": [
+    { "what": "MH boards with floating E-", "why": "Some boards marked MH leave E- unconnected to GND; check E- to GND reads ~0 ohm with a meter, or bridge them.", "look": true },
+    { "what": "80 Hz rate modification", "why": "Green boards tie RATE to GND (10 Hz); for 80 Hz lift chip pin 15 and tie it to VCC, or use a board with a rate pad.", "look": true },
+    { "what": "noise, creep and warming", "why": "A real scale's last digits wander from ADC noise and drift while warming up. This simulation is steady." },
+    { "what": "analog supply transistor", "why": "A linear regulator stands in for the S8550 transistor and feedback loop, holding E+ at 4.3 V (~3.2 V on 3.3 V)." },
+    { "what": "pins driven above VCC", "why": "Avia's sheet gives no absolute limits, so orbe checks VCC (2.6 to 5.5 V) and cannot warn if a pin goes above VCC." },
+    { "what": "settling curve", "why": "After power-up or a channel change, the model waits the sheet's 400 ms or 50 ms instead of ramping over four reads." },
+  ],
+}

@@ -65,6 +65,8 @@ EXCLUSIONS = {
     "hc-sr04": "digital ultrasonic rangefinder behavioral model, not an analog SPICE device",
     "hd44780-1602": "digital LCD controller behavioral model, not an analog SPICE device",
     "hd44780-1602-i2c": "digital I2C LCD controller behavioral model, not an analog SPICE device",
+    "hx711": "digital 24-bit ADC behavioral model, not an analog SPICE device",
+    "load-cell-5kg": "load_cell is checked against ngspice in circuits/load-cell",
     "max7219-8x8": "digital LED-driver behavioral model, not an analog SPICE device",
     "servo-sg90": "digital PWM servo behavioral model, not an analog SPICE device",
     "sk68xxmini-hs": "digital addressable LED behavioral model, not an analog SPICE device",

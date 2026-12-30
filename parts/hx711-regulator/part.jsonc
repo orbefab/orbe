@@ -1,0 +1,70 @@
+// Stand-in linear regulator for the S8550 PNP pass transistor (marked 2TY) and 20 kohm / 8.2 kohm
+// feedback divider controlled by the HX711's internal regulator loop. Outputs 4.30 V when fed from
+// 5 V, or tracks ~0.1 V below supply when fed from 3.3 V.
+{
+  "format": 14,
+  "part": "hx711-regulator",
+  "version": "0.1.0",
+  "title": "HX711 analog supply regulator (S8550 stand-in, SOT-23)",
+  "summary": "Stand-in 4.3 V regulator for the S8550 PNP transistor and 20k/8.2k feedback loop on an HX711 breakout board, in SOT-23.",
+  "tags": ["hx711", "regulator", "s8550", "sot-23", "power"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Avia Semiconductor HX711, V2.0": "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/73/HX711.pdf",
+  },
+  "real": { "generic": true, "maker": null, "number": "S8550 (2TY) + HX711 regulator", "datasheet": "Avia Semiconductor HX711, V2.0" },
+  "pins": { "IN": [1], "OUT": [2], "GND": [3] },
+  "model": {
+    "kind": "linear_regulator",
+    "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
+    "output_voltage": {
+      "value": 4.298780487804878,
+      "unit": "V",
+      "source": { "closed_form": { "note": "Avia HX711 V2.0 p.4: VAVDD = VBG * (R1 + R2) / R2 = 1.25 V * (20 kohm + 8.2 kohm) / 8.2 kohm = 4.2988 V, with VBG = 1.25 V typ (Table 2) and R1=20k, R2=8.2k on the green breakout board." } },
+    },
+    "line_regulation": {
+      "value": 0.0005,
+      "unit": "1",
+      "source": { "estimate": { "note": "Bandgap-referenced analog regulator loop; HX711 Table 2 specifies 100 dB PSRR." } },
+    },
+    "output_resistance": {
+      "value": 0.1,
+      "unit": "ohm",
+      "source": { "estimate": { "note": "Closed-loop output impedance of the S8550 PNP pass stage." } },
+    },
+    "dropout_voltage": {
+      "value": 0.1,
+      "unit": "V",
+      "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "p.4, Power Supply Options: VAVDD should be designed with a minimum of 100 mV below VSUP", "basis": "min" } },
+    },
+    "dropout_resistance": {
+      "value": 5.0,
+      "unit": "ohm",
+      "source": { "estimate": { "note": "S8550 Vce(sat) slope at light bridge load (~5 mA)." } },
+    },
+    "current_limit": {
+      "value": 0.5,
+      "unit": "A",
+      "source": { "estimate": { "note": "S8550 SOT-23 collector current rating, 500 mA." } },
+    },
+    "quiescent_current": {
+      "value": 0.0001,
+      "unit": "A",
+      "source": { "estimate": { "note": "Regulator control draw is already counted in HX711's 1.4 mA analog supply current; small positive stand-in draw." } },
+    },
+    "ground_current_ratio": {
+      "value": 0.01,
+      "unit": "1",
+      "source": { "estimate": { "note": "Approximate 1 / hFE base drive ratio of the S8550 PNP pass transistor." } },
+    },
+    "ratings": {
+      "current": { "value": 0.5, "unit": "A", "source": { "estimate": { "note": "Typical S8550 SOT-23 maximum collector current, 500 mA." } } },
+      "power": { "value": 0.3, "unit": "W", "source": { "estimate": { "note": "Typical SOT-23 S8550 maximum power dissipation, 300 mW." } } },
+      "input_voltage": { "value": 25.0, "unit": "V", "source": { "estimate": { "note": "Typical S8550 VCEO rating, 25 V." } } },
+      "reverse_voltage": null,
+    },
+  },
+  "not_simulated": [
+    { "what": "discrete transistor and feedback loop", "why": "A behavioural regulator stands in for the S8550 PNP transistor and VFB feedback loop." },
+  ],
+}

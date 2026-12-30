@@ -234,7 +234,7 @@ fn bench(chip: &Value, supplies: &[(String, f64)], pin: &str, volts: f64) -> Val
     let mut nets = BTreeSet::from(["gnd".to_string()]);
     let mut parts = Vec::new();
     for (name, net) in chip["pins"].as_object_mut().unwrap() {
-        if name.starts_with("GND") || name == "VSS" {
+        if name.starts_with("GND") || name == "VSS" || name == "AGND" {
             *net = "gnd".into();
             continue;
         }
