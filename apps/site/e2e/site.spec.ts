@@ -956,7 +956,8 @@ test.describe("parts search", () => {
     expect(await line("resistor-axial")).toContain(await blocksLine("resistor-axial"));
     expect(await line("lm358-dip8")).toContain(await blocksLine("lm358-dip8"));
     expect(await line("nano-board")).toContain(await blocksLine("nano-board"));
-    expect(await line("pin-header-1x15")).toContain("on the Nano (CH340 clone)");
+    expect(await line("pin-header-1x19")).toContain("on the ESP32-DevKitC V4");
+    expect(await line("pin-header-1x15")).toContain("on 2 boards");
     const unused = await page.locator("[data-part]").evaluateAll((nodes) => nodes.some((node) => (node.textContent ?? "").includes("in no Block yet") || (node.textContent ?? "").includes("Generic")));
     expect(unused).toBe(false);
   });
