@@ -1168,19 +1168,21 @@ impl Esp32s3 {
             if let Some(mut asleep) = self.soc.sleep_request.take()
                 && self.fault.is_none()
             {
-                // Both cores can still stand on a tick already told, and a sleep starts after it.
-                let entered = self.now().max(self.closed);
-                asleep.entered = entered;
-                asleep.reached = entered;
+                // Both cores can still stand on a tick already told, and a sleep starts after it
+                // and after the tick `try_enter_sleep` checked and settled every peripheral through.
+                let entered = asleep.entered.max(self.now()).max(self.closed);
+                if entered != asleep.entered {
+                    asleep = self.soc.sleep.asleep(entered, asleep.deep, asleep.takes);
+                }
                 if asleep.deep {
                     self.down = Some(Down::Asleep(asleep));
                 } else {
                     self.soc.enter_sleep(entered);
                     self.sleeping = Some(asleep);
                     self.note_load(entered);
-                    // No core runs on that tick any more, so all of it is told before the sleep.
-                    self.closed = Tick(entered.0 + 1);
                 }
+                // No core runs on that tick any more, so all of it is told before the sleep.
+                self.closed = Tick(entered.0 + 1);
                 continue;
             }
             let core = self.cores.core(id);
@@ -1211,6 +1213,8 @@ impl Esp32s3 {
                             Ending::Restart(Some(cause)) => Fault::FaultRestart(cause, pc),
                             Ending::CoreReset => {
                                 self.down = Some(Down::Reset(now));
+                                // No core runs on that tick any more, so all of it is told before the reset.
+                                self.closed = Tick(now.0 + 1);
                                 continue;
                             }
                             Ending::Reboot => {

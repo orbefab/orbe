@@ -898,9 +898,12 @@ impl Bridge {
         self.chip.go_down();
         self.queue_console(at);
         self.rebase_i2c_moves(at);
+        // A `Moved` halt on `at` already landed 1 ps later, so keep `served` monotonic and land
+        // the power-down 1 ps after whatever this copy has already given the host.
+        let floor = self.served.map_or(at, |served| served.max(at));
         self.power = Power::On { origin: at };
-        self.served = Some(at);
-        self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+        self.served = Some(floor);
+        self.held = Some((Time::from_ps(floor.as_ps() + 1), Held::Moved));
     }
 
     /// Puts the chip back to the one that starts at a power-on, off from `at` on.
