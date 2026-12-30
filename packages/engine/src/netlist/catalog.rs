@@ -41,6 +41,13 @@ pub(crate) trait Kind {
     fn initial(&self, out: &mut [f64]);
     /// After a solve, limits its junctions from `prior` into `next` and checks their currents.
     fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update;
+    /// Limits its junctions from `prior` into `next` at a predicted solution, without checking
+    /// currents. Must write the same `next` as [`update`](Self::update).
+    fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+        if !next.is_empty() {
+            let _ = self.update(probe, prior, next);
+        }
+    }
     /// [`update`](Self::update) with the solve's time and side, for a kind whose nonlinear law
     /// reads a time-varying parameter.
     fn update_at(
@@ -382,6 +389,14 @@ macro_rules! define_kinds {
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::update_at(part, probe, at, side, prior, next),)*
                     Model::Chip(_) => Update::default(),
+                }
+            }
+
+            #[inline]
+            pub(crate) fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+                match self {
+                    $(Model::$variant(part) => <$ty as Kind>::linearise(part, probe, prior, next),)*
+                    Model::Chip(_) => {}
                 }
             }
 

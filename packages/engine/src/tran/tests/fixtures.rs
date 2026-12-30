@@ -202,15 +202,19 @@ pub(super) fn backward_euler(v_src: f64, v0: f64, h_ps: u64, g_load: f64) -> f64
     (g_series * v_src + c_over_h * v0) / (g_series + g_load + c_over_h)
 }
 
-/// Variable-step BDF2 for that RC, from `v1` at the step's start and `v0` one step of `h0_ps`
-/// before it.
-pub(super) fn bdf2(v_src: f64, (v0, v1): (f64, f64), h0_ps: u64, h_ps: u64, g_load: f64) -> f64 {
-    let h = h_ps as f64 * 1e-12;
-    let w = h_ps as f64 / h0_ps as f64;
-    let [a0, a1, a2] = [(1.0 + 2.0 * w) / (1.0 + w), -(1.0 + w), w * w / (1.0 + w)];
+/// Variable-step BDF for that RC to `end` through the points of `past`, a time in ps and the
+/// voltage there, the newest first. Its order is how many there are.
+pub(super) fn bdf(v_src: f64, past: &[(u64, f64)], end: u64, g_load: f64) -> f64 {
+    let back = |k: usize| (end - past[k].0) as f64 * 1e-12;
     let g_series = 1.0 / 1000.0;
-    let c_over_h = 1e-9 / h;
-    (g_series * v_src - c_over_h * (a1 * v1 + a2 * v0)) / (g_series + g_load + a0 * c_over_h)
+    let (mut current, mut g) = (g_series * v_src, g_series + g_load);
+    for k in 0..past.len() {
+        let others = (0..past.len()).filter(|&j| j != k);
+        let weight: f64 = others.map(|j| back(j) / (back(j) - back(k))).product();
+        g += 1e-9 / back(k);
+        current += 1e-9 / back(k) * weight * past[k].1;
+    }
+    current / g
 }
 
 /// A session on the grid, opened with `chips` beside the netlist's.
