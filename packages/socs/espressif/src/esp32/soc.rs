@@ -372,7 +372,8 @@ impl Soc {
     /// and they take its levels at theirs.
     fn route(&mut self, now: Tick) {
         let parts = now.max(self.parts);
-        for (uart, signal) in self.uarts.iter().zip(UART_SIGNALS) {
+        for (uart, signal) in self.uarts.iter_mut().zip(UART_SIGNALS) {
+            uart.carry(parts, self.pins.carried(signal));
             self.pins.set_signal(signal, uart.txd());
         }
         for (index, uart) in self.uarts.iter_mut().enumerate() {

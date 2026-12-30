@@ -34,6 +34,10 @@ Its brown-out detector works while the program has it on, as ESP-IDF's start doe
 
 A few things no document says are assumptions. A pin that is up already, or an alarm that is past, wakes the chip after the shortest sleep the RTC takes, 128 of its cycles. The wake takes the waits that IDF sets for the crystal, the 8 MHz oscillator and the digital core, one after the other. SRAM reads 0 after a deep sleep. `esp_sleep_get_ext1_wakeup_status()` has every pin asked for after `ESP_EXT1_WAKEUP_ALL_LOW`.
 
+## Its serial ports
+
+A port's text shows a byte once a pad put out `TXD` from its start bit to its stop bit. `Serial1.end()` takes the pad from `TXD` before the port stops (Arduino-ESP32 3.3.12, `esp32-hal-uart.c`, `_uartDetachPins`), so the byte under way is cut. The bytes that wait reach no pin, and the next `begin()` drops what is left of them. A port opened with a TX pin of -1 shows nothing it sends.
+
 ## What its buses hand the parts
 
 A bus gives the parts on it [records](engine.md#records), one for each transfer, where they act on nothing else. Elsewhere it moves its pads, and both give the same run.

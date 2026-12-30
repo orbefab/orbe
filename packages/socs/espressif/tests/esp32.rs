@@ -337,14 +337,13 @@ fn a_baud_rate_changes_while_bytes_go_out_and_come_in() {
     on_both_roms(|rom| {
         let seen = sketch(rom, "baud", &[1, 16, 17], &inputs, 260);
         let pad = seen.edges(1);
-        let after = |line: &str| {
-            let sent: String = seen.sent[0].iter().map(|&(_, byte)| byte as char).collect();
-            seen.sent[0][sent.rfind(line).expect(line) - 1].0
-        };
-        // `Serial.begin` clears the FIFO, so a message ends with the byte on its way out.
+        let sent: String = seen.sent[0].iter().map(|&(_, byte)| byte as char).collect();
+        let after = |line: &str| seen.sent[0][sent.rfind(line).expect(line) - 1].0;
+        // `Serial.begin` clears the FIFO and takes the pad from TXD while the byte of a message is on
+        // its way out, so the message ends there and that byte does not show.
         let app = [
             "a at 9600",
-            "aat 115200",
+            "at 115200",
             "listening",
             "heard 1: c0",
             "heard 2: 63 64",
@@ -353,9 +352,12 @@ fn a_baud_rate_changes_while_bytes_go_out_and_come_in() {
         let read = |frame: Frame, line: &str, end: &str| {
             let before = pad.iter().filter(|&&(at, _)| at <= after(end));
             let edges: Vec<_> = before.copied().collect();
-            String::from_utf8(frame.read(&edges, after(line))).unwrap()
+            // The line's first byte starts ten bits before its end.
+            let first = seen.sent[0][sent.rfind(line).expect(line)].0;
+            let start = Tick(first.0 - 10_000 * MS / frame.baud);
+            String::from_utf8(frame.read(&edges, start)).unwrap()
         };
-        assert_eq!(read(slow, "at 9600", "aat"), "at 9600\r\n");
+        assert_eq!(read(slow, "at 9600", "at 115200"), "at 9600\r\n");
         assert_eq!(read(UART0, "at 115200", "listening"), "at 115200\r\n");
     });
     split("baud", &[1, 16, 17], &inputs, 230);
