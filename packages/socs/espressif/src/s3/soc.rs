@@ -1702,6 +1702,7 @@ impl Soc {
         self.watchdogs.apply_gates(now, [true; 2], [true; 2]);
         self.watchdogs.apply_gates(now, [true; 2], [false; 2]);
         self.rmt.feed(now, false);
+        self.uart.log_ended(now);
         self.uart.restart(0);
         self.gpio.set_signal(uart::SIGNAL[0], true);
         if let Some(psram) = &mut self.psram {
@@ -2854,9 +2855,9 @@ impl Soc {
                 self.idle_rmt();
             }
             Block::Pcnt => self.pcnt = Pcnt::new(),
-            Block::Uart0 => self.reset_uart(0),
-            Block::Uart1 => self.reset_uart(1),
-            Block::Uart2 => self.reset_uart(2),
+            Block::Uart0 => self.reset_uart(now, 0),
+            Block::Uart1 => self.reset_uart(now, 1),
+            Block::Uart2 => self.reset_uart(now, 2),
             Block::UsbSerialJtag => {
                 self.usb = self.usb.reset();
                 self.gpio
@@ -2908,7 +2909,8 @@ impl Soc {
         }
     }
 
-    fn reset_uart(&mut self, index: usize) {
+    fn reset_uart(&mut self, now: Tick, index: usize) {
+        self.uart.log_ended(now);
         self.uart.reset(index);
         self.gpio.set_signal(uart::SIGNAL[index], true);
     }
@@ -2918,6 +2920,7 @@ impl Soc {
     /// under way goes out if the crystal clocks the shifter, and the next one stays in the FIFO.
     /// Register loads and stores still complete.
     fn sync_uart_gates(&mut self, now: Tick) {
+        self.uart.log_ended(now);
         self.uart.set_mem_clock(self.gates.uart_mem_clock());
         for (index, block) in [Block::Uart0, Block::Uart1, Block::Uart2]
             .into_iter()
