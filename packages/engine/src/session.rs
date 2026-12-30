@@ -2463,16 +2463,12 @@ impl Session {
                 euler,
                 reach,
             };
-            match self.restart(accepted, landing) {
-                Ok(restarted) => {
-                    match scheduled || !steady {
-                        true => self.repeats.forget(),
-                        false => self.state_begins(&restarted.next),
-                    }
-                    (restarted.next, restarted.before, restarted.levels)
-                }
-                Err(ended) => return Err(ended),
+            let restarted = self.restart(accepted, landing)?;
+            match scheduled || !steady {
+                true => self.repeats.forget(),
+                false => self.state_begins(&restarted.next),
             }
+            (restarted.next, restarted.before, restarted.levels)
         } else {
             if !steady {
                 self.repeats.forget();
