@@ -33,7 +33,7 @@ def test_two_names_that_touch_are_refused(tmp_path, rotation):
 @pytest.mark.parametrize("rotation", (0.0, 90.0, 180.0, 37.0))
 def test_two_names_with_a_gap_pass(tmp_path, rotation):
     glb.write(board(*pair(1.95, rotation)), "board", None, tmp_path)
-    assert not (tmp_path / "board.glb").is_file()
+    assert (tmp_path / "board.glb").is_file()
 
 
 def test_two_lines_may_stand_closer_than_two_names_on_one(tmp_path):
