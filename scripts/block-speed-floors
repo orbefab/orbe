@@ -22,59 +22,63 @@
 # measured, so a table from a faster or slower CPU never lets that slowdown pass.
 # Real time is the comfort bar. A Block whose card speed reads under 1.00x, below 0.995, shows
 # that speed on its card.
-# From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.195.
-# From a table of AMD EPYC 9V74 80-Core Processor, ruler 19.384.
-# From a table of AMD EPYC 7763 64-Core Processor, ruler 13.899.
-# From a table of INTEL(R) XEON(R) PLATINUM 8573C, ruler 19.780.
-# From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.354.
-ruler 0.13.0 13.899
-devkitc-bme280 3.361 3.369
-devkitc-button-led 5.738 5.738
-devkitc-ds18b20 0.5704 0.5704
-devkitc-gy-bmp280 3.801 3.833
-devkitc-lcd-st7789 1.422 1.450
-devkitc-oled-sh1106 2.508 2.569
-devkitc-rotary-encoder 4.347 4.407
-devkitc-wifi-bmp280-poster 1.106 1.148
-devkitc-wifi-mqtt-relay 0.9767 1.009
-devkitc-wifi-ntp-clock 1.118 1.148
-esp32-bmp280-oled 0.1394 0.1394
-esp32-button-led 4.151 4.151
-esp32-ldr-led 3.863 3.863
-esp32-wifi-bme280-sleep 0.6868 0.6993
-esp32-wifi-mqtt-relay 0.5481 0.5633
-knob-dial 4.177 4.449
-n16r8-rgb-thermometer 0.5671 0.5671
-nano-7seg-count 30.74 34.16
-nano-9v-regulator 28.44 29.72
-nano-aa-pack 30.51 31.07
-nano-button-led 36.71 37.41
-nano-buzzer 0.2585 0.2766
-nano-dc-motor-mosfet 0.08404 0.08591
-nano-ds18b20 8.922 9.147
-nano-joystick 39.18 39.94
-nano-keypad 11.33 11.33
-nano-lcd-st7789 2.462 2.523
-nano-lcd1602 0.9744 0.9744
-nano-lcd1602-i2c 33.17 34.43
-nano-led-fade 19.46 19.46
-nano-light-comparator 29.22 29.93
-nano-max7219-matrix 14.87 16.52
-nano-max7219-scroll 1.036 1.151
-nano-mpu6050 10.88 10.88
-nano-neopixel-ring 6.286 6.461
-nano-neopixel-stick 20.55 20.97
-nano-oled 20.33 20.76
-nano-oled-sh1106 19.22 19.46
-nano-pir 35.84 35.84
-nano-relay-led 13.27 13.75
-nano-rgb-led 30.65 31.20
-nano-rotary-encoder 9.075 9.657
-nano-servo-sweep 33.36 33.51
-nano-shift-leds 28.15 29.39
-nano-thermistor 36.64 37.42
-nano-tmp36 38.02 38.65
-nano-ultrasonic 18.32 18.86
-promini-cupboard-light 63.44 69.59
-uno-button-led 35.72 36.37
-xiao-mqtt-room-sensor 0.7386 0.7386
+# From a table of AMD EPYC 7763 64-Core Processor, ruler 13.939.
+# From a table of INTEL(R) XEON(R) PLATINUM 8573C, ruler 16.805.
+# From a table of AMD EPYC 9V45 96-Core Processor, ruler 26.469.
+# From a table of AMD EPYC 9V45 96-Core Processor, ruler 27.563.
+ruler 0.13.0 13.939
+devkitc-bme280 3.541 3.541
+devkitc-button-led 6.511 6.511
+devkitc-ds18b20 0.5776 0.5641
+devkitc-gy-bmp280 4.065 4.065
+devkitc-lcd-st7789 1.634 1.674
+devkitc-oled-sh1106 3.800 3.831
+devkitc-rotary-encoder 4.824 4.824
+devkitc-wifi-bmp280-poster 1.148 1.195
+devkitc-wifi-mqtt-relay 1.029 1.069
+devkitc-wifi-ntp-clock 1.170 1.211
+esp32-bmp280-oled 2.276 2.276
+esp32-button-led 4.528 4.528
+esp32-ldr-led 4.220 4.220
+esp32-wifi-bme280-sleep 0.7232 0.7402
+esp32-wifi-mqtt-relay 0.5710 0.5886
+knob-dial 4.551 4.834
+n16r8-rgb-thermometer 0.5576 0.5576
+nano-7seg-count 31.33 33.55
+nano-9v-regulator 28.84 28.98
+nano-aa-pack 30.43 30.43
+nano-button-led 35.24 36.77
+nano-buzzer 0.2683 0.2732
+nano-dc-motor-mosfet 0.08327 0.08327
+nano-ds18b20 9.094 9.094
+nano-joystick 38.35 39.17
+nano-keypad 11.23 11.23
+nano-lcd-st7789 2.437 2.437
+nano-lcd1602 0.9545 0.9545
+nano-lcd1602-i2c 33.46 33.95
+nano-led-fade 19.34 19.34
+nano-light-comparator 28.90 29.73
+nano-max7219-matrix 15.08 16.36
+nano-max7219-scroll 1.024 1.138
+nano-mpu6050 10.80 10.80
+nano-neopixel-ring 6.345 6.345
+nano-neopixel-stick 20.73 20.73
+nano-oled 20.29 20.29
+nano-oled-sh1106 19.24 19.24
+nano-pir 35.36 36.21
+nano-plant-light 7.239 7.271
+nano-plant-monitor 25.01 25.01
+nano-relay-led 13.66 13.66
+nano-rgb-led 31.06 31.06
+nano-rotary-encoder 9.167 9.666
+nano-sd-logger 1.666 1.851
+nano-servo-sweep 33.37 33.37
+nano-shift-leds 29.15 29.59
+nano-thermistor 37.47 37.47
+nano-tmp36 39.14 39.36
+nano-treasure-finder 4.874 4.874
+nano-ultrasonic 18.01 18.82
+nano-water-alarm 4.880 4.880
+promini-cupboard-light 63.62 70.42
+uno-button-led 35.17 36.21
+xiao-mqtt-room-sensor 0.7654 0.7733
