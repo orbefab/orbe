@@ -2,13 +2,13 @@
   "part": "ir-receiver-ky022",
   "source": {
     "script": "model.py",
-    "sha256": "233c179289214698d0d9b0ef26c99f90a19159aea20835441c065ea7a24f6fd4",
-    "bytes": 3520
+    "sha256": "10e65e2139e364df0551f906c1bd0f39b0f23a9a041a6fc2090e6d9cc5e44df8",
+    "bytes": 3519
   },
   "files": {
     "ir-receiver-ky022.glb": {
-      "sha256": "568e8a1e79f1f5b9c1b94e04ed376a58443560f5f404e3ecdc942e44f482df9c",
-      "bytes": 76876
+      "sha256": "cdc0a10368d33461cd62eddf0804dd4b17a8e0393f57f10d944f74de0561048d",
+      "bytes": 76880
     },
     "ir-receiver-ky022.anchors.json": {
       "sha256": "11b22733e3c9c664f622296e200c6fe35c1a8d1273dd79b44614831452ae1735",

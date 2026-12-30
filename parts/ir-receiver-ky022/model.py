@@ -77,10 +77,10 @@ def _silk():
     faces = []
     # Pin labels right beside the 3-pin header, readable from above.
     for label, y in (("S", header.PITCH), ("+", 0.0), ("-", -header.PITCH)):
-        faces += mark.lines(4.2, y, ink, label, 1.35)
-    faces += mark.lines(2.2, 5.5, ink, "R1", 1.0)
-    faces += mark.lines(2.2, -5.5, ink, "L1", 1.0)
-    faces += mark.lines(-6.5, 0.0, ink, "KY-022", 1.05, 90.0)
+        faces += mark.lines(3.8, y, ink, label, 1.3)
+    faces += mark.lines(2.2, 6.0, ink, "R1", 1.0)
+    faces += mark.lines(2.2, -6.0, ink, "L1", 1.0)
+    faces += mark.lines(-7.0, 0.0, ink, "KY-022", 1.05, 90.0)
     return paint(bd.Compound(faces), "silk", _WHITE)
 
 

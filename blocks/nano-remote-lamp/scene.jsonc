@@ -20,7 +20,7 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.c1" } },
     "usb": { "mate": "nano.usb" },
-    "ir": { "at": [-34.29, 46, 0], "rotate": [0, 0, -90] },
+    "ir": { "at": [-34.29, 62, 0], "rotate": [0, 0, -90] },
     "remote": { "at": [72, 6, 0] },
     "r_red": { "on": { "a": "bb.f24" }, "rotate": [0, 0, -90] }, // b lands in d24 (R)
     "r_blue": { "on": { "a": "bb.f26" }, "rotate": [0, 0, -90] }, // b lands in d26 (B)
