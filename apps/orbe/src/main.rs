@@ -357,7 +357,7 @@ fn cli() -> clap::Command {
     command.help_template(help + "\nOptions:\n{options}{after-help}")
 }
 
-const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us, 2m. `orbe skills get core` explains each.";
+const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us, 2min. `orbe skills get core` explains each.";
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
 const LOG_HELP: &str = "The log is off until `orbe log on`. ORBE_LOG=1 in the environment keeps one in every project. It lies in the project's .orbe/log folder, which git ignores, and deleting that folder deletes it. Wi-Fi passwords are hidden in it, but read it before you share it.";

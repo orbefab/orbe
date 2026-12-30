@@ -792,11 +792,42 @@ impl Feature {
         self as usize
     }
 
+    /// Its name in `diagnostics.json`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Feature::PixelFormat => "pixel_format",
+            Feature::Spi3w => "spi3w",
+            Feature::Spi => "spi",
+            Feature::Scroll => "scroll",
+            Feature::Read => "read",
+            Feature::PanelMode => "panel_mode",
+            Feature::ParasitePower => "parasite_power",
+            Feature::Fifo => "fifo",
+            Feature::Dmp => "dmp",
+            Feature::AuxI2c => "aux_i2c",
+            Feature::Interrupt => "interrupt",
+            Feature::LowPower => "low_power",
+            Feature::SelfTest => "self_test",
+            Feature::SdCommand => "sd_command",
+            Feature::TearingLines => "tearing_lines",
+            Feature::TouchAccess => "touch_access",
+            Feature::MotionAccess => "motion_access",
+            Feature::AttitudeEngine => "attitude_engine",
+            Feature::PowerRail => "power_rail",
+            Feature::PowerCharger => "power_charger",
+            Feature::PowerGauge => "power_gauge",
+            Feature::PowerAccess => "power_access",
+            Feature::Output32Khz => "output_32khz",
+            Feature::ModuleEeprom => "module_eeprom",
+            Feature::GpsCommand => "gps_command",
+        }
+    }
+
     /// The feature a device names in `Cx::unmodeled`, by its name in `diagnostics.json`.
     pub(crate) fn named(name: &str) -> Option<Feature> {
         Feature::ALL
             .into_iter()
-            .find(|feature| rule_text(feature) == name)
+            .find(|feature| feature.name() == name)
     }
 
     /// What the firmware did, and what the model does instead.
@@ -884,6 +915,14 @@ pub enum LowSupplyWork {
 }
 
 impl LowSupplyWork {
+    /// Its name in `diagnostics.json`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            LowSupplyWork::Move => "move",
+            LowSupplyWork::BusCycle => "bus_cycle",
+        }
+    }
+
     /// The work a device names in `Cx::supply_low`, by its name in `diagnostics.json`.
     pub(crate) fn named(name: &str) -> Option<LowSupplyWork> {
         match name {
@@ -4191,6 +4230,170 @@ impl Diagnostic {
             if excursion.limit == VoltageLimit::PulledUp)
     }
 
+    /// What tells two diagnostics apart when a run or a session lists them: code, refs, the
+    /// variant's own distinguishing fields, and a rating's mode. Every variant names its fields
+    /// here, so a new variant cannot be forgotten.
+    pub fn key(&self) -> Key {
+        let (detail, rating) = match self {
+            Diagnostic::NetlistSyntax {
+                path, line, column, ..
+            } => (
+                Cow::Owned(format!("{path}:{line}:{column}")),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistName { path, name, .. } => {
+                (Cow::Owned(format!("{path}:{name}")), RatingMode::None)
+            }
+            Diagnostic::NetlistUnknownNet { net, .. } | Diagnostic::NetlistGround { net } => {
+                (Cow::Owned(net.clone()), RatingMode::None)
+            }
+            Diagnostic::NetlistUnit { field, .. } => (field.clone(), RatingMode::None),
+            Diagnostic::NetlistValue { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule.name())),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistFirmware { line, rule, .. } => (
+                Cow::Owned(format!("{line:?}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistBlob { role, rule, .. } => (
+                Cow::Owned(format!("{}:{}", role.as_str(), rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistAnalysis { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistSchedule {
+                field, event, rule, ..
+            } => (
+                Cow::Owned(format!("{field}[{event}]:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistWaveform { field, rule, .. } => (
+                Cow::Owned(format!("{field}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::NetlistWorld {
+                field, name, rule, ..
+            } => (
+                Cow::Owned(format!("{field}:{name}:{}", rule_text(rule))),
+                RatingMode::None,
+            ),
+            Diagnostic::ChipProtocol { rule, .. } => (Cow::Borrowed(rule.name()), RatingMode::None),
+            Diagnostic::ChipUnmodeledFeature { feature, .. } => {
+                (Cow::Borrowed(feature.name()), RatingMode::None)
+            }
+            Diagnostic::ChipSupplyLow { work, .. } => {
+                (Cow::Borrowed(work.name()), RatingMode::None)
+            }
+            Diagnostic::ChipInputLevel(level) => (Cow::Borrowed(level.reads()), RatingMode::None),
+            Diagnostic::NetSlowEdge(edge) => (Cow::Borrowed(edge.rule.key()), RatingMode::None),
+            Diagnostic::NetUndriven(undriven) => {
+                let rule = match undriven.rule {
+                    UndrivenRule::Gate | UndrivenRule::GateLightLoad => "gate",
+                    other => other.name(),
+                };
+                (Cow::Borrowed(rule), RatingMode::None)
+            }
+            Diagnostic::ChipLinkLevels(levels) => {
+                let level = match levels.level {
+                    LinkLevel::High => "high",
+                    LinkLevel::Low => "low",
+                };
+                (Cow::Borrowed(level), RatingMode::None)
+            }
+            Diagnostic::ChipUnsupportedSetting {
+                peripheral,
+                setting,
+                ..
+            } => (
+                Cow::Owned(format!("{peripheral}:{}", setting.name())),
+                RatingMode::None,
+            ),
+            Diagnostic::ChipCrashed { kind, .. } => (Cow::Borrowed(kind.name()), RatingMode::None),
+            Diagnostic::ChipStrap { pin, .. } | Diagnostic::ChipFlashPin { pin, .. } => {
+                (Cow::Borrowed(*pin), RatingMode::None)
+            }
+            Diagnostic::ChipUnmodeledRegister { address, .. } => {
+                (Cow::Owned(format!("{address:#x}")), RatingMode::None)
+            }
+            Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
+                let mode = if excursion.held_ps.is_some() {
+                    RatingMode::OverNow
+                } else if excursion.basis == Basis::Peak {
+                    RatingMode::Peak
+                } else {
+                    RatingMode::Sustained
+                };
+                (Cow::Borrowed(""), mode)
+            }
+            Diagnostic::RatingVoltage(excursion) => {
+                let detail = match excursion.limit {
+                    VoltageLimit::InputRange { .. } => "input_range",
+                    VoltageLimit::OperatingSupply => "operating_supply",
+                    VoltageLimit::PulledUp => "pulled_up",
+                    VoltageLimit::Rated | VoltageLimit::Operating => "",
+                };
+                (Cow::Borrowed(detail), RatingMode::None)
+            }
+            Diagnostic::NetworkHttp {
+                method, host, path, ..
+            } => (
+                Cow::Owned(format!("{method} {host}{path}")),
+                RatingMode::None,
+            ),
+            Diagnostic::NetworkTls { host, .. } => (Cow::Owned(host.clone()), RatingMode::None),
+            Diagnostic::NetworkDns { name, .. } => (Cow::Owned(name.clone()), RatingMode::None),
+            Diagnostic::NetworkUnreachable { ip, .. } => (Cow::Owned(ip.clone()), RatingMode::None),
+            Diagnostic::NetlistVersion { .. }
+            | Diagnostic::NetlistDuplicate { .. }
+            | Diagnostic::NetlistPins { .. }
+            | Diagnostic::NetlistSameNet { .. }
+            | Diagnostic::NetFloating { .. }
+            | Diagnostic::NoSupply { .. }
+            | Diagnostic::NetShort { .. }
+            | Diagnostic::SolverSingular { .. }
+            | Diagnostic::SolverNonFinite { .. }
+            | Diagnostic::SolverTooLarge { .. }
+            | Diagnostic::SolverStepLimit { .. }
+            | Diagnostic::SolverStepWork { .. }
+            | Diagnostic::SolverConvergence { .. }
+            | Diagnostic::ChipUnsettled { .. }
+            | Diagnostic::ChipSupplyCycling { .. }
+            | Diagnostic::ChipLinkMiswired { .. }
+            | Diagnostic::ChipLinkUnsupported { .. }
+            | Diagnostic::ChipFloatingInput { .. }
+            | Diagnostic::ChipUnsupportedInstruction { .. }
+            | Diagnostic::ChipUnmappedFetch { .. }
+            | Diagnostic::ChipHalted { .. }
+            | Diagnostic::ChipWatchdog { .. }
+            | Diagnostic::ChipEfuseProgram { .. }
+            | Diagnostic::ChipFlashCommand { .. }
+            | Diagnostic::ChipUnsupportedClock { .. }
+            | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipStackOverflow { .. }
+            | Diagnostic::ChipDataOverwritten { .. }
+            | Diagnostic::ChipFaultRestart { .. }
+            | Diagnostic::ChipUnmappedLoad { .. }
+            | Diagnostic::ChipPsramPastEnd { .. }
+            | Diagnostic::TraceTooLarge { .. }
+            | Diagnostic::TraceRowInterpolated { .. }
+            | Diagnostic::RatingSupplyLow(_)
+            | Diagnostic::RatingSupplyReversed(_)
+            | Diagnostic::RegulatorCurrentLimit(_)
+            | Diagnostic::RatingTemperature(_)
+            | Diagnostic::CapacitorPowerOnSurge { .. }
+            | Diagnostic::NetworkJoin { .. } => (Cow::Borrowed(""), RatingMode::None),
+        };
+        Key {
+            code: self.code(),
+            refs: self.refs(),
+            detail,
+            rating,
+        }
+    }
+
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
     pub fn sort_key(&self) -> (Option<Time>, &'static str, Vec<Ref>) {
         (self.at(), self.code(), self.refs())
@@ -6576,6 +6779,78 @@ fn name_problem(problem: NameError) -> &'static str {
     }
 }
 
+/// Which kind of excursion a `rating.current` or `rating.power` diagnostic is, since one
+/// quantity can warn over now, on its sustained filter and on its peak limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RatingMode {
+    None,
+    OverNow,
+    Peak,
+    Sustained,
+}
+
+/// What tells two diagnostics apart when a run or a session lists them: their code, their refs,
+/// the variant's own distinguishing detail, and a rating's mode.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key {
+    pub code: &'static str,
+    pub refs: Vec<Ref>,
+    pub detail: Cow<'static, str>,
+    pub rating: RatingMode,
+}
+
+/// The [`Key::detail`] of a diagnostic from its serialized JSON (either raw engine JSON or a
+/// session reply's). Kept right beside [`Diagnostic::key`] so both
+/// tell the same diagnostics apart.
+pub fn json_detail(code: &str, json: &serde_json::Value) -> String {
+    let data = &json["data"];
+    let str_at = |field: &str| data[field].as_str().unwrap_or_default().to_string();
+    match code {
+        "chip.protocol" | "net.slow_edge" => str_at("rule"),
+        "chip.unmodeled_feature" => str_at("feature"),
+        "chip.supply_low" => str_at("work"),
+        "chip.crashed" => str_at("kind"),
+        "chip.link_levels" => str_at("level"),
+        "chip.input_level" => str_at("reads"),
+        "net.undriven" => match data["rule"].as_str() {
+            Some("gate" | "gate_light_load") => "gate".to_string(),
+            Some(rule) => rule.to_string(),
+            None => String::new(),
+        },
+        "chip.unsupported_setting" => match (data["peripheral"].as_str(), data["setting"].as_str())
+        {
+            (Some(p), Some(s)) => format!("{p}:{s}"),
+            _ => String::new(),
+        },
+        "chip.strap" | "chip.flash_pin" => str_at("pin"),
+        "chip.unmodeled_register" => match data["address"].as_u64() {
+            Some(address) => format!("{address:#x}"),
+            None => String::new(),
+        },
+        "rating.voltage" => {
+            if data["input_range"] == true {
+                "input_range".to_string()
+            } else if data["operating_supply"] == true {
+                "operating_supply".to_string()
+            } else if data["pulled_up"] == true {
+                "pulled_up".to_string()
+            } else {
+                String::new()
+            }
+        }
+        "network.http" => format!(
+            "{} {}{}",
+            data["method"].as_str().unwrap_or_default(),
+            data["host"].as_str().unwrap_or_default(),
+            data["path"].as_str().unwrap_or_default()
+        ),
+        "network.tls" => str_at("host"),
+        "network.dns" => str_at("name"),
+        "network.unreachable" => str_at("ip"),
+        _ => String::new(),
+    }
+}
+
 impl Serialize for Diagnostic {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -6643,12 +6918,321 @@ mod tests {
         }
         assert_eq!(ProtocolRule::named("glitch"), None);
         for (index, feature) in Feature::ALL.into_iter().enumerate() {
+            assert_eq!(feature.name(), rule_text(&feature));
             assert_eq!(Feature::named(&rule_text(&feature)), Some(feature));
             assert_eq!(feature.index(), index);
         }
         for work in [LowSupplyWork::Move, LowSupplyWork::BusCycle] {
+            assert_eq!(work.name(), rule_text(&work));
             assert_eq!(LowSupplyWork::named(&rule_text(&work)), Some(work));
         }
+    }
+
+    #[test]
+    fn key_distinguishes_every_multi_instance_warning_and_matches_json_detail() {
+        let part: Ref = "#u1".parse().unwrap();
+        let pin_a: Ref = "#u1.pin.A".parse().unwrap();
+        let pin_b: Ref = "#u2.pin.B".parse().unwrap();
+        let net: Ref = "#net.n1".parse().unwrap();
+        let qty: Ref = "#led1.i".parse().unwrap();
+
+        let assert_json_matches = |d: &Diagnostic| {
+            let value = serde_json::to_value(d).unwrap();
+            assert_eq!(
+                json_detail(d.code(), &value),
+                d.key().detail.as_ref(),
+                "{d:?}"
+            );
+        };
+
+        // Pairs on the same refs that must have distinct keys.
+        let distinct_pairs: Vec<(Diagnostic, Diagnostic)> = vec![
+            (
+                Diagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    feature: Feature::ModuleEeprom,
+                },
+                Diagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    feature: Feature::Output32Khz,
+                },
+            ),
+            (
+                Diagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    rule: ProtocolRule::InitWait,
+                },
+                Diagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    rule: ProtocolRule::Font,
+                },
+            ),
+            (
+                Diagnostic::ChipSupplyLow {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    work: LowSupplyWork::Move,
+                },
+                Diagnostic::ChipSupplyLow {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    work: LowSupplyWork::BusCycle,
+                },
+            ),
+            (
+                Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                    pin: pin_a.clone(),
+                    other: pin_b.clone(),
+                    net: net.clone(),
+                    at: Time::from_ps(1),
+                    peripheral: "SPI",
+                    kind: LinkKind::Spi,
+                    level: LinkLevel::High,
+                    volts: 2.0,
+                    limit: LinkLimit::Vih,
+                    limit_volts: 3.0,
+                })),
+                Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                    pin: pin_a.clone(),
+                    other: pin_b.clone(),
+                    net: net.clone(),
+                    at: Time::from_ps(2),
+                    peripheral: "SPI",
+                    kind: LinkKind::Spi,
+                    level: LinkLevel::Low,
+                    volts: 1.5,
+                    limit: LinkLimit::Vil,
+                    limit_volts: 1.0,
+                })),
+            ),
+            (
+                Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                    pin: pin_a.clone(),
+                    at: Time::from_ps(1),
+                    volts: 2.6,
+                    kind: InputKind::Held,
+                    low: 1.0,
+                    high: 3.0,
+                    fall: 2.0,
+                    rise: 2.5,
+                })),
+                Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                    pin: pin_a.clone(),
+                    at: Time::from_ps(2),
+                    volts: 1.8,
+                    kind: InputKind::Held,
+                    low: 1.0,
+                    high: 3.0,
+                    fall: 2.0,
+                    rise: 2.5,
+                })),
+            ),
+            (
+                Diagnostic::ChipUnmodeledRegister {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    address: 0x66,
+                    register: "OSCCAL".into(),
+                    pc: 0x100,
+                    app: false,
+                    symbol: None,
+                    write: true,
+                    kept: false,
+                },
+                Diagnostic::ChipUnmodeledRegister {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    address: 0xb8,
+                    register: "TWBR".into(),
+                    pc: 0x104,
+                    app: false,
+                    symbol: None,
+                    write: true,
+                    kept: false,
+                },
+            ),
+            (
+                Diagnostic::NetworkHttp {
+                    at: Time::from_ps(1),
+                    method: "GET".into(),
+                    host: "example.test".into(),
+                    path: "/a".into(),
+                    status: 404,
+                },
+                Diagnostic::NetworkHttp {
+                    at: Time::from_ps(2),
+                    method: "GET".into(),
+                    host: "example.test".into(),
+                    path: "/b".into(),
+                    status: 404,
+                },
+            ),
+            (
+                Diagnostic::NetworkTls {
+                    at: Time::from_ps(1),
+                    host: "a.test".into(),
+                },
+                Diagnostic::NetworkTls {
+                    at: Time::from_ps(2),
+                    host: "b.test".into(),
+                },
+            ),
+            (
+                Diagnostic::NetworkDns {
+                    at: Time::from_ps(1),
+                    part: Some(part.clone()),
+                    name: "a.test".into(),
+                },
+                Diagnostic::NetworkDns {
+                    at: Time::from_ps(2),
+                    part: Some(part.clone()),
+                    name: "b.test".into(),
+                },
+            ),
+            (
+                Diagnostic::NetworkUnreachable {
+                    at: Time::from_ps(1),
+                    part: Some(part.clone()),
+                    ip: "1.2.3.4".into(),
+                },
+                Diagnostic::NetworkUnreachable {
+                    at: Time::from_ps(2),
+                    part: Some(part.clone()),
+                    ip: "5.6.7.8".into(),
+                },
+            ),
+            (
+                Diagnostic::RatingCurrent(Box::new(Excursion {
+                    quantity: qty.clone(),
+                    limit: 0.02,
+                    peak: 0.01,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    basis: Basis::Sustained {
+                        tau_ps: 1_000_000_000,
+                        average: Average::Mean,
+                    },
+                    sample: 0.03,
+                    held_ps: NonZeroU64::new(100),
+                    characterized: false,
+                    supply: None,
+                })),
+                Diagnostic::RatingCurrent(Box::new(Excursion {
+                    quantity: qty.clone(),
+                    limit: 0.02,
+                    peak: 0.025,
+                    peak_at: Time::from_ps(2),
+                    first: Time::from_ps(1),
+                    over_ps: Some(2),
+                    basis: Basis::Sustained {
+                        tau_ps: 1_000_000_000,
+                        average: Average::Mean,
+                    },
+                    sample: 0.03,
+                    held_ps: None,
+                    characterized: false,
+                    supply: None,
+                })),
+            ),
+            (
+                Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
+                    pin: pin_a.clone(),
+                    over: None,
+                    low: Some(-0.3),
+                    high: Some(3.6),
+                    peak: 4.0,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    limit: VoltageLimit::Rated,
+                })),
+                Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
+                    pin: pin_a.clone(),
+                    over: None,
+                    low: Some(-0.3),
+                    high: Some(3.6),
+                    peak: 4.0,
+                    peak_at: Time::from_ps(1),
+                    first: Time::from_ps(1),
+                    over_ps: Some(1),
+                    limit: VoltageLimit::PulledUp,
+                })),
+            ),
+        ];
+        for (a, b) in &distinct_pairs {
+            assert_eq!(a.code(), b.code());
+            assert_eq!(a.refs(), b.refs());
+            assert_ne!(a.key(), b.key(), "{a:?} vs {b:?}");
+            assert_json_matches(a);
+            assert_json_matches(b);
+        }
+
+        // A gate upgrading from GateLightLoad to Gate keeps the same key so probe updates replace it.
+        let gate_light = Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::GateLightLoad,
+            pin: pin_a.clone(),
+            net: net.clone(),
+            at: Time::from_ps(1),
+            over_ps: 1_000,
+            volts: 0.0,
+            amps: Some(0.001),
+            clock: None,
+        }));
+        let gate_heavy = Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::Gate,
+            pin: pin_a.clone(),
+            net: net.clone(),
+            at: Time::from_ps(1),
+            over_ps: 2_000,
+            volts: 0.0,
+            amps: Some(0.5),
+            clock: None,
+        }));
+        assert_eq!(gate_light.key(), gate_heavy.key());
+        assert_json_matches(&gate_light);
+        assert_json_matches(&gate_heavy);
+
+        // An ESP32-S3 notes every write to a register it keeps. A list names the register once.
+        let write = |at| Diagnostic::ChipUnmodeledRegister {
+            part: part.clone(),
+            at: Time::from_ps(at),
+            address: 0x600c_0000,
+            register: "SYSTEM+0x00".into(),
+            pc: 0x100,
+            app: false,
+            symbol: None,
+            write: true,
+            kept: true,
+        };
+        assert_eq!(write(10).key(), write(20).key());
+        assert_json_matches(&write(10));
+
+        // A repeated crash of the same kind keeps the same key.
+        let crash_once = Diagnostic::ChipCrashed {
+            part: part.clone(),
+            at: Time::from_ps(1),
+            kind: Crash::Exception("LoadProhibited"),
+            pc: Some(0x100),
+            app: false,
+            symbol: None,
+            times: 1,
+        };
+        let crash_twice = Diagnostic::ChipCrashed {
+            part,
+            at: Time::from_ps(1),
+            kind: Crash::Exception("LoadProhibited"),
+            pc: Some(0x100),
+            app: false,
+            symbol: None,
+            times: 2,
+        };
+        assert_eq!(crash_once.key(), crash_twice.key());
+        assert_json_matches(&crash_once);
     }
 
     #[test]
