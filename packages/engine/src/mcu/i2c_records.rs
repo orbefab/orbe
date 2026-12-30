@@ -47,8 +47,11 @@
 //! in its byte it is, and a target still up takes the rest on its pins. One that began without
 //! stays on the pads up to its STOP. The form reads the regulator's input, since the rail behind it
 //! can't tell. No low loads the rail while the bus runs as records, so a capacitor there would
-//! never run down. Both also read each target's supplies and address pin, since a target that loses
-//! its own supply forgets the byte it was in and lets go of `SDA`.
+//! never run down. The same watch also drops while an upstream linear regulator's live pass
+//! current sits close enough to its current limit or rated current that pulling both lines low
+//! could cross either, so a bright load that pushes the regulator over its limit runs on the pads
+//! while lighter loads keep running as records. Both also read each target's supplies and address
+//! pin, since a target that loses its own supply forgets the byte it was in and lets go of `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -93,8 +96,8 @@ use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
-use crate::chip::{Active, Kind, kind};
-use crate::mna::Node;
+use crate::chip::{Active, Kind, LinearRegulator, kind};
+use crate::mna::{Layout, Node};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::{Ceiling, power_pins};
 use crate::topology::{firmware_supply, scene_part};
@@ -113,6 +116,10 @@ const NEAR: f64 = 0.1;
 /// Volt, the most a low may sit above ground, `VOL` of an I2C output sinking 3 mA (NXP
 /// UM10204, Rev. 7.0, Table 10).
 const VOL: f64 = 0.4;
+
+/// Share of a regulator's current limit below which pulling both lines low stays clear of its
+/// clamp knee (`chip::regulator::LIMIT_SAG_FRACTION` begins around 99.7% of `current_limit`).
+const LIMIT_CLEAR: f64 = 0.98;
 
 /// Sets each I2C target's [`I2cTake`], from the watches its engine reads as `SCL` and `SDA`.
 pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
@@ -139,7 +146,7 @@ pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
 /// marks it a sender. An ATmega328P's bus is its TWI's `SCL` and `SDA`. An ESP32 and an ESP32-S3
 /// route their ports to any pads, so each pair of outputs on one target's `SCL` and `SDA` is a
 /// bus.
-pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
+pub(crate) fn hold_i2c(netlist: &Netlist, layout: &Layout, actives: &mut [Chip]) {
     if !actives.iter().any(|chip| chip.takes.i2c.is_some()) {
         return;
     }
@@ -198,7 +205,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let forward = feeds()
                 .filter(|feed| set_volts(netlist, feed.input).is_none())
                 .map(Feed::forward);
-            let mut fed = lifts.map(|(_, form)| form).chain(forward);
+            let mut fed = lifts
+                .map(|(_, form)| form)
+                .chain(forward)
+                .chain(headroom(netlist, layout, &lanes));
             // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);
@@ -350,6 +360,56 @@ struct Lane {
     feed: Option<Feed>,
     /// What its lows change, on a chip that draws it, as [`Supply::lows`] takes it.
     low: Option<Low>,
+    /// Ampere each pull-up rail gives this line when pulled to ground.
+    pulls: Vec<(NetId, f64)>,
+}
+
+/// A form for each linear regulator that feeds a bus pull-up, directly or through downstream
+/// regulators, above 0 while its pass current stays far enough below its current limit and rated
+/// current that pulling both lines to ground cannot cross either.
+fn headroom(netlist: &Netlist, layout: &Layout, lanes: &[Lane; 2]) -> Vec<Signal> {
+    let mut load = vec![0.0; netlist.nets().len()];
+    for &(rail, amps) in lanes.iter().flat_map(|lane| &lane.pulls) {
+        load[rail.index()] += amps;
+    }
+    let regs: Vec<(PartId, &LinearRegulator)> = netlist
+        .parts()
+        .filter_map(|(id, part)| match &part.model {
+            Model::LinearRegulator(reg) => Some((id, reg)),
+            _ => None,
+        })
+        .collect();
+    let mut on_reg = vec![0.0; regs.len()];
+    for _ in 0..regs.len() {
+        let mut changed = false;
+        for (k, &(_, reg)) in regs.iter().enumerate() {
+            let out = load[reg.pins[1].index()];
+            if out > on_reg[k] {
+                let extra = (out - on_reg[k]) * (1.0 + reg.ground_current_ratio.si.get());
+                on_reg[k] = out;
+                load[reg.pins[0].index()] += extra;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    regs.into_iter()
+        .zip(on_reg)
+        .filter(|&(_, amps)| amps > 0.0)
+        .map(|((id, reg), amps)| {
+            let rated = reg
+                .max_current
+                .as_ref()
+                .map_or(f64::INFINITY, |rating| rating.si.get());
+            let limit = (LIMIT_CLEAR * reg.current_limit.si.get()).min(rated) - amps;
+            Signal {
+                terms: vec![(Node::Row(layout.branch_row(id, 0)), -1.0)],
+                offset: -limit,
+            }
+        })
+        .collect()
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -616,9 +676,11 @@ fn bus_qualifies(
                 if !rails.contains(&other) {
                     rails.push(other);
                 }
-                amps += rail_volts(netlist, lines, other)? / ohms;
+                let draw = rail_volts(netlist, lines, other)? / ohms;
+                amps += draw;
                 siemens += 1.0 / ohms;
                 to.push((other, 1.0 / ohms));
+                lanes[lane].pulls.push((other, draw));
             }
         }
         // The line's released level, its Thevenin source, from the resistors to the rails and
@@ -641,8 +703,10 @@ fn bus_qualifies(
                     return None;
                 }
                 if let Some(ohms) = strongest_pull_up(output) {
-                    amps += rail_volts(netlist, lines, output.vcc)? / ohms;
+                    let draw = rail_volts(netlist, lines, output.vcc)? / ohms;
+                    amps += draw;
                     siemens += 1.0 / ohms;
+                    lanes[lane].pulls.push((output.vcc, draw));
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
             }
