@@ -921,4 +921,70 @@ mod tests {
         );
         assert!(sent(&plain) < 2 << 20, "{}", sent(&plain));
     }
+
+    /// Two warnings of one code on one part, such as two unmodeled features or two protocol rules,
+    /// keep distinct keys both when `read_slice` inserts them into `known` and when `bound_held`
+    /// keeps each warning.
+    #[test]
+    fn two_warnings_of_one_code_on_one_part_are_both_kept() {
+        use orbe_engine::diagnostic::{Feature, LowSupplyWork, ProtocolRule};
+        use orbe_engine::name::Ref as EngineRef;
+
+        let part: EngineRef = "#rtc__u1".parse().unwrap();
+        let pairs = [
+            (
+                EngineDiagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    feature: Feature::ModuleEeprom,
+                },
+                EngineDiagnostic::ChipUnmodeledFeature {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    feature: Feature::Output32Khz,
+                },
+            ),
+            (
+                EngineDiagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(3),
+                    rule: ProtocolRule::InitWait,
+                },
+                EngineDiagnostic::ChipProtocol {
+                    part: part.clone(),
+                    at: Time::from_ps(4),
+                    rule: ProtocolRule::Font,
+                },
+            ),
+            (
+                EngineDiagnostic::ChipSupplyLow {
+                    part: part.clone(),
+                    at: Time::from_ps(5),
+                    work: LowSupplyWork::Move,
+                },
+                EngineDiagnostic::ChipSupplyLow {
+                    part,
+                    at: Time::from_ps(6),
+                    work: LowSupplyWork::BusCycle,
+                },
+            ),
+        ];
+        let mut known: BTreeSet<Key> = BTreeSet::new();
+        let mut held = Vec::new();
+        for (a, b) in &pairs {
+            assert!(known.insert(key(a)));
+            assert!(known.insert(key(b)));
+            assert!(!known.insert(key(a)));
+            held.push(Change::Diagnostic {
+                by_ps: a.at().unwrap().as_ps(),
+                diagnostic: Diagnostic::new(a),
+            });
+            held.push(Change::Diagnostic {
+                by_ps: b.at().unwrap().as_ps(),
+                diagnostic: Diagnostic::new(b),
+            });
+        }
+        assert_eq!(bound_held(&mut held), 0);
+        assert_eq!(warnings(&held).len(), pairs.len() * 2);
+    }
 }

@@ -31,6 +31,7 @@ Equal generations mean equal pages only between a state and a copy made before o
 | `view()` | What it shows now, the `View` that `shows()` declares. `View::Nothing` by default. |
 | `shifted()` | The bits its serial shift register took from its pins or from a record, how many it had taken when it was last cleared, and how many when it last latched, as `Shifted`. `None` by default. `net.undriven` reads it. |
 | `glass_check()` | For a screen whose part gives the settings its glass needs: how many there are, each start that showed a picture with one missing or different, and whether a person sees such a picture now, as `GlassCheck`. `None` by default. [`chip.glass_settings`](diagnostics.md#chipglass_settings) and the page's mark on a screen read it. |
+| `sampling()` | Which of its samples the stop it waits at reads, bit `k` for sample `k`, so [`net.undriven`](diagnostics.md#netundriven) can say a converter measured a pin nothing drove. 0 by default. |
 
 `SHOWS` is what a device shows besides its drives, and `view()` returns the matching `View`.
 

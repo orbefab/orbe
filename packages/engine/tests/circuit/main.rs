@@ -11,6 +11,7 @@ mod inductor;
 mod inrush;
 mod junction;
 mod led_forward;
+mod load_cell;
 mod pack;
 mod pin_limits;
 mod potentiometer;

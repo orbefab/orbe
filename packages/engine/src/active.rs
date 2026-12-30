@@ -28,7 +28,7 @@ pub(crate) mod spi_pins;
 
 use crate::device::{
     ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, ds3231, hc_sr04, hc595, hd44780,
-    hd44780_i2c, max7219, mpu6050, neo6m, pulses_replay, qmi8658, sg90, spi_replay, ssd1306,
+    hd44780_i2c, hx711, max7219, mpu6050, neo6m, pulses_replay, qmi8658, sg90, spi_replay, ssd1306,
     st77916, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
@@ -1024,6 +1024,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Qmi8658(dev) => qmi8658::chip(part, dev),
         Active::Axp2101(dev) => axp2101::chip(part, dev),
         Active::Ds3231(dev) => ds3231::chip(part, dev),
+        Active::Hx711(dev) => hx711::chip(part, dev),
         Active::Neo6m(dev) => neo6m::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
@@ -1208,18 +1209,18 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     }
 }
 
-/// A chip's supply rails: its draw's, or else its first output's. Every output shares them, or
-/// drives from a level of its own over their ground alone, as a module's regulated output does:
-/// an output whose `vcc` is its `gnd`.
+/// A chip's supply rails: its draw's, or else its first output's. Every output shares that ground;
+/// a chip with a second positive rail (such as an `hx711`'s `VSUP` beside `DVDD`) names its gated
+/// rail in `draw`.
 fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
     let (vcc, gnd) = chip
         .draw
         .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
     debug_assert!(
         chip.outputs.iter().all(|other| {
-            (other.vcc, other.gnd) == (vcc, gnd) || (other.vcc == gnd && other.gnd == gnd)
+            other.gnd == gnd && (chip.draw.is_some() || other.vcc == vcc || other.vcc == gnd)
         }),
-        "a chip's outputs share its rails, or sit over its ground alone"
+        "a chip's outputs share its ground, and its supply unless `draw` names the gated rail"
     );
     Some((vcc, gnd))
 }
@@ -2206,13 +2207,16 @@ impl Actives {
         self.ahead[k].core.read(output)
     }
 
-    /// Which of its samples active chip `k`'s firmware reads at `at`, bit `n` for sample `n`,
-    /// asked before the landing there. None for a chip that does not stop there to sample.
+    /// Which of its samples active chip `k` reads at `at`, bit `n` for sample `n`, asked before
+    /// the landing there. None for a chip that does not stop there to sample.
     pub(crate) fn sampling(&self, k: usize, at: Time) -> u32 {
         let ahead = &self.ahead[k];
         match (ahead.reach, &ahead.core) {
             (Reach::Stopped(stop), Core::Mcu(mcu)) if stop.at == at && stop.sample => {
                 mcu.sampling()
+            }
+            (Reach::Stopped(stop), Core::Device(dev)) if stop.at == at && stop.sample => {
+                dev.sampling()
             }
             _ => 0,
         }

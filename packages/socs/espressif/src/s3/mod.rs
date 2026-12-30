@@ -450,6 +450,8 @@ pub struct Esp32s3 {
     /// The fault that ends the run, not reported yet.
     fault: Option<(Tick, Fault)>,
     ended: bool,
+    /// The first tick a halt can still come at, as [`Esp32s3::close`] moves it.
+    closed: Tick,
     /// What it draws from its supply as the last halt left it.
     drawn: Load,
     /// The tick of a change of what it draws, not reported yet.
@@ -931,6 +933,7 @@ impl Esp32s3 {
             moves: Vec::new(),
             fault: None,
             ended: false,
+            closed: Tick(0),
             drawn: Load::Off,
             redrawn: None,
             crashes: Arc::default(),
@@ -997,7 +1000,7 @@ impl Esp32s3 {
     /// Reports a halt at `at` when what it draws there is not what the last halt left.
     fn note_load(&mut self, at: Tick) {
         if self.soc.draws && self.load_at(at) != self.drawn {
-            let at = at.max(self.soc.free);
+            let at = at.max(self.closed);
             self.redrawn = Some(self.redrawn.map_or(at, |first| first.min(at)));
         }
     }
@@ -1006,6 +1009,7 @@ impl Esp32s3 {
     /// or before it. `None` when the chip reached the limit, or ended before.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
         loop {
+            self.close(limit);
             if self
                 .sleeping
                 .is_none_or(|asleep| asleep.reached == asleep.entered)
@@ -1031,10 +1035,8 @@ impl Esp32s3 {
                 return None;
             }
             if let Some(asleep) = self.sleeping {
-                if self.sleep_through(asleep, limit) {
-                    continue;
-                }
-                return None;
+                self.sleep_through(asleep, limit);
+                continue;
             }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
@@ -1047,10 +1049,16 @@ impl Esp32s3 {
             .into_iter()
             .flatten()
             .min();
-            let i2c = self.soc.i2c.iter().filter_map(i2c::I2c::next_event).min();
-            let spi = (0..2)
-                .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
-                .min();
+            // A register access works out what is due by its own tick, which can be past `now`.
+            let passed = [
+                self.soc.edges.first().map(|edge| edge.at),
+                self.soc.duties.first().map(|duty| duty.at),
+                self.i2c_moved(),
+                self.i2c_ended(),
+            ];
+            let i2c = self.soc.i2c.iter().filter_map(i2c::I2c::next_event);
+            let i2c = i2c.chain(passed.into_iter().flatten()).min();
+            let spi = self.spi_ended();
             let rmt = self.soc.rmt.upcoming().map(|at| Tick(at.0 + 1));
             let edge = self.soc.next_edge().map(|at| Tick(at.0 + 1));
             let byte = self.soc.uart.sent_after(self.reported_serial);
@@ -1080,6 +1088,7 @@ impl Esp32s3 {
                 settles,
                 sar_fair,
                 packet,
+                self.redrawn,
                 pwm.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
@@ -1100,7 +1109,7 @@ impl Esp32s3 {
             }
             if let Some(at) = self.soc.sampled.take() {
                 debug_assert!(self.sampled.is_none(), "a sample stops the core");
-                self.sampled = Some(at.max(self.soc.free));
+                self.sampled = Some(at);
             }
             self.cores.settle(self.now(), &mut self.soc);
             if let Some(at) = self.soc.redrawn.take() {
@@ -1159,7 +1168,8 @@ impl Esp32s3 {
             if let Some(mut asleep) = self.soc.sleep_request.take()
                 && self.fault.is_none()
             {
-                let entered = self.now();
+                // Both cores can still stand on a tick already told, and a sleep starts after it.
+                let entered = self.now().max(self.closed);
                 asleep.entered = entered;
                 asleep.reached = entered;
                 if asleep.deep {
@@ -1168,6 +1178,8 @@ impl Esp32s3 {
                     self.soc.enter_sleep(entered);
                     self.sleeping = Some(asleep);
                     self.note_load(entered);
+                    // No core runs on that tick any more, so all of it is told before the sleep.
+                    self.closed = Tick(entered.0 + 1);
                 }
                 continue;
             }
@@ -1176,7 +1188,7 @@ impl Esp32s3 {
                 core: id,
                 pc: core.pc(),
             };
-            let now = self.soc.clock.tick(core.cycle());
+            let now = self.soc.clock.tick(core.cycle()).max(self.closed);
             match stop {
                 Stop::Limit | Stop::Yield | Stop::Wait => {}
                 Stop::Bus => {
@@ -1236,9 +1248,9 @@ impl Esp32s3 {
         }
     }
 
-    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or returns false
+    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or past `limit`
     /// where nothing does.
-    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) -> bool {
+    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) {
         let next = asleep.next();
         let at = match next {
             Next::Look(at) | Next::Wake(at, _) => at,
@@ -1253,7 +1265,7 @@ impl Esp32s3 {
         if dog.map_or(at, |expiry| expiry.at) > limit {
             asleep.reached = Tick(limit.0 + 1);
             self.sleeping = Some(asleep);
-            return false;
+            return;
         }
         if let Some(expiry) = dog {
             asleep.reached = expiry.at;
@@ -1276,7 +1288,6 @@ impl Esp32s3 {
             asleep.look(at, up, self.soc.sleep.runs(&asleep, at));
             self.sleeping = Some(asleep);
         }
-        true
     }
 
     /// Ends the sleep `asleep` at `at`, for `sources`. After a deep one the chip boots there, as
@@ -1303,21 +1314,20 @@ impl Esp32s3 {
     }
 
     /// Lets every LEDC update take effect and every LEDC and MCPWM edge pass that is due at a
-    /// tick whose instructions have all run, before any fault.
+    /// closed tick, before any fault.
     fn settle_pwm(&mut self) {
-        let Some(through) = self.settled().0.checked_sub(1) else {
+        let Some(through) = self.through() else {
             return;
         };
-        self.soc.settle_pwm(Tick(through));
+        self.soc.settle_pwm(through);
         let fault = self.fault.map(|(at, _)| at);
         let before_fault = |at: Tick| fault.is_none_or(|fault| at < fault);
-        let duties = self
-            .soc
-            .duties
-            .drain(..)
-            .filter(|duty| before_fault(duty.at));
-        self.duties.extend(duties);
-        for edge in std::mem::take(&mut self.soc.edges) {
+        let due = self.soc.duties.partition_point(|duty| duty.at <= through);
+        let duties = self.soc.duties.drain(..due);
+        self.duties
+            .extend(duties.filter(|duty| before_fault(duty.at)));
+        let due = self.soc.edges.partition_point(|edge| edge.at <= through);
+        for edge in self.soc.edges.drain(..due).collect::<Vec<_>>() {
             if !before_fault(edge.at) {
                 continue;
             }
@@ -1342,11 +1352,11 @@ impl Esp32s3 {
     }
 
     /// Passes the edges of the SPI transfers and the RMT transmission that go out by them, due at
-    /// a tick whose instructions have all run, before any fault. A move of a pad lands before the
-    /// next tick's edges pass, so what a part answers on MISO is there when it is read.
+    /// a closed tick, before any fault. A move of a pad lands before the next tick's edges pass, so
+    /// what a part answers on MISO is there when it is read.
     fn settle_edges(&mut self) {
         while let Some(at) = self.soc.next_edge()
-            && at < self.settled()
+            && at < self.closed
             && self.fault.is_none_or(|(fault, _)| at < fault)
             && self.moves.first().is_none_or(|first| at <= first.0)
         {
@@ -1372,15 +1382,14 @@ impl Esp32s3 {
         }
     }
 
-    /// Runs every I2C event due through `limit` at a tick whose instructions have all run, and
-    /// before any halt the chip has not reported, so an event never runs before the inputs of an
-    /// earlier landing. A setting a transfer meets ends the run, naming the PC after the store
-    /// that started it.
+    /// Runs every I2C event due through `limit` at a closed tick, and before any halt the chip has
+    /// not reported, so an event never runs before the inputs of an earlier landing. A setting a
+    /// transfer meets ends the run, naming the PC after the store that started it.
     fn settle_i2c(&mut self, limit: Tick) {
         if self.soc.i2c.iter().all(i2c::I2c::idle) {
             return;
         }
-        let Some(through) = self.settled().0.checked_sub(1) else {
+        let Some(Tick(through)) = self.through() else {
             return;
         };
         let halt = self.next_halt().map(|halt| match halt {
@@ -1402,17 +1411,17 @@ impl Esp32s3 {
         }
     }
 
-    /// Lets every RMT entry take effect that is due at a tick whose instructions have all run,
-    /// and takes the transmissions that ended. A transmission that passes 65,536 entries with
-    /// no end word ends the run, naming the PC after the store that started it.
+    /// Lets every RMT entry take effect that is due at a closed tick, and takes the transmissions
+    /// that ended. A transmission that passes 65,536 entries with no end word ends the run, naming
+    /// the PC after the store that started it.
     fn settle_rmt(&mut self) {
         if self.soc.rmt.quiet() {
             return;
         }
-        let Some(through) = self.settled().0.checked_sub(1) else {
+        let Some(through) = self.through() else {
             return;
         };
-        self.soc.rmt.settle(Tick(through));
+        self.soc.rmt.settle(through);
         if let Some((at, setting)) = self.soc.rmt.take_refused()
             && self.fault.is_none_or(|(fault, _)| at < fault)
         {
@@ -1429,7 +1438,7 @@ impl Esp32s3 {
         self.trains.extend(trains);
     }
 
-    /// Drives each UART TXD edge due at a tick whose instructions have all run. An edge that
+    /// Drives each UART TXD edge due at a closed tick, up to the first move that waits. An edge that
     /// moves a netted pad waits for its `Moved` halt, and the others change the pad at once.
     /// Once a moving edge clamps `bound` to its tick, every other port's edge at that same tick
     /// — including a start bit queued by a frame or idle gap ending there — is collected into
@@ -1437,10 +1446,11 @@ impl Esp32s3 {
     /// A frame that meets a divider or a clock the model does not shift ends the run, naming
     /// the PC after the last UART store.
     fn settle_uart(&mut self) {
-        let Some(through) = self.settled().0.checked_sub(1) else {
+        let Some(through) = self.through() else {
             return;
         };
-        let mut bound = Tick(through);
+        let waits = self.moves.first().map(|&(at, ..)| at);
+        let mut bound = waits.map_or(through, |at| at.min(through));
         let apb = self.soc.clock.source.apb();
         loop {
             while let Some(edge) = self.soc.uart.next_edge(bound) {
@@ -1537,54 +1547,80 @@ impl Esp32s3 {
         }
     }
 
-    /// The tick before which nothing more comes: the one both cores reached, or that of a pad
-    /// change not reported yet, whose store a refetch put past the other core's next step.
-    fn settled(&self) -> Tick {
-        self.changed.map_or(self.now(), |at| at.max(self.now()))
+    /// Closes the ticks the next halt can be at, so that all of one tick comes out as at most one
+    /// halt of each kind. They are the ticks both cores have run past, the tick a core's own step
+    /// stopped the run at, and one the cores reached where something ends before its instructions.
+    ///
+    /// Every source settles through the last closed tick, and [`Esp32s3::next_halt`] tells of no
+    /// later one. Every later access is stamped after it, even that of a core with a step left on
+    /// that tick. So no tick is told before all of it is there, and nothing joins it afterwards.
+    fn close(&mut self, limit: Tick) {
+        let now = self.now();
+        self.closed = self.closed.max(now);
+        if now <= limit {
+            let frame = self.soc.radio().and_then(wifi::Radio::end);
+            let packet = self.soc.usb.sent_after(self.reported_serial);
+            let before = [self.spi_ended(), frame, packet, self.redrawn];
+            let before = before
+                .into_iter()
+                .filter(|at| at.is_some_and(|at| at <= now));
+            let stops = before.chain([self.changed, self.sampled]).flatten();
+            for at in stops {
+                self.closed = self.closed.max(Tick(at.0 + 1));
+                self.soc.stamp_from(self.closed);
+            }
+        }
     }
 
-    /// The earliest halt the core has reached and not reported. An image change and the records
+    /// The last closed tick, through which every source settles.
+    fn through(&self) -> Option<Tick> {
+        self.closed.0.checked_sub(1).map(Tick)
+    }
+
+    /// The end of the first SPI transfer not reported.
+    fn spi_ended(&self) -> Option<Tick> {
+        (0..2)
+            .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
+            .min()
+    }
+
+    /// The end of the first I2C record not reported.
+    fn i2c_ended(&self) -> Option<Tick> {
+        let ports = self.soc.i2c.iter();
+        ports.filter_map(i2c::I2c::unreported_end).min()
+    }
+
+    /// The tick of the first I2C move of a pad that waits for its halt.
+    fn i2c_moved(&self) -> Option<Tick> {
+        let ports = self.soc.i2c.iter();
+        ports.filter_map(|bus| bus.moved().map(|(at, ..)| at)).min()
+    }
+
+    /// The earliest halt at a closed tick not reported. An image change and the records
     /// that end at one cycle are one halt, then the drive moves of that cycle's PWM edges,
     /// and either comes before a fault at that cycle.
     fn next_halt(&self) -> Option<Halt> {
         if self.ended {
             return None;
         }
-        let now = self.settled();
-        let transfer = (0..2)
-            .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
-            .filter(|&end| end <= now)
-            .min();
+        let closed = |at: &Tick| *at < self.closed;
         let duty = self.duties.get(self.reported_duties).map(|duty| duty.at);
-        let train = self
-            .trains
-            .get(self.reported_trains)
-            .map(|train| train.end)
-            .filter(|&end| end <= now);
-        let frame = self
-            .soc
-            .radio()
-            .and_then(wifi::Radio::end)
-            .filter(|&end| end <= now);
-        let i2c_record = self
-            .soc
-            .i2c
-            .iter()
-            .filter_map(i2c::I2c::unreported_end)
-            .filter(|&end| end <= now)
-            .min();
-        let record = [transfer, duty, train, frame, i2c_record]
+        let train = self.trains.get(self.reported_trains).map(|train| train.end);
+        let frame = self.soc.radio().and_then(wifi::Radio::end);
+        let record = [self.spi_ended(), duty, train, frame, self.i2c_ended()]
             .into_iter()
             .flatten()
+            .filter(closed)
             .min();
-        // A poll on the tick a UART byte ends finds its end, before that tick's instruction runs.
-        // Whether one did depends on how the run splits, so the end waits for the instruction.
-        let byte = self.soc.uart.sent_after(self.reported_serial);
-        let byte = byte.filter(|&end| end < now || self.changed == Some(end));
-        let packet = self.soc.usb.sent_after(self.reported_serial);
-        let packet = packet.filter(|&end| end <= now);
-        let serial = byte.into_iter().chain(packet).min();
-        let redrawn = self.redrawn.filter(|&at| at <= now);
+        let serial = [
+            self.soc.uart.sent_after(self.reported_serial),
+            self.soc.usb.sent_after(self.reported_serial),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(closed)
+        .min();
+        let redrawn = self.redrawn.filter(closed);
         let change = [self.changed, record, self.sampled, serial, redrawn]
             .into_iter()
             .flatten()
@@ -1603,15 +1639,12 @@ impl Esp32s3 {
             "pending moves out of tick order: {:?}",
             self.moves
         );
-        let moved = [
-            self.moves.first().map(|&(at, ..)| at),
-            self.soc.i2c[0].moved().map(|(at, ..)| at),
-            self.soc.i2c[1].moved().map(|(at, ..)| at),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        .map(|at| (at, 1, Halt::Moved(at)));
+        let moved = [self.moves.first().map(|&(at, ..)| at), self.i2c_moved()]
+            .into_iter()
+            .flatten()
+            .filter(closed)
+            .min();
+        let moved = moved.map(|at| (at, 1, Halt::Moved(at)));
         let fault = self
             .fault
             .map(|(at, fault)| (at, 2, Halt::Fault(at, fault)));
@@ -1626,7 +1659,6 @@ impl Esp32s3 {
     fn report(&mut self, halt: Halt) {
         let at = halt.at();
         self.report_halt(halt);
-        self.soc.free = Tick(at.0 + 1);
         if self.soc.draws {
             if self.redrawn.is_some_and(|redrawn| redrawn <= at) {
                 self.redrawn = None;
@@ -1675,6 +1707,7 @@ impl Esp32s3 {
                 }
             }
             Halt::Moved(at) => {
+                let before = self.soc.image();
                 while let Some(&(_, signal, level)) = self.moves.first().filter(|m| m.0 == at) {
                     self.soc.gpio.set_signal(signal, level);
                     self.moves.remove(0);
@@ -1685,7 +1718,13 @@ impl Esp32s3 {
                     }
                 }
                 self.soc.note_pins(at);
-                self.shown = self.soc.image();
+                // A store past `at` that waits for its own halt stays out of what this one shows.
+                let after = self.soc.image();
+                for (pad, shown) in self.shown.iter_mut().enumerate() {
+                    if self.changed.is_none() || after[pad] != before[pad] {
+                        *shown = after[pad];
+                    }
+                }
             }
             Halt::Down(_) => self.ended = true,
             Halt::Fault(..) => {
@@ -1935,6 +1974,11 @@ impl Esp32s3 {
     pub(crate) fn take_bookkeeping(&mut self, other: &Esp32s3) {
         let reached = self.now();
         self.soc.take_bookkeeping(&other.soc, reached);
+        // A count of the test's own, which a run cut more often takes more of.
+        #[cfg(test)]
+        {
+            self.cores.slices_left = other.cores.slices_left;
+        }
     }
 }
 

@@ -1,0 +1,10 @@
+{
+  "part": "load-cell-5kg",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "tip-1", "also": ["wire-red"], "at": [51.0, 3.81, 3.2], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 2, "node": "tip-2", "also": ["wire-black"], "at": [51.0, 1.27, 3.2], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 3, "node": "tip-3", "also": ["wire-green"], "at": [51.0, -3.81, 3.2], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 4, "node": "tip-4", "also": ["wire-white"], "at": [51.0, -1.27, 3.2], "axis": [1.0, 0.0, 0.0], "kind": "leg"}
+  ]
+}

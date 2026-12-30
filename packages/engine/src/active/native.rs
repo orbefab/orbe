@@ -112,6 +112,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn glass_check(&self) -> Option<GlassCheck<'_>> {
         None
     }
+    /// [`orbe_model::Device::sampling`].
+    fn sampling(&self) -> u32 {
+        0
+    }
     /// Each time what an LED chain shows changed, in time order. A core keeps every one only
     /// once [`keep_shown`](Self::keep_shown) asked it to, and otherwise the last alone.
     fn shown(&self) -> Vec<Shown>;
@@ -919,6 +923,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn glass_check(&self) -> Option<GlassCheck<'_>> {
         self.dev.device.glass_check()
+    }
+
+    fn sampling(&self) -> u32 {
+        self.dev.device.sampling()
     }
 
     fn shown(&self) -> Vec<Shown> {

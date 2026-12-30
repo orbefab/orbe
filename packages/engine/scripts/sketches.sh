@@ -79,6 +79,8 @@ onewire_url=https://github.com/PaulStoffregen/OneWire/archive/refs/tags/v2.3.8.t
 onewire_sha256=dda972de499ac5bf738c92096c3e6180d38c1692a2e08673d0ac2c4ecc08af5b
 dallas_url=https://github.com/milesburton/Arduino-Temperature-Control-Library/archive/refs/tags/v4.0.4.tar.gz
 dallas_sha256=2f567e9857f220b3232f08c335663264e9a68b002f3b84e622811484e45a1adb
+hx711_url=https://github.com/bogde/HX711/archive/refs/tags/0.7.5.tar.gz
+hx711_sha256=a6fb961ddb29679bf8ee5ed51cfd9e4fed1fd9f274aabb1b531e4996c3dfb6c1
 sd_url=https://github.com/arduino-libraries/SD/archive/refs/tags/1.3.0.tar.gz
 sd_sha256=03f2573d0fddb36ddcdfc6fcf97147a9b9a246af5389be3e2b2ddebf28c6e12b
 
@@ -137,6 +139,7 @@ unpack md-parola-3.7.7 "$md_parola_url" "$md_parola_sha256"
 unpack arduino-liquidcrystal-1.0.7 "$liquidcrystal_url" "$liquidcrystal_sha256"
 unpack onewire-2.3.8 "$onewire_url" "$onewire_sha256"
 unpack dallastemperature-4.0.4 "$dallas_url" "$dallas_sha256"
+unpack hx711-0.7.5 "$hx711_url" "$hx711_sha256"
 unpack arduino-sd-1.3.0 "$sd_url" "$sd_sha256"
 
 bin=$tools/avr-gcc-7.3.0/avr/bin
@@ -162,6 +165,7 @@ md_parola=$tools/md-parola-3.7.7/MD_Parola-3.7.7/src
 liquidcrystal=$tools/arduino-liquidcrystal-1.0.7/LiquidCrystal-1.0.7/src
 onewire=$tools/onewire-2.3.8/OneWire-2.3.8
 dallas=$tools/dallastemperature-4.0.4/Arduino-Temperature-Control-Library-4.0.4
+hx711=$tools/hx711-0.7.5/HX711-0.7.5/src
 sd=$tools/arduino-sd-1.3.0/SD-1.3.0/src
 core=$runtime/cores/arduino
 target=(-mmcu=atmega328p -DF_CPU=16000000L -I"$core" -I"$runtime/variants/standard")
@@ -418,6 +422,12 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$dallas/DallasTemperature.cpp" -o "$work/$name-dallas.o"
     library+=(-DARDUINO=10806 -I"$dallas")
     archives+=("$work/$name-dallas.o")
+  fi
+  if grep -q '^#include <HX711.h>' "$dir/$name.ino"; then
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -I"$hx711" \
+      "$hx711/HX711.cpp" -o "$work/$name-hx711.o"
+    library+=(-DARDUINO=10806 -I"$hx711")
+    archives+=("$work/$name-hx711.o")
   fi
   "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${library[@]}" -x c++ -include Arduino.h \
     "$dir/$name.ino" -o "$work/$name.o"

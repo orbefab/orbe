@@ -901,6 +901,7 @@ def switches(netlist):
 PIN_ORDER = {
     "resistor": ("a", "b"),
     "potentiometer": ("a", "wiper", "b"),
+    "load_cell": ("e_plus", "e_minus", "a_plus", "a_minus"),
     "voltage_source": ("p", "n"),
     "current_source": ("p", "n"),
     "diode": ("anode", "cathode"),
@@ -920,7 +921,7 @@ PIN_ORDER = {
     "ne555": ("gnd", "trig", "out", "reset", "cont", "thres", "disch", "vcc"),
 }
 
-NO_QUANTITIES = (*CHIPS, "potentiometer")
+NO_QUANTITIES = (*CHIPS, "potentiometer", "load_cell")
 
 
 def pin_nets(part):
@@ -1053,6 +1054,23 @@ def translate_shape(title, netlist):
             else:
                 lines.append(f"r{name}_a {a} {wiper} {position * ohms!r}")
                 lines.append(f"r{name}_b {wiper} {b} {(1.0 - position) * ohms!r}")
+        elif kind == "load_cell":
+            e_plus, e_minus, a_plus, a_minus = (node(net) for net in pin_list)
+            weight = part["weight"]
+            if weight.get("kind") == "steps":
+                if weight["events"]:
+                    raise Skip("a moving load_cell has one weight in a deck")
+                weight = weight["initial"]
+            ohms = float(part["resistance"]["value"])
+            strain = float(part["zero_balance"]["value"]) + float(part["rated_output"]["value"]) * (
+                float(weight["value"]) / float(part["capacity"]["value"])
+            )
+            grown = ohms * (1.0 + strain)
+            shrunk = ohms * (1.0 - strain)
+            lines.append(f"r{name}_ep_ap {e_plus} {a_plus} {shrunk!r}")
+            lines.append(f"r{name}_ap_em {a_plus} {e_minus} {grown!r}")
+            lines.append(f"r{name}_ep_am {e_plus} {a_minus} {grown!r}")
+            lines.append(f"r{name}_am_em {a_minus} {e_minus} {shrunk!r}")
         elif kind == "voltage_source":
             if (bulk := part.get("output_capacitor")) is not None:
                 p_node, n_node = (node(net) for net in pin_list)

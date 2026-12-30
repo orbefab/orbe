@@ -897,3 +897,23 @@ fn a_user_folder_at_the_old_add_trash_is_left_in_place() {
     assert_eq!(stdout, "wrote parts/led-5mm 0.3.5\nwrote orbe.jsonc\n");
     assert_eq!(fs::read(&note).unwrap(), b"KEEP-ME\n");
 }
+
+#[test]
+fn every_duration_in_live_help_parses_for_step() {
+    let (output, stdout) = orbe(&["step", "--help"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let after = stdout
+        .split_once("Durations: ")
+        .unwrap_or_else(|| panic!("no Durations line:\n{stdout}"))
+        .1;
+    let list = after
+        .split_once(". ")
+        .unwrap_or_else(|| panic!("no end of Durations list:\n{after}"))
+        .0;
+    let durations: Vec<&str> = list.split(", ").collect();
+    assert!(durations.contains(&"2min"), "{durations:?}");
+    for duration in durations {
+        orbe_session::Command::parse(&format!("step {duration}"), std::path::Path::new(""))
+            .unwrap_or_else(|e| panic!("duration `{duration}` in help failed: {e}"));
+    }
+}

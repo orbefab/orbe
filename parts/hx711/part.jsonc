@@ -1,0 +1,83 @@
+// Avia Semiconductor HX711, 24-bit ADC for weigh scales, V2.0, SOP-16L package.
+// The engine kind models both channels (gains 128 and 64 on A, 32 on B), 10 or 80 Hz via `rate`,
+// 24-bit two's-complement serial read-out on DOUT/PD_SCK, settling times, power-down when PD_SCK
+// stays high for 60 us, and BASE switching VSUP to feed an external analog supply regulator.
+{
+  "format": 14,
+  "part": "hx711",
+  "version": "0.1.0",
+  "title": "HX711 24-bit load cell ADC",
+  "summary": "24-bit ADC for weigh scales with gains 128 and 64 on A, 32 on B, 10 or 80 Hz, and analog supply control. 2.6 to 5.5 V, SOP-16L.",
+  "tags": ["hx711", "adc", "load cell", "weight", "scale", "strain gauge", "bridge", "chip", "smd"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Avia Semiconductor HX711, V2.0": "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/73/HX711.pdf",
+  },
+  "real": { "maker": "Avia Semiconductor", "number": "HX711", "datasheet": "Avia Semiconductor HX711, V2.0" },
+  "pins": {
+    "VSUP": [1], "BASE": [2], "AVDD": [3], "VFB": [4], "AGND": [5], "VBG": [6],
+    "INNA": [7], "INPA": [8], "INNB": [9], "INPB": [10], "PD_SCK": [11], "DOUT": [12],
+    "XO": [13], "XI": [14], "RATE": [15], "DVDD": [16],
+  },
+  "params": {
+    // Output data rate set by RATE pin: 10 Hz (low) or 80 Hz (high).
+    "rate": {
+      "default": "10",
+      "choices": {
+        "10": { "sets": { "/fast": false } },
+        "80": { "sets": { "/fast": true } },
+      },
+    },
+  },
+  "model": {
+    "kind": "hx711",
+    "pins": {
+      "VSUP": "VSUP", "BASE": "BASE", "AVDD": "AVDD", "AGND": "AGND",
+      "INNA": "INNA", "INPA": "INPA", "INNB": "INNB", "INPB": "INPB",
+      "PD_SCK": "PD_SCK", "DOUT": "DOUT", "DVDD": "DVDD",
+    },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "Avia HX711 V2.0 gives no VOH or IOH; CMOS push-pull stage modeled as resistance from DVDD." } } },
+      "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "Avia HX711 V2.0 gives no output drive resistance; 100 ohm typical CMOS push-pull stage." } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "Avia HX711 V2.0 gives no VOL or IOL; CMOS push-pull stage modeled as resistance to AGND." } } },
+      "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "Avia HX711 V2.0 gives no output drive resistance; 100 ohm typical CMOS push-pull stage." } } },
+    },
+    "input_threshold": {
+      "low": {
+        "value": 0.3,
+        "unit": "1",
+        "source": { "estimate": { "note": "Avia HX711 V2.0 gives no VIL; standard CMOS 0.3 x DVDD." } },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "Midpoint of the estimated 0.3 to 0.7 x DVDD CMOS input band." } } },
+      },
+      "high": {
+        "value": 0.7,
+        "unit": "1",
+        "source": { "estimate": { "note": "Avia HX711 V2.0 gives no VIH; standard CMOS 0.7 x DVDD." } },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "Midpoint of the estimated 0.3 to 0.7 x DVDD CMOS input band." } } },
+      },
+    },
+    "fast": false,
+    "ratings": {
+      "supply_min": {
+        "value": 2.6,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Table 2, Power supply voltage DVDD 2.6 to 5.5 V", "basis": "min" } },
+        "typical": { "value": 2.6, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
+      },
+      "supply_max": {
+        "value": 5.5,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Avia Semiconductor HX711, V2.0", "at": "Table 2, Power supply voltage DVDD 2.6 to 5.5 V", "basis": "max" } },
+      },
+    },
+  },
+  "marks": [{ "what": "dimple beside lead 1", "pin": "VSUP" }],
+  "not_simulated": [
+    { "what": "absolute maximum ratings", "why": "Avia's sheet gives no absolute limits, so orbe checks DVDD (2.6 to 5.5 V) and cannot warn if a pin goes past DVDD." },
+    { "what": "input noise and drift", "why": "A real HX711 has 50 to 90 nV rms noise, input offset and temperature drift. This one is exact." },
+    { "what": "external clock or crystal", "pins": ["XI", "XO"], "why": "The model uses the internal oscillator only and ignores XI and XO." },
+    { "what": "regulator feedback loop", "pins": ["VFB", "VBG"], "why": "BASE switches VSUP directly to an external regulator stand-in, leaving VFB and VBG out." },
+    { "what": "input bias current", "pins": ["INPA", "INNA", "INPB", "INNB"], "why": "The sheet gives no input current, so an unwired channel input floats." },
+    { "what": "power-down right after a gain change", "why": "Avia's sheet (p. 5) says powering down before a new channel or gain settles may lose the change; the model keeps it." },
+  ],
+}

@@ -40,7 +40,7 @@
       "children": 8,
       "lowest_node": "joints",
       "z_mm": 2.53,
-      "draw_calls": 33
+      "draw_calls": 34
     }
   }
 }

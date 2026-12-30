@@ -345,6 +345,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-cjson"
         | "LICENSE-dallastemperature"
         | "LICENSE-http-parser"
+        | "LICENSE-hx711"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
         | "LICENSE-lvgl"

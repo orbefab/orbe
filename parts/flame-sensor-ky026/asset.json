@@ -44,7 +44,7 @@
       "children": 11,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 45
+      "draw_calls": 44
     }
   }
 }
