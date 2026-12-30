@@ -410,25 +410,21 @@ pub fn open_power(
                 .any(|&(net, of)| reached.contains(&net) && of != top && grounded[of])
     });
 
-    // Every way a ground's return current could leave a net at all, the dual of `inlets`. An
-    // ungrounded part is no ground to another, so two parts that share a forgotten ground wire
-    // reach no sink through each other.
-    let whole_out = (netlist.parts())
-        .filter(|(_, part)| grounded[parts.number(scene_part(&part.name))])
-        .flat_map(|(_, part)| {
-            let through = Through::of(&part.model);
-            (inlets_of(&part.model).into_iter()).map(move |(from, to)| (from, to, through))
-        });
-    let near_out = (ways.downstream.iter().enumerate())
-        .flat_map(|(net, down)| down.iter().map(move |way| (net, way)))
-        .filter(|(_, way)| way.ohm <= FEED_OHM)
-        .map(|(net, way)| (net, way.to, Through::of(&netlist.part(way.part).model)));
+    // Every way a ground's return current could leave a net at all, the dual of `inlets`.
     let mut outlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
-    for (from, to, through) in whole_out
-        .chain(near_out)
-        .filter(|&(from, to, _)| from != to)
+    for (_, p) in netlist
+        .parts()
+        .filter(|(_, p)| grounded[parts.number(scene_part(&p.name))])
     {
-        outlets[from].push((to, through));
+        let t = Through::of(&p.model);
+        for (a, b) in inlets_of(&p.model).into_iter().filter(|(a, b)| a != b) {
+            outlets[a].push((b, t));
+        }
+    }
+    for (net, down) in ways.downstream.iter().enumerate() {
+        for w in down.iter().filter(|w| w.ohm <= FEED_OHM && w.to != net) {
+            outlets[net].push((w.to, Through::of(&netlist.part(w.part).model)));
+        }
     }
     let sinks: BTreeSet<usize> = std::iter::once(ground)
         .chain(
@@ -436,7 +432,7 @@ pub fn open_power(
                 .returns
                 .iter()
                 .filter(|&&(_, of)| grounded[of])
-                .map(|&(net, _)| net),
+                .map(|&(n, _)| n),
         )
         .chain(unknown.iter().copied())
         .collect();

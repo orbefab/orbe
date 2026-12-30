@@ -1601,18 +1601,17 @@ impl Session {
         Some(mcu.drove(output))
     }
 
-    /// Miswired I2C targets found from what the firmware's chips drove, together with `(board, net)`
-    /// pins of active I2C buses already explained so they are not repeated as unwired pins.
+    /// Miswired I2C targets found from what the firmware's chips drove.
     pub fn i2c_miswired(
         &self,
-    ) -> (
-        Vec<crate::mcu::i2c_records::MiswiredI2c>,
-        Vec<(String, String)>,
-    ) {
+        unmodeled: &BTreeSet<String>,
+    ) -> Vec<crate::mcu::i2c_records::MiswiredI2c> {
+        let c = &self.circuit;
         crate::mcu::i2c_records::miswired_i2c(
-            &self.circuit.netlist,
-            &self.circuit.actives,
+            &c.netlist,
+            &c.actives,
             self.actives.cores(),
+            unmodeled,
         )
     }
 

@@ -116,10 +116,7 @@ impl Scope<'_, '_> {
 
     /// Whether `inst` or a part inside it is simulated.
     fn simulates(&self, inst: usize) -> bool {
-        let at = &self.circuit.insts[inst];
-        at.dropped.is_none()
-            && (self.circuit.part(inst).is_some_and(|p| p.model.is_some())
-                || at.children.values().any(|&child| self.simulates(child)))
+        self.circuit.simulates_inst(inst)
     }
 
     /// Whether a wire of the scene, or a contact with another part, reaches a pin of `inst`.
@@ -168,10 +165,40 @@ impl Scope<'_, '_> {
 }
 
 impl<'p> Circuit<'p> {
+    pub(super) fn simulates_inst(&self, inst: usize) -> bool {
+        let at = &self.insts[inst];
+        at.dropped.is_none()
+            && (self.part(inst).is_some_and(|p| p.model.is_some())
+                || at.children.values().any(|&c| self.simulates_inst(c)))
+    }
+
+    /// Engine net names touched by an unmodeled top-level part (other than a holed board) or an
+    /// unsimulated pin.
+    pub(super) fn unmodeled_nets(
+        &self,
+        root: &[usize],
+        nets: &BTreeMap<usize, String>,
+    ) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for inst in (1..self.insts.len()).filter(|&i| self.insts[i].path.len() == 1) {
+            let Some(file) = self.part(inst) else {
+                continue;
+            };
+            let bare = file.holes.is_none() && !self.simulates_inst(inst);
+            for pin in &file.pins {
+                let key = self.keys[&(inst, pin.name.clone())];
+                if bare || self.unsimulated.contains_key(&key) {
+                    out.extend(nets.get(&root[key]).cloned());
+                }
+            }
+        }
+        out
+    }
+
     /// Each pin's net as its root pin, the nets a scene wire, the scene's ground or a seated or
     /// mated contact reaches, and the scene's own instances with their ids and parts.
     #[allow(clippy::type_complexity)]
-    fn lint_base(
+    pub(super) fn lint_base(
         &mut self,
     ) -> (
         Vec<usize>,
@@ -1670,7 +1697,8 @@ fn doubtful_power(s: &Scope, out: &mut Findings) {
 /// other is open or wired straight to a supply or ground.
 fn half_wired_i2c(s: &Scope, out: &mut Findings) {
     use orbe_engine::I2cLineOn;
-    for open in orbe_engine::half_wired_i2c(s.engine) {
+    let unmodeled = s.circuit.unmodeled_nets(&s.root, s.nets);
+    for open in orbe_engine::half_wired_i2c(s.engine, &unmodeled) {
         let name = open.part;
         let of = s.tops.iter().find(|(instance, ..)| instance.name == name);
         let &(instance, id, part) = of.expect("an engine part sits in a scene part");
@@ -1683,23 +1711,21 @@ fn half_wired_i2c(s: &Scope, out: &mut Findings) {
         let wire = format!(
             "wire it, as [\"{name}.{pin}\", \"<board>.<pin>\"], to the pin the sketch uses"
         );
-        let (found, hint) = match open.on {
-            I2cLineOn::Open => (
-                match wired {
-                    true => format!("`{name}.{pin}` is wired, and that wire reaches no board"),
-                    false => format!("`{name}` has no wire on {pin}"),
-                },
-                wire,
+        let (found, off) = match open.on {
+            I2cLineOn::Open if wired => (
+                format!("`{name}.{pin}` is wired, and that wire reaches no board"),
+                None,
             ),
-            I2cLineOn::Ground => (
-                format!("`{name}.{pin}` is wired to ground"),
-                format!("take `{name}.{pin}` off ground and {wire}"),
-            ),
+            I2cLineOn::Open => (format!("`{name}` has no wire on {pin}"), None),
+            I2cLineOn::Ground => (format!("`{name}.{pin}` is wired to ground"), Some("ground")),
             I2cLineOn::Supply => (
                 format!("`{name}.{pin}` is wired to a supply"),
-                format!("take `{name}.{pin}` off the supply and {wire}"),
+                Some("the supply"),
             ),
         };
+        let hint = off.map_or(wire.clone(), |what| {
+            format!("take `{name}.{pin}` off {what} and {wire}")
+        });
         out.push_about(
             Code::Lint(Lint::Unconnected),
             instance.name_span,
@@ -1720,8 +1746,6 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         *tops.next().expect("an engine part sits in a scene part")
     };
     let mut said = BTreeSet::new();
-    // Wired grounds that reach no ground, grouped by their shared net so one missing ground wire
-    // is named once, in scene order.
     let mut shared_grounds: BTreeMap<usize, Vec<(usize, &Instance, usize, &str)>> = BTreeMap::new();
     for open in open.iter().filter(|open| open.certain == certain) {
         let (instance, id, part) = top(&open.part);
@@ -1740,12 +1764,12 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             continue;
         };
         let pin = pins[0];
-        if !bare && wired && certain && open.lack == Lack::Ground {
-            let order = (s.tops.iter().position(|(_, top_id, _)| *top_id == id)).unwrap_or(0);
+        if !bare && wired && certain && open.lack == Lack::Ground && !open.on_supply {
+            let o = s.tops.iter().position(|(_, t, _)| *t == id).unwrap_or(0);
             shared_grounds
                 .entry(s.pin_root(id, pin))
                 .or_default()
-                .push((order, instance, id, pin));
+                .push((o, instance, id, pin));
             continue;
         }
         let (what, to) = match open.lack {
@@ -1809,23 +1833,20 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
     }
-    for mut group in shared_grounds.into_values() {
-        group.sort_by_key(|&(order, ..)| order);
-        let &(_, first, _, first_pin) = &group[0];
-        let at = format!("[\"{}.{first_pin}\", \"<part>.GND\"]", first.name);
-        let (message, hint) = if group.len() == 1 {
+    for mut g in shared_grounds.into_values() {
+        g.sort_by_key(|&(o, ..)| o);
+        let &(_, first, _, fp) = &g[0];
+        let at = format!("[\"{}.{fp}\", \"<part>.GND\"]", first.name);
+        let names: Vec<_> = g
+            .iter()
+            .map(|&(_, i, _, p)| format!("`{}.{p}`", i.name))
+            .collect();
+        let (msg, hint) = if g.len() == 1 {
             (
-                format!(
-                    "`{}.{first_pin}` is wired, and that wire does not reach ground",
-                    first.name
-                ),
+                format!("{} is wired, and that wire does not reach ground", names[0]),
                 format!("wire it, as {at}"),
             )
         } else {
-            let names: Vec<String> = group
-                .iter()
-                .map(|&(_, instance, _, pin)| format!("`{}.{pin}`", instance.name))
-                .collect();
             let listed: Vec<&str> = names.iter().map(String::as_str).collect();
             (
                 format!(
@@ -1835,11 +1856,11 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
                 format!("wire one of them to ground, as {at}"),
             )
         };
-        let refs: Vec<String> = group
+        let refs = g
             .iter()
-            .flat_map(|&(_, _, id, pin)| s.pin_refs(id, pin))
+            .flat_map(|&(_, _, id, p)| s.pin_refs(id, p))
             .collect();
-        out.push_about(code, first.name_span, message, hint, refs);
+        out.push_about(code, first.name_span, msg, hint, refs);
     }
     let (nets, engine) = s.apart;
     let on = |net: NetId| {

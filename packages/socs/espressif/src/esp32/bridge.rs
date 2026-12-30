@@ -116,7 +116,6 @@ pub struct Bridge {
     drove: Drove,
     /// The outputs whose drive takes the armed I2C buses to their pads for good, one bit each.
     i2c_inputs: u64,
-    i2c_used: crate::UsedI2c,
 }
 
 impl Clone for Bridge {
@@ -159,7 +158,6 @@ impl Clone for Bridge {
             ran,
             drove,
             i2c_inputs,
-            i2c_used,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -181,7 +179,6 @@ impl Clone for Bridge {
         *ran = source.ran;
         *drove = source.drove;
         *i2c_inputs = source.i2c_inputs;
-        *i2c_used = source.i2c_used;
     }
 }
 
@@ -215,7 +212,6 @@ impl Bridge {
             ran: false,
             drove: Drove::default(),
             i2c_inputs: 0,
-            i2c_used: crate::UsedI2c::default(),
         };
         bridge.take_pads();
         bridge.load = bridge.drawn().index();
@@ -479,9 +475,6 @@ impl Bridge {
         self.archived_notes.extend(notes);
         let busy = self.chip.flash_busy_until(through);
         self.flash_free = busy.map(|until| self.time(until));
-        for &pair in self.chip.i2c_used() {
-            self.i2c_used.push(pair);
-        }
         self.chip.power_cycle();
         self.power = Power::Off;
         self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOff));
@@ -651,10 +644,8 @@ impl Mcu for Bridge {
     }
 
     fn i2c_buses(&self) -> Vec<[usize; 2]> {
-        let mut all = self.i2c_used;
-        self.chip.i2c_used().iter().for_each(|&p| all.push(p));
-        (all.slice().iter())
-            .filter_map(|&(scl, sda)| Some([self.output(scl)?, self.output(sda)?]))
+        (self.chip.i2c_buses().into_iter().flatten())
+            .filter_map(|(scl, sda)| Some([self.output(scl)?, self.output(sda)?]))
             .collect()
     }
 

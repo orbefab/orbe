@@ -102,7 +102,7 @@ pub(crate) struct Buses {
     pub(crate) lines: u128,
     /// The tick of the last step or level.
     at: Tick,
-    i2c_used: crate::UsedI2c,
+    i2c_bus: [Option<(u8, u8)>; 2],
 }
 
 impl Buses {
@@ -118,12 +118,12 @@ impl Buses {
             next: NEVER,
             lines: 0,
             at: Tick(0),
-            i2c_used: crate::UsedI2c::default(),
+            i2c_bus: [None; 2],
         }
     }
 
-    pub(crate) fn i2c_used(&self) -> &[(u8, u8)] {
-        self.i2c_used.slice()
+    pub(crate) fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.i2c_bus
     }
 
     fn plan(&mut self) {
@@ -340,9 +340,8 @@ impl Buses {
                 let stored = self.i2c[index].write(now, offset, value);
                 if !was && self.i2c[index].runs() {
                     let [scl, sda] = i2c::SIGNALS[index];
-                    if let Some(pair) = reach.pins.open_drain(scl).zip(reach.pins.open_drain(sda)) {
-                        self.i2c_used.push(pair);
-                    }
+                    self.i2c_bus[index] =
+                        reach.pins.open_drain(scl).zip(reach.pins.open_drain(sda));
                 }
                 stored
             }

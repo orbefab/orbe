@@ -903,7 +903,7 @@ fn an_i2c_line_on_the_wrong_pin_or_swapped_or_neither_is_named() {
                 250,
                 &[(r#""bb.j13""#, r#""bb.j11""#)],
             ),
-            "`oled.SDA` and `mod.SDA` are wired to `board.GPIO25`, not `board.GPIO32`, so they never answer on I2C",
+            "`oled.SDA` is wired to `board.GPIO25`, not `board.GPIO32`, so `oled` never answers on I2C",
         ),
         (
             run_block(
@@ -949,7 +949,7 @@ fn an_i2c_line_on_the_wrong_pin_or_swapped_or_neither_is_named() {
                     (r#"["bb.j13", "bb.i28""#, r#"["bb.j12", "bb.i28""#),
                 ],
             ),
-            "`oled` and `mod` have SDA and SCL swapped, so they never answer on I2C",
+            "`oled.SDA` and `oled.SCL` are swapped, so `oled` never answers on I2C",
         ),
         (
             run_block(
@@ -1048,6 +1048,92 @@ fn an_i2c_line_on_the_wrong_pin_or_swapped_or_neither_is_named() {
             "sound build warned: {found:?}"
         );
     }
+}
+
+/// An I2C module whose line reaches an unmodeled part (a custom mux, a `joins_only` part, or a
+/// `not_simulated` part) stays quiet; one whose lines are wired to nowhere says so rather than
+/// claiming they have no wire; and an unpowered module without SDA/SCL keeps the driven bus pins.
+#[test]
+fn i2c_unmodeled_wired_nowhere_and_unpowered_cases() {
+    let hex = common::repo().join("blocks/nano-oled/build/hello.ino.hex");
+    let setup = |parts: &str, wires: &str, mux: Option<&str>| {
+        let dir = nano(true, parts, wires);
+        fs::copy(&hex, dir.path().join("build/button.ino.hex")).unwrap();
+        fs::write(
+            dir.path().join("tests/a.test"),
+            "open\nstep 270ms\nexpect @nano.GND < 1V\n",
+        )
+        .unwrap();
+        if let Some(body) = mux {
+            fs::create_dir_all(dir.path().join("mux")).unwrap();
+            fs::write(dir.path().join("mux/part.jsonc"), body).unwrap();
+        }
+        dir
+    };
+
+    // Point 2: behind an unmodeled mux (with and without joins_only) stays quiet on I2C.
+    let mux_wires = r#"["nano.3V3", "u.VCC"], ["nano.GND", "u.GND"], ["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A4", "o.SDA"], ["nano.A5", "o.SCL"], ["nano.5V", "m.VIN"], ["nano.GND", "m.GND"], ["nano.A4", "m.SDA"], ["nano.A5", "m.SCL"], ["m.SD0", "u.SDA"], ["m.SC0", "u.SCL"]"#;
+    let mux_parts = r#", "m": { "type": "./mux" }, "u": { "type": "gy-bmp280" }, "o": { "type": "oled-ssd1306-128x64" }"#;
+    for (label, body) in [
+        (
+            "no_model mux",
+            r#"{"format": 1, "pins": {"VIN": [1], "GND": [2], "SDA": [3], "SCL": [4], "SD0": [5], "SC0": [6]}}"#,
+        ),
+        (
+            "joins_only mux",
+            r#"{"format": 1, "joins_only": true, "pins": {"VIN": [1], "GND": [2], "SDA": [3], "SCL": [4], "SD0": [5], "SC0": [6]}}"#,
+        ),
+    ] {
+        let dir = setup(mux_parts, mux_wires, Some(body));
+        let run = orbe(dir.path(), &["test"]);
+        assert!(
+            !run.stdout.contains("I2C"),
+            "{label}: unexpected I2C line:\n{}",
+            run.stdout
+        );
+    }
+
+    // Point 4: wired to empty breadboard rows or to another module says "is wired ... reaches no
+    // board", not "has no wire on".
+    let wrong_row = setup(
+        r#", "bb": { "type": "breadboard-400" }, "u": { "type": "gy-bmp280" }, "o": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A4", "o.SDA"], ["nano.A5", "o.SCL"], ["nano.3V3", "u.VCC"], ["nano.GND", "u.GND"], ["bb.a3", "u.SDA"], ["bb.a5", "u.SCL"]"#,
+        None,
+    );
+    let two_joined = setup(
+        r#", "u": { "type": "gy-bmp280" }, "w": { "type": "gy-bmp280" }, "o": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A4", "o.SDA"], ["nano.A5", "o.SCL"], ["nano.3V3", "u.VCC"], ["nano.GND", "u.GND"], ["nano.3V3", "w.VCC"], ["nano.GND", "w.GND"], ["u.SDA", "w.SDA"], ["u.SCL", "w.SCL"]"#,
+        None,
+    );
+    for (label, dir) in [("wrong row", wrong_row), ("two joined", two_joined)] {
+        let found = seen(&dir);
+        let want = "`u.SDA` and `u.SCL` are wired, and neither wire reaches a board, so `u` never answers on I2C";
+        assert!(
+            found.iter().any(|f| f == want),
+            "{label}: expected {want:?}, got {found:?}"
+        );
+    }
+
+    // Point 5: missing GND, SDA and SCL keeps the driven unwired A4/A5 seen line.
+    let no_gnd = setup(
+        r#", "o": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.5V", "o.VCC"]"#,
+        None,
+    );
+    let run = orbe(no_gnd.path(), &["test"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("warning[scene.unconnected] `o` has no wire on GND"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("the sketch drove nano.A4 and nano.A5, with nothing wired to them"),
+        "{}",
+        run.stdout
+    );
 }
 
 /// The board on USB and the motor on its battery share a gate and no ground, so the motor never

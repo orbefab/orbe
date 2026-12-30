@@ -1795,11 +1795,8 @@ impl Esp32s3 {
             .collect()
     }
 
-    pub fn i2c_used(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
-        self.soc
-            .i2c
-            .iter()
-            .flat_map(|port| port.used().iter().copied())
+    pub fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.soc.i2c.each_ref().map(i2c::I2c::bus)
     }
 
     /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's

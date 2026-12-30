@@ -335,7 +335,6 @@ pub(crate) struct I2c {
     /// The transfer moves a pair of pads the host armed, since the bus has no supply, or does from
     /// its next SCL fall on while it still runs as records.
     unfed: bool,
-    used: crate::UsedI2c,
 }
 
 /// A byte as the targets on a bus of records take it, one SCL edge at a time, whoever clocks it.
@@ -615,12 +614,13 @@ impl I2c {
             fell: Tick(0),
             started: false,
             unfed: false,
-            used: crate::UsedI2c::default(),
         }
     }
 
-    pub(crate) fn used(&self) -> &[(u8, u8)] {
-        self.used.slice()
+    pub(crate) fn bus(&self) -> Option<(u8, u8)> {
+        self.started
+            .then(|| self.pads[0].zip(self.pads[1]))
+            .flatten()
     }
 
     /// Puts port `port` at its reset values at `now`, as its reset bit does, which ends what runs
@@ -628,7 +628,6 @@ impl I2c {
     /// the release.
     pub(crate) fn reset(&mut self, now: Tick, port: usize) {
         let old = std::mem::replace(self, I2c::new(port));
-        self.used = old.used;
         if !old.records {
             return;
         }
@@ -650,7 +649,6 @@ impl I2c {
             pads: old.pads,
             fell: old.fell,
             started: old.started,
-            used: old.used,
             ..I2c::new(port)
         };
         self.put(now, true, true);
@@ -1282,9 +1280,6 @@ impl I2c {
     fn start(&mut self, now: Tick, op: Op, gpio: &Gpio, records: bool) {
         let timing = self.timing;
         self.set_records(records, gpio);
-        if let [Some(scl), Some(sda)] = self.pads {
-            self.used.push((scl, sda));
-        }
         self.started = true;
         let after_nack = std::mem::take(&mut self.after_nack);
         self.observe(now, gpio);

@@ -509,82 +509,78 @@ pub enum I2cLineOn {
 pub struct OpenI2c {
     pub part: String,
     pub net: NetId,
-    /// Engine ref of the target's own `SCL` or `SDA` pin, so shorted pins name `SDA`/`SCL`.
     pub pin: String,
     pub on: I2cLineOn,
 }
 
-/// An I2C target miswiring the run itself proves, from what the firmware's chips drove.
+/// An I2C target miswiring the run itself proves, or an active bus pin already explained.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MiswiredI2c {
-    WrongPin {
-        part: String,
-        net: String,
-        actual: (String, String),
-        expected: Option<(String, String)>,
-    },
-    Swapped {
-        part: String,
-        nets: [String; 2],
-    },
-    Neither {
-        part: String,
-        nets: [String; 2],
-    },
+    WrongPin(String, String, (String, String), (String, String)),
+    Swapped(String, [String; 2]),
+    Neither(String, [String; 2], Option<[(String, String); 2]>),
+    Explained(String, String),
 }
 
 fn spi_selected(netlist: &Netlist, part: PartId, on_board: impl Fn(NetId) -> bool) -> bool {
-    let Model::Chip(chip) = &netlist.part(part).model else {
-        return false;
-    };
     matches!(
-        kind(chip),
-        Kind::Active(Active::Bmp280(dev) | Active::Bme280(dev))
-            if dev.chip_select() == NetId::GROUND || on_board(dev.chip_select())
+        &netlist.part(part).model,
+        Model::Chip(chip) if matches!(
+            kind(chip),
+            Kind::Active(Active::Bmp280(d) | Active::Bme280(d))
+                if d.chip_select() == NetId::GROUND || on_board(d.chip_select())
+        )
     )
+}
+
+fn skips(netlist: &Netlist, lines: &NetLines, unmodeled: &BTreeSet<String>) -> Vec<NetId> {
+    (netlist.nets())
+        .filter(|&(id, name)| !lines.fixed(id) && unmodeled.contains(name.as_str()))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// Each part of the scene with an I2C target whose wiring alone keeps it from answering: one line
 /// on a firmware chip's signal pin while the other reaches only pull-ups and other targets, or one
-/// line off fixed rails and open nets while the other is wired straight to ground or a supply. A
-/// BMP280 or BME280 whose `CSB` is on ground or on a board pin is wired for SPI, and is left out.
-pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<OpenI2c> {
+/// line off fixed rails and open nets while the other is wired straight to ground or a supply.
+pub fn half_wired_i2c(netlist: &Netlist, unmodeled: &BTreeSet<String>) -> BTreeSet<OpenI2c> {
     let lines = NetLines::new(netlist);
+    let skip = skips(netlist, &lines, unmodeled);
     let (mut chips, mut masters) = (Vec::new(), Vec::new());
     for (id, part) in netlist.parts() {
-        let Model::Chip(chip) = &part.model else {
-            continue;
-        };
-        if firmware_supply(chip).is_some() {
-            masters.extend(
-                part.model
-                    .pins()
-                    .iter()
-                    .copied()
-                    .filter(|&p| !lines.fixed(p)),
-            );
-        } else if let Kind::Active(kind) = kind(chip) {
-            chips.push(crate::active::chip(id, kind, false, netlist));
+        if let Model::Chip(chip) = &part.model {
+            if firmware_supply(chip).is_some() {
+                masters.extend(
+                    part.model
+                        .pins()
+                        .iter()
+                        .copied()
+                        .filter(|&p| !lines.fixed(p)),
+                );
+            } else if let Kind::Active(kind) = kind(chip) {
+                chips.push(crate::active::chip(id, kind, false, netlist));
+            }
         }
     }
     take_i2c(netlist, &mut chips);
     let on_board = |net: NetId| masters.iter().any(|&pin| lines.same(pin, net));
     let mut open = BTreeSet::new();
-    for (part, take) in (chips.iter()).filter_map(|chip| Some((chip.part?, chip.takes.i2c?))) {
-        if spi_selected(netlist, part, on_board) {
+    for (part, take) in chips.iter().filter_map(|c| Some((c.part?, c.takes.i2c?))) {
+        let own = [take.scl, take.sda];
+        if spi_selected(netlist, part, on_board)
+            || own.iter().any(|&n| skip.iter().any(|&u| lines.same(u, n)))
+        {
             continue;
         }
-        let own = [take.scl, take.sda];
-        for (lane, net) in own.into_iter().enumerate() {
-            let other = own[1 - lane];
-            let on = if on_board(other)
-                && pull_ups_alone(netlist, &lines, &chips, net, lane).is_some()
+        for (l, net) in own.into_iter().enumerate() {
+            let other = own[1 - l];
+            let on = if on_board(other) && pull_ups_alone(netlist, &lines, &chips, net, l).is_some()
             {
                 Some(I2cLineOn::Open)
             } else if !masters.is_empty()
                 && lines.fixed(net)
                 && !lines.fixed(other)
-                && pull_ups_alone(netlist, &lines, &chips, other, 1 - lane).is_none()
+                && pull_ups_alone(netlist, &lines, &chips, other, 1 - l).is_none()
             {
                 Some(if net == NetId::GROUND {
                     I2cLineOn::Ground
@@ -595,12 +591,16 @@ pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<OpenI2c> {
                 None
             };
             if let Some(on) = on {
-                let engine_part = netlist.part(part);
-                let pin_name = engine_part.model.pin_names()[take.pins[lane]];
+                let p = netlist.part(part);
+                let pin = format!(
+                    "#{}.pin.{}",
+                    p.name.as_str(),
+                    p.model.pin_names()[take.pins[l]]
+                );
                 open.insert(OpenI2c {
-                    part: scene_part(&engine_part.name).to_string(),
+                    part: scene_part(&p.name).into(),
                     net,
-                    pin: format!("#{}.pin.{pin_name}", engine_part.name.as_str()),
+                    pin,
                     on,
                 });
             }
@@ -609,15 +609,16 @@ pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<OpenI2c> {
     open
 }
 
-/// What the run itself shows about miswired I2C targets, together with the `(board, net)` pins of
-/// active I2C buses already explained so they are not repeated as unwired pins.
+/// Miswired I2C targets found from what the firmware's chips drove.
 pub(crate) fn miswired_i2c(
     netlist: &Netlist,
     actives: &[Chip],
     cores: &[Core],
-) -> (Vec<MiswiredI2c>, Vec<(String, String)>) {
+    unmodeled: &BTreeSet<String>,
+) -> Vec<MiswiredI2c> {
     let lines = NetLines::new(netlist);
-    let (mut buses, mut board_pins) = (Vec::new(), Vec::new());
+    let skip = skips(netlist, &lines, unmodeled);
+    let (mut buses, mut pins) = (Vec::new(), Vec::new());
     for (chip, core) in actives.iter().zip(cores) {
         let (Some(part), Core::Mcu(mcu)) = (chip.part, core) else {
             continue;
@@ -632,109 +633,72 @@ pub(crate) fn miswired_i2c(
                 buses.push(pair);
             }
         }
-        board_pins.extend(
+        pins.extend(
             chip.outputs
                 .iter()
-                .enumerate()
-                .filter(|(_, o)| !lines.fixed(o.pin))
-                .map(|(i, o)| (board.clone(), o.pin, mcu.drove(i))),
+                .filter(|o| !lines.fixed(o.pin))
+                .map(|o| (board.clone(), o.pin)),
         );
     }
-    let board_pin = |net: NetId| {
-        board_pins
-            .iter()
-            .find(|(_, pin, _)| lines.same(*pin, net))
-            .cloned()
-    };
-    let net_name = |net: NetId| netlist.net_name(net).as_str().to_string();
-    let (mut found, mut explained) = (Vec::new(), Vec::new());
-    let mut explain = |board: &str, net: NetId| {
-        let entry = (board.to_string(), net_name(net));
-        if !explained.contains(&entry) {
-            explained.push(entry);
-        }
-    };
-    let static_open = half_wired_i2c(netlist);
-    for (part, take) in (actives.iter()).filter_map(|chip| Some((chip.part?, chip.takes.i2c?))) {
-        if spi_selected(netlist, part, |n| board_pin(n).is_some()) {
+    let board_pin = |net: NetId| pins.iter().find(|(_, p)| lines.same(*p, net));
+    let name = |net: NetId| netlist.net_name(net).as_str().to_string();
+    let static_open = half_wired_i2c(netlist, unmodeled);
+    let mut found = Vec::new();
+    for (chip, core) in actives.iter().zip(cores) {
+        let (Some(part), Some(take)) = (chip.part, chip.takes.i2c) else {
             continue;
-        }
+        };
         let own = [take.scl, take.sda];
-        if buses
-            .iter()
-            .any(|(_, b)| lines.same(own[0], b[0]) && lines.same(own[1], b[1]))
+        if core.i2c_answered()
+            || spi_selected(netlist, part, |n| board_pin(n).is_some())
+            || own.iter().any(|&n| skip.iter().any(|&u| lines.same(u, n)))
+            || buses
+                .iter()
+                .any(|(_, b)| lines.same(own[0], b[0]) && lines.same(own[1], b[1]))
         {
             continue;
         }
         let top = scene_part(&netlist.part(part).name).to_string();
-        let mut already = false;
-        for (lane, &net) in own.iter().enumerate() {
-            if static_open.iter().any(|o| o.part == top && o.net == net) {
-                already = true;
-                for (board, bus) in &buses {
-                    if lines.same(own[1 - lane], bus[1 - lane]) {
-                        explain(board, bus[lane]);
+        if (0..2).any(|l| static_open.iter().any(|o| o.part == top && o.net == own[l])) {
+            for (l, &net) in own.iter().enumerate() {
+                if static_open.iter().any(|o| o.part == top && o.net == net) {
+                    for (b, bus) in buses
+                        .iter()
+                        .filter(|(_, bus)| lines.same(own[1 - l], bus[1 - l]))
+                    {
+                        found.push(MiswiredI2c::Explained(b.clone(), name(bus[l])));
                     }
                 }
             }
-        }
-        if already {
-            continue;
-        }
-        if buses
+        } else if buses
             .iter()
             .any(|(_, b)| lines.same(own[0], b[1]) && lines.same(own[1], b[0]))
         {
-            found.push(MiswiredI2c::Swapped {
-                part: top,
-                nets: own.map(net_name),
-            });
-            continue;
-        }
-        if let Some((net, actual, expected)) = (0..2).find_map(|lane| {
-            let (net, other) = (own[lane], own[1 - lane]);
-            if let Some((board, bus)) = buses
+            found.push(MiswiredI2c::Swapped(top, own.map(name)));
+        } else if let Some((l, (ab, ap), (eb, ep))) = (0..2).find_map(|l| {
+            let (board, bus) = buses
                 .iter()
-                .find(|(_, b)| lines.same(other, b[1 - lane]) && !lines.same(net, b[lane]))
-                && let Some((b, pin, _)) = board_pin(net)
-                && b == *board
-            {
-                return Some((net, (b, pin), Some((board.clone(), bus[lane]))));
-            }
-            let on_hw = buses.iter().any(|(_, b)| lines.same(net, b[lane]));
-            if !on_hw
-                && board_pin(other).is_some_and(|(_, _, drove)| drove)
-                && let Some((b, pin, false)) = board_pin(net)
-            {
-                return Some((net, (b, pin), None));
-            }
-            None
+                .find(|(_, b)| lines.same(own[1 - l], b[1 - l]) && !lines.same(own[l], b[l]))?;
+            let (b, pin) = board_pin(own[l])?;
+            (b == board).then(|| (l, (b.clone(), *pin), (board.clone(), bus[l])))
         }) {
-            if let Some((ref board, pin)) = expected {
-                explain(board, pin);
-            }
-            found.push(MiswiredI2c::WrongPin {
-                part: top,
-                net: net_name(net),
-                actual: (actual.0, net_name(actual.1)),
-                expected: expected.map(|(b, p)| (b, net_name(p))),
-            });
-            continue;
-        }
-        if !buses.is_empty()
+            found.push(MiswiredI2c::WrongPin(
+                top,
+                name(own[l]),
+                (ab, name(ap)),
+                (eb, name(ep)),
+            ));
+        } else if !buses.is_empty()
             && (0..2).all(|l| pull_ups_alone(netlist, &lines, actives, own[l], l).is_some())
         {
-            found.push(MiswiredI2c::Neither {
-                part: top,
-                nets: own.map(net_name),
-            });
-            if let [(board, bus)] = buses.as_slice() {
-                explain(board, bus[0]);
-                explain(board, bus[1]);
-            }
+            let ex = match buses.as_slice() {
+                [(b, bus)] => Some([(b.clone(), name(bus[0])), (b.clone(), name(bus[1]))]),
+                _ => None,
+            };
+            found.push(MiswiredI2c::Neither(top, own.map(name), ex));
         }
     }
-    (found, explained)
+    found
 }
 
 /// What each line of that bus does to its rail, when it qualifies, and the master's outputs that

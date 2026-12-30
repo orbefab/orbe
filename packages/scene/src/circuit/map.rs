@@ -28,6 +28,10 @@ pub struct RefMap {
     pub accepts: Vec<MapAccept>,
     /// The scene's `network`, when it has one.
     pub network: Option<crate::network::NetworkMap>,
+    /// Engine net names reached by a scene wire, `ground`, or seated/mated contact.
+    pub wired_nets: BTreeSet<String>,
+    /// Engine net names touched by an unmodeled top-level part or unsimulated pin.
+    pub unmodeled_nets: BTreeSet<String>,
 }
 
 /// A warning a part accepts about its own design, or the scene accepts on one of its parts.
@@ -396,6 +400,12 @@ impl Circuit<'_> {
                 }
             }
         }
+        let (root, wired, _) = self.lint_base();
+        map.wired_nets = wired
+            .into_iter()
+            .filter_map(|r| nets.get(&r).cloned())
+            .collect();
+        map.unmodeled_nets = self.unmodeled_nets(&root, nets);
         map
     }
 

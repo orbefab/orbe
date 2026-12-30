@@ -153,8 +153,6 @@ pub struct Bridge {
     drove: Drove,
     /// What it drove since the last reset, up to the last stop.
     since_reset: Drove,
-    /// Whether the sketch ran the TWI at any point in the run.
-    ran_i2c: bool,
     /// [`Cpu::sketch_from`] at the last stop, which tells one run of the sketch from the next.
     sketch_from: Option<u64>,
 }
@@ -208,7 +206,6 @@ clone_fields!(Bridge {
     awaits_miso,
     drove,
     since_reset,
-    ran_i2c,
     sketch_from
 });
 
@@ -241,7 +238,6 @@ impl Bridge {
             awaits_miso: false,
             drove: Drove::default(),
             since_reset: Drove::default(),
-            ran_i2c: false,
             sketch_from: None,
         };
         bridge.refresh();
@@ -537,7 +533,6 @@ impl Bridge {
             let master = self.cpu().spi_drives_pins();
             self.drove.note(&self.image, master);
             self.since_reset.note(&self.image, master);
-            self.ran_i2c |= self.cpu().twi().ran();
         }
     }
 }
@@ -616,11 +611,12 @@ impl Mcu for Bridge {
     }
 
     fn i2c_buses(&self) -> Vec<[usize; 2]> {
-        if self.ran_i2c || self.cpu().twi().ran() {
-            vec![Self::twi_outputs()]
-        } else {
-            Vec::new()
-        }
+        self.cpu()
+            .twi()
+            .ran()
+            .then(Self::twi_outputs)
+            .into_iter()
+            .collect()
     }
 
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
