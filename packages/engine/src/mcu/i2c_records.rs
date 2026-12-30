@@ -9,6 +9,8 @@
 //! - Its lines hold nothing else. On its `SCL` net sit only the master's `SCL` pin, I2C
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
 //!   line has a pull-up, and every pull-up on it goes to a fixed rail other than ground.
+//!   A target with only one of its pins on the bus may be there too, while pull-ups alone hold its
+//!   other line. It hears no START or no clock, so it takes no record and answers nothing.
 //! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
 //!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
 //!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
@@ -79,6 +81,7 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use orbe_mcu::{I2cHold, I2cTargetWatches, I2cWatches};
@@ -89,9 +92,11 @@ use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
+use crate::chip::{Kind, kind};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
+use crate::topology::{firmware_supply, scene_part};
 use crate::watch::{Signal, Watch};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
@@ -432,6 +437,85 @@ pub(crate) fn qualify(
     bus_qualifies(netlist, lines, actives, k, outputs).is_some()
 }
 
+/// A target by its chip's index, its part, and which of its pins are `SCL` and `SDA`.
+type Target = (usize, PartId, [usize; 2]);
+
+/// The targets with one pin on its line of the bus `nets`, `[scl, sda]`, and the other on a line
+/// that only pull-ups hold, as when its wire is missing. Without `SDA` it hears no START, and
+/// without `SCL` no clock, so it never answers. It loads its line, and drives nothing.
+fn deaf(netlist: &Netlist, lines: &NetLines, actives: &[Chip], nets: [NetId; 2]) -> Vec<Target> {
+    let targets = (actives.iter().enumerate())
+        .filter_map(|(j, chip)| Some((j, chip.part?, chip.takes.i2c?)))
+        .filter(|(_, _, take)| {
+            let own = [take.scl, take.sda];
+            let held = |lane: usize| {
+                let pull_ups = pull_ups_alone(netlist, lines, actives, own[lane], lane);
+                pull_ups.is_some_and(|count| count > 0)
+            };
+            (0..2).any(|lane| own[lane] == nets[lane] && held(1 - lane))
+        });
+    targets
+        .map(|(j, part, take)| (j, part, take.pins))
+        .collect()
+}
+
+/// How many pull-ups to fixed rails hold `net`, when nothing else is on it but targets' `SCL`
+/// pins, or their `SDA` pins when `lane` is 1. `None` when something else is.
+fn pull_ups_alone(
+    netlist: &Netlist,
+    lines: &NetLines,
+    actives: &[Chip],
+    net: NetId,
+    lane: usize,
+) -> Option<usize> {
+    let mut count = 0;
+    for (id, part) in netlist.parts() {
+        for (pin, _) in (part.model.pins().iter().enumerate()).filter(|&(_, &on)| on == net) {
+            if let Model::Resistor(resistor) = &part.model {
+                let rail = resistor.pins[1 - pin];
+                count += 1;
+                (rail != NetId::GROUND && lines.fixed(rail)).then_some(())?;
+            } else {
+                let mut own = actives.iter().filter(|chip| chip.part == Some(id));
+                own.find(|chip| chip.takes.i2c.is_some_and(|take| take.pins[lane] == pin))?;
+            }
+        }
+    }
+    (!lines.fixed(net)).then_some(count)
+}
+
+/// Each part of the scene with an I2C target that has one line on a pin of a chip that runs
+/// firmware, and the net of its other line, which reaches nothing but pull-ups and other targets.
+/// Such a target never answers.
+pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<(String, NetId)> {
+    let mut chips = Vec::new();
+    let mut masters = Vec::new();
+    for (id, part) in netlist.parts() {
+        let Model::Chip(chip) = &part.model else {
+            continue;
+        };
+        if firmware_supply(chip).is_some() {
+            masters.extend(part.model.pins());
+        } else if let Kind::Active(kind) = kind(chip) {
+            chips.push(crate::active::chip(id, kind, false, netlist));
+        }
+    }
+    take_i2c(netlist, &mut chips);
+    let lines = NetLines::new(netlist);
+    let mut open = BTreeSet::new();
+    for (part, take) in (chips.iter()).filter_map(|chip| Some((chip.part?, chip.takes.i2c?))) {
+        let own = [take.scl, take.sda];
+        for (lane, net) in own.into_iter().enumerate() {
+            if masters.iter().any(|&pin| lines.same(pin, own[1 - lane]))
+                && pull_ups_alone(netlist, &lines, &chips, net, lane).is_some()
+            {
+                open.insert((scene_part(&netlist.part(part).name).to_string(), net));
+            }
+        }
+    }
+    open
+}
+
 /// What each line of that bus does to its rail, when it qualifies, and the master's outputs that
 /// end that once the sketch drives one.
 fn bus_qualifies(
@@ -459,7 +543,7 @@ fn bus_qualifies(
         return None;
     }
     // The targets on both lines, by chip index.
-    let targets: Vec<(usize, PartId, [usize; 2])> = (actives.iter().enumerate())
+    let mut targets: Vec<Target> = (actives.iter().enumerate())
         .filter(|&(j, _)| j != k)
         .filter_map(|(j, other)| Some((j, other.part?, other.takes.i2c?)))
         .filter(|(_, _, take)| [take.scl, take.sda] == nets)
@@ -468,6 +552,7 @@ fn bus_qualifies(
     if targets.is_empty() {
         return None;
     }
+    targets.extend(deaf(netlist, lines, actives, nets));
     let tells_lows = matches!(chip.core, Core::Mcu(Mcu::Atmega328p(_)));
     let mut lanes = [Lane::default(), Lane::default()];
     // What the lows do to the rails may decide an answer on a line near a ceiling or past it, and

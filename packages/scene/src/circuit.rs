@@ -335,7 +335,8 @@ pub struct Netlist {
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
     /// The `scene.unconnected` warnings the lint alone gives about a supply or a ground, as
-    /// the wiring does not settle them. A test states each as a fact.
+    /// the wiring does not settle them, and about one open line of an I2C bus. A test states each
+    /// as a fact.
     pub doubts: Vec<crate::Diagnostic>,
     /// The `scene.two_supplies` errors, which stop a run and nothing else.
     pub(crate) two_supplies: Vec<crate::Diagnostic>,

@@ -56,7 +56,8 @@ pub struct Seen {
     /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
     #[serde(default)]
     pub unwired: Vec<String>,
-    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe check` says.
+    /// Each supply or ground the wiring leaves in doubt, and each open line of an I2C part, as its
+    /// pin and what `orbe check` says.
     #[serde(default)]
     pub doubts: Vec<(Vec<String>, String)>,
 }
@@ -91,7 +92,7 @@ pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
 /// cause.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fact {
-    /// `led_reversed`, `pin_unwired` or `power_doubt`.
+    /// `led_reversed`, `pin_unwired` or `power_doubt`, which an I2C part with one line open has too.
     pub kind: &'static str,
     pub refs: Vec<String>,
     pub message: String,

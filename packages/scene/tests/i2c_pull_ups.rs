@@ -1257,3 +1257,35 @@ fn module_json_with(
     let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
     (serde_json::from_str(&read.json).unwrap(), read.blobs)
 }
+
+/// The plant light's clock and its LCD, each without its `SDA` or its `SCL` wire. The reader names
+/// the wire, and the run takes no more steps than one with every wire, which is about 7000. On its
+/// edges the bus took 490,000 in this time.
+#[test]
+fn a_part_without_its_sda_or_scl_wire_is_named_and_costs_no_steps() {
+    let path = common::repo().join("blocks/nano-plant-light/scene.jsonc");
+    let whole = std::fs::read_to_string(&path).unwrap();
+    for (part, pin) in [
+        ("clock", "SDA"),
+        ("clock", "SCL"),
+        ("lcd", "SDA"),
+        ("lcd", "SCL"),
+    ] {
+        let wire =
+            |line: &&str| line.contains("[\"bb.") && line.contains(&format!("\"{part}.{pin}\""));
+        assert_eq!(whole.lines().filter(wire).count(), 1, "{part}.{pin}");
+        let scene: Vec<&str> = whole.lines().filter(|line| !wire(line)).collect();
+        let files = Files::over_disk([(&path, scene.join("\n").into_bytes().into())]);
+        let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+        let doubts: Vec<&str> = read.doubts.iter().map(|d| d.message.as_str()).collect();
+        let want = format!("`{part}` has no wire on {pin}, so `{part}` never answers on I2C");
+        assert_eq!(doubts, [want]);
+
+        let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
+        json["analysis"]["transient"]["stop_ps"] = 1_200_000_000_000u64.into();
+        let json = serde_json::to_vec(&json).unwrap();
+        let netlist = parse_with(&json, &read.blobs).unwrap();
+        let (_, stats) = orbe_engine::simulate_stats(&netlist);
+        assert!(stats.landings < 10_000, "{part}.{pin}: {}", stats.landings);
+    }
+}

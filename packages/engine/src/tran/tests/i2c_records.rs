@@ -112,6 +112,30 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
     }
 }
 
+/// A second target with one line on the bus and pull-ups alone on its other hears nothing, so the
+/// bus arms past it, whichever line that is. A part that can move its other line keeps the edges,
+/// and so does a line no pull-up holds.
+#[test]
+fn a_target_with_one_line_open_leaves_the_bus_armed() {
+    for (line, pin) in [("pc5", "SCL"), ("pc4", "SDA")] {
+        let open = CST816.replace("\"u2\"", "\"u3\"").replace(
+            &format!("\"{pin}\": \"{line}\""),
+            &format!("\"{pin}\": \"v33\""),
+        );
+        let pulled = resistor("ropen", "vcc", "v33", 4700.0);
+        let moves = resistor("rjoin", "v33", "pb5", 1000.0);
+        assert!(
+            armed(&bus(2200.0, &[open.clone(), pulled.clone()])),
+            "{pin}"
+        );
+        assert!(
+            !armed(&bus(2200.0, &[open.clone(), pulled, moves])),
+            "{pin}"
+        );
+        assert!(!armed(&bus(2200.0, &[open])), "{pin}");
+    }
+}
+
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
 /// near from 3.75 V. Near and past it the bus runs as records only in a circuit of the parts
 /// `mcu::extremes` knows, and a touch controller isn't one.
