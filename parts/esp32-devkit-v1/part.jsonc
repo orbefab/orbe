@@ -1,31 +1,35 @@
-// 30-pin DOIT ESP32 DEVKIT V1 (and unbranded clones sold as DOIT ESP32 DevKit V1 or NodeMCU-32S
-// look-alikes), with an ESP-WROOM-32 (4 MB flash), AMS1117-3.3, USB-to-UART bridge, red power LED,
-// and blue user LED on D2 (GPIO2).
+// The 30-pin DOIT ESP32 DEVKIT V1 and the unbranded clones sold as DOIT ESP32 DevKit V1 or as
+// NodeMCU-32S look-alikes. An ESP-WROOM-32 with 4 MB of flash, a 3.3 V regulator, a CP2102 USB
+// bridge, a red power LED and a blue LED on D2 (GPIO2).
 //
-// No official DOIT schematic with a licence exists. Connections and passive values follow the
-// widely circulated DOIT DevKit V1 schematics and board markings (e.g. espboards.dev and
-// hofernolan3-sys/esp32-schematic-and-pcb), with ESP32-WROOM-32E standing in for ESP-WROOM-32,
-// CP2102N for CP2102/CH340, and BAT760 (1 A Schottky) for SS14/1N5819.
+// Every resistor, capacitor and wire follows DOIT's own schematic (V0, 2014-04-13), except c_en.
+// The schematic has no capacitor on EN. Photos of three of four 30-pin boards show a small one
+// soldered to the EN button's leg, so c_en is fitted here. No source gives its value.
+// C4 reads J107 (100 uF, as on the schematic) on two of those boards and 106C (10 uF) on one.
 //
-// USB's VBUS feeds VIN and the AMS1117-3.3 through d1, so VIN sits near 4.6-4.7 V on USB and
-// blocks backfeed when external 5 V feeds VIN. Q1 and Q2 with R_dtr and R_rts are drawn and left
-// unwired; auto-program-hold stands in for their idle pull on EN and GPIO0, as on esp32-devkitc-v4.
-// The buttons have no named maker part, so tactile-switch-pts820 stands in.
+// Parts that stand in: ESP32-WROOM-32E for ESP-WROOM-32, AMS1117-3.3 for the schematic's
+// NCP1117 (the boards sold carry an AMS1117), CP2102N for CP2102, BAT760 for the SS14 diode, and
+// tactile-switch-pts820 for the buttons, which no source names.
+//
+// USB's VBUS feeds the bridge's VBUS pin, and reaches VIN and the regulator through d1. So VIN
+// sits near 4.7 V on USB, and 5 V on VIN does not flow back into the USB port. VT1 and VT2 (q1,
+// q2) and their base resistors are drawn and left unwired. auto-program-hold stands in for their
+// idle pull on EN and GPIO0, as on esp32-devkitc-v4.
 {
   "format": 14,
   "part": "esp32-devkit-v1",
   "version": "0.1.0",
   "title": "ESP32 DevKit V1 (30 pins)",
-  "summary": "30-pin DOIT ESP32 DevKit V1 (ESP-WROOM-32). Blue LED on D2. Leaves one breadboard hole row free on one side. USB chip, socket, pin count and LED vary.",
+  "summary": "30-pin DOIT ESP32 DevKit V1. Blue LED on D2. On-board 10k pulls D2 low and D5 high, so D2 can't use INPUT_PULLUP, nor D5 INPUT_PULLDOWN. One breadboard row free.",
   "tags": ["board", "microcontroller", "esp32", "devkit", "devkit-v1", "doit", "30-pin", "esp-wroom-32", "wroom", "nodemcu-32s", "usb"],
   "license": "MIT OR Apache-2.0",
   "docs": {
+    "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)": "https://cdn.espboards.net/boards/esp32doit-devkit-v1/docs/schematicsforesp32.pdf",
     "DOIT ESP32 DEVKIT V1 board page, espboards.dev": "https://www.espboards.dev/esp32/esp32doit-devkit-v1/",
     "DOIT ESP32 DevKit V1 30-pin pinout, playelek": "https://github.com/playelek/pinout-doit-32devkitv1",
-    "DOIT ESP32 DevKit V1 KiCad schematic (community)": "https://github.com/hofernolan3-sys/esp32-schematic-and-pcb",
     "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1": "https://www.espressif.com/sites/default/files/documentation/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf"
   },
-  "real": { "generic": true, "maker": "DOIT", "number": "ESP32 DEVKIT V1 (30-pin)", "datasheet": "DOIT ESP32 DEVKIT V1 board page, espboards.dev" },
+  "real": { "generic": true, "maker": "DOIT", "number": "ESP32 DEVKIT V1 (30-pin)", "datasheet": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)" },
   "uses": {
     "ams1117-3v3-sot223": "0.1.1", "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.6",
     "cp2102n-qfn28": "0.2.6", "diode-bat760-sod323": "0.1.1", "esp32-wroom-32e": "0.1.1", "led-0603": "0.2.4",
@@ -50,19 +54,23 @@
     "q2": { "type": "npn-l8050-sot23", "not_simulated": "hold_io0 stands in for its pull on an idle GPIO0. It also pulls IO0 low to start the real board's upload mode, and the simulation runs no upload." },
     "hold_en": { "type": "auto-program-hold", "transistor": "ss8050-g" },
     "hold_io0": { "type": "auto-program-hold", "transistor": "ss8050-g" },
-    "r_led": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R6, 1k (marked 102 on board), GPIO2 to the blue LED", "basis": "nominal" } } } },
-    "r_pwr": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R1, 1k (marked 102 on board), 3V3 to the red power LED", "basis": "nominal" } } } },
-    "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R10, 10k (marked 103 on board), 3V3 to EN", "basis": "nominal" } } } },
-    "r_rst": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R3, 4.7k (marked 472 on board), 3V3 to the bridge's RSTb", "basis": "nominal" } } } },
-    "r_tx": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R12, 1k (marked 102 on board), module TXD0 to bridge RXD", "basis": "nominal" } } } },
-    "r_rx": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R11, 1k (marked 102 on board), bridge TXD to module RXD0", "basis": "nominal" } } } },
-    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R5, 10k (marked 103 on board), DTR to Q1 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q1's base from the bridge's DTR, and hold_en stands in for the two on EN." },
-    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "R4, 10k (marked 103 on board), RTS to Q2 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q2's base from the bridge's RTS, and hold_io0 stands in for the two on an idle GPIO0." },
-    "c_in": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "C5, 10uF, VIN to GND at regulator input", "basis": "nominal" } } } },
-    "c_out": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-4, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "C3, 100uF/6.3V tantalum (marked 107J on board), 3V3 to GND", "basis": "nominal" } } } },
-    "c_3v3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "C2, 10uF, 3V3 to GND", "basis": "nominal" } } } },
-    "c_dec": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DevKit V1 KiCad schematic (community)", "at": "C1, 100nF, 3V3 to GND", "basis": "nominal" } } } },
-    "c_en": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "estimate": { "note": "No official DOIT schematic is published; 0.1 uF on EN to GND follows Espressif's ESP32-WROOM-32 reference reset circuit." } } } }
+    "r_rst": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R1, 4.7K, VDD3V3 to U2 RST", "basis": "nominal" } } } },
+    "r_tx": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R2, 1K, U2 RXD to TX0", "basis": "nominal" } } } },
+    "r_rx": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R3, 1K, U2 TXD to RX0", "basis": "nominal" } } } },
+    "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R4, 10K, VDD3V3 to U3 EN", "basis": "nominal" } } } },
+    "r_io0": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R5, 10K, VDD3V3 to GPIO0", "basis": "nominal" } } } },
+    "r_io2": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R6, 10K, GPIO2 to GND", "basis": "nominal" } } } },
+    "r_tx0": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R10, 10K, VDD3V3 to TX0 (GPIO1)", "basis": "nominal" } } } },
+    "r_io5": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R11, 10K, VDD3V3 to GPIO5", "basis": "nominal" } } } },
+    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R12, 10K, DTR to VT1 base", "basis": "nominal" } } }, "not_simulated": "It feeds VT1's base from the bridge's DTR, and hold_en stands in for the two on EN." },
+    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R13, 10K, RTS to VT2 base", "basis": "nominal" } } }, "not_simulated": "It feeds VT2's base from the bridge's RTS, and hold_io0 stands in for the two on an idle GPIO0." },
+    "r_pwr": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R14, 1K, VDD3V3 to the red power LED", "basis": "nominal" } } } },
+    "r_led": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "R15, 1K, the blue LED on GPIO2 to GND", "basis": "nominal" } } } },
+    "c_in": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "C1, 10uF, VIN to GND at U1 Vin", "basis": "nominal" } } } },
+    "c_dec": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "C2, 100nF, VDD3V3 to GND at U1 Vout", "basis": "nominal" } } } },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "C3, 10uF, VDD3V3 to GND at U1 Vout", "basis": "nominal" } } } },
+    "c_out": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-4, "unit": "F", "source": { "datasheet": { "doc": "DOIT ESP32 DEVKIT V1 schematic (V0, 2014-04-13)", "at": "C4, 100uF/6.3V, VDD3V3 to GND beside U3 3V3", "basis": "nominal" } } } },
+    "c_en": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "estimate": { "note": "DOIT's schematic has no capacitor on EN, and photos of most boards show an unmarked one on the EN button's leg. 0.1 uF is what Espressif's ESP32-DevKitC V4 has across its EN button (C14)." } } } }
   },
   "wires": [
     // Ground
@@ -73,18 +81,19 @@
     ["mod.GND", "j3.14", { "kind": "trace" }],
     ["mod.GND", "sw_en.b", { "kind": "trace" }],
     ["mod.GND", "sw_boot.b", { "kind": "trace" }],
-    ["mod.GND", "led.cathode", { "kind": "trace" }],
+    ["mod.GND", "r_led.b", { "kind": "trace" }],
     ["mod.GND", "led_pwr.cathode", { "kind": "trace" }],
+    ["mod.GND", "r_io2.b", { "kind": "trace" }],
     ["mod.GND", "c_in.b", { "kind": "trace" }],
     ["mod.GND", "c_out.neg", { "kind": "trace" }],
     ["mod.GND", "c_3v3.b", { "kind": "trace" }],
     ["mod.GND", "c_dec.b", { "kind": "trace" }],
     ["mod.GND", "c_en.b", { "kind": "trace" }],
-    // USB VBUS through the Schottky diode to VIN and the 3.3 V regulator
+    // USB VBUS feeds bridge.VBUS directly and reaches VIN and the 3.3 V regulator through d1
+    ["j1.VBUS", "bridge.VBUS", { "kind": "trace" }],
     ["j1.VBUS", "d1.anode", { "kind": "trace" }],
     ["d1.cathode", "ldo.IN", { "kind": "trace" }],
     ["ldo.IN", "j2.15", { "kind": "trace" }],
-    ["ldo.IN", "bridge.VBUS", { "kind": "trace" }],
     ["ldo.IN", "c_in.a", { "kind": "trace" }],
     // 3.3 V rail
     ["ldo.OUT", "mod.3V3", { "kind": "trace" }],
@@ -94,6 +103,9 @@
     ["ldo.OUT", "r_pwr.a", { "kind": "trace" }],
     ["r_pwr.b", "led_pwr.anode", { "kind": "trace" }],
     ["ldo.OUT", "r_en.a", { "kind": "trace" }],
+    ["ldo.OUT", "r_io0.a", { "kind": "trace" }],
+    ["ldo.OUT", "r_tx0.a", { "kind": "trace" }],
+    ["ldo.OUT", "r_io5.a", { "kind": "trace" }],
     ["ldo.OUT", "r_rst.a", { "kind": "trace" }],
     ["r_rst.b", "bridge.RSTb", { "kind": "trace" }],
     ["ldo.OUT", "c_out.pos", { "kind": "trace" }],
@@ -101,17 +113,21 @@
     ["ldo.OUT", "c_dec.a", { "kind": "trace" }],
     ["ldo.OUT", "hold_en.anode", { "kind": "trace" }],
     ["ldo.OUT", "hold_io0.anode", { "kind": "trace" }],
-    // Reset, BOOT and auto-program idle holds
+    // Reset, BOOT, strapping and auto-program idle holds
     ["r_en.b", "mod.EN", { "kind": "trace" }],
     ["hold_en.cathode", "mod.EN", { "kind": "trace" }],
     ["mod.EN", "c_en.a", { "kind": "trace" }],
     ["mod.EN", "sw_en.a", { "kind": "trace" }],
     ["mod.EN", "j2.1", { "kind": "trace" }],
+    ["r_io0.b", "mod.IO0", { "kind": "trace" }],
     ["hold_io0.cathode", "mod.IO0", { "kind": "trace" }],
     ["mod.IO0", "sw_boot.a", { "kind": "trace" }],
-    // Onboard blue LED on GPIO2 (D2)
-    ["mod.IO2", "r_led.a", { "kind": "trace" }],
-    ["r_led.b", "led.anode", { "kind": "trace" }],
+    ["r_tx0.b", "mod.TXD0", { "kind": "trace" }],
+    ["r_io5.b", "mod.IO5", { "kind": "trace" }],
+    // Onboard blue LED and 10k pull-down on GPIO2 (D2)
+    ["mod.IO2", "led.anode", { "kind": "trace" }],
+    ["led.cathode", "r_led.a", { "kind": "trace" }],
+    ["mod.IO2", "r_io2.a", { "kind": "trace" }],
     // USB bridge on UART0
     ["bridge.TXD", "r_rx.a", { "kind": "trace" }],
     ["r_rx.b", "mod.RXD0", { "kind": "trace" }],
@@ -148,18 +164,18 @@
     ["j3.13", "mod.IO15", { "kind": "trace" }]
   ],
   // Outline 28.0 x 51.5 mm, centred on the origin, antenna at +Y and Micro-USB at -Y.
-  // Header rows j2 and j3 are 25.40 mm apart (1.0 in, 10 breadboard pitches), centred at y = 0.7
-  // so pin 1 sits beside the shield's top edge and pin 15 beside the regulator and USB bridge.
-  // Component places are read from photos of 30-pin DOIT ESP32 DEVKIT V1 boards.
+  // Header rows j2 and j3 are 25.40 mm apart (1.0 in, 10 breadboard pitches), centred at y = 2.0,
+  // so pin 1 is 6 mm from the antenna edge and pin 15 is 10 mm from the USB edge. Those distances
+  // and the places of the small parts are read from two photos of 30-pin boards.
   "layout": {
     "mod": { "at": [0, 13.0, 4.14] },
-    "j2": { "at": [-12.7, 0.7, 0], "rotate": [0, 0, 270] },
-    "j3": { "at": [12.7, 0.7, 0], "rotate": [0, 0, 270] },
+    "j2": { "at": [-12.7, 2.0, 0], "rotate": [0, 0, 270] },
+    "j3": { "at": [12.7, 2.0, 0], "rotate": [0, 0, 270] },
     "j1": { "at": [0, -23.95, 4.14], "rotate": [0, 0, 90] },
-    "sw_en": { "at": [-7.7, -22.4, 4.14], "rotate": [0, 0, 270] },
-    "sw_boot": { "at": [7.7, -22.4, 4.14], "rotate": [0, 0, 270] },
-    "ldo": { "at": [-4.5, -13.6, 4.14] },
-    "bridge": { "at": [5.0, -13.6, 4.14], "rotate": [0, 0, 270] },
+    "sw_en": { "at": [-8.1, -22.4, 4.14], "rotate": [0, 0, 270] },
+    "sw_boot": { "at": [8.1, -22.4, 4.14], "rotate": [0, 0, 270] },
+    "ldo": { "at": [-4.5, -13.3, 4.14] },
+    "bridge": { "at": [5.0, -13.3, 4.14], "rotate": [0, 0, 270] },
     "c_out": { "at": [-6.2, -8.6, 4.14] },
     "r_dtr": { "at": [-1.8, -8.6, 4.14], "rotate": [0, 0, 90] },
     "q1": { "at": [0.3, -8.6, 4.14], "rotate": [0, 0, 270] },
@@ -169,17 +185,21 @@
     "r_rts": { "at": [7.6, -8.6, 4.14], "rotate": [0, 0, 90] },
     "c_in": { "at": [-7.5, -3.5, 4.14] },
     "c_3v3": { "at": [-7.5, -5.2, 4.14] },
-    "led": { "at": [-4.6, -4.3, 4.14], "rotate": [0, 0, 90] },
-    "r_led": { "at": [-3.1, -4.3, 4.14], "rotate": [0, 0, 90] },
-    "r_en": { "at": [-1.55, -4.3, 4.14], "rotate": [0, 0, 90] },
+    "led_pwr": { "at": [-4.6, -4.3, 4.14], "rotate": [0, 0, 90] },
+    "r_pwr": { "at": [-3.1, -4.3, 4.14], "rotate": [0, 0, 90] },
+    "r_io5": { "at": [-1.55, -4.3, 4.14], "rotate": [0, 0, 90] },
     "r_tx": { "at": [0.0, -4.3, 4.14], "rotate": [0, 0, 90] },
     "r_rx": { "at": [1.55, -4.3, 4.14], "rotate": [0, 0, 90] },
-    "r_pwr": { "at": [3.1, -4.3, 4.14], "rotate": [0, 0, 90] },
-    "led_pwr": { "at": [4.6, -4.3, 4.14], "rotate": [0, 0, 90] },
-    "c_dec": { "at": [7.5, -3.5, 4.14] },
-    "c_en": { "at": [7.5, -5.2, 4.14] },
-    "d1": { "at": [-4.4, -18.8, 4.14] },
-    "r_rst": { "at": [4.8, -18.8, 4.14] }
+    "r_tx0": { "at": [3.1, -4.3, 4.14], "rotate": [0, 0, 90] },
+    "led": { "at": [4.6, -4.3, 4.14], "rotate": [0, 0, 90] },
+    "r_io2": { "at": [7.5, -3.5, 4.14] },
+    "r_led": { "at": [7.5, -5.2, 4.14] },
+    "r_en": { "at": [-7.4, -17.9, 4.14] },
+    "d1": { "at": [-4.0, -17.9, 4.14] },
+    "c_dec": { "at": [-0.4, -17.9, 4.14] },
+    "c_en": { "at": [-9.6, -19.6, 4.14], "rotate": [0, 0, 150] },
+    "r_rst": { "at": [4.4, -17.9, 4.14] },
+    "r_io0": { "at": [7.6, -17.9, 4.14] }
   },
   // Printed names first, then GPIO aliases used in sketches and pinouts.
   "pins": {
@@ -222,14 +242,15 @@
     { "what": "boards that differ", "look": true, "why": "Clones vary: CP2102 or CH340 USB chip, micro-USB or USB-C, and a few have 36 pins or no LED on D2. Check yours before wiring." },
     { "what": "the blue LED's brightness", "why": "It runs at under 1 mA through 1 kohm on D2, so it reads `dim` while on. The real one is plain to see." },
     { "what": "D2 high during an upload", "pins": ["D2"], "why": "A part that holds D2 (GPIO2) high can stop an upload to the real board, and the simulated board runs no upload." },
-    { "what": "the USB diode", "pins": ["VIN"], "why": "A 1 A BAT760 stands in for the board's SS14 or 1N5819 Schottky diode between USB VBUS and VIN." },
+    { "what": "the USB diode", "pins": ["VIN"], "why": "A 1 A BAT760 stands in for the board's SS14 Schottky diode between USB VBUS and VIN." },
     { "what": "two supplies at once", "pins": ["VIN", "3V3"], "why": "Feed it from USB, VIN or 3V3, only one at a time. Two at once can damage the real board or a supply, and the simulation does not warn." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32 into its bootloader for an upload, and the simulated board runs no upload." },
-    { "what": "Q1's pull on EN and Q2's on GPIO0", "pins": ["EN"], "why": "One diode with 496 ohm stands in for each, within 0.1% at rest. The real one adds about 25 mA for under 1 us when a contact grounds the pin." },
+    { "what": "VT1's pull on EN and VT2's on GPIO0", "pins": ["EN"], "why": "One diode with 496 ohm stands in for each, within 0.1% at rest. The real one adds about 25 mA for under 1 us when a contact grounds the pin." },
     { "what": "touch, DAC, I2S and Bluetooth", "why": "The real board has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
     { "what": "temperature and Hall sensors", "why": "The real board has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
     { "what": "time to read flash", "why": "Real flash takes time to read, so code that reads much of it, or runs for the first time, takes longer on a real board than in a run." },
     { "what": "flash current", "why": "The real module's flash draws supply current of its own, and the simulated module draws only the chip's." },
-    { "what": "the USB bridge's current", "why": "The real CP2102 draws about 9.5 mA of its own while it sends at 115200 baud, and the simulated board does not count it." }
+    // Silicon Labs CP2102/9 data sheet Rev. 1.8, supply current in normal operation, 20 mA typical and 26 mA max.
+    { "what": "the USB bridge's current", "why": "The real CP2102 draws about 20 mA of its own, at most 26 mA, and the simulated board does not count it." }
   ]
 }

@@ -2,8 +2,9 @@
 // the room warms above 28 C. The app is firmware/alarm/alarm.ino.
 // The 30-pin board spans columns 2 to 16 of a half-size breadboard with its right row (3V3..D23)
 // in row b and its left row (VIN..EN) in row j, leaving row a free along the front edge. 3V3 is
-// at b2, GND at b3 and D4 at b6. The DHT11 stands beside the board in row e, columns 24 to 27
-// (VDD, DATA, NC, GND), wired with three jumpers. A USB cable in board.j1 powers the circuit.
+// at b2, GND at b3 and D4 at b6; 3V3 and GND feed the front + and - rails. The DHT11 stands beside
+// the board in row e, columns 23 to 26 (VDD, DATA, NC, GND), with a 4.7 kohm pull-up r1 from c20
+// to c24 tying DATA to 3V3. A USB cable in board.j1 powers the circuit.
 {
   "format": 4,
   "parts": {
@@ -16,18 +17,23 @@
     },
     "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j1`
     "s1": { "type": "dht11" },
+    "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the DATA pull-up to 3V3
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "3V3": "bb.b2" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j1" },
-    "s1": { "on": { "VDD": "bb.e24" } }, // VDD in e24, DATA in e25, NC in e26, GND in e27
+    "s1": { "on": { "VDD": "bb.e23" } }, // VDD in e23, DATA in e24, NC in e25, GND in e26
+    "r1": { "on": { "a": "bb.c20" } }, // b lands in c24 (s1.DATA)
   },
   "nets": { "GND": "board.GND" },
   "world": { "temperature": 22, "humidity": 50 },
   "wires": [
-    ["bb.a2", "bb.a24", { "color": "#d12b2b" }], // 3V3 to s1.VDD
-    ["bb.a6", "bb.b25", { "color": "#e07b24" }], // D4 to s1.DATA
-    ["bb.a3", "bb.b27", { "color": "#161616" }], // GND to s1.GND
+    ["bb.a2", "bb.W2", { "color": "#d12b2b" }], // 3V3 to the + rail
+    ["bb.a3", "bb.X3", { "color": "#161616" }], // GND to the - rail
+    ["bb.W20", "bb.a20", { "color": "#d12b2b" }], // + rail to r1.a
+    ["bb.W23", "bb.a23", { "color": "#d12b2b" }], // + rail to s1.VDD
+    ["bb.a6", "bb.b24", { "color": "#e07b24" }], // D4 to s1.DATA and r1.b
+    ["bb.X26", "bb.a26", { "color": "#161616" }], // - rail to s1.GND
   ],
 }
