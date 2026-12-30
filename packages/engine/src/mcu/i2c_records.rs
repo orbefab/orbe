@@ -619,18 +619,25 @@ pub(crate) fn miswired_i2c(
     let lines = NetLines::new(netlist);
     let skip = skips(netlist, &lines, unmodeled);
     let (mut buses, mut pins) = (Vec::new(), Vec::new());
+    let (mut any_ran, mut any_moved) = (false, false);
     for (chip, core) in actives.iter().zip(cores) {
         let (Some(part), Core::Mcu(mcu)) = (chip.part, core) else {
             continue;
         };
         let board = scene_part(&netlist.part(part).name).to_string();
-        for [scl, sda] in mcu.i2c_buses() {
-            let pair = (
-                board.clone(),
-                [chip.outputs[scl].pin, chip.outputs[sda].pin],
-            );
-            if !buses.contains(&pair) {
-                buses.push(pair);
+        let history = mcu.i2c_buses();
+        let moved = history.contains(&super::I2cBus::Moved);
+        any_ran |= history.iter().any(|&b| b != super::I2cBus::Unused);
+        any_moved |= moved;
+        for bus in history.into_iter().filter(|_| !moved) {
+            if let super::I2cBus::One([scl, sda]) = bus {
+                let pair = (
+                    board.clone(),
+                    [chip.outputs[scl].pin, chip.outputs[sda].pin],
+                );
+                if !buses.contains(&pair) {
+                    buses.push(pair);
+                }
             }
         }
         pins.extend(
@@ -659,15 +666,16 @@ pub(crate) fn miswired_i2c(
             continue;
         }
         let top = scene_part(&netlist.part(part).name).to_string();
-        if (0..2).any(|l| static_open.iter().any(|o| o.part == top && o.net == own[l])) {
-            for (l, &net) in own.iter().enumerate() {
-                if static_open.iter().any(|o| o.part == top && o.net == net) {
-                    for (b, bus) in buses
-                        .iter()
-                        .filter(|(_, bus)| lines.same(own[1 - l], bus[1 - l]))
-                    {
-                        found.push(MiswiredI2c::Explained(b.clone(), name(bus[l])));
-                    }
+        let open_lanes: Vec<usize> = (0..2)
+            .filter(|&l| static_open.iter().any(|o| o.part == top && o.net == own[l]))
+            .collect();
+        if !open_lanes.is_empty() {
+            for l in open_lanes {
+                for (b, bus) in buses
+                    .iter()
+                    .filter(|(_, b)| lines.same(own[1 - l], b[1 - l]))
+                {
+                    found.push(MiswiredI2c::Explained(b.clone(), name(bus[l])));
                 }
             }
         } else if buses
@@ -688,11 +696,13 @@ pub(crate) fn miswired_i2c(
                 (ab, name(ap)),
                 (eb, name(ep)),
             ));
-        } else if !buses.is_empty()
+        } else if any_ran
             && (0..2).all(|l| pull_ups_alone(netlist, &lines, actives, own[l], l).is_some())
         {
             let ex = match buses.as_slice() {
-                [(b, bus)] => Some([(b.clone(), name(bus[0])), (b.clone(), name(bus[1]))]),
+                [(b, bus)] if !any_moved => {
+                    Some([(b.clone(), name(bus[0])), (b.clone(), name(bus[1]))])
+                }
                 _ => None,
             };
             found.push(MiswiredI2c::Neither(top, own.map(name), ex));

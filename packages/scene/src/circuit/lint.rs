@@ -184,7 +184,7 @@ impl<'p> Circuit<'p> {
             let Some(file) = self.part(inst) else {
                 continue;
             };
-            let bare = file.holes.is_none() && !self.simulates_inst(inst);
+            let bare = !self.simulates_inst(inst) && (self.insts[inst].own || !file.joins_only);
             for pin in &file.pins {
                 let key = self.keys[&(inst, pin.name.clone())];
                 if bare || self.unsimulated.contains_key(&key) {

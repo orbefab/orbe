@@ -1136,6 +1136,84 @@ fn i2c_unmodeled_wired_nowhere_and_unpowered_cases() {
     );
 }
 
+/// An I2C miswiring stays named when the board resets after running I2C and the test ends before
+/// the second boot reaches `Wire.begin()`.
+#[test]
+fn an_i2c_mistake_survives_a_reset_in_the_middle() {
+    let hex = common::repo().join("blocks/nano-oled/build/hello.ino.hex");
+    let reset_test =
+        "open\nstep 270ms\npress @rst\nstep 20ms\nrelease @rst\nstep 10ms\nexpect @nano.GND < 1V\n";
+    for (label, wires, want) in [
+        (
+            "reset wrong pin",
+            r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A3", "o.SDA"], ["nano.A5", "o.SCL"], ["nano.RESET", "rst.a"], ["rst.b", "nano.GND"]"#,
+            "`o.SDA` is wired to `nano.A3`, not `nano.A4`, so `o` never answers on I2C",
+        ),
+        (
+            "reset swapped",
+            r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A5", "o.SDA"], ["nano.A4", "o.SCL"], ["nano.RESET", "rst.a"], ["rst.b", "nano.GND"]"#,
+            "`o.SDA` and `o.SCL` are swapped, so `o` never answers on I2C",
+        ),
+    ] {
+        let dir = nano(
+            true,
+            r#", "o": { "type": "oled-ssd1306-128x64" }, "rst": { "type": "tactile-switch-6mm" }"#,
+            wires,
+        );
+        fs::copy(&hex, dir.path().join("build/button.ino.hex")).unwrap();
+        fs::write(dir.path().join("tests/a.test"), reset_test).unwrap();
+        let found = seen(&dir);
+        assert!(found.iter().any(|f| f == want), "{label}: {found:?}");
+    }
+}
+
+/// A catalog `joins_only` part such as a pin header on an I2C bus is understood and silences
+/// neither runtime nor static I2C checks.
+#[test]
+fn a_catalog_header_on_i2c_does_not_silence_mistakes() {
+    let hex = common::repo().join("blocks/nano-oled/build/hello.ino.hex");
+    let make = |wires: &str| {
+        let dir = nano(
+            true,
+            r#", "o": { "type": "oled-ssd1306-128x64" }, "hdr": { "type": "pin-header-1x4" }"#,
+            wires,
+        );
+        fs::copy(&hex, dir.path().join("build/button.ino.hex")).unwrap();
+        fs::write(
+            dir.path().join("tests/a.test"),
+            "open\nstep 270ms\nexpect @nano.GND < 1V\n",
+        )
+        .unwrap();
+        dir
+    };
+    let swapped = make(
+        r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A4", "hdr.1"], ["hdr.1", "o.SCL"], ["nano.A5", "hdr.2"], ["hdr.2", "o.SDA"]"#,
+    );
+    let found = seen(&swapped);
+    assert!(
+        found
+            .iter()
+            .any(|f| f == "`o.SDA` and `o.SCL` are swapped, so `o` never answers on I2C"),
+        "hdr swapped: {found:?}"
+    );
+    let on_gnd = make(
+        r#"["nano.3V3", "o.VCC"], ["nano.GND", "o.GND"], ["nano.A5", "hdr.1"], ["hdr.1", "o.SCL"], ["nano.GND", "o.SDA"]"#,
+    );
+    let want_gnd = "`o.SDA` is wired to ground, so `o` never answers on I2C";
+    let lint = orbe(on_gnd.path(), &["check", "scene.jsonc"]);
+    assert!(
+        lint.stdout
+            .contains(&format!("warning[scene.unconnected]: {want_gnd}\n")),
+        "hdr on gnd check: {}",
+        lint.stdout
+    );
+    let found = seen(&on_gnd);
+    assert!(
+        found.iter().any(|f| f == want_gnd),
+        "hdr on gnd test: {found:?}"
+    );
+}
+
 /// The board on USB and the motor on its battery share a gate and no ground, so the motor never
 /// turns, and a test that does not look at it fails too.
 #[test]

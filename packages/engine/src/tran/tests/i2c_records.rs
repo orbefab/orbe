@@ -284,4 +284,23 @@ fn a_target_that_answered_its_address_is_not_miswired() {
         miswired_i2c(&netlist, &session.circuit.actives, &cores, &BTreeSet::new()).is_empty(),
         "answered target must stay quiet and explain no bus pin"
     );
+
+    // When a controller ran on more than one pair (`I2cBus::Moved`), wrong-pin and swapped are
+    // suppressed on that chip while `Neither` (which needs no fixed pair) still fires.
+    let mut moved_cores: Vec<_> = session.actives.cores().to_vec();
+    for core in &mut moved_cores {
+        if let crate::active::Core::Mcu(crate::mcu::Mcu::Atmega328p(host)) = core {
+            host.i2c[0] = crate::mcu::I2cBus::Moved;
+        }
+    }
+    assert!(
+        miswired_i2c(
+            &netlist,
+            &session.circuit.actives,
+            &moved_cores,
+            &BTreeSet::new()
+        )
+        .is_empty(),
+        "moved bus must silence wrong-pin on that chip"
+    );
 }

@@ -1197,15 +1197,13 @@ impl Open {
     fn i2c_miswired(&self) -> (Vec<(Vec<String>, String)>, BTreeSet<String>) {
         use orbe_engine::MiswiredI2c as M;
         let pin = |p: &str, net: &str| {
-            self.refs
-                .parts
-                .get(p)?
-                .pins
-                .iter()
+            let pins = &self.refs.parts.get(p)?.pins;
+            pins.iter()
                 .find_map(|(k, v)| (v.as_deref() == Some(net)).then(|| k.clone()))
         };
         let sp = |(p, n): &(String, String)| Some(format!("{p}.{}", pin(p, n)?));
         let unpowered = |p: &str| {
+            let pre = format!("{p}.");
             self.judged
                 .iter()
                 .filter(|d| d.code == "scene.unconnected")
@@ -1213,7 +1211,7 @@ impl Open {
                     d.json["refs"].as_array().is_some_and(|rs| {
                         rs.iter()
                             .filter_map(|r| r.as_str())
-                            .any(|r| r == p || r.starts_with(&format!("{p}.")))
+                            .any(|r| r == p || r.starts_with(&pre))
                     })
                 })
         };

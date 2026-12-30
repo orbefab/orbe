@@ -993,10 +993,10 @@ impl Mcu for Bridge {
         self.drove.since_reset(output, &self.image, self.program())
     }
 
-    fn i2c_buses(&self) -> Vec<[usize; 2]> {
-        (self.chip.i2c_buses().into_iter().flatten())
-            .filter_map(|(scl, sda)| Some([self.output(scl)?, self.output(sda)?]))
-            .collect()
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        self.chip
+            .i2c_buses()
+            .map(|p| p.and_then(|(c, d)| Some([self.output(c)?, self.output(d)?])))
     }
 
     fn sampling(&self) -> u32 {
