@@ -20,6 +20,7 @@
   "params": {
     // What the clock says when the run starts, such as 2026-03-14T09:26:00. Without it the chip is
     // new: it says 2000-01-01 00:00:00 and that it lost power, until a sketch sets it.
+    // The day of the week is 1 on a Monday, as RTClib writes it. DS3232RTC writes 1 for a Sunday.
     "time": { "unit": "date", "default": null, "sets": "/time" },
     // A cell with charge on VBAT. The simulation has no circuit there.
     "cell": { "bool": true, "default": true, "sets": "/cell", "live": true },

@@ -4,7 +4,7 @@ A DS3231 module keeps the time, and the relay turns the lamp on from 07:00 to 21
 
 A new module shows `Set the clock`. Send the time once from the Serial Monitor at 9600 baud, as `2026-03-14T06:59:55`.
 
-Before you fit a CR2032, take resistor R5 off the module, since it charges the cell. The LED stands in for a low-voltage lamp.
+The module charges its CR2032 at 5 V, which can make the cell leak, so take off the small resistor beside the glass diode. The LED stands in for a low-voltage lamp.
 
 ```sh
 # Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.

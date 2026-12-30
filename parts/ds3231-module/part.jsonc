@@ -30,6 +30,7 @@
   "params": {
     // What the clock says when the run starts, such as 2026-03-14T09:26:00. Without it the module is
     // new: it says 2000-01-01 00:00:00 and that it lost power, until a sketch sets it.
+    // The day of the week is 1 on a Monday, as RTClib writes it. DS3232RTC writes 1 for a Sunday.
     "time": { "default": null },
     // The coin cell. Take it out and the clock forgets the time with its power.
     "cell": { "default": true },
@@ -79,7 +80,7 @@
   },
   "open": ["32K", "SQW"],
   "not_simulated": [
-    { "what": "charging the coin cell", "why": "With 5 V, most boards charge the cell through R5, and a CR2032 can leak or burst. Take R5 off, or fit a rechargeable LIR2032.", "look": true },
+    { "what": "charging the coin cell", "why": "With 5 V, most boards charge the cell, and a CR2032 can leak or burst. Take off the small resistor beside the glass diode.", "look": true },
     { "what": "the EEPROM", "why": "The real board has a 24C32 at 0x57 for 4 kB of your own data. Here nothing answers there, and a sketch that calls it gets a warning." },
     { "what": "the 32K pin", "pins": ["32K"], "why": "The real pin gives 32.768 kHz from power-up. This one stays high." },
     { "what": "drift and aging", "why": "A real one gains or loses up to 0.17 s a day, or more on boards with a DS3231M. This one is exact." },
