@@ -282,6 +282,7 @@ impl Kind for VoltageSource {
         Update {
             limited: false,
             mismatch: (volts - rise).abs() / (RELTOL * volts.abs().max(rise.abs()) + VNTOL),
+            settled: false,
         }
     }
     fn stamp_settled(

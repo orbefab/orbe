@@ -537,12 +537,7 @@ mod tests {
             let at = Time::from_ps(k * h_ps);
             let step = Conditions {
                 at,
-                history: History::Step(Integration {
-                    h_ps,
-                    coefficients: [1.0, -1.0, 0.0],
-                    previous: &previous,
-                    before: None,
-                }),
+                history: History::Step(Integration::euler(h_ps, &previous)),
                 ..Conditions::NOMINAL
             };
             let mut solve = |conditions: &Conditions| {
@@ -840,12 +835,7 @@ mod tests {
         .unwrap();
         let after = Conditions {
             at: Time::from_ps(1_100_000_000),
-            history: History::Step(Integration {
-                h_ps: 100_000_000,
-                coefficients: [1.0, -1.0, 0.0],
-                previous: &op.iterate.solution,
-                before: None,
-            }),
+            history: History::Step(Integration::euler(100_000_000, &op.iterate.solution)),
             ..Conditions::NOMINAL
         };
         let before = solves();
