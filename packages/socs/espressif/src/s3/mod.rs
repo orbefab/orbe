@@ -987,6 +987,7 @@ impl Esp32s3 {
     /// Reports a halt at `at` when what it draws there is not what the last halt left.
     fn note_load(&mut self, at: Tick) {
         if self.soc.draws && self.load_at(at) != self.drawn {
+            let at = at.max(self.soc.free);
             self.redrawn = Some(self.redrawn.map_or(at, |first| first.min(at)));
         }
     }
@@ -1042,7 +1043,9 @@ impl Esp32s3 {
                 .min();
             let rmt = self.soc.rmt.upcoming().map(|at| Tick(at.0 + 1));
             let edge = self.soc.next_edge().map(|at| Tick(at.0 + 1));
-            let uart = self.soc.uart.upcoming().map(|at| Tick(at.0 + 1));
+            let byte = self.soc.uart.sent_after(self.reported_serial);
+            let uart = self.soc.uart.upcoming().into_iter().chain(byte).min();
+            let uart = uart.map(|at| Tick(at.0 + 1));
             let train = self
                 .trains
                 .get(self.reported_trains)
@@ -1087,7 +1090,7 @@ impl Esp32s3 {
             }
             if let Some(at) = self.soc.sampled.take() {
                 debug_assert!(self.sampled.is_none(), "a sample stops the core");
-                self.sampled = Some(at);
+                self.sampled = Some(at.max(self.soc.free));
             }
             self.cores.settle(self.now(), &mut self.soc);
             if let Some(at) = self.soc.redrawn.take() {
@@ -1292,7 +1295,7 @@ impl Esp32s3 {
     /// Lets every LEDC update take effect and every LEDC and MCPWM edge pass that is due at a
     /// tick whose instructions have all run, before any fault.
     fn settle_pwm(&mut self) {
-        let Some(through) = self.now().0.checked_sub(1) else {
+        let Some(through) = self.settled().0.checked_sub(1) else {
             return;
         };
         self.soc.settle_pwm(Tick(through));
@@ -1333,7 +1336,7 @@ impl Esp32s3 {
     /// next tick's edges pass, so what a part answers on MISO is there when it is read.
     fn settle_edges(&mut self) {
         while let Some(at) = self.soc.next_edge()
-            && at < self.now()
+            && at < self.settled()
             && self.fault.is_none_or(|(fault, _)| at < fault)
             && self.moves.first().is_none_or(|first| at <= first.0)
         {
@@ -1367,7 +1370,7 @@ impl Esp32s3 {
         if self.soc.i2c.iter().all(i2c::I2c::idle) {
             return;
         }
-        let Some(through) = self.now().0.checked_sub(1) else {
+        let Some(through) = self.settled().0.checked_sub(1) else {
             return;
         };
         let halt = self.next_halt().map(|halt| match halt {
@@ -1396,7 +1399,7 @@ impl Esp32s3 {
         if self.soc.rmt.quiet() {
             return;
         }
-        let Some(through) = self.now().0.checked_sub(1) else {
+        let Some(through) = self.settled().0.checked_sub(1) else {
             return;
         };
         self.soc.rmt.settle(Tick(through));
@@ -1424,7 +1427,7 @@ impl Esp32s3 {
     /// A frame that meets a divider or a clock the model does not shift ends the run, naming
     /// the PC after the last UART store.
     fn settle_uart(&mut self) {
-        let Some(through) = self.now().0.checked_sub(1) else {
+        let Some(through) = self.settled().0.checked_sub(1) else {
             return;
         };
         let mut bound = Tick(through);
@@ -1524,6 +1527,12 @@ impl Esp32s3 {
         }
     }
 
+    /// The tick before which nothing more comes: the one both cores reached, or that of a pad
+    /// change not reported yet, whose store a refetch put past the other core's next step.
+    fn settled(&self) -> Tick {
+        self.changed.map_or(self.now(), |at| at.max(self.now()))
+    }
+
     /// The earliest halt the core has reached and not reported. An image change and the records
     /// that end at one cycle are one halt, then the drive moves of that cycle's PWM edges,
     /// and either comes before a fault at that cycle.
@@ -1531,41 +1540,41 @@ impl Esp32s3 {
         if self.ended {
             return None;
         }
+        let now = self.settled();
         let transfer = (0..2)
             .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
-            .filter(|&end| end <= self.now())
+            .filter(|&end| end <= now)
             .min();
         let duty = self.duties.get(self.reported_duties).map(|duty| duty.at);
         let train = self
             .trains
             .get(self.reported_trains)
             .map(|train| train.end)
-            .filter(|&end| end <= self.now());
+            .filter(|&end| end <= now);
         let frame = self
             .soc
             .radio()
             .and_then(wifi::Radio::end)
-            .filter(|&end| end <= self.now());
+            .filter(|&end| end <= now);
         let i2c_record = self
             .soc
             .i2c
             .iter()
             .filter_map(i2c::I2c::unreported_end)
-            .filter(|&end| end <= self.now())
+            .filter(|&end| end <= now)
             .min();
         let record = [transfer, duty, train, frame, i2c_record]
             .into_iter()
             .flatten()
             .min();
-        let serial = [
-            self.soc.uart.sent_after(self.reported_serial),
-            self.soc.usb.sent_after(self.reported_serial),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|&end| end <= self.now())
-        .min();
-        let redrawn = self.redrawn.filter(|&at| at <= self.now());
+        // A poll on the tick a UART byte ends finds its end, before that tick's instruction runs.
+        // Whether one did depends on how the run splits, so the end waits for the instruction.
+        let byte = self.soc.uart.sent_after(self.reported_serial);
+        let byte = byte.filter(|&end| end < now || self.changed == Some(end));
+        let packet = self.soc.usb.sent_after(self.reported_serial);
+        let packet = packet.filter(|&end| end <= now);
+        let serial = byte.into_iter().chain(packet).min();
+        let redrawn = self.redrawn.filter(|&at| at <= now);
         let change = [self.changed, record, self.sampled, serial, redrawn]
             .into_iter()
             .flatten()
@@ -1607,6 +1616,7 @@ impl Esp32s3 {
     fn report(&mut self, halt: Halt) {
         let at = halt.at();
         self.report_halt(halt);
+        self.soc.free = Tick(at.0 + 1);
         if self.soc.draws {
             if self.redrawn.is_some_and(|redrawn| redrawn <= at) {
                 self.redrawn = None;
