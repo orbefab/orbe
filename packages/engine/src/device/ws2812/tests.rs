@@ -238,13 +238,23 @@ fn a_bit_is_told_by_its_high_alone() {
             (800_000, 400_000),
         ),
         (
+            "FastLED on an ESP32",
+            (200_000, 1_000_000),
+            (800_000, 300_000),
+        ),
+        (
+            "FastLED on an Uno",
+            (250_000, 1_000_000),
+            (875_000, 375_000),
+        ),
+        (
             "T0H max over T0L min",
-            (400_000, 580_000),
+            (430_000, 580_000),
             (850_000, 400_000),
         ),
         (
             "T0H min over T0L max",
-            (220_000, 1_000_000),
+            (150_000, 1_000_000),
             (580_000, 220_000),
         ),
         ("T1H max", (220_000, 50_000), (1_000_000, 3_000_000)),
@@ -287,7 +297,7 @@ fn a_low_of_up_to_280_us_between_bits_ends_the_bit_and_does_not_latch() {
 
 #[test]
 fn a_high_outside_both_windows_warns_once_and_drops_the_bit() {
-    for high in [219_999, 400_001, 579_999, 1_000_001] {
+    for high in [149_999, 430_001, 579_999, 1_000_001] {
         let mut pulses = vec![(true, high), (false, ZERO.1)];
         pulses.extend(train(&[0x0F, 0xF0, 0x3C], ZERO, ONE));
         pulses.extend([(true, high), (false, ZERO.1)]);
@@ -302,6 +312,20 @@ fn a_high_outside_both_windows_warns_once_and_drops_the_bit() {
             );
         }
     }
+}
+
+/// FastLED's `WS2812BV5` asks for 225 ns and 580 ns, and an ESP32's 25 ns ticks send 575 ns. No 1
+/// gets in, and the pixel says why.
+#[test]
+fn the_575_ns_ones_of_fastleds_v5_on_an_esp32_stay_out() {
+    let pulses = train(
+        &[0xFF, 0x00, 0x81],
+        (225_000, 1_000_000),
+        (575_000, 650_000),
+    );
+    let core = by_pin(1, &pulses);
+    assert_eq!(core.observed().pixels, vec![[0, 0, 0]]);
+    assert_eq!(core.broke().map(|(rule, _)| rule), Some(ProtocolRule::Bit));
 }
 
 #[test]

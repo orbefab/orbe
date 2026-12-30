@@ -880,6 +880,7 @@ impl Routing {
                             pin: pin_ref(netlist, part, pin),
                             at: sent.at,
                             volts,
+                            peak: false,
                             low: input.at(vil, span),
                             high: input.at(vih, span),
                             fall: input.low_at(span),

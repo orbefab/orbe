@@ -16,6 +16,7 @@ mod card;
 mod catalog_defaults;
 mod child_joint;
 mod chip_limits;
+mod date_param;
 mod dht22_on_3v3;
 mod dout;
 mod engine;

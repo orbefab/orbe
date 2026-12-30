@@ -2291,6 +2291,7 @@ impl Session {
         self.inputs.sample(
             &step.now,
             &landing.row,
+            &landing.converged.iterate.solution,
             &self.circuit.drivers,
             |k, output| self.actives.read(k, output),
             &mut rows,
