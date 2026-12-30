@@ -45,7 +45,9 @@
     // sheet's typical at its typical VDD stands in, so it scales with VCC.
     "vdd_draw": { "type": "resistor-internal", "resistance": { "value": 350, "unit": "ohm", "source": { "closed_form": { "note": "LH133T-IG01 spec rev B, section 4.2: IDD 8 mA typical at VDD 2.8 V typical, so 2.8 V / 8 mA = 350 ohm" } } } },
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "C1, 1uF, VCC (panel pins 3 and 4) to ground", "basis": "nominal" } } } },
-    "r1": { "type": "resistor-0603", "resistance": { "value": 10, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R1, 10, LEDK to U2's collector", "basis": "nominal" } } } },
+    // Waveshare's schematic gives R1 as 10 ohm with no package size or power rating, and the
+    // backlight's current is an estimate, so R1 stays unrated rather than guessing a package.
+    "r1": { "type": "resistor-internal", "resistance": { "value": 10, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R1, 10, LEDK to U2's collector", "basis": "nominal" } } } },
     "r2": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R2, 1K, BL to U2's base", "basis": "nominal" } } } },
     "r3": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R3, 10K, U2's base to VCC", "basis": "nominal" } } } },
     "u2": { "type": "npn-l8050-sot23" },

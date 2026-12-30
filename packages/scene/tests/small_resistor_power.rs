@@ -117,4 +117,33 @@ fn mq2_and_fc51_and_batteries_do_not_warn_on_internal_or_board_resistors() {
         !got.iter().any(|line| line.contains("rating.power")),
         "battery-aa-4x warned rating.power: {got:?}"
     );
+
+    // Waveshare 1.3" ST7789 on a 5 V Uno (BL driven high): panel VDD/backlight warn as expected,
+    // and r1 (10 ohm, unrated because Waveshare publishes no size) stays quiet on rating.power.
+    fs::write(project.path().join("idle.hex"), IDLE_HEX).unwrap();
+    let lcd_scene = r#"{
+  "format": 4,
+  "parts": {
+    "uno": { "type": "uno-board", "firmware": "idle.hex" },
+    "usb": { "type": "usb-cable-b" },
+    "lcd": { "type": "lcd-st7789-240x240" }
+  },
+  "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } },
+  "nets": { "GND": "uno.GND" },
+  "wires": [
+    ["uno.5V", "lcd.VCC"],
+    ["uno.GND", "lcd.GND"],
+    ["uno.5V", "lcd.BL"],
+    ["uno.D11", "lcd.DIN"],
+    ["uno.D13", "lcd.CLK"],
+    ["uno.D10", "lcd.CS"],
+    ["uno.D9", "lcd.DC"],
+    ["uno.D8", "lcd.RST"]
+  ]
+}"#;
+    let got = run_scene(project.path(), lcd_scene, 100);
+    assert!(
+        !got.iter().any(|line| line.contains("rating.power")),
+        "lcd-st7789-240x240 on Uno warned rating.power: {got:?}"
+    );
 }
