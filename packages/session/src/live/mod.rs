@@ -1249,7 +1249,12 @@ impl Open {
         }
         // A part's accept of its own design names no fix the maker can make.
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
-        let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
+        let margin = match d {
+            EngineDiagnostic::ChipInputLevel(level) => crate::reply::input_level_margin(level),
+            _ => None,
+        }
+        .or_else(|| crate::reply::margin_json(d.code(), self.card_margin(d)))
+        .or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),

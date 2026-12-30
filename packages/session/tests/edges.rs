@@ -402,3 +402,84 @@ fn a_parallel_lcd_s_d0_is_not_listed_as_a_clocked_line() {
     let (_, opened) = open("nano-lcd1602", wired);
     assert!(!opened.contains("not checked"), "{opened}");
 }
+
+/// A `chip.input_level` warning for a slow line names a smaller resistor or capacitor (and a
+/// slower clock for a clocked line) in its `fix:` line, not a buffer or level shifter.
+#[test]
+fn a_slow_input_level_warning_names_a_slow_line_fix() {
+    let slow_clock = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r#""wires": ["#,
+            r#""wires": [["lcd.CLK", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-lcd-st7789", slow_clock);
+    let reply = run(&mut live, "step 600ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] lcd.CLK rose only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(
+            "fix: Use a smaller resistor or capacitor on the line, or run the clock slower"
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+
+    let slow_cs = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "r1": { "type": "resistor-axial", "resistance": "4.7k" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r##"["bb.h3", "bb.h27", { "color": "#f1c40f" }], // D10 to CS"##,
+            r#"["bb.h3", "r1.a"], ["r1.b", "bb.h27"], ["r1.b", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-lcd-st7789", slow_cs);
+    let reply = run(&mut live, "step 600ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] lcd.CS fell only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(
+            "fix: Use a smaller resistor or capacitor on the line, or run the clock slower"
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+
+    let slow_pixels = |text: String| {
+        text.replacen(
+            r#""stick": { "type": "neopixel-stick-8" },"#,
+            r#""stick": { "type": "neopixel-stick-8" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r#""wires": ["#,
+            r#""wires": [["stick.DIN", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-neopixel-stick", slow_pixels);
+    let reply = run(&mut live, "step 100ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] stick.DIN rose only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains("fix: Use a smaller resistor or capacitor on the line so each pulse rises"),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+}

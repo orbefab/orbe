@@ -972,6 +972,29 @@ pub(crate) fn slow_edge_margin(edge: &orbe_engine::diagnostic::SlowEdge) -> Valu
     })
 }
 
+/// The margin text for `chip.input_level` when the line was too slow rather than held between
+/// `VIL` and `VIH`. `None` for a held level, which takes the part's card or [`MARGIN_DEFAULTS`].
+pub(crate) fn input_level_margin(level: &orbe_engine::diagnostic::InputLevel) -> Option<Value> {
+    use orbe_engine::diagnostic::InputKind;
+    let fix = match level.kind {
+        InputKind::Held => return None,
+        InputKind::Train => {
+            "Use a smaller resistor or capacitor on the line so each pulse rises past its guaranteed high."
+        }
+        InputKind::Rise => {
+            "Use a smaller resistor or capacitor on the line, or run the clock slower, so the pin rises past its guaranteed high before the clock moves on."
+        }
+        InputKind::Fall => {
+            "Use a smaller resistor or capacitor on the line, or run the clock slower, so the pin falls below its guaranteed low before the clock moves on."
+        }
+    };
+    Some(json!({
+        "fix": fix,
+        "odds": NO_ODDS,
+        "first_sign": "Missed or wrong data on that pin, which may come and go with temperature, supply or wire length.",
+    }))
+}
+
 /// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
 /// Each holds for any part the code fires on, so it names no part of its own.
 const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
