@@ -25,8 +25,9 @@
 # SoftwareSerial.h also links the runtime's SoftwareSerial library. A sketch that
 # includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
 # DallasTemperature, both pinned below. A sketch that includes SD.h also links the Arduino SD
-# library, pinned below, and the runtime's SPI library. A sketch that includes SPI.h with none of the libraries
-# above that link it links the runtime's SPI library.
+# library, pinned below, and the runtime's SPI library. A sketch that includes IRremote.hpp
+# compiles against the header-only Arduino-IRremote library, pinned below. A sketch that includes
+# SPI.h with none of the libraries above that link it links the runtime's SPI library.
 # A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
@@ -83,6 +84,8 @@ hx711_url=https://github.com/bogde/HX711/archive/refs/tags/0.7.5.tar.gz
 hx711_sha256=a6fb961ddb29679bf8ee5ed51cfd9e4fed1fd9f274aabb1b531e4996c3dfb6c1
 sd_url=https://github.com/arduino-libraries/SD/archive/refs/tags/1.3.0.tar.gz
 sd_sha256=03f2573d0fddb36ddcdfc6fcf97147a9b9a246af5389be3e2b2ddebf28c6e12b
+irremote_url=https://github.com/Arduino-IRremote/Arduino-IRremote/archive/refs/tags/v4.7.1.tar.gz
+irremote_sha256=c872118d4afab7948b5a14004a1874ff410b2dfce1376b64eb5b1fe628354938
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "usage: $0 TOOLS_DIR [DOWNLOAD_DIR]" >&2
@@ -141,6 +144,7 @@ unpack onewire-2.3.8 "$onewire_url" "$onewire_sha256"
 unpack dallastemperature-4.0.4 "$dallas_url" "$dallas_sha256"
 unpack hx711-0.7.5 "$hx711_url" "$hx711_sha256"
 unpack arduino-sd-1.3.0 "$sd_url" "$sd_sha256"
+unpack arduino-irremote-4.7.1 "$irremote_url" "$irremote_sha256"
 
 bin=$tools/avr-gcc-7.3.0/avr/bin
 runtime=$tools/avr-runtime-1.8.6/avr-1.8.6
@@ -167,6 +171,7 @@ onewire=$tools/onewire-2.3.8/OneWire-2.3.8
 dallas=$tools/dallastemperature-4.0.4/Arduino-Temperature-Control-Library-4.0.4
 hx711=$tools/hx711-0.7.5/HX711-0.7.5/src
 sd=$tools/arduino-sd-1.3.0/SD-1.3.0/src
+irremote=$tools/arduino-irremote-4.7.1/Arduino-IRremote-4.7.1/src
 core=$runtime/cores/arduino
 target=(-mmcu=atmega328p -DF_CPU=16000000L -I"$core" -I"$runtime/variants/standard")
 c_flags=(-c -g -Os -w -std=gnu11 -ffunction-sections -fdata-sections -flto -fno-fat-lto-objects)
@@ -428,6 +433,9 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$hx711/HX711.cpp" -o "$work/$name-hx711.o"
     library+=(-DARDUINO=10806 -I"$hx711")
     archives+=("$work/$name-hx711.o")
+  fi
+  if grep -q '^#include <IRremote.hpp>' "$dir/$name.ino"; then
+    library+=(-DARDUINO=10806 -I"$irremote")
   fi
   "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${library[@]}" -x c++ -include Arduino.h \
     "$dir/$name.ino" -o "$work/$name.o"

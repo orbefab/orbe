@@ -47,8 +47,11 @@
 //! in its byte it is, and a target still up takes the rest on its pins. One that began without
 //! stays on the pads up to its STOP. The form reads the regulator's input, since the rail behind it
 //! can't tell. No low loads the rail while the bus runs as records, so a capacitor there would
-//! never run down. Both also read each target's supplies and address pin, since a target that loses
-//! its own supply forgets the byte it was in and lets go of `SDA`.
+//! never run down. The same watch also drops while an upstream linear regulator's live pass
+//! current sits close enough to its current limit or rated current that pulling both lines low
+//! could cross either, so a bright load that pushes the regulator over its limit runs on the pads
+//! while lighter loads keep running as records. Both also read each target's supplies and address
+//! pin, since a target that loses its own supply forgets the byte it was in and lets go of `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -82,7 +85,7 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use orbe_mcu::{I2cHold, I2cTargetWatches, I2cWatches};
@@ -94,10 +97,10 @@ use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Low, Output, Supply};
 use crate::chip::{Active, Kind, kind};
-use crate::mna::Node;
+use crate::mna::{Layout, Node};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::{Ceiling, power_pins};
-use crate::topology::{firmware_supply, scene_part};
+use crate::topology::{feeds_past, firmware_supply, scene_part};
 use crate::watch::{Signal, Watch};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
@@ -113,6 +116,10 @@ const NEAR: f64 = 0.1;
 /// Volt, the most a low may sit above ground, `VOL` of an I2C output sinking 3 mA (NXP
 /// UM10204, Rev. 7.0, Table 10).
 const VOL: f64 = 0.4;
+
+/// Share of a regulator's current limit it may carry with both lines low. The clamp takes
+/// `chip::regulator::LIMIT_SAG_FRACTION` off its output, where a warning starts, from 99.703%.
+const LIMIT_CLEAR: f64 = 0.997;
 
 /// Sets each I2C target's [`I2cTake`], from the watches its engine reads as `SCL` and `SDA`.
 pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
@@ -139,7 +146,7 @@ pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
 /// marks it a sender. An ATmega328P's bus is its TWI's `SCL` and `SDA`. An ESP32 and an ESP32-S3
 /// route their ports to any pads, so each pair of outputs on one target's `SCL` and `SDA` is a
 /// bus.
-pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
+pub(crate) fn hold_i2c(netlist: &Netlist, layout: &Layout, actives: &mut [Chip]) {
     if !actives.iter().any(|chip| chip.takes.i2c.is_some()) {
         return;
     }
@@ -198,7 +205,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let forward = feeds()
                 .filter(|feed| set_volts(netlist, feed.input).is_none())
                 .map(Feed::forward);
-            let mut fed = lifts.map(|(_, form)| form).chain(forward);
+            let mut fed = lifts
+                .map(|(_, form)| form)
+                .chain(forward)
+                .chain(headroom(netlist, layout, &lanes));
             // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);
@@ -350,6 +360,38 @@ struct Lane {
     feed: Option<Feed>,
     /// What its lows change, on a chip that draws it, as [`Supply::lows`] takes it.
     low: Option<Low>,
+    /// Ampere more each pull-up rail gives when this line goes from released to ground.
+    pulls: Vec<(NetId, f64)>,
+}
+
+/// A form for each linear regulator that feeds a bus pull-up, directly or through other regulators
+/// and parts in the supply such as a switch or a diode, above 0 while its pass current stays far
+/// enough below its current limit and rated current that pulling both lines to ground cannot cross
+/// either.
+fn headroom(netlist: &Netlist, layout: &Layout, lanes: &[Lane; 2]) -> Vec<Signal> {
+    let mut on_reg: BTreeMap<PartId, f64> = BTreeMap::new();
+    for &(rail, mut amps) in lanes.iter().flat_map(|lane| &lane.pulls) {
+        let inflow = feeds_past(netlist, NetId::GROUND, rail);
+        // The nearest come first, so each regulator's own ground current adds to those before it.
+        for inlet in inflow.into_iter().flat_map(|inflow| inflow.steps) {
+            if let Model::LinearRegulator(reg) = &netlist.part(inlet.part).model {
+                *on_reg.entry(inlet.part).or_default() += amps;
+                amps *= 1.0 + reg.ground_current_ratio.si.get();
+            }
+        }
+    }
+    let form = |(id, amps): (PartId, f64)| {
+        let Model::LinearRegulator(reg) = &netlist.part(id).model else {
+            unreachable!("only a regulator is in the map");
+        };
+        let rated = (reg.max_current.as_ref()).map_or(f64::INFINITY, |rating| rating.si.get());
+        let limit = (LIMIT_CLEAR * reg.current_limit.si.get()).min(rated) - amps;
+        Signal {
+            terms: vec![(Node::Row(layout.branch_row(id, 0)), -1.0)],
+            offset: -limit,
+        }
+    };
+    on_reg.into_iter().map(form).collect()
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -496,46 +538,219 @@ fn pull_ups_alone(
     (!lines.fixed(net)).then_some(count)
 }
 
-/// Each part of the scene with an I2C target that has one line on a pin of a chip that runs
-/// firmware, and the net of its other line, which reaches nothing but pull-ups and other targets.
-/// Such a target never answers. A BMP280 or BME280 whose `CSB` is on ground or on such a chip's pin
-/// is wired for SPI, and is left out.
-pub fn half_wired_i2c(netlist: &Netlist) -> BTreeSet<(String, NetId)> {
-    let mut chips = Vec::new();
-    let mut masters = Vec::new();
-    let mut selects = Vec::new();
+/// What keeps an I2C target's line from reaching a board statically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum I2cLineOn {
+    Open,
+    Ground,
+    Supply,
+}
+
+/// An I2C target line the wiring alone proves cannot talk to a board.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OpenI2c {
+    pub part: String,
+    pub net: NetId,
+    pub pin: String,
+    pub on: I2cLineOn,
+}
+
+/// An I2C target miswiring the run itself proves, or an active bus pin already explained.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MiswiredI2c {
+    WrongPin(String, String, (String, String), (String, String)),
+    Swapped(String, [String; 2]),
+    Neither(String, [String; 2], Option<[(String, String); 2]>),
+    Explained(String, String),
+}
+
+fn spi_selected(netlist: &Netlist, part: PartId, on_board: impl Fn(NetId) -> bool) -> bool {
+    matches!(
+        &netlist.part(part).model,
+        Model::Chip(chip) if matches!(
+            kind(chip),
+            Kind::Active(Active::Bmp280(d) | Active::Bme280(d))
+                if d.chip_select() == NetId::GROUND || on_board(d.chip_select())
+        )
+    )
+}
+
+fn skips(netlist: &Netlist, lines: &NetLines, unmodeled: &BTreeSet<String>) -> Vec<NetId> {
+    (netlist.nets())
+        .filter(|&(id, name)| !lines.fixed(id) && unmodeled.contains(name.as_str()))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Each part of the scene with an I2C target whose wiring alone keeps it from answering: one line
+/// on a firmware chip's signal pin while the other reaches only pull-ups and other targets, or one
+/// line off fixed rails and open nets while the other is wired straight to ground or a supply.
+pub fn half_wired_i2c(netlist: &Netlist, unmodeled: &BTreeSet<String>) -> BTreeSet<OpenI2c> {
+    let lines = NetLines::new(netlist);
+    let skip = skips(netlist, &lines, unmodeled);
+    let (mut chips, mut masters) = (Vec::new(), Vec::new());
     for (id, part) in netlist.parts() {
-        let Model::Chip(chip) = &part.model else {
-            continue;
-        };
-        if firmware_supply(chip).is_some() {
-            masters.extend(part.model.pins());
-        } else if let Kind::Active(kind) = kind(chip) {
-            if let Active::Bmp280(dev) | Active::Bme280(dev) = kind {
-                selects.push((id, dev.chip_select()));
+        if let Model::Chip(chip) = &part.model {
+            if firmware_supply(chip).is_some() {
+                masters.extend(
+                    part.model
+                        .pins()
+                        .iter()
+                        .copied()
+                        .filter(|&p| !lines.fixed(p)),
+                );
+            } else if let Kind::Active(kind) = kind(chip) {
+                chips.push(crate::active::chip(id, kind, false, netlist));
             }
-            chips.push(crate::active::chip(id, kind, false, netlist));
         }
     }
     take_i2c(netlist, &mut chips);
-    let lines = NetLines::new(netlist);
     let on_board = |net: NetId| masters.iter().any(|&pin| lines.same(pin, net));
     let mut open = BTreeSet::new();
-    for (part, take) in (chips.iter()).filter_map(|chip| Some((chip.part?, chip.takes.i2c?))) {
-        let mut select = selects.iter().filter(|(id, _)| *id == part);
-        if select.any(|&(_, net)| net == NetId::GROUND || on_board(net)) {
+    for (part, take) in chips.iter().filter_map(|c| Some((c.part?, c.takes.i2c?))) {
+        let own = [take.scl, take.sda];
+        if spi_selected(netlist, part, on_board)
+            || own.iter().any(|&n| skip.iter().any(|&u| lines.same(u, n)))
+        {
             continue;
         }
-        let own = [take.scl, take.sda];
-        for (lane, net) in own.into_iter().enumerate() {
-            if on_board(own[1 - lane])
-                && pull_ups_alone(netlist, &lines, &chips, net, lane).is_some()
+        for (l, net) in own.into_iter().enumerate() {
+            let other = own[1 - l];
+            let on = if on_board(other) && pull_ups_alone(netlist, &lines, &chips, net, l).is_some()
             {
-                open.insert((scene_part(&netlist.part(part).name).to_string(), net));
+                Some(I2cLineOn::Open)
+            } else if !masters.is_empty()
+                && lines.fixed(net)
+                && !lines.fixed(other)
+                && pull_ups_alone(netlist, &lines, &chips, other, 1 - l).is_none()
+            {
+                Some(if net == NetId::GROUND {
+                    I2cLineOn::Ground
+                } else {
+                    I2cLineOn::Supply
+                })
+            } else {
+                None
+            };
+            if let Some(on) = on {
+                let p = netlist.part(part);
+                let pin = format!(
+                    "#{}.pin.{}",
+                    p.name.as_str(),
+                    p.model.pin_names()[take.pins[l]]
+                );
+                open.insert(OpenI2c {
+                    part: scene_part(&p.name).into(),
+                    net,
+                    pin,
+                    on,
+                });
             }
         }
     }
     open
+}
+
+/// Miswired I2C targets found from what the firmware's chips drove.
+pub(crate) fn miswired_i2c(
+    netlist: &Netlist,
+    actives: &[Chip],
+    cores: &[Core],
+    unmodeled: &BTreeSet<String>,
+) -> Vec<MiswiredI2c> {
+    let lines = NetLines::new(netlist);
+    let skip = skips(netlist, &lines, unmodeled);
+    let (mut buses, mut pins) = (Vec::new(), Vec::new());
+    let (mut any_ran, mut any_moved) = (false, false);
+    for (chip, core) in actives.iter().zip(cores) {
+        let (Some(part), Core::Mcu(mcu)) = (chip.part, core) else {
+            continue;
+        };
+        let board = scene_part(&netlist.part(part).name).to_string();
+        let history = mcu.i2c_buses();
+        let moved = history.contains(&super::I2cBus::Moved);
+        any_ran |= history.iter().any(|&b| b != super::I2cBus::Unused);
+        any_moved |= moved;
+        for bus in history.into_iter().filter(|_| !moved) {
+            if let super::I2cBus::One([scl, sda]) = bus {
+                let pair = (
+                    board.clone(),
+                    [chip.outputs[scl].pin, chip.outputs[sda].pin],
+                );
+                if !buses.contains(&pair) {
+                    buses.push(pair);
+                }
+            }
+        }
+        pins.extend(
+            chip.outputs
+                .iter()
+                .filter(|o| !lines.fixed(o.pin))
+                .map(|o| (board.clone(), o.pin)),
+        );
+    }
+    let board_pin = |net: NetId| pins.iter().find(|(_, p)| lines.same(*p, net));
+    let name = |net: NetId| netlist.net_name(net).as_str().to_string();
+    let static_open = half_wired_i2c(netlist, unmodeled);
+    let mut found = Vec::new();
+    for (chip, core) in actives.iter().zip(cores) {
+        let (Some(part), Some(take)) = (chip.part, chip.takes.i2c) else {
+            continue;
+        };
+        let own = [take.scl, take.sda];
+        if core.i2c_answered()
+            || spi_selected(netlist, part, |n| board_pin(n).is_some())
+            || own.iter().any(|&n| skip.iter().any(|&u| lines.same(u, n)))
+            || buses
+                .iter()
+                .any(|(_, b)| lines.same(own[0], b[0]) && lines.same(own[1], b[1]))
+        {
+            continue;
+        }
+        let top = scene_part(&netlist.part(part).name).to_string();
+        let open_lanes: Vec<usize> = (0..2)
+            .filter(|&l| static_open.iter().any(|o| o.part == top && o.net == own[l]))
+            .collect();
+        if !open_lanes.is_empty() {
+            for l in open_lanes {
+                for (b, bus) in buses
+                    .iter()
+                    .filter(|(_, b)| lines.same(own[1 - l], b[1 - l]))
+                {
+                    found.push(MiswiredI2c::Explained(b.clone(), name(bus[l])));
+                }
+            }
+        } else if buses
+            .iter()
+            .any(|(_, b)| lines.same(own[0], b[1]) && lines.same(own[1], b[0]))
+        {
+            found.push(MiswiredI2c::Swapped(top, own.map(name)));
+        } else if let Some((l, (ab, ap), (eb, ep))) = (0..2).find_map(|l| {
+            let (board, bus) = buses
+                .iter()
+                .find(|(_, b)| lines.same(own[1 - l], b[1 - l]) && !lines.same(own[l], b[l]))?;
+            let (b, pin) = board_pin(own[l])?;
+            (b == board).then(|| (l, (b.clone(), *pin), (board.clone(), bus[l])))
+        }) {
+            found.push(MiswiredI2c::WrongPin(
+                top,
+                name(own[l]),
+                (ab, name(ap)),
+                (eb, name(ep)),
+            ));
+        } else if any_ran
+            && (0..2).all(|l| pull_ups_alone(netlist, &lines, actives, own[l], l).is_some())
+        {
+            let ex = match buses.as_slice() {
+                [(b, bus)] if !any_moved => {
+                    Some([(b.clone(), name(bus[0])), (b.clone(), name(bus[1]))])
+                }
+                _ => None,
+            };
+            found.push(MiswiredI2c::Neither(top, own.map(name), ex));
+        }
+    }
+    found
 }
 
 /// What each line of that bus does to its rail, when it qualifies, and the master's outputs that
@@ -626,6 +841,7 @@ fn bus_qualifies(
         // `Wire.begin()` turns on.
         let to_rail = siemens;
         let mut on: Vec<(&Output, f64)> = Vec::new();
+        let mut own: Vec<(NetId, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
         for (j, other) in actives.iter().enumerate() {
@@ -643,6 +859,7 @@ fn bus_qualifies(
                 if let Some(ohms) = strongest_pull_up(output) {
                     amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
+                    own.push((output.vcc, 1.0 / ohms));
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
             }
@@ -674,6 +891,11 @@ fn bus_qualifies(
             _ => several = true,
         }
         let volts = amps / siemens;
+        // A low takes the line from `volts` to ground, so it also ends what a higher pull-up
+        // pushed into a rail.
+        lanes[lane].pulls = (to.iter().chain(&own))
+            .map(|&(rail, siemens)| (rail, volts * siemens))
+            .collect();
         let pull = 1.0 / siemens;
         for (output, ohms) in on {
             let low = output.low.drop + (volts - output.low.drop) * ohms / (ohms + pull);

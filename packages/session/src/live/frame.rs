@@ -573,11 +573,11 @@ impl Progress<'_> {
 }
 
 /// Each pressed switch's initial contact and its scheduled events, by engine name, from the
-/// netlist.
+/// netlist, plus each key of any `ir_remote` part keyed as `<engine>::<key>`.
 pub(super) fn contacts(json: &str) -> BTreeMap<String, (bool, Vec<(u64, bool)>)> {
     let netlist: Value = serde_json::from_str(json).expect("the reader writes JSON");
     let closed = |state: &Value| state.as_str() == Some("closed");
-    netlist["parts"]
+    let mut out: BTreeMap<String, (bool, Vec<(u64, bool)>)> = netlist["parts"]
         .as_array()
         .into_iter()
         .flatten()
@@ -594,7 +594,34 @@ pub(super) fn contacts(json: &str) -> BTreeMap<String, (bool, Vec<(u64, bool)>)>
                 (closed(&part["initial"]), events),
             ))
         })
-        .collect()
+        .collect();
+    for part in netlist["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["kind"] == "ir_remote")
+    {
+        let Some(name) = part["name"].as_str() else {
+            continue;
+        };
+        let Some(keymap) = part["keymap"].as_object() else {
+            continue;
+        };
+        for (key, def) in keymap {
+            let Some(code) = def["code"].as_u64() else {
+                continue;
+            };
+            let events = part["keys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| e["code"].as_u64() == Some(code))
+                .filter_map(|e| Some((e["t_ps"].as_u64()?, e["down"].as_bool()?)))
+                .collect();
+            out.insert(format!("{name}::{key}"), (false, events));
+        }
+    }
+    out
 }
 
 impl Open {
@@ -644,7 +671,11 @@ impl Open {
                 .controls
                 .press
                 .as_ref()
-                .and_then(|_| one_engine(path, part, Code::NotSettable).ok())
+                .and_then(|_| {
+                    one_engine(path, part, Code::NotSettable)
+                        .ok()
+                        .or_else(|| self.remote_key(path).map(|(_, key, _)| key))
+                })
                 .filter(|engine| self.contacts.contains_key(engine));
             if let Some(engine) = switch {
                 bound.names.switches.push(format!("@{path}"));

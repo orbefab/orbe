@@ -1650,6 +1650,20 @@ impl Session {
         Some(mcu.drove(output))
     }
 
+    /// Miswired I2C targets found from what the firmware's chips drove.
+    pub fn i2c_miswired(
+        &self,
+        unmodeled: &BTreeSet<String>,
+    ) -> Vec<crate::mcu::i2c_records::MiswiredI2c> {
+        let c = &self.circuit;
+        crate::mcu::i2c_records::miswired_i2c(
+            &c.netlist,
+            &c.actives,
+            self.actives.cores(),
+            unmodeled,
+        )
+    }
+
     /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
     /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
     /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a
@@ -1727,6 +1741,24 @@ impl Session {
         (self.circuit.actives.iter().zip(self.actives.cores()))
             .filter(|(_, core)| matches!(core, active::Core::Mcu(mcu) if !mcu.started()))
             .map(|(chip, _)| Ref::Part(active::name(&self.circuit, chip)))
+            .collect()
+    }
+
+    /// Each chip still in a sleep its program entered with no wake source set, with when it
+    /// entered that sleep and whether it is deep.
+    pub fn asleep_no_wake(&self) -> Vec<(Ref, Time, bool)> {
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .filter_map(|(chip, core)| match core {
+                active::Core::Mcu(mcu) => {
+                    let asleep = mcu.asleep_no_wake()?;
+                    Some((
+                        Ref::Part(active::name(&self.circuit, chip)),
+                        asleep.at,
+                        asleep.deep,
+                    ))
+                }
+                _ => None,
+            })
             .collect()
     }
 

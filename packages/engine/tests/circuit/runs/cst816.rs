@@ -15,7 +15,7 @@ const TEXT: &str = "1 291 69\r\n1 16 32\r\n";
 
 const FIRST_AT: u64 = 20_000_000_000;
 const SECOND_AT: u64 = 41_000_000_000;
-const INT_PULSE_PS: u64 = 100_000_000;
+const INT_PULSE_PS: u64 = 1_000_000_000;
 
 #[test]
 fn the_sketch_prints_the_points_and_the_decoder_agrees() {

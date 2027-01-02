@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-remote-lamp` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-remote-lamp",
+  "version": "0.1.0",
+  "title": "IR remote RGB lamp on a Nano",
+  "summary": "Press keys on the 21-key NEC remote (`@remote.play`, `@remote.k1`..`k7`, `@remote.plus`, `@remote.minus`) to switch the RGB LED on or off, pick a colour, and step or hold brightness through a KY-022 infrared receiver.",
+  "board": "nano-board",
+  "tags": ["ir", "infrared", "remote", "ky-022", "nec", "rgb", "led", "lamp", "pwm", "nano"],
+  "license": "(MIT OR Apache-2.0) AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1 AND LGPL-2.1-or-later AND MIT",
+}

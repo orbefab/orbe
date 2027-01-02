@@ -5096,6 +5096,10 @@ impl Gauge {
                 from_vcc += (vcc - vp) / ohm;
                 into_gnd += (vp - gnd) / ohm;
             }
+            let passive_pull_up = core.ir_receiver().then_some(pin.pull_up).flatten();
+            if let Some(ohm) = passive_pull_up {
+                from_vcc += (vcc - vp) / ohm;
+            }
             // The same release as `active::stamp`: with its gate off the stage is off.
             let drive = if released { Drive::Off } else { drive };
             match drive {
@@ -5107,7 +5111,7 @@ impl Gauge {
                     let ohm = core.weakened(n, pin.low.resistance);
                     into_gnd += (vp - gnd - pin.low.drop) / ohm;
                 }
-                Drive::PullUp => {
+                Drive::PullUp if passive_pull_up.is_none() => {
                     let ohm = if core.pulls_up_strong(n) {
                         pin.strong_pull_up
                             .expect("a strong pull-up drive on a pin that has one")
@@ -5116,7 +5120,7 @@ impl Gauge {
                     };
                     from_vcc += (vcc - vp) / ohm;
                 }
-                Drive::Off => {}
+                Drive::PullUp | Drive::Off => {}
             }
             if !released
                 && let Some(ohm) = pin.pull_down

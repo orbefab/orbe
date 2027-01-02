@@ -365,6 +365,8 @@ const HIDDEN: &[&str] = &[
     "hx711-regulator",
     "inductor-0805",
     "ir-obstacle-fc51-eyes",
+    "ir-receiver-1838",
+    "ir-remote-21-key",
     "joystick-ky023-pot",
     "joystick-ky023-switch",
     "keypad-4x4-key",
