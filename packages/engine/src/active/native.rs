@@ -6,8 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use orbe_model::{
-    Cx, Device, Draw, Drawn, Drive, Drives, Event, Inputs, Levels, Pulses, Quantity, Readings,
-    Shifted, Shows, Stop, Time, View,
+    Cx, Device, Draw, Drawn, Drive, Drives, Event, GlassCheck, Inputs, Levels, Pulses, Quantity,
+    Readings, Shifted, Shows, Stop, Time, View,
 };
 
 use super::pulse::Relay;
@@ -106,6 +106,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     }
     /// [`orbe_model::Device::shifted`].
     fn shifted(&self) -> Option<Shifted> {
+        None
+    }
+    /// [`orbe_model::Device::glass_check`].
+    fn glass_check(&self) -> Option<GlassCheck<'_>> {
         None
     }
     /// [`orbe_model::Device::sampling`].
@@ -938,6 +942,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn shifted(&self) -> Option<Shifted> {
         self.dev.device.shifted()
+    }
+
+    fn glass_check(&self) -> Option<GlassCheck<'_>> {
+        self.dev.device.glass_check()
     }
 
     fn sampling(&self) -> u32 {

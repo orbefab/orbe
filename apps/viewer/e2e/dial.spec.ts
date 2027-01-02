@@ -229,6 +229,8 @@ test.describe("dial", () => {
     expect(orbe("step", "--until", 'serial contains "dial ready"', "--timeout", "2s").ok).toBe(true);
     expect(orbe("step", "20ms").ok).toBe(true);
     await expect.poll(serial, { timeout: 30_000 }).toContain("value=0 mode=warm");
+    // The sketch sends the glass its settings, so the page marks no screen.
+    await expect(page.locator('[data-testid="screen-wrong"]')).toHaveCount(0);
     restGlass = await glass(page);
 
     let low = -Infinity;

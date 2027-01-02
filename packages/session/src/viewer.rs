@@ -173,6 +173,12 @@ pub(crate) struct FrameMessage<'a> {
     /// gives 1, because its glass already shows its light. Absent when the scene has no screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     screen_light: Option<&'a [f64]>,
+    /// Per `channels.screens`, whether that screen's picture will likely look wrong on the real
+    /// part, because it came with a setting its glass needs missing or different, as
+    /// `chip.glass_settings` tells once a start. It holds until the settings are right or the
+    /// screen goes dark. Absent when no screen's will.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen_wrong: Option<&'a [bool]>,
     /// Each value per the scene's `world`: the value from `t_ps` on, or from where the
     /// quantity's last `set` lands when that is later, so a `set` shows while paused. Absent
     /// when the scene declares none.
@@ -1027,6 +1033,7 @@ impl Feed {
             _ => sample.leds.iter().map(|(i, _)| *i).collect(),
         };
         let light: Vec<f64> = sample.screens.iter().map(|glass| glass.light).collect();
+        let wrong: Vec<bool> = sample.screens.iter().map(|glass| glass.wrong).collect();
         let frame = FrameMessage {
             r#type: FrameTag::Tag,
             seq: self.seq,
@@ -1039,6 +1046,7 @@ impl Feed {
             horn_deg: (!sample.horns.is_empty()).then_some(sample.horns.as_slice()),
             screens: screens(self.last.as_ref(), &sample),
             screen_light: (!light.is_empty()).then_some(light.as_slice()),
+            screen_wrong: wrong.contains(&true).then_some(wrong.as_slice()),
             world: (!sample.world.is_empty()).then_some(sample.world.as_slice()),
             params: (!sample.params.is_empty()).then_some(sample.params.as_slice()),
             ratio: pace.map(|pace| pace.ratio),
@@ -1551,6 +1559,7 @@ mod tests {
             height: 2,
             rgba: vec![0; 8].into(),
             light: 1.0,
+            wrong: false,
         };
         let first = Sample {
             screens: vec![glass.clone()],
@@ -1571,10 +1580,18 @@ mod tests {
             .unwrap();
         assert!(frame.get("screens").is_none(), "{frame}");
         assert_eq!(frame["screen_light"], json!([0.3]));
+        assert!(frame.get("screen_wrong").is_none(), "{frame}");
+        let mut wrong = dimmed.clone();
         assert!(
             feed.frame(dimmed, &[], &NetworkLines::default(), None)
                 .is_none()
         );
+        wrong.screens[0].wrong = true;
+        let frame = feed
+            .frame(wrong, &[], &NetworkLines::default(), None)
+            .unwrap();
+        assert!(frame.get("screens").is_none(), "{frame}");
+        assert_eq!(frame["screen_wrong"], json!([true]));
     }
 
     #[test]

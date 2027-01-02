@@ -1,5 +1,5 @@
 //! The ST77916 360 by 360 QSPI panel controller as a device. The host's SPI engine gives it each
-//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST` and `CS`, and
+//! transaction on its bus, and its PWM pin each duty on `BLK`. It reads `RST`, `CS` and `BLK`, and
 //! pulses `TE` once a refresh while the firmware has it on.
 //!
 //! The page numbers are those of the ST77916 sheet, Sitronix V1.0.
@@ -16,10 +16,19 @@
 //! CS is the sender's own, in its transactions, or a plain output of the firmware's on the `CS`
 //! pin. While the pin reads low, CS is held whatever a transaction says, and its rise releases
 //! it.
+//!
+//! Commands past the ones the model runs set the chip's power, gamma and row timing, which each
+//! glass needs its own values of. They sit on pages that `CSC1` to `CSC4` open. Given the list its
+//! glass needs, the model keeps which of those registers hold the list's values. It looks at them
+//! each time a person sees a new picture, and tells of the first wrong one of each start.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use orbe_model::{
-    Cs, Cx, Device, Drawn, Drives, Duty, DutyTarget, Error, HeapPages, Lanes, Levels, Panel,
-    Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, TearingLine, Time, View,
+    Cs, Cx, Device, Drawn, Drives, Duty, DutyTarget, Error, GlassCheck, HeapPages, Lanes, Levels,
+    Panel, Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, TearingLine, Time, View,
+    WrongStart,
 };
 
 /// The panel's pixels across and down.
@@ -34,10 +43,11 @@ const BAND_ROWS: usize = 8;
 const BAND_BYTES: usize = BAND_ROWS * ROW_BYTES;
 const BANDS: usize = (HEIGHT as usize).div_ceil(BAND_ROWS);
 
-/// It drives `TE`, and reads `RST` and `CS`.
+/// It drives `TE`, and reads `RST`, `CS` and `BLK`.
 pub(crate) const OUTPUTS: usize = 1;
 pub(crate) const WATCH_RST: usize = 0;
 pub(crate) const WATCH_CS: usize = 1;
+pub(crate) const WATCH_BLK: usize = 2;
 
 /// The write opcode that sends the command's 24 bits on four lanes.
 const OPCODE_QUAD_WORD: u32 = 0x38;
@@ -47,12 +57,12 @@ const OPCODE_READ: u32 = 0x0b;
 const OPCODE_BITS: u32 = 8;
 
 /// MIPI DCS commands the model runs.
-const SWRESET: u8 = 0x01;
+pub(crate) const SWRESET: u8 = 0x01;
 pub(crate) const SLPIN: u8 = 0x10;
 pub(crate) const SLPOUT: u8 = 0x11;
 const INVOFF: u8 = 0x20;
 const INVON: u8 = 0x21;
-const DISPOFF: u8 = 0x28;
+pub(crate) const DISPOFF: u8 = 0x28;
 pub(crate) const DISPON: u8 = 0x29;
 pub(crate) const CASET: u8 = 0x2a;
 pub(crate) const RASET: u8 = 0x2b;
@@ -63,6 +73,26 @@ pub(crate) const MADCTL: u8 = 0x36;
 pub(crate) const COLMOD: u8 = 0x3a;
 pub(crate) const RAMWRC: u8 = 0x3c;
 pub(crate) const TESLWR: u8 = 0x44;
+
+/// Every command the model runs. The others are settings it stores.
+const RUN: [u8; 16] = [
+    SWRESET, SLPIN, SLPOUT, INVOFF, INVON, DISPOFF, DISPON, CASET, RASET, RAMWR, TEOFF, TEON,
+    MADCTL, COLMOD, RAMWRC, TESLWR,
+];
+/// Command Set Ctrl 1 to 4, `F0h` to `F3h`, which open the pages of settings (pp. 141 to 145).
+const CSC1: u8 = 0xf0;
+const CSC4: u8 = 0xf3;
+/// Their values after any reset (pp. 142 to 145): every page closed.
+const CSC_RESET: [u8; 4] = [0x00, 0x10, 0x84, 0x01];
+
+/// The most bytes of a register command the model keeps. The sheet's longest setting is a gamma
+/// curve of 14.
+pub(crate) const PARAMS: usize = 16;
+/// The most bytes the settings of a glass's list hold, at a bit each in [`Registers::right`].
+pub(crate) const GLASS_BYTES: usize = 256;
+/// The most starts with wrong settings the model tells of, so a sketch that resets its screen in
+/// a loop gives no endless list.
+const STARTS: usize = 4;
 
 /// MADCTL's row order, column order and row and column exchange bits.
 pub(crate) const MY: u8 = 0x80;
@@ -92,6 +122,20 @@ const TEARING_LINES: &str = "tearing_lines";
 pub struct St77916 {
     controller: Controller,
     frame: HeapPages,
+    /// What its glass needs, in the order of page and command. Empty when its part gives no list.
+    glass: Arc<[Setting]>,
+    /// The first [`STARTS`] starts that showed a picture with settings the glass does not take.
+    wrong_starts: Vec<WrongStart>,
+}
+
+/// The bytes a glass's list leaves in one register.
+#[derive(Debug)]
+struct Setting {
+    page: u8,
+    command: u8,
+    bytes: Vec<u8>,
+    /// The place of its first byte's bit in [`Registers::right`].
+    bit: usize,
 }
 
 /// Everything but the frame memory.
@@ -107,13 +151,27 @@ struct Controller {
     lanes: Lanes,
     tearing: TearingLine,
     backlight: Option<Duty>,
+    /// The `BLK` pin reads high, which lights the glass while no PWM does.
+    lit: bool,
+    /// How many starts showed a picture.
+    starts: u32,
+    /// A person sees a picture.
+    seen: bool,
+    /// The picture seen came with wrong settings, and some still are.
+    wrong: bool,
 }
 
 impl State for St77916 {
     fn copy_from(&mut self, source: &St77916) {
-        let St77916 { controller, frame } = self;
+        let St77916 {
+            controller,
+            frame,
+            glass: _,
+            wrong_starts,
+        } = self;
         *controller = source.controller;
         frame.copy_from(&source.frame);
+        wrong_starts.clone_from(&source.wrong_starts);
     }
 }
 
@@ -122,11 +180,10 @@ impl State for St77916 {
 enum Open {
     /// The first `bits` bits of the command word, fewer than 32, as `word`.
     Word { bits: u32, word: u32 },
-    /// A register command and its first parameter bytes. It runs when it closes. No command it
-    /// runs reads past the fourth byte.
+    /// A register command and its first parameter bytes. It runs when it closes.
     Register {
         command: u8,
-        params: [u8; 4],
+        params: [u8; PARAMS],
         /// How many of `params` it has.
         taken: u8,
     },
@@ -204,6 +261,18 @@ struct Registers {
     tearing: bool,
     /// Bit `c` is set when register command `c`, one the model does not run, took a write.
     stored: [u64; 4],
+    /// `CSC1` to `CSC4`.
+    csc: [u8; 4],
+    /// Bit `k` is set while byte `k` of the glass's settings holds the list's value. A register
+    /// no command has set since the reset counts as wrong, because what a glass starts with is
+    /// not known.
+    right: [u64; GLASS_BYTES / 64],
+    /// A pixel write has landed since the reset.
+    drawn: bool,
+    /// A picture was seen since the reset.
+    shown: bool,
+    /// This start's wrong picture was told of.
+    told: bool,
 }
 
 impl Registers {
@@ -217,6 +286,11 @@ impl Registers {
         cursor: (0, 0),
         tearing: false,
         stored: [0; 4],
+        csc: CSC_RESET,
+        right: [0; GLASS_BYTES / 64],
+        drawn: false,
+        shown: false,
+        told: false,
     };
 }
 
@@ -241,8 +315,14 @@ impl Device for St77916 {
                 lanes: Lanes::One,
                 tearing: TearingLine::default(),
                 backlight: None,
+                lit: false,
+                starts: 0,
+                seen: false,
+                wrong: false,
             },
             frame: HeapPages::new(BANDS, BAND_BYTES),
+            glass: Arc::new([]),
+            wrong_starts: Vec::new(),
         })
     }
 
@@ -259,7 +339,7 @@ impl Device for St77916 {
         Drives::new([self.controller.tearing.drive()])
     }
 
-    /// The levels of RST and CS from `at` on. RST going low resets the registers and drops an
+    /// The levels of RST, CS and BLK from `at` on. RST going low resets the registers and drops an
     /// open command with no row. The frame memory keeps its pixels. CS going high closes an open
     /// command.
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
@@ -276,6 +356,8 @@ impl Device for St77916 {
             self.close(cx, at);
         }
         self.controller.selected = selected;
+        self.controller.lit = levels.high(WATCH_BLK);
+        self.look(at, false);
     }
 
     fn view(&self) -> View<'_> {
@@ -303,6 +385,17 @@ impl Device for St77916 {
             },
         }
     }
+
+    fn glass_check(&self) -> Option<GlassCheck<'_>> {
+        if self.glass.is_empty() {
+            return None;
+        }
+        Some(GlassCheck {
+            settings: self.glass.len(),
+            starts: &self.wrong_starts,
+            wrong_now: self.controller.wrong,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -315,8 +408,9 @@ impl St77916 {
 }
 
 impl DutyTarget for St77916 {
-    fn duty(&mut self, _cx: &mut Cx, _at: Time, duty: Option<Duty>) {
+    fn duty(&mut self, _cx: &mut Cx, at: Time, duty: Option<Duty>) {
         self.controller.backlight = duty;
+        self.look(at, false);
     }
 }
 
@@ -431,7 +525,7 @@ impl St77916 {
             }),
             _ => Open::Register {
                 command,
-                params: [0; 4],
+                params: [0; PARAMS],
                 taken: 0,
             },
         }
@@ -479,6 +573,8 @@ impl St77916 {
             Open::Word { .. } => cx.broke(COMMAND, at),
             Open::Pixels(pixels) => {
                 if pixels.bytes > 0 {
+                    self.controller.registers.drawn = true;
+                    self.look(at, true);
                     let Window { x0, y0, x1, y1 } = pixels.window;
                     let digest = pixels.hash.finish();
                     let mut hash = [0; 8];
@@ -500,11 +596,105 @@ impl St77916 {
             } => {
                 self.run(cx, at, command, &params[..usize::from(taken)]);
                 self.controller.follow_tearing(at);
+                self.look(at, false);
+            }
+        }
+    }
+
+    /// The model given the list its glass needs: each entry a command and its parameters, in the
+    /// order the list sends them.
+    pub(crate) fn with_glass(self, list: &[Vec<u8>]) -> St77916 {
+        St77916 {
+            glass: settings(list).into(),
+            ..self
+        }
+    }
+
+    /// How many of the glass's settings do not hold the list's value.
+    fn wrong(&self) -> usize {
+        let right = &self.controller.registers.right;
+        let holds = |bit: usize| right[bit / 64] >> (bit % 64) & 1 == 1;
+        self.glass
+            .iter()
+            .filter(|setting| !(setting.bit..setting.bit + setting.bytes.len()).all(holds))
+            .count()
+    }
+
+    /// Looks at the settings when a person sees a new picture: a pixel write that lands on a lit
+    /// screen, as `landed` says, or the screen turning on or its light over the picture it holds.
+    /// A setting sent between two pictures is judged at the next, so half a list is no fault.
+    fn look(&mut self, at: Time, landed: bool) {
+        if self.glass.is_empty() {
+            return;
+        }
+        let controller = &self.controller;
+        let Registers {
+            display_on, sleep, ..
+        } = controller.registers;
+        let lit = (controller.backlight).map_or(controller.lit, |duty| duty.duty > 0);
+        let on = !controller.reset && display_on && !sleep && lit;
+        let seen = on && controller.registers.drawn;
+        let new = seen && (landed || !controller.seen);
+        let wrong = if new || controller.wrong {
+            self.wrong()
+        } else {
+            0
+        };
+        let controller = &mut self.controller;
+        controller.seen = seen;
+        controller.wrong = seen && wrong > 0;
+        if !new {
+            return;
+        }
+        let registers = &mut controller.registers;
+        controller.starts += u32::from(!registers.shown);
+        registers.shown = true;
+        if wrong > 0 && !registers.told && self.wrong_starts.len() < STARTS {
+            registers.told = true;
+            self.wrong_starts.push(WrongStart {
+                at,
+                start: controller.starts,
+                wrong,
+            });
+        }
+    }
+
+    /// Stores a command the model does not run. One of a page lands on each page that is open.
+    fn store(&mut self, command: u8, params: &[u8]) {
+        let registers = &mut self.controller.registers;
+        registers.stored[usize::from(command / 64)] |= 1 << (command % 64);
+        if (CSC1..=CSC4).contains(&command) {
+            if let Some(&value) = params.first() {
+                registers.csc[usize::from(command - CSC1)] = value;
+            }
+            return;
+        }
+        for page in open_pages(registers.csc) {
+            let key = (page, command);
+            let Ok(k) = self
+                .glass
+                .binary_search_by_key(&key, |setting| (setting.page, setting.command))
+            else {
+                continue;
+            };
+            let Setting { bytes, bit, .. } = &self.glass[k];
+            for (k, (byte, wanted)) in params.iter().zip(bytes).enumerate() {
+                let (word, mask) = ((bit + k) / 64, 1 << ((bit + k) % 64));
+                if byte == wanted {
+                    registers.right[word] |= mask;
+                } else {
+                    registers.right[word] &= !mask;
+                }
             }
         }
     }
 
     fn run(&mut self, cx: &mut Cx, at: Time, command: u8, params: &[u8]) {
+        if !RUN.contains(&command) {
+            return self.store(command, params);
+        }
+        // No command it runs reads past the fourth byte.
+        let params = &params[..params.len().min(4)];
         let registers = &mut self.controller.registers;
         match command {
             // MADCTL and COLMOD keep their values (pp. 184 and 190).
@@ -566,7 +756,8 @@ impl St77916 {
                     cx.unmodeled(TEARING_LINES, at);
                 }
             }
-            _ => registers.stored[usize::from(command / 64)] |= 1 << (command % 64),
+            // A pixel write never comes here.
+            _ => {}
         }
     }
 }
@@ -577,6 +768,68 @@ impl Controller {
         let runs = self.registers.tearing && !self.registers.sleep;
         self.tearing.set(at, runs);
     }
+}
+
+/// The pages `CSC1` to `CSC4` leave open: gamma, command 2, test, CDC and GIP, 0 to 4. Each
+/// but gamma needs its enable bit in `CSC1` and its own pair of protection bits, one set and one
+/// clear (pp. 141 to 145). The sheet's table puts CDC's enable at bit 6 and its text at bit 7, so
+/// either opens it.
+fn open_pages([enable, command2, test_cdc, gip]: [u8; 4]) -> impl Iterator<Item = u8> {
+    let open = [
+        enable & 0x02 != 0,
+        enable & 0x01 != 0 && command2 & 0x11 == 0x01,
+        enable & 0x08 != 0 && test_cdc & 0x88 == 0x08,
+        enable & 0xc0 != 0 && test_cdc & 0x44 == 0x40,
+        enable & 0x10 != 0 && gip & 0x11 == 0x10,
+    ];
+    (0..)
+        .zip(open)
+        .filter_map(|(page, open)| open.then_some(page))
+}
+
+/// What the registers of each page hold after `list`, in the order of page and command. A
+/// command the model runs, or one with no page open, sets none.
+fn settings(list: &[Vec<u8>]) -> Vec<Setting> {
+    let mut csc = CSC_RESET;
+    let mut held: BTreeMap<(u8, u8), Vec<u8>> = BTreeMap::new();
+    for entry in list {
+        let Some((&command, params)) = entry.split_first() else {
+            continue;
+        };
+        if (CSC1..=CSC4).contains(&command) {
+            if let Some(&value) = params.first() {
+                csc[usize::from(command - CSC1)] = value;
+            }
+        } else if !RUN.contains(&command) && !params.is_empty() {
+            for page in open_pages(csc) {
+                let bytes = held.entry((page, command)).or_default();
+                bytes.resize(bytes.len().max(params.len()), 0);
+                bytes[..params.len()].copy_from_slice(params);
+            }
+        }
+    }
+    let mut bit = 0;
+    held.into_iter()
+        .map(|((page, command), bytes)| {
+            let first = bit;
+            bit += bytes.len();
+            Setting {
+                page,
+                command,
+                bytes,
+                bit: first,
+            }
+        })
+        .collect()
+}
+
+/// How many bytes the settings of `list` hold, which is at most [`GLASS_BYTES`] in a list
+/// [`St77916::with_glass`] takes.
+pub(crate) fn setting_bytes(list: &[Vec<u8>]) -> usize {
+    settings(list)
+        .iter()
+        .map(|setting| setting.bytes.len())
+        .sum()
 }
 
 /// The lanes the next bit of a command word takes, after its first `bits` bits, `word`.

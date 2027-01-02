@@ -946,6 +946,7 @@ mod tests {
         "scene.unconnected",
         "scene.no_model",
         "chip.protocol",
+        "chip.glass_settings",
         "chip.link_miswired",
         "chip.link_unsupported",
         "chip.halted",

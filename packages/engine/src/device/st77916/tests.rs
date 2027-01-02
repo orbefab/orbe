@@ -5,8 +5,8 @@ use orbe_model::{
 
 use super::Port;
 use super::model::{
-    CASET, COLMOD, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN, SLPOUT,
-    St77916, TEOFF, TEON, TESLWR, WATCH_RST, WIDTH, place,
+    CASET, COLMOD, DISPOFF, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN,
+    SLPOUT, SWRESET, St77916, TEOFF, TEON, TESLWR, WATCH_RST, WIDTH, place,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
@@ -17,10 +17,12 @@ use crate::netlist::NetId;
 const OPCODE_PIXELS: u32 = 0x32;
 const ROW_BYTES: usize = WIDTH as usize * 2;
 
-/// The levels of RST and CS: out of reset with CS high, out of reset with CS low, and in reset.
-const RUNNING: &[bool] = &[true, true];
-const SELECTED: &[bool] = &[true, false];
-const IN_RESET: &[bool] = &[false, true];
+/// The levels of RST, CS and BLK: out of reset with CS high, out of reset with CS low, in reset,
+/// and out of reset with the backlight dark.
+const RUNNING: &[bool] = &[true, true, true];
+const SELECTED: &[bool] = &[true, false, true];
+const IN_RESET: &[bool] = &[false, true, true];
+const DARK: &[bool] = &[true, true, false];
 
 /// The panel behind its SPI engine and its PWM pin, with every data lane on one net, and the
 /// bytes of each pixel write it closed so far.
@@ -38,6 +40,12 @@ fn panel(native: &Native<St77916, Port>) -> Panel {
 
 impl Core {
     fn new() -> Core {
+        Core::with_glass(&[])
+    }
+
+    /// The panel with the settings `list` for its glass.
+    fn with_glass(list: &[&[u8]]) -> Core {
+        let list: Vec<Vec<u8>> = list.iter().map(|entry| entry.to_vec()).collect();
         let bus = spi::Bus {
             data: lanes(),
             reset: Some(WATCH_RST),
@@ -46,7 +54,7 @@ impl Core {
         };
         Core {
             native: Native::new(
-                St77916::new(&Fields::NONE).unwrap(),
+                St77916::new(&Fields::NONE).unwrap().with_glass(&list),
                 (spi::Engine::new(bus), duty::Pin),
                 OUTPUTS,
             ),
@@ -94,6 +102,25 @@ impl Core {
             panic!("a panel shows a screen");
         };
         frame.to_vec()
+    }
+
+    /// Each start with wrong settings, as its time, its number and how many were wrong, and
+    /// whether the screen shows a picture with one now.
+    fn glass(&self) -> (Vec<(u64, u32, usize)>, bool) {
+        let check = self.native.glass_check().expect("it has a list");
+        let starts = check.starts.iter();
+        (
+            starts.map(|s| (s.at.as_ps(), s.start, s.wrong)).collect(),
+            check.wrong_now,
+        )
+    }
+
+    /// `commands` sent one after another at `at`.
+    fn send(&mut self, at: u64, commands: &[&[u8]]) {
+        let rows: Vec<LinkRow> = (commands.iter())
+            .map(|entry| write(0x02, entry[0], &entry[1..]))
+            .collect();
+        self.take(Time::from_ps(at), &rows);
     }
 
     fn broke_rules(&self) -> impl Iterator<Item = (ProtocolRule, Time)> {
@@ -876,4 +903,185 @@ fn a_continuation_on_the_wrong_lanes_drops_its_bytes() {
         core.broke_rules().collect::<Vec<_>>(),
         [(ProtocolRule::Command, Time::from_ps(2))]
     );
+}
+
+/// Two settings on the command 2 page, one of them of two bytes, one on the gamma page and one on
+/// the GIP page, with the last value of a register sent twice.
+const GLASS: &[&[u8]] = &[
+    &[0xf0, 0x01],
+    &[0xf1, 0x01],
+    &[0xb0, 0x11],
+    &[0xb0, 0x56],
+    &[0xc0, 0x01, 0x02],
+    &[0xf1, 0x10],
+    &[0xf0, 0x02],
+    &[0xe0, 0xf0, 0x0a, 0x10],
+    &[0xf0, 0x10],
+    &[0xf3, 0x10],
+    &[0xe0, 0x0a],
+    &[0xf3, 0x01],
+    &[0xf0, 0x00],
+];
+/// What shows a picture: awake, on, and a pixel.
+const PICTURE: &[&[u8]] = &[&[COLMOD, 0x55], &[SLPOUT], &[DISPON], &[RAMWR, 0x12, 0x34]];
+
+fn started(list: &[&[u8]]) -> Core {
+    let mut core = Core::with_glass(GLASS);
+    core.input(Time::ZERO, RUNNING);
+    core.send(1, list);
+    core.send(2, PICTURE);
+    core
+}
+
+#[test]
+fn a_start_with_its_glasss_settings_is_clean_in_any_order() {
+    assert_eq!(started(GLASS).glass(), (vec![], false));
+    // GIP first, then gamma, then command 2 in two visits, with one register the list lacks.
+    let other: &[&[u8]] = &[
+        &[0xf3, 0x10],
+        &[0xf0, 0x10],
+        &[0xe0, 0x0a],
+        &[0xf0, 0x02],
+        &[0xe0, 0xf0, 0x0a, 0x10],
+        &[0xf1, 0x01],
+        &[0xf0, 0x01],
+        &[0xc0, 0x01, 0x02],
+        &[0xb7, 0x99],
+        &[0xb0, 0x56],
+        &[0xf0, 0x00],
+    ];
+    assert_eq!(started(other).glass(), (vec![], false));
+}
+
+#[test]
+fn a_start_with_settings_missing_or_different_is_told_once_with_how_many() {
+    let mut none = started(&[]);
+    assert_eq!(none.glass(), (vec![(2, 1, 4)], true));
+    none.send(3, &[&[RAMWR, 0x12, 0x34], &[DISPOFF]]);
+    assert_eq!(none.glass(), (vec![(2, 1, 4)], false), "it shows nothing");
+    none.send(4, &[&[DISPON]]);
+    assert_eq!(none.glass(), (vec![(2, 1, 4)], true));
+    none.send(5, GLASS);
+    assert_eq!(none.glass(), (vec![(2, 1, 4)], false), "they are right now");
+    // One byte of a register's two is another.
+    let mut other = GLASS.to_vec();
+    other[4] = &[0xc0, 0x01, 0x03];
+    assert_eq!(started(&other).glass(), (vec![(2, 1, 1)], true));
+}
+
+/// A setting lands on the page that is open. The same number on another page, or with the page
+/// locked, is another register or none (ST77916 V1.0, pp. 141 to 145).
+#[test]
+fn a_setting_lands_only_on_an_open_page() {
+    let mut locked = GLASS.to_vec();
+    locked[1] = &[0xf1, 0x10];
+    assert_eq!(started(&locked).glass().0, [(2, 1, 2)]);
+    let mut closed = GLASS.to_vec();
+    closed[6] = &[0xf0, 0x00];
+    assert_eq!(started(&closed).glass().0, [(2, 1, 1)]);
+}
+
+#[test]
+fn each_start_of_the_screen_is_checked_again() {
+    let mut core = started(GLASS);
+    core.input(Time::from_ps(10), IN_RESET);
+    assert!(!core.glass().1, "a screen in reset shows nothing");
+    core.input(Time::from_ps(11), RUNNING);
+    core.send(12, PICTURE);
+    assert_eq!(core.glass(), (vec![(12, 2, 4)], true));
+    core.send(20, &[&[SWRESET]]);
+    core.send(21, PICTURE);
+    assert_eq!(core.glass().0, [(12, 2, 4), (21, 3, 4)]);
+    core.send(30, &[&[SWRESET]]);
+    core.send(31, GLASS);
+    core.send(32, PICTURE);
+    assert_eq!(core.glass(), (vec![(12, 2, 4), (21, 3, 4)], false));
+    let mut copy = Core::with_glass(GLASS);
+    copy.native.copy_from(&core.native);
+    assert_eq!(copy.glass(), core.glass());
+    for at in 40..50 {
+        core.send(at, &[&[SWRESET]]);
+        core.send(at, PICTURE);
+    }
+    assert_eq!(core.glass().0.len(), 4, "a loop of resets ends the list");
+}
+
+/// The picture may come before the display turns on or after it.
+#[test]
+fn the_first_picture_is_when_the_display_is_on_and_awake_with_pixels() {
+    let mut core = Core::with_glass(GLASS);
+    core.input(Time::ZERO, RUNNING);
+    core.send(1, &[&[COLMOD, 0x55], &[RAMWR, 0x12, 0x34]]);
+    core.send(2, &[&[DISPON]]);
+    assert_eq!(core.glass(), (vec![], false), "it still sleeps");
+    core.send(3, &[&[SLPOUT]]);
+    assert_eq!(core.glass(), (vec![(3, 1, 4)], true));
+}
+
+/// A picture nobody sees, with the light off, is not judged, and turning the light on judges what
+/// the registers hold then.
+#[test]
+fn a_picture_in_the_dark_counts_once_the_light_shows_it() {
+    let dark = |list: &[&[u8]]| {
+        let mut core = Core::with_glass(GLASS);
+        core.input(Time::ZERO, DARK);
+        core.send(1, PICTURE);
+        assert_eq!(core.glass(), (vec![], false));
+        core.send(2, list);
+        core
+    };
+    let mut right = dark(GLASS);
+    right.input(Time::from_ps(3), RUNNING);
+    assert_eq!(right.glass(), (vec![], false));
+    let mut none = dark(&[]);
+    none.input(Time::from_ps(3), RUNNING);
+    assert_eq!(none.glass(), (vec![(3, 1, 4)], true));
+    none.input(Time::from_ps(4), DARK);
+    assert!(!none.glass().1, "nobody sees it");
+}
+
+/// A backlight on PWM is lit at any duty above 0, whatever level its pin has at the moment.
+#[test]
+fn a_dimmed_backlight_shows_the_picture_and_a_duty_of_0_does_not() {
+    let mut core = Core::with_glass(GLASS);
+    core.input(Time::ZERO, RUNNING);
+    core.take(Time::from_ps(1), &[duty(0)]);
+    core.send(2, PICTURE);
+    assert_eq!(core.glass(), (vec![], false));
+    core.input(Time::from_ps(3), DARK);
+    core.take(Time::from_ps(4), &[duty(1)]);
+    assert_eq!(core.glass(), (vec![(4, 1, 4)], true));
+    // Off its PWM, the pin's level is the light again.
+    core.take(Time::from_ps(5), &[pwm(None)]);
+    assert!(!core.glass().1);
+}
+
+/// A setting changed after a right picture is judged at the next one, and the mark comes with the
+/// warning. A list sent again passes through wrong settings and is no fault.
+#[test]
+fn a_setting_changed_later_is_judged_at_the_next_picture() {
+    let mut core = started(GLASS);
+    let spoil: &[&[u8]] = &[&[0xf0, 0x02], &[0xe0, 0xf1, 0x0a, 0x10], &[0xf0, 0x00]];
+    core.send(3, spoil);
+    assert_eq!(core.glass(), (vec![], false));
+    core.send(4, GLASS);
+    core.send(5, PICTURE);
+    assert_eq!(core.glass(), (vec![], false));
+    core.send(6, spoil);
+    core.send(7, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true));
+    core.send(8, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true), "once a start");
+    core.send(9, GLASS);
+    core.send(10, spoil);
+    assert!(!core.glass().1, "right once, so the next picture judges");
+    core.send(11, &[&[RAMWR, 0x12, 0x34]]);
+    assert_eq!(core.glass(), (vec![(7, 1, 1)], true));
+}
+
+#[test]
+fn a_panel_with_no_list_is_checked_for_nothing() {
+    let mut core = ready();
+    core.send(1, PICTURE);
+    assert_eq!(core.native.glass_check(), None);
 }

@@ -8,11 +8,16 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
+#include "esp_timer.h"
+#include "glass_settings.h"
 
 // A clockwise detent pulls the knob's EC1_B contact on GPIO1 low, and a counter-clockwise one
-// its EC1_A contact on GPIO2.
+// its EC1_A contact on GPIO2. As that contact opens, the knob's lever swings back past its middle
+// and touches both contacts again for a few microseconds, so a detent counts only once the lines
+// have been still for SETTLE_US.
 constexpr int CW_PIN = 1;
 constexpr int CCW_PIN = 2;
+constexpr uint64_t SETTLE_US = 1000;
 
 constexpr int LCD_SCK = 11;
 constexpr int LCD_CS = 12;
@@ -41,6 +46,8 @@ constexpr int MAX_VALUE = 100;
 constexpr uint32_t WRITE_CMD = 0x02;
 constexpr uint32_t WRITE_COLOR = 0x32;
 
+const uint8_t GLASS[] = {GLASS_SETTINGS_BYTES};
+
 struct Mode {
   const char *name;
   uint32_t screen;
@@ -60,7 +67,7 @@ static TaskHandle_t loop_task;
 
 static portMUX_TYPE contact_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile int detents;
-static volatile uint32_t last_edge[2];
+static esp_timer_handle_t settle_timer;
 static volatile bool touch_pending;
 static int touch_fingers;
 
@@ -76,20 +83,27 @@ static void wake_from_isr()
   portYIELD_FROM_ISR(woken);
 }
 
-// One count per falling edge, and an edge within 5 ms of the last on that contact is bounce.
-static void IRAM_ATTR contact_edge(int k, int step)
+// Every edge on either contact starts the wait again.
+static void IRAM_ATTR contact_isr()
 {
-  uint32_t now = micros();
-  if (now - last_edge[k] < 5000) return;
-  last_edge[k] = now;
-  portENTER_CRITICAL_ISR(&contact_lock);
-  detents += step;
-  portEXIT_CRITICAL_ISR(&contact_lock);
-  wake_from_isr();
+  esp_timer_stop(settle_timer);
+  esp_timer_start_once(settle_timer, SETTLE_US);
 }
 
-static void IRAM_ATTR cw_isr() { contact_edge(0, 1); }
-static void IRAM_ATTR ccw_isr() { contact_edge(1, -1); }
+// The lines are still. A contact that went low since the last time is one detent.
+static void contacts_settled(void *)
+{
+  static bool was_low[2];
+  bool low[2] = {digitalRead(CW_PIN) == LOW, digitalRead(CCW_PIN) == LOW};
+  int step = (low[0] && !was_low[0]) - (low[1] && !was_low[1]);
+  was_low[0] = low[0];
+  was_low[1] = low[1];
+  if (step == 0) return;
+  portENTER_CRITICAL(&contact_lock);
+  detents += step;
+  portEXIT_CRITICAL(&contact_lock);
+  xTaskNotifyGive(loop_task);
+}
 
 static void IRAM_ATTR touch_isr()
 {
@@ -155,14 +169,16 @@ static void lcd_begin()
   digitalWrite(LCD_RST, HIGH);
   delay(120);
 
-  lcd_command(0x11, nullptr, 0);  // SLPOUT
-  delay(120);
   const uint8_t madctl = 0x00;
   lcd_command(0x36, &madctl, 1);  // MADCTL: rows top to bottom, columns left to right
   const uint8_t colmod = 0x55;
   lcd_command(0x3a, &colmod, 1);  // COLMOD: 16 bits a pixel
-  lcd_command(0x21, nullptr, 0);  // INVON: this glass shows true colours inverted
-  lcd_command(0x29, nullptr, 0);  // DISPON
+  // What this glass needs, which ends with the screen awake and on. Without it the real one
+  // shows stripes.
+  for (const uint8_t *p = GLASS; p < GLASS + sizeof(GLASS); p += p[1] + 3) {
+    lcd_command(p[0], p + 2, p[1]);
+    delay(p[p[1] + 2]);
+  }
 }
 
 static void touch_begin()
@@ -292,8 +308,12 @@ void setup()
 
   pinMode(CW_PIN, INPUT_PULLUP);
   pinMode(CCW_PIN, INPUT_PULLUP);
-  attachInterrupt(CW_PIN, cw_isr, FALLING);
-  attachInterrupt(CCW_PIN, ccw_isr, FALLING);
+  esp_timer_create_args_t settle = {};
+  settle.callback = contacts_settled;
+  settle.name = "knob";
+  ESP_ERROR_CHECK(esp_timer_create(&settle, &settle_timer));
+  attachInterrupt(CW_PIN, contact_isr, CHANGE);
+  attachInterrupt(CCW_PIN, contact_isr, CHANGE);
   Serial.println("dial ready");
 }
 

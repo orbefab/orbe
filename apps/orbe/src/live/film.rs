@@ -372,6 +372,7 @@ mod tests {
             height: 1,
             rgba: Arc::new([dot; 4]),
             light: 1.0,
+            wrong: false,
         };
         let mut film = Film {
             file: PathBuf::new(),

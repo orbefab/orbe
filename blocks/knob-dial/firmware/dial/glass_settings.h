@@ -1,0 +1,250 @@
+// The settings this round 1.8 inch glass needs from the sketch, for its ST77916 controller. With
+// others, or with none, the real screen shows stripes or a wrong picture. It is the glass maker's
+// list, in its order, and it ends with the colours right, the screen awake and the display on.
+// Reset the screen first, and set the pixel format (3Ah) and the direction (36h) in your sketch.
+//
+// Declare one of these outside any function.
+//
+// ESP-IDF's esp_lcd_st77916, as `init_cmds` of `st77916_vendor_config_t`:
+//   static const st77916_lcd_init_cmd_t settings[] = {GLASS_SETTINGS_ESP_LCD};
+//
+// Arduino_GFX, as the last two arguments of `Arduino_ST77916`. It sets the pixel format too:
+//   static const uint8_t settings[] = {GLASS_SETTINGS_ARDUINO_GFX};
+//
+// Your own code, as a command, a count, that many bytes and a wait in ms, one after another:
+//   static const uint8_t settings[] = {GLASS_SETTINGS_BYTES};
+//   for (const uint8_t *p = settings; p < settings + sizeof(settings); p += p[1] + 3) {
+//     send(p[0], p + 2, p[1]);
+//     delay(p[p[1] + 2]);
+//   }
+//
+// The values are `vendor_specific_init_new` of xiaozhi-esp32, in
+// main/boards/waveshare/esp32-s3-touch-lcd-1.85/esp32-s3-touch-lcd-1.85.cc at commit
+// ae51d13ab735ebd7f0e969808cc199721557c1f6, https://github.com/78/xiaozhi-esp32, written here in
+// another form. Its licence:
+//
+// MIT License
+//
+// Copyright (c) 2025 Shenzhen Xinzhi Future Technology Co., Ltd.
+// Copyright (c) 2025 Project Contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+#pragma once
+#include <stdint.h>
+
+// clang-format off
+#define GLASS_ROWS(ROW) \
+  ROW(0, 0xF0, 0x28) \
+  ROW(0, 0xF2, 0x28) \
+  ROW(0, 0x73, 0xF0) \
+  ROW(0, 0x7C, 0xD1) \
+  ROW(0, 0x83, 0xE0) \
+  ROW(0, 0x84, 0x61) \
+  ROW(0, 0xF2, 0x82) \
+  ROW(0, 0xF0, 0x00) \
+  ROW(0, 0xF0, 0x01) \
+  ROW(0, 0xF1, 0x01) \
+  ROW(0, 0xB0, 0x56) \
+  ROW(0, 0xB1, 0x4D) \
+  ROW(0, 0xB2, 0x24) \
+  ROW(0, 0xB4, 0x87) \
+  ROW(0, 0xB5, 0x44) \
+  ROW(0, 0xB6, 0x8B) \
+  ROW(0, 0xB7, 0x40) \
+  ROW(0, 0xB8, 0x86) \
+  ROW(0, 0xBA, 0x00) \
+  ROW(0, 0xBB, 0x08) \
+  ROW(0, 0xBC, 0x08) \
+  ROW(0, 0xBD, 0x00) \
+  ROW(0, 0xC0, 0x80) \
+  ROW(0, 0xC1, 0x10) \
+  ROW(0, 0xC2, 0x37) \
+  ROW(0, 0xC3, 0x80) \
+  ROW(0, 0xC4, 0x10) \
+  ROW(0, 0xC5, 0x37) \
+  ROW(0, 0xC6, 0xA9) \
+  ROW(0, 0xC7, 0x41) \
+  ROW(0, 0xC8, 0x01) \
+  ROW(0, 0xC9, 0xA9) \
+  ROW(0, 0xCA, 0x41) \
+  ROW(0, 0xCB, 0x01) \
+  ROW(0, 0xD0, 0x91) \
+  ROW(0, 0xD1, 0x68) \
+  ROW(0, 0xD2, 0x68) \
+  ROW(0, 0xF5, 0x00, 0xA5) \
+  ROW(0, 0xDD, 0x4F) \
+  ROW(0, 0xDE, 0x4F) \
+  ROW(0, 0xF1, 0x10) \
+  ROW(0, 0xF0, 0x00) \
+  ROW(0, 0xF0, 0x02) \
+  ROW(0, 0xE0, 0xF0, 0x0A, 0x10, 0x09, 0x09, 0x36, 0x35, 0x33, 0x4A, 0x29, 0x15, 0x15, 0x2E, 0x34) \
+  ROW(0, 0xE1, 0xF0, 0x0A, 0x0F, 0x08, 0x08, 0x05, 0x34, 0x33, 0x4A, 0x39, 0x15, 0x15, 0x2D, 0x33) \
+  ROW(0, 0xF0, 0x10) \
+  ROW(0, 0xF3, 0x10) \
+  ROW(0, 0xE0, 0x07) \
+  ROW(0, 0xE1, 0x00) \
+  ROW(0, 0xE2, 0x00) \
+  ROW(0, 0xE3, 0x00) \
+  ROW(0, 0xE4, 0xE0) \
+  ROW(0, 0xE5, 0x06) \
+  ROW(0, 0xE6, 0x21) \
+  ROW(0, 0xE7, 0x01) \
+  ROW(0, 0xE8, 0x05) \
+  ROW(0, 0xE9, 0x02) \
+  ROW(0, 0xEA, 0xDA) \
+  ROW(0, 0xEB, 0x00) \
+  ROW(0, 0xEC, 0x00) \
+  ROW(0, 0xED, 0x0F) \
+  ROW(0, 0xEE, 0x00) \
+  ROW(0, 0xEF, 0x00) \
+  ROW(0, 0xF8, 0x00) \
+  ROW(0, 0xF9, 0x00) \
+  ROW(0, 0xFA, 0x00) \
+  ROW(0, 0xFB, 0x00) \
+  ROW(0, 0xFC, 0x00) \
+  ROW(0, 0xFD, 0x00) \
+  ROW(0, 0xFE, 0x00) \
+  ROW(0, 0xFF, 0x00) \
+  ROW(0, 0x60, 0x40) \
+  ROW(0, 0x61, 0x04) \
+  ROW(0, 0x62, 0x00) \
+  ROW(0, 0x63, 0x42) \
+  ROW(0, 0x64, 0xD9) \
+  ROW(0, 0x65, 0x00) \
+  ROW(0, 0x66, 0x00) \
+  ROW(0, 0x67, 0x00) \
+  ROW(0, 0x68, 0x00) \
+  ROW(0, 0x69, 0x00) \
+  ROW(0, 0x6A, 0x00) \
+  ROW(0, 0x6B, 0x00) \
+  ROW(0, 0x70, 0x40) \
+  ROW(0, 0x71, 0x03) \
+  ROW(0, 0x72, 0x00) \
+  ROW(0, 0x73, 0x42) \
+  ROW(0, 0x74, 0xD8) \
+  ROW(0, 0x75, 0x00) \
+  ROW(0, 0x76, 0x00) \
+  ROW(0, 0x77, 0x00) \
+  ROW(0, 0x78, 0x00) \
+  ROW(0, 0x79, 0x00) \
+  ROW(0, 0x7A, 0x00) \
+  ROW(0, 0x7B, 0x00) \
+  ROW(0, 0x80, 0x48) \
+  ROW(0, 0x81, 0x00) \
+  ROW(0, 0x82, 0x06) \
+  ROW(0, 0x83, 0x02) \
+  ROW(0, 0x84, 0xD6) \
+  ROW(0, 0x85, 0x04) \
+  ROW(0, 0x86, 0x00) \
+  ROW(0, 0x87, 0x00) \
+  ROW(0, 0x88, 0x48) \
+  ROW(0, 0x89, 0x00) \
+  ROW(0, 0x8A, 0x08) \
+  ROW(0, 0x8B, 0x02) \
+  ROW(0, 0x8C, 0xD8) \
+  ROW(0, 0x8D, 0x04) \
+  ROW(0, 0x8E, 0x00) \
+  ROW(0, 0x8F, 0x00) \
+  ROW(0, 0x90, 0x48) \
+  ROW(0, 0x91, 0x00) \
+  ROW(0, 0x92, 0x0A) \
+  ROW(0, 0x93, 0x02) \
+  ROW(0, 0x94, 0xDA) \
+  ROW(0, 0x95, 0x04) \
+  ROW(0, 0x96, 0x00) \
+  ROW(0, 0x97, 0x00) \
+  ROW(0, 0x98, 0x48) \
+  ROW(0, 0x99, 0x00) \
+  ROW(0, 0x9A, 0x0C) \
+  ROW(0, 0x9B, 0x02) \
+  ROW(0, 0x9C, 0xDC) \
+  ROW(0, 0x9D, 0x04) \
+  ROW(0, 0x9E, 0x00) \
+  ROW(0, 0x9F, 0x00) \
+  ROW(0, 0xA0, 0x48) \
+  ROW(0, 0xA1, 0x00) \
+  ROW(0, 0xA2, 0x05) \
+  ROW(0, 0xA3, 0x02) \
+  ROW(0, 0xA4, 0xD5) \
+  ROW(0, 0xA5, 0x04) \
+  ROW(0, 0xA6, 0x00) \
+  ROW(0, 0xA7, 0x00) \
+  ROW(0, 0xA8, 0x48) \
+  ROW(0, 0xA9, 0x00) \
+  ROW(0, 0xAA, 0x07) \
+  ROW(0, 0xAB, 0x02) \
+  ROW(0, 0xAC, 0xD7) \
+  ROW(0, 0xAD, 0x04) \
+  ROW(0, 0xAE, 0x00) \
+  ROW(0, 0xAF, 0x00) \
+  ROW(0, 0xB0, 0x48) \
+  ROW(0, 0xB1, 0x00) \
+  ROW(0, 0xB2, 0x09) \
+  ROW(0, 0xB3, 0x02) \
+  ROW(0, 0xB4, 0xD9) \
+  ROW(0, 0xB5, 0x04) \
+  ROW(0, 0xB6, 0x00) \
+  ROW(0, 0xB7, 0x00) \
+  ROW(0, 0xB8, 0x48) \
+  ROW(0, 0xB9, 0x00) \
+  ROW(0, 0xBA, 0x0B) \
+  ROW(0, 0xBB, 0x02) \
+  ROW(0, 0xBC, 0xDB) \
+  ROW(0, 0xBD, 0x04) \
+  ROW(0, 0xBE, 0x00) \
+  ROW(0, 0xBF, 0x00) \
+  ROW(0, 0xC0, 0x10) \
+  ROW(0, 0xC1, 0x47) \
+  ROW(0, 0xC2, 0x56) \
+  ROW(0, 0xC3, 0x65) \
+  ROW(0, 0xC4, 0x74) \
+  ROW(0, 0xC5, 0x88) \
+  ROW(0, 0xC6, 0x99) \
+  ROW(0, 0xC7, 0x01) \
+  ROW(0, 0xC8, 0xBB) \
+  ROW(0, 0xC9, 0xAA) \
+  ROW(0, 0xD0, 0x10) \
+  ROW(0, 0xD1, 0x47) \
+  ROW(0, 0xD2, 0x56) \
+  ROW(0, 0xD3, 0x65) \
+  ROW(0, 0xD4, 0x74) \
+  ROW(0, 0xD5, 0x88) \
+  ROW(0, 0xD6, 0x99) \
+  ROW(0, 0xD7, 0x01) \
+  ROW(0, 0xD8, 0xBB) \
+  ROW(0, 0xD9, 0xAA) \
+  ROW(0, 0xF3, 0x01) \
+  ROW(0, 0xF0, 0x00) \
+  ROW(0, 0x21, 0x00) \
+  ROW(120, 0x11, 0x00) \
+  ROW(0, 0x29, 0x00)
+// clang-format on
+
+#define GLASS_COUNT(...) sizeof((const uint8_t[]){__VA_ARGS__})
+#define GLASS_ROW_ESP_LCD(wait, command, ...) \
+  {command, (const uint8_t[]){__VA_ARGS__}, GLASS_COUNT(__VA_ARGS__), wait},
+#define GLASS_ROW_ARDUINO_GFX(wait, command, ...) \
+  WRITE_C8_BYTES, command, GLASS_COUNT(__VA_ARGS__), __VA_ARGS__, DELAY, wait,
+#define GLASS_ROW_BYTES(wait, command, ...) \
+  command, GLASS_COUNT(__VA_ARGS__), __VA_ARGS__, wait,
+
+#define GLASS_SETTINGS_ESP_LCD GLASS_ROWS(GLASS_ROW_ESP_LCD)
+#define GLASS_SETTINGS_ARDUINO_GFX \
+  BEGIN_WRITE, WRITE_C8_D8, 0x3A, 0x55, GLASS_ROWS(GLASS_ROW_ARDUINO_GFX) END_WRITE
+#define GLASS_SETTINGS_BYTES GLASS_ROWS(GLASS_ROW_BYTES)

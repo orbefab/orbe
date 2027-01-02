@@ -9,11 +9,11 @@
 {
   "format": 14,
   "part": "st77916-round-lcd-360",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "Round TFT touch panel, 1.8 inch 360 x 360, ST77916, QSPI",
-  "summary": "1.8 inch round 360 x 360 TFT with an ST77916 on QSPI, 32-bit commands, and a 20-pin FPC. Big-endian RGB565; INVON shows true colours. LEDK high lights the backlight.",
+  "summary": "1.8 inch round 360 x 360 TFT with an ST77916 on QSPI, 32-bit commands, and a 20-pin FPC. Big-endian RGB565; INVON shows true colours. LEDK high lights the backlight. The glass needs the settings in glass_settings.h, beside this file.",
   "tags": ["display", "screen", "tft", "lcd", "round", "st77916", "qspi", "360x360", "1.8"],
-  "license": "MIT OR Apache-2.0",
+  "license": "(MIT OR Apache-2.0) AND MIT",
   "docs": {
     "ST77916 Specification V1.0": "https://dl.espressif.com/AE/esp-iot-solution/ST77916_SPEC_V1.0.pdf",
     "Guition JC3636K718 schematic V1.0, 2025-10-18": "https://github.com/Sandjab/Waveshare-ESP32/blob/dc53184688ee50c8c5374d287e83bcc9048b4096/devices/guition_knob/docs/schematics/JC3636K718.pdf",
@@ -51,10 +51,38 @@
     "ratings": {
       "supply_min": { "value": 2.65, "unit": "V", "source": { "datasheet": { "doc": "ST77916 Specification V1.0", "at": "section 7.2.2 (p. 31), VDD operating voltage 2.65 V minimum", "basis": "min" } }, "typical": { "value": 2.65, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
     },
+    // The registers this glass needs set, which the file gives a sketch: each command with its
+    // bytes, in the glass maker's order.
+    "glass_settings": {
+      "file": "glass_settings.h",
+      "list": [
+        "F0 28", "F2 28", "73 F0", "7C D1", "83 E0", "84 61", "F2 82", "F0 00", "F0 01", "F1 01",
+        "B0 56", "B1 4D", "B2 24", "B4 87", "B5 44", "B6 8B", "B7 40", "B8 86", "BA 00", "BB 08",
+        "BC 08", "BD 00", "C0 80", "C1 10", "C2 37", "C3 80", "C4 10", "C5 37", "C6 A9", "C7 41",
+        "C8 01", "C9 A9", "CA 41", "CB 01", "D0 91", "D1 68", "D2 68", "F5 00 A5", "DD 4F", "DE 4F",
+        "F1 10", "F0 00", "F0 02", "E0 F0 0A 10 09 09 36 35 33 4A 29 15 15 2E 34",
+        "E1 F0 0A 0F 08 08 05 34 33 4A 39 15 15 2D 33", "F0 10", "F3 10", "E0 07", "E1 00", "E2 00",
+        "E3 00", "E4 E0", "E5 06", "E6 21", "E7 01", "E8 05", "E9 02", "EA DA", "EB 00", "EC 00",
+        "ED 0F", "EE 00", "EF 00", "F8 00", "F9 00", "FA 00", "FB 00", "FC 00", "FD 00", "FE 00",
+        "FF 00", "60 40", "61 04", "62 00", "63 42", "64 D9", "65 00", "66 00", "67 00", "68 00",
+        "69 00", "6A 00", "6B 00", "70 40", "71 03", "72 00", "73 42", "74 D8", "75 00", "76 00",
+        "77 00", "78 00", "79 00", "7A 00", "7B 00", "80 48", "81 00", "82 06", "83 02", "84 D6",
+        "85 04", "86 00", "87 00", "88 48", "89 00", "8A 08", "8B 02", "8C D8", "8D 04", "8E 00",
+        "8F 00", "90 48", "91 00", "92 0A", "93 02", "94 DA", "95 04", "96 00", "97 00", "98 48",
+        "99 00", "9A 0C", "9B 02", "9C DC", "9D 04", "9E 00", "9F 00", "A0 48", "A1 00", "A2 05",
+        "A3 02", "A4 D5", "A5 04", "A6 00", "A7 00", "A8 48", "A9 00", "AA 07", "AB 02", "AC D7",
+        "AD 04", "AE 00", "AF 00", "B0 48", "B1 00", "B2 09", "B3 02", "B4 D9", "B5 04", "B6 00",
+        "B7 00", "B8 48", "B9 00", "BA 0B", "BB 02", "BC DB", "BD 04", "BE 00", "BF 00", "C0 10",
+        "C1 47", "C2 56", "C3 65", "C4 74", "C5 88", "C6 99", "C7 01", "C8 BB", "C9 AA", "D0 10",
+        "D1 47", "D2 56", "D3 65", "D4 74", "D5 88", "D6 99", "D7 01", "D8 BB", "D9 AA", "F3 01",
+        "F0 00", "21 00", "11 00", "29 00",
+      ],
+    },
   },
   "readings": { "screen": { "of": "screen" } },
   "view": { "screen": [{ "node": "glass", "by": "screen" }] },
   "not_simulated": [
+    { "what": "a picture without the glass's settings", "why": "The real glass shows stripes or a wrong picture unless a sketch sends glass_settings.h, and the simulated one draws a clean picture and warns." },
     { "what": "the touch lines", "pins": ["TP_INT", "TP_RST", "TP_SDA", "TP_SCL", "TP_VDD"], "why": "On the real panel these reach the touch controller on its FPC, and here they reach only the cst816s-qfn20 a board wires to them." },
     { "what": "the backlight LED", "pins": ["LEDA"], "why": "The real panel lights from current through LEDA to LEDK. This one reads LEDK as a level, lit while high, as a low-side switch's gate." },
     { "what": "the exact TE timing", "pins": ["TE"], "why": "Estimated: 60 pulses a second, each 1 ms high, whatever the frame rate registers say. The real pulse can be longer." },

@@ -117,6 +117,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.supply_low", Group::Margin),
     ("chip.input_level", Group::Margin),
     ("net.slow_edge", Group::Margin),
+    ("chip.glass_settings", Group::BuildProblem),
     ("chip.link_miswired", Group::BuildProblem),
     ("chip.link_unsupported", Group::OrbeLimit),
     ("chip.link_levels", Group::BuildProblem),
@@ -221,6 +222,7 @@ impl Subject {
             | "chip.supply_cycling"
             | "chip.protocol"
             | "chip.supply_low"
+            | "chip.glass_settings"
             | "chip.link_miswired"
             | "chip.halted"
             | "chip.watchdog"
@@ -1605,6 +1607,30 @@ pub enum Diagnostic {
         part: Ref,
         at: Time,
         work: LowSupplyWork,
+    },
+    /// A screen showed a picture while settings its glass needs were missing or different. A
+    /// screen's controller drives many glasses, and each glass needs its own power, gamma and row
+    /// timing. The simulated picture stays perfect. The real screen likely shows stripes or a wrong
+    /// picture.
+    ///
+    /// Refs are the part. `t_ps` is the first such picture of a start. orbe looks at the settings
+    /// each time a person sees a new picture: a pixel write that lands while the display is on,
+    /// awake and lit, or the display or its light turning on over the picture it holds. So a
+    /// picture nobody sees, with the backlight still off, and a setting sent before the next
+    /// picture count for nothing. A backlight dimmed by PWM is lit at any duty above 0, and one
+    /// whose pin is wired to nothing is lit. The run reports each start once, from power-on, from
+    /// the reset pin or from `SWRESET`, up to 4 starts. `start` counts the starts that showed a
+    /// picture, from 1. `settings` is how many registers the glass's list leaves set, `wrong` how
+    /// many of those hold another value or none was sent, and `list` the file that has the right
+    /// ones. Only a part that gives a list is checked, such as the `st77916`'s
+    /// [`glass_settings`](netlist.md#st77916).
+    ChipGlassSettings {
+        part: Ref,
+        at: Time,
+        start: u32,
+        wrong: usize,
+        settings: usize,
+        list: String,
     },
     /// A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` while
     /// powered, where the sheet does not guarantee which level it reads. It is a margin case:
@@ -3881,6 +3907,7 @@ impl Diagnostic {
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
             Diagnostic::ChipUnmodeledFeature { .. } => "chip.unmodeled_feature",
             Diagnostic::ChipSupplyLow { .. } => "chip.supply_low",
+            Diagnostic::ChipGlassSettings { .. } => "chip.glass_settings",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::NetSlowEdge(_) => "net.slow_edge",
             Diagnostic::NetUndriven(_) => "net.undriven",
@@ -3958,6 +3985,7 @@ impl Diagnostic {
             | Diagnostic::ChipProtocol { .. }
             | Diagnostic::ChipUnmodeledFeature { .. }
             | Diagnostic::ChipSupplyLow { .. }
+            | Diagnostic::ChipGlassSettings { .. }
             | Diagnostic::ChipInputLevel(_)
             | Diagnostic::NetSlowEdge(_)
             | Diagnostic::NetUndriven(_)
@@ -4039,6 +4067,7 @@ impl Diagnostic {
             | Diagnostic::ChipProtocol { at, .. }
             | Diagnostic::ChipUnmodeledFeature { at, .. }
             | Diagnostic::ChipSupplyLow { at, .. }
+            | Diagnostic::ChipGlassSettings { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -4142,6 +4171,7 @@ impl Diagnostic {
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipUnmodeledFeature { part, .. }
             | Diagnostic::ChipSupplyLow { part, .. }
+            | Diagnostic::ChipGlassSettings { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -4318,6 +4348,9 @@ impl Diagnostic {
             }
             Diagnostic::ChipSupplyLow { work, .. } => {
                 (Cow::Borrowed(work.name()), RatingMode::None)
+            }
+            Diagnostic::ChipGlassSettings { start, .. } => {
+                (Cow::Owned(format!("start {start}")), RatingMode::None)
             }
             Diagnostic::ChipInputLevel(level) => (Cow::Borrowed(level.reads()), RatingMode::None),
             Diagnostic::NetSlowEdge(edge) => (Cow::Borrowed(edge.rule.key()), RatingMode::None),
@@ -5242,6 +5275,31 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipGlassSettings {
+                part,
+                at,
+                start,
+                wrong,
+                settings,
+                list,
+            } => {
+                let again = match start {
+                    1 => String::new(),
+                    start => format!(" after start {start}"),
+                };
+                let what = if wrong == settings {
+                    format!("none of the {settings} settings its glass needs")
+                } else {
+                    format!(
+                        "{wrong} of the {settings} settings its glass needs missing or different"
+                    )
+                };
+                format!(
+                    "{} showed a picture{again} at {} with {what}, so the real screen will likely show stripes or a wrong picture. Send the list in {list}",
+                    namer(part),
+                    time(at.as_ps()),
+                )
+            }
             Diagnostic::ChipProtocol {
                 part,
                 at,
@@ -6093,6 +6151,18 @@ impl Diagnostic {
                 serde_json::json!({ "feature": feature })
             }
             Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
+            Diagnostic::ChipGlassSettings {
+                start,
+                wrong,
+                settings,
+                list,
+                ..
+            } => serde_json::json!({
+                "list": list,
+                "settings": settings,
+                "start": start,
+                "wrong": wrong,
+            }),
             Diagnostic::NetUndriven(undriven) => serde_json::json!({
                 "amps": undriven.amps,
                 "clock": undriven.clock,
@@ -6869,6 +6939,7 @@ pub fn json_detail(code: &str, json: &serde_json::Value) -> String {
         "chip.protocol" | "net.slow_edge" => str_at("rule"),
         "chip.unmodeled_feature" => str_at("feature"),
         "chip.supply_low" => str_at("work"),
+        "chip.glass_settings" => format!("start {}", data["start"]),
         "chip.crashed" => str_at("kind"),
         "chip.link_levels" => str_at("level"),
         "chip.input_level" => str_at("reads"),
@@ -7041,6 +7112,24 @@ mod tests {
                     part: part.clone(),
                     at: Time::from_ps(2),
                     work: LowSupplyWork::BusCycle,
+                },
+            ),
+            (
+                Diagnostic::ChipGlassSettings {
+                    part: part.clone(),
+                    at: Time::from_ps(1),
+                    start: 1,
+                    wrong: 168,
+                    settings: 168,
+                    list: "glass_settings.h".into(),
+                },
+                Diagnostic::ChipGlassSettings {
+                    part: part.clone(),
+                    at: Time::from_ps(2),
+                    start: 2,
+                    wrong: 168,
+                    settings: 168,
+                    list: "glass_settings.h".into(),
                 },
             ),
             (
@@ -7285,7 +7374,7 @@ mod tests {
             times: 1,
         };
         let crash_twice = Diagnostic::ChipCrashed {
-            part,
+            part: part.clone(),
             at: Time::from_ps(1),
             kind: Crash::Exception("LoadProhibited"),
             pc: Some(0x100),
@@ -7295,6 +7384,26 @@ mod tests {
         };
         assert_eq!(crash_once.key(), crash_twice.key());
         assert_json_matches(&crash_once);
+
+        // The same start of one glass keeps the same key so it is told once.
+        let glass_first = Diagnostic::ChipGlassSettings {
+            part: part.clone(),
+            at: Time::from_ps(1),
+            start: 1,
+            wrong: 168,
+            settings: 168,
+            list: "glass_settings.h".into(),
+        };
+        let glass_same_start = Diagnostic::ChipGlassSettings {
+            part,
+            at: Time::from_ps(2),
+            start: 1,
+            wrong: 87,
+            settings: 168,
+            list: "glass_settings.h".into(),
+        };
+        assert_eq!(glass_first.key(), glass_same_start.key());
+        assert_json_matches(&glass_first);
     }
 
     #[test]

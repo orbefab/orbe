@@ -320,6 +320,13 @@ impl Display<'_> {
         crate::display::panel(self.screen.shows(), self.screen.view())
     }
 
+    /// It shows a picture now while a setting its glass needs is missing or different, which
+    /// [`ChipGlassSettings`](crate::Diagnostic::ChipGlassSettings) checks. Never for a part that
+    /// gives no list of them.
+    pub fn glass_wrong(&self) -> bool {
+        (self.screen.glass_check()).is_some_and(|check| check.wrong_now)
+    }
+
     /// Its frame memory, as `traces/display-<part>.<format>` holds it.
     pub fn image(&self) -> Vec<u8> {
         crate::display::frame(self.screen.view()).to_vec()

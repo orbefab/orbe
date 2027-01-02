@@ -126,6 +126,11 @@ pub trait Device: State {
     fn shifted(&self) -> Option<Shifted> {
         None
     }
+    /// How the settings its glass needs stand, for a screen whose part gives their list. `None`
+    /// for any other device.
+    fn glass_check(&self) -> Option<GlassCheck<'_>> {
+        None
+    }
     /// Which of its samples the stop it waits at reads, bit `k` for sample `k`, so the host can
     /// tell when a conversion reads an input nothing drove. 0 by default.
     fn sampling(&self) -> u32 {
@@ -141,6 +146,28 @@ pub trait Device: State {
     }
     /// The room's combined infrared light changed to `on` at `at`. Never changes drives directly.
     fn ir_light(&mut self, _at: Time, _on: bool) {}
+}
+
+/// The settings a screen's glass needs against the ones the firmware sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlassCheck<'a> {
+    /// How many settings the glass needs.
+    pub settings: usize,
+    /// The starts that showed a picture with a setting missing or different, in time order.
+    pub starts: &'a [WrongStart],
+    /// The picture seen now came with a setting missing or different, and one still is.
+    pub wrong_now: bool,
+}
+
+/// A start of a screen that showed a picture with settings its glass does not take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WrongStart {
+    /// When the first such picture was seen.
+    pub at: Time,
+    /// Which start of the screen that showed a picture in this run, from 1.
+    pub start: u32,
+    /// How many settings were missing or different.
+    pub wrong: usize,
 }
 
 /// The bits a device's serial shift register took, whether from its pins or from a record,
