@@ -670,6 +670,32 @@ fn part_notes_and_block_readmes_stay_short() {
     );
 }
 
+#[test]
+fn relay_parts_carry_the_wall_power_note() {
+    const WHY: &str = "orbe checks low voltage only. Before wall power goes on the contacts, remove every board wire from them, and have someone qualified wire it.";
+    for id in ["relay-module-1ch", "relay-srd-05vdc-sl-c"] {
+        let relay = card(&parts_dir(), id).unwrap();
+        assert!(
+            relay
+                .not_simulated
+                .iter()
+                .any(|note| note.what == "wall power" && note.why == WHY),
+            "{id}: missing wall power note in {:?}",
+            relay.not_simulated
+        );
+        let text = fs::read_to_string(parts_dir().join(id).join("part.jsonc")).unwrap();
+        let part: serde_json::Value =
+            jsonc_parser::parse_to_serde_value(&text, &ParseOptions::default()).unwrap();
+        let notes = part["not_simulated"].as_array().unwrap();
+        assert!(
+            notes.iter().any(|note| {
+                note["what"] == "wall power" && note["why"] == WHY && note["look"] == true
+            }),
+            "{id}: wall power note is missing `look: true`"
+        );
+    }
+}
+
 /// Whether a card value object rests on the sheet's typical figure, `basis: "typical"`.
 fn basis_is_typical(limit: &jsonc_parser::JsonObject) -> bool {
     limit
