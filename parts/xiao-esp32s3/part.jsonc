@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "xiao-esp32s3",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Seeed Studio XIAO ESP32S3",
   "summary": "ESP32-S3 board, 8 MB PSRAM. SDA D4, SCL D5, SS D7, SCK D8, MISO D9, MOSI D10. Serial on socket usb, or D6/D7 with CDCOnBoot=cdc. LED GPIO21, lit while low.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "xiao", "seeed", "seeeduino", "seeed studio", "usb-c", "psram", "wifi", "small", "tiny"],
@@ -25,8 +25,8 @@
     { "seller": "Core Electronics", "url": "https://core-electronics.com.au/seeed-studio-xiao-esp32s3.html", "checked": "2026-12-26" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.4", "led-0603": "0.2.4", "pin-header-1x7": "0.1.1",
-    "resistor-0603": "0.2.0", "sgm6029c-wlcsp6": "0.1.1", "tactile-switch-skta": "0.1.0", "usb-c-socket": "0.1.0",
+    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.3", "esp32s3r8-qfn56": "0.1.5", "led-0603": "0.2.4", "pin-header-1x7": "0.1.1",
+    "resistor-0603": "0.2.1", "sgm6029c-wlcsp6": "0.1.1", "tactile-switch-skta": "0.1.0", "usb-c-socket": "0.1.0",
   },
   "params": { "app": {}, "partitions": {} },
   "ground": "mcu.GND",

@@ -7,7 +7,7 @@
 {
   "format": 14,
   "part": "hx711-module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "HX711 load cell amplifier",
   "summary": "24-bit amplifier for a 4-wire load cell, 10 or 80 Hz via `rate`. Drives E+ at 4.3 V (~3.2 V on 3.3 V), 2.6 to 5.5 V.",
   "tags": ["hx711", "load cell", "weight", "scale", "strain gauge", "adc", "amplifier", "module", "breakout"],
@@ -23,7 +23,7 @@
     "capacitor-0603": "0.2.0",
     "hx711": "0.1.0",
     "hx711-regulator": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "pins": {
     "GND": [7], "DT": [8], "SCK": [9], "VCC": [10],

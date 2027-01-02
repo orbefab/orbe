@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-water-alarm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Water alarm on a Nano",
   "summary": "Let the water rise in the Inputs card and the buzzer beeps until the sensor is dry again. A water level sensor feeds A0, and the Nano prints what it reads.",
   "board": "nano-board",

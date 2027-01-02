@@ -46,6 +46,7 @@ mod screen_kind;
 mod sensor_temperature;
 mod servo_on_a_weak_supply;
 mod shape;
+mod small_resistor_power;
 mod supply;
 mod surge;
 mod unpowered_board;

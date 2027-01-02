@@ -1,0 +1,19 @@
+// Resistance that belongs to another part (a battery's cells, a switch channel, a chip's supply
+// draw) or an SMD resistor whose package size is not published, not a rated discrete resistor of
+// its own. Unlisted and unrated because its heat belongs to the part it models or is unknown.
+{
+  "format": 14,
+  "part": "resistor-internal",
+  "version": "0.1.0",
+  "title": "Internal resistance (stand-in)",
+  "summary": "Unlisted unrated resistance for a resistance inside another part, with no package or power rating of its own.",
+  "tags": ["resistor", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {},
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": null },
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "resistance": { "unit": "ohm", "required": true, "example": 1, "min_exclusive": 0, "sets": "/resistance" },
+  },
+  "model": { "kind": "resistor", "ratings": { "power": null } },
+}
