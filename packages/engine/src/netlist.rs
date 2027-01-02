@@ -26,9 +26,9 @@ use crate::world::{Quantity, World};
 
 use crate::chip::Ne555;
 use crate::device::{
-    Bmp280, Cst816, Declared, DetentKnob, Dht22, Ds18b20, Events, HcSr04, Hd44780, Hd44780I2c,
-    LiveInputs, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Row, Sg90, SpiReplay, Ssd1306,
-    St7789, St77916, Ws2812,
+    Bmp280, Co5300, Cst816, Declared, DetentKnob, Dht22, Ds18b20, Events, HcSr04, Hd44780,
+    Hd44780I2c, LiveInputs, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Row, Sg90,
+    SpiReplay, Ssd1306, St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 
@@ -412,6 +412,7 @@ impl Model {
             | Chip::Ili9341(_)
             | Chip::Gc9a01(_)
             | Chip::St77916(_)
+            | Chip::Co5300(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
             | Chip::Hd44780I2c(_)
@@ -478,7 +479,9 @@ impl Model {
             Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => {
                 Some((&crate::device::tft::ROW, no_events, no_inputs))
             }
-            Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
+            Chip::St77916(_) | Chip::Co5300(_) => {
+                Some((&crate::device::qspi_panel::ROW, no_events, no_inputs))
+            }
             Chip::SdCard(card) => Some((&crate::device::sd_card::ROW, no_events, &card.inputs)),
             Chip::Ssd1306(_) | Chip::Sh1106(_) => {
                 Some((&crate::device::ssd1306::ROW, no_events, no_inputs))
@@ -519,6 +522,7 @@ impl Model {
             | Chip::Ili9341(_)
             | Chip::Gc9a01(_)
             | Chip::St77916(_)
+            | Chip::Co5300(_)
             | Chip::SdCard(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -583,6 +587,7 @@ impl Model {
             | Chip::Ili9341(_)
             | Chip::Gc9a01(_)
             | Chip::St77916(_)
+            | Chip::Co5300(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
             | Chip::Hd44780I2c(_)
@@ -793,6 +798,7 @@ pub enum Chip {
     /// A GC9A01A. The part has an `st7789`'s pins and fields, and the GC9A01 row.
     Gc9a01(Box<St7789>),
     St77916(Box<St77916>),
+    Co5300(Box<Co5300>),
     SdCard(Box<crate::device::SdCard>),
     Ssd1306(Box<Ssd1306>),
     /// An SH1106, which has an SSD1306's pins and fields.

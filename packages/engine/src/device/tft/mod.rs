@@ -15,6 +15,7 @@ use crate::active::{Chip, Core, Floor, InputLevels, SpiTarget, Takes, duty, spi}
 use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
 use crate::inputs::Pace;
 use crate::mna::Node;
+use crate::name::Ref;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
 use crate::netlist::Threshold;
@@ -385,39 +386,9 @@ fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<S
             inverted: false,
         }),
         Some(glass) => {
-            let mut fits = true;
-            let mut within = |field: &'static str, value: u16, min: u16, max: u16| {
-                if !(min..=max).contains(&value) {
-                    fits = false;
-                    out.push(Diagnostic::NetlistValue {
-                        part: part_ref.clone(),
-                        field: field.into(),
-                        value: f64::from(value),
-                        rule: ValueRule::Range(Bounds::Span {
-                            unit: "1",
-                            min: Some(f64::from(min)),
-                            max: Some(f64::from(max)),
-                        }),
-                    });
-                }
-            };
-            within("glass.x", glass.x, 0, table.width - 1);
-            within("glass.y", glass.y, 0, table.height - 1);
-            let x = glass.x.min(table.width - 1);
-            let y = glass.y.min(table.height - 1);
-            within("glass.width", glass.width, 1, table.width - x);
-            within("glass.height", glass.height, 1, table.height - y);
-            // The circle is about the glass centre. Unequal sides would place it at half the
-            // width on both axes.
-            if table.round && glass.width != glass.height {
-                fits = false;
-                out.push(Diagnostic::NetlistValue {
-                    part: part_ref.clone(),
-                    field: "glass.height".into(),
-                    value: f64::from(glass.height),
-                    rule: ValueRule::Square,
-                });
-            }
+            let area = [glass.x, glass.y, glass.width, glass.height];
+            let memory = (table.width, table.height);
+            let fits = glass_fits(part_ref, area, memory, table.round, out);
             fits.then_some(GlassWindow {
                 x: glass.x,
                 y: glass.y,
@@ -456,4 +427,45 @@ fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<S
         glass: glass?,
         ratings: ratings?,
     })
+}
+
+/// Whether a glass that shows `width` columns from `x` and `height` rows from `y` lies inside a
+/// frame memory of `memory` columns and rows. Adds a finding for each field that breaks it.
+pub(super) fn glass_fits(
+    part_ref: &Ref,
+    [x, y, width, height]: [u16; 4],
+    memory: (u16, u16),
+    round: bool,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let before = out.len();
+    let mut within = |field: &'static str, value: u16, min: u16, max: u16| {
+        if !(min..=max).contains(&value) {
+            out.push(Diagnostic::NetlistValue {
+                part: part_ref.clone(),
+                field: field.into(),
+                value: f64::from(value),
+                rule: ValueRule::Range(Bounds::Span {
+                    unit: "1",
+                    min: Some(f64::from(min)),
+                    max: Some(f64::from(max)),
+                }),
+            });
+        }
+    };
+    within("glass.x", x, 0, memory.0 - 1);
+    within("glass.y", y, 0, memory.1 - 1);
+    within("glass.width", width, 1, memory.0 - x.min(memory.0 - 1));
+    within("glass.height", height, 1, memory.1 - y.min(memory.1 - 1));
+    // The circle is about the glass centre. Unequal sides would place it at half the width on
+    // both axes.
+    if round && width != height {
+        out.push(Diagnostic::NetlistValue {
+            part: part_ref.clone(),
+            field: "glass.height".into(),
+            value: f64::from(height),
+            rule: ValueRule::Square,
+        });
+    }
+    out.len() == before
 }

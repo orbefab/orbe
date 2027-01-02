@@ -18,6 +18,8 @@
 //!   milestone is the finished round devices.
 //! - `axp2101`, the power chip of the same board, in `UNLAUNCHED_KINDS` in `model.rs`. Its
 //!   milestone is the finished round devices.
+//! - `co5300`, the screen controller of the same board, in `UNLAUNCHED_KINDS` in `model.rs`. Its
+//!   milestone is the finished round devices.
 //! - `gear_ratio` of a `dc_motor`, in `UNLAUNCHED_KEYS` in `model.rs`. Milestone "Release 4.
 //!   Motors and battery power".
 //! - `flash_size` of an `esp32s3`, in `UNLAUNCHED_KEYS` in `model.rs`. Its milestone is the

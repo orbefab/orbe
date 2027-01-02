@@ -28,8 +28,8 @@ pub(crate) mod spi_pins;
 
 use crate::device::{
     ahct125, axp2101, bmp280, cst816, cst9217, dht22, ds18b20, ds3231, hc_sr04, hc595, hd44780,
-    hd44780_i2c, hx711, max7219, mpu6050, neo6m, pulses_replay, qmi8658, sg90, spi_replay, ssd1306,
-    st77916, tft, ws2812,
+    hd44780_i2c, hx711, max7219, mpu6050, neo6m, pulses_replay, qmi8658, qspi_panel, sg90,
+    spi_replay, ssd1306, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use looks::Looks;
@@ -1041,7 +1041,12 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::St7789(panel) => tft::chip::<tft::model::St7789v>(part, panel),
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
-        Active::St77916(panel) => st77916::chip(part, panel, netlist),
+        Active::St77916(panel) => {
+            qspi_panel::chip::<qspi_panel::model::st77916::St77916, _>(part, panel, netlist)
+        }
+        Active::Co5300(panel) => {
+            qspi_panel::chip::<qspi_panel::model::co5300::Co5300, _>(part, panel, netlist)
+        }
         Active::SdCard(card) => {
             crate::device::sd_card::chip(part, card, crate::device::sd_card::On::Records)
         }
@@ -2444,7 +2449,7 @@ impl Actives {
                         });
                     }
                     if let Some(check) = dev.glass_check() {
-                        let list = st77916::glass_list(&circuit.netlist, chip.part);
+                        let list = qspi_panel::glass_list(&circuit.netlist, chip.part);
                         for start in check.starts {
                             found.push(Diagnostic::ChipGlassSettings {
                                 part: part(),

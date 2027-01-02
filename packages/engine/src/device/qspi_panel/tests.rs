@@ -4,9 +4,10 @@ use orbe_model::{
 };
 
 use super::Port;
+use super::model::st77916::St77916;
 use super::model::{
-    CASET, COLMOD, DISPOFF, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN,
-    SLPOUT, SWRESET, St77916, TEOFF, TEON, TESLWR, WATCH_RST, WIDTH, place,
+    CASET, COLMOD, Chip, DISPOFF, DISPON, MADCTL, MV, MX, MY, OUTPUTS, QspiPanel, RAMWR, RAMWRC,
+    RASET, SLPIN, SLPOUT, SWRESET, TEOFF, TEON, TESLWR, WATCH_RST, Window, place,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
@@ -14,8 +15,10 @@ use crate::diagnostic::{Feature, ProtocolRule};
 use crate::link::{Answers, LinkRow, Record, RecordKind, SpiNets};
 use crate::netlist::NetId;
 
+mod co5300;
+
 const OPCODE_PIXELS: u32 = 0x32;
-const ROW_BYTES: usize = WIDTH as usize * 2;
+const ROW_BYTES: usize = 360 * 2;
 
 /// The levels of RST, CS and BLK: out of reset with CS high, out of reset with CS low, in reset,
 /// and out of reset with the backlight dark.
@@ -26,25 +29,39 @@ const DARK: &[bool] = &[true, true, false];
 
 /// The panel behind its SPI engine and its PWM pin, with every data lane on one net, and the
 /// bytes of each pixel write it closed so far.
-struct Core {
-    native: Native<St77916, Port>,
+struct Harness<C: Chip> {
+    native: Native<QspiPanel<C>, Port>,
     closed: Vec<u64>,
 }
 
-fn panel(native: &Native<St77916, Port>) -> Panel {
+type Core = Harness<St77916>;
+
+fn panel<C: Chip>(native: &Native<QspiPanel<C>, Port>) -> Panel {
     let View::Screen { panel, .. } = native.view() else {
         panic!("a panel shows a screen");
     };
     panel
 }
 
-impl Core {
-    fn new() -> Core {
-        Core::with_glass(&[])
+impl<C: Chip> Harness<C> {
+    fn new() -> Harness<C> {
+        Harness::with_glass(&[])
     }
 
     /// The panel with the settings `list` for its glass.
-    fn with_glass(list: &[&[u8]]) -> Core {
+    fn with_glass(list: &[&[u8]]) -> Harness<C> {
+        let (width, height) = (C::TABLE.width, C::TABLE.height);
+        let whole = Window {
+            x0: 0,
+            y0: 0,
+            x1: width - 1,
+            y1: height - 1,
+        };
+        Harness::with_window(list, whole)
+    }
+
+    /// And on a glass that shows `window` of its frame memory.
+    fn with_window(list: &[&[u8]], window: Window) -> Harness<C> {
         let list: Vec<Vec<u8>> = list.iter().map(|entry| entry.to_vec()).collect();
         let bus = spi::Bus {
             data: lanes(),
@@ -52,9 +69,12 @@ impl Core {
             miso: true,
             clocked: None,
         };
-        Core {
+        Harness {
             native: Native::new(
-                St77916::new(&Fields::NONE).unwrap().with_glass(&list),
+                QspiPanel::new(&Fields::NONE)
+                    .unwrap()
+                    .with_glass(&list)
+                    .with_window(window),
                 (spi::Engine::new(bus), duty::Pin),
                 OUTPUTS,
             ),
@@ -221,7 +241,7 @@ fn a_copy_after_a_write_over_three_bands_copies_three_bands() {
     assert_eq!(pixel(frame, 0, 20), [0xab, 0xab]);
 }
 
-fn generation(native: &Native<St77916, Port>) -> Option<u64> {
+fn generation<C: Chip>(native: &Native<QspiPanel<C>, Port>) -> Option<u64> {
     let View::Screen { generation, .. } = native.view() else {
         panic!("a panel shows a screen");
     };
@@ -408,11 +428,11 @@ fn a_command_word_on_more_than_one_lane_breaks_command() {
 
 #[test]
 fn madctl_mirrors_then_exchanges() {
-    assert_eq!(place(0, (3, 7)), (3, 7));
-    assert_eq!(place(MX, (3, 7)), (356, 7));
-    assert_eq!(place(MY, (3, 7)), (3, 352));
-    assert_eq!(place(MV, (3, 7)), (7, 3));
-    assert_eq!(place(MX | MV, (3, 7)), (7, 356));
+    assert_eq!(place::<St77916>(0, (3, 7)), (3, 7));
+    assert_eq!(place::<St77916>(MX, (3, 7)), (356, 7));
+    assert_eq!(place::<St77916>(MY, (3, 7)), (3, 352));
+    assert_eq!(place::<St77916>(MV, (3, 7)), (7, 3));
+    assert_eq!(place::<St77916>(MX | MV, (3, 7)), (7, 356));
 }
 
 /// `opcode` and `command` with `data` on `data_lanes`, the command's 24 bits on four lanes for

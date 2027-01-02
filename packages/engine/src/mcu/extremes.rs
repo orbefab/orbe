@@ -270,6 +270,7 @@ fn most_drawn(chip: &ChipModel) -> Option<f64> {
         | ChipModel::Ili9341(_)
         | ChipModel::Gc9a01(_)
         | ChipModel::St77916(_)
+        | ChipModel::Co5300(_)
         | ChipModel::SdCard(_)
         | ChipModel::Hd44780(_)
         | ChipModel::Cst816(_)

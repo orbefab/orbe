@@ -11,9 +11,9 @@
 //! A row is one pixel write the panel closed: its window as the column and row commands set
 //! it, both ends included, the bytes it took, and the first 16 hex digits of their SHA-256. A
 //! frame memory file holds the panel's memory in its format: an `rgb565` file each pixel's two
-//! bytes in the order the panel took them, rows top to bottom, each row left to right, and a
-//! `mono-pages` file one bit a pixel in pages of 8 rows. The PNG is the glass, as [`glass`]
-//! draws it.
+//! bytes in the order the panel took them, an `rgb888` file its red, green and blue, a byte
+//! each, both rows top to bottom, each row left to right, and a `mono-pages` file one bit a pixel
+//! in pages of 8 rows. The PNG is the glass, as [`glass`] draws it.
 
 use std::fmt::Write;
 
@@ -142,7 +142,8 @@ pub fn backlight_pin(kind: &str) -> Option<&'static str> {
 }
 
 /// How much of its full light the glass of `panel` gives, from 0, dark, to 1, full. A kind
-/// with no [`backlight_pin`] gives 1, because its [`glass`] already shows its light.
+/// with no [`backlight_pin`] gives 1, because its [`glass`] already shows its light. A `co5300`
+/// gives the ratio its sheet has for its brightness, 0 at 0 and 256/256 at FFh (V0.01, 7.5.38).
 ///
 /// A panel lit through its backlight pin gives the share of each PWM period the pin is high:
 /// the duty of the last `Duty` record the pin took, so 0 of 4096 steps is dark and 4096 of 4096
@@ -152,6 +153,13 @@ pub fn backlight_pin(kind: &str) -> Option<&'static str> {
 /// pin reads the pin's net, as a pin tied to the supply is.
 /// High lights the glass, as a low-side N-channel switch on the backlight's return does.
 pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
+    if let Some(dbv) = panel.settings.get("dbv") {
+        return if dbv == 0 {
+            0.0
+        } else {
+            f64::from(dbv + 1) / 256.0
+        };
+    }
     if backlight_pin(panel.kind).is_none() {
         return 1.0;
     }
@@ -167,6 +175,7 @@ pub fn has_glass(kind: &str) -> bool {
     matches!(
         kind,
         "st77916"
+            | "co5300"
             | "st7789"
             | "ili9341"
             | "gc9a01"
@@ -180,14 +189,15 @@ pub fn has_glass(kind: &str) -> bool {
 
 /// What the glass of a display part shows of `frame` under `panel`: `panel.width` by
 /// `panel.height` pixels of red, green, blue and alpha, a byte each, rows top to bottom and each
-/// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass),
+/// row left to right. Each kind draws its own:
+/// [`qspi_panel::glass`](crate::device::qspi_panel::glass) for an `st77916` and a `co5300`,
 /// [`tft::glass`](crate::device::tft::glass), and
 /// [`ssd1306::glass`](crate::device::ssd1306::glass) for an `ssd1306` and an `sh1106`.
 ///
 /// Panics on a kind with no glass, or a frame that is not its kind's size.
 pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     match panel.kind {
-        "st77916" => crate::device::st77916::glass(panel.flags, frame),
+        "st77916" | "co5300" => crate::device::qspi_panel::glass(panel, frame),
         "st7789" | "ili9341" | "gc9a01" => crate::device::tft::glass(panel, frame),
         "ssd1306" | "sh1106" => crate::device::ssd1306::glass(panel, frame),
         "hd44780_i2c" | "hd44780" => crate::device::hd44780::glass(panel, frame),
@@ -199,17 +209,7 @@ pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
 /// Red, green, blue and alpha, a byte each.
 const RGBA: usize = 4;
 
-/// RGB565 to 8 bits a channel by bit replication: a channel's top bits repeat below it. 0 stays
-/// 0, full scale reaches 255, and every value lands within one of `value * 255 / full scale`,
-/// with no table and no division.
-pub fn widen(pixel: u16) -> [u8; 3] {
-    let [red, green, blue] = [pixel >> 11, pixel >> 5 & 0x3f, pixel & 0x1f].map(|c| c as u8);
-    [
-        red << 3 | red >> 2,
-        green << 2 | green >> 4,
-        blue << 3 | blue >> 2,
-    ]
-}
+pub use orbe_model::widen;
 
 /// Whether a glass pixel of a `kind` panel reads lit: opaque, with its brightest channel at
 /// least half scale. A character LCD's backlit glass is blue at that brightness everywhere, so

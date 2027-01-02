@@ -553,9 +553,9 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04, Hd44780,
-        Hd44780I2c, Hx711, IrReceiver, IrRemote, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658,
-        QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916, Ws2812,
+        Axp2101, Bmp280, Co5300, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04,
+        Hd44780, Hd44780I2c, Hx711, IrReceiver, IrRemote, Max7219, Mpu6050, Neo6m, PulsesReplay,
+        Qmi8658, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916, Ws2812,
     };
 
     match chip {
@@ -564,6 +564,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::SpiReplay(_) => &SpiReplay::PINS,
         Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &St7789::PINS,
         Chip::St77916(_) => &St77916::PINS,
+        Chip::Co5300(_) => &Co5300::PINS,
         Chip::SdCard(_) => &crate::device::SdCard::PINS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
@@ -604,6 +605,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::SpiReplay(part) => &part.pins,
         Chip::St7789(part) | Chip::Ili9341(part) | Chip::Gc9a01(part) => &part.pins,
         Chip::St77916(part) => &part.pins,
+        Chip::Co5300(part) => &part.pins,
         Chip::SdCard(part) => &part.pins,
         Chip::Ssd1306(part) | Chip::Sh1106(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
@@ -749,8 +751,11 @@ define_kinds! {
             crate::device::tft::WireSt7789, crate::device::tft::resolve_gc9a01,
             &crate::device::St7789::PINS;
         St77916, "st77916",
-            crate::device::st77916::WireSt77916, crate::device::st77916::resolve_st77916,
+            crate::device::qspi_panel::WireSt77916, crate::device::qspi_panel::resolve_st77916,
             &crate::device::St77916::PINS;
+        Co5300, "co5300",
+            crate::device::qspi_panel::WireCo5300, crate::device::qspi_panel::resolve_co5300,
+            &crate::device::Co5300::PINS;
         SdCard, "sd_card",
             crate::device::sd_card::WireSdCard, crate::device::sd_card::resolve_sd_card,
             &crate::device::SdCard::PINS;

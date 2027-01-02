@@ -1,14 +1,19 @@
-//! The `st77916` panel controller part. [`model`] is the device: the command decoder, the
-//! registers and the frame memory. This file is its netlist struct, its JSON wire type, its row
-//! in the device table, and the electrical side: it reads `RST`, `CS` and `BLK` through watches and
-//! drives `TE`.
+//! The round panel controllers on a QSPI bus, `st77916` and `co5300`. [`model`] is the device both
+//! share: the command decoder, the registers and the frame memory, with a [`model::Chip`] per
+//! controller. [`glass`] draws what the panel shows. This file is each part's netlist struct, its
+//! JSON wire type, its row in the device table, and the electrical side: it reads `RST`, `CS` and,
+//! on an `st77916`, `BLK` through watches and drives `TE`.
 //! The host's SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the
 //! `Duty` records on `BLK`.
+
+use std::marker::PhantomData;
 
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
 use orbe_model::{Device, Fields};
+
+use super::tft::glass_fits;
 
 use crate::active::native::Native;
 use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes, duty, spi};
@@ -31,7 +36,7 @@ pub(crate) mod model;
 mod tests;
 
 pub use glass::glass;
-pub use model::{HEIGHT, WIDTH};
+use model::{Chip as Sheet, QspiPanel as Panel, Window};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -40,7 +45,13 @@ const SCLK: usize = 3;
 const D0: usize = 4;
 const RST: usize = 8;
 const TE: usize = 9;
+/// On an `st77916` alone.
 const BLK: usize = 10;
+
+/// The pins, of which a `co5300` has the first 10.
+const PINS: [&str; 11] = [
+    "VCC", "GND", "CS", "SCLK", "D0", "D1", "D2", "D3", "RST", "TE", "BLK",
+];
 
 /// The pin pairs the chip joins at DC, for `net.floating`: TE to `VCC` and to `GND`.
 pub(crate) const DC_PATHS: [(usize, usize); 2] = [(TE, VCC), (TE, GND)];
@@ -48,10 +59,14 @@ pub(crate) const DC_PATHS: [(usize, usize); 2] = [(TE, VCC), (TE, GND)];
 /// No events. A panel takes its commands from the bus.
 pub(crate) const ROW: crate::device::Row = crate::device::Row::new(&[]);
 
-/// The host engines of its SPI bus and of its `BLK` pin.
+/// The host engines of its SPI bus and of its `BLK` pin, where it has one.
 pub(crate) type Port = (spi::Engine, duty::Pin);
 
-pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
+pub(crate) fn chip<C: Sheet, const N: usize>(
+    part: PartId,
+    panel: &QspiPanel<N>,
+    netlist: &Netlist,
+) -> Chip {
     let pins = panel.pins;
     let stage = |drop: &Value, resistance: &Value| Stage {
         drop: drop.si.get(),
@@ -88,8 +103,10 @@ pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
     };
     // Only the check of a glass's settings reads the light. A backlight pin wired to nothing counts
     // as lit.
-    let wired = (netlist.parts())
-        .any(|(other, own)| other != part && own.model.pins().contains(&pins[BLK]));
+    let blk = pins.get(BLK).copied();
+    let wired = blk.is_some_and(|net| {
+        (netlist.parts()).any(|(other, own)| other != part && own.model.pins().contains(&net))
+    });
     let light = if panel.glass_settings.is_some() && wired {
         Watch {
             guaranteed: None,
@@ -101,7 +118,21 @@ pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
             offset: -1.0,
         })
     };
-    let mut device = model::St77916::new(&Fields::NONE).expect("an st77916 takes no params");
+    let mut device = Panel::<C>::new(&Fields::NONE).expect("a QSPI panel takes no params");
+    if let Some(GlassArea {
+        x,
+        y,
+        width,
+        height,
+    }) = panel.glass
+    {
+        device = device.with_window(Window {
+            x0: x,
+            y0: y,
+            x1: x + width - 1,
+            y1: y + height - 1,
+        });
+    }
     if let Some(glass) = &panel.glass_settings {
         device = device.with_glass(&glass.list);
     }
@@ -109,7 +140,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
         part: Some(part),
         outputs: vec![output],
         watches: vec![watch(RST), watch(CS), light],
-        signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
+        signals: vec![(PINS[RST], model::WATCH_RST)],
         samples: Vec::new(),
         usarts: &[],
         twi: false,
@@ -127,8 +158,8 @@ pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
                 edges: false,
             }),
             i2c: None,
-            duty: Some(pins[BLK]),
-            duty_pin: Some(BLK),
+            duty: blk,
+            duty_pin: blk.map(|_| BLK),
             pulses: None,
             pulses_pin: None,
             levels: Some(InputLevels {
@@ -147,7 +178,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916, netlist: &Netlist) -> Chip {
     }
 }
 
-fn port(pins: &[NetId; 11]) -> Port {
+fn port(pins: &[NetId]) -> Port {
     let bus = spi::Bus {
         data: [D0, D0 + 1, D0 + 2, D0 + 3].map(|k| pins[k]),
         reset: Some(model::WATCH_RST),
@@ -158,9 +189,9 @@ fn port(pins: &[NetId; 11]) -> Port {
 }
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
-pub(crate) fn input_bands(dev: &St77916) -> Vec<crate::inputs::Band> {
+pub(crate) fn input_bands<const N: usize>(dev: &QspiPanel<N>) -> Vec<crate::inputs::Band> {
     crate::inputs::Band::of(
-        [CS, RST].map(|pin| (St77916::PINS[pin], dev.pins[pin])),
+        [CS, RST].map(|pin| (PINS[pin], dev.pins[pin])),
         dev.pins[VCC],
         dev.pins[GND],
         &dev.input_threshold,
@@ -169,17 +200,17 @@ pub(crate) fn input_bands(dev: &St77916) -> Vec<crate::inputs::Band> {
 }
 
 /// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.
-pub(crate) fn pin_ratings(panel: &St77916) -> Option<PinRatings> {
+pub(crate) fn pin_ratings<const N: usize>(panel: &QspiPanel<N>) -> Option<PinRatings> {
     let min = panel.ratings.as_ref()?.supply_min.as_ref()?.si.get();
     Some(PinRatings {
         outputs: Vec::new(),
         pin_current: None,
         supply_current: None,
-        vcc: (St77916::PINS[VCC], panel.pins[VCC]),
-        gnd: (St77916::PINS[GND], panel.pins[GND]),
+        vcc: (PINS[VCC], panel.pins[VCC]),
+        gnd: (PINS[GND], panel.pins[GND]),
         windows: Vec::new(),
         supply_mins: vec![SupplyMin {
-            pin: St77916::PINS[VCC],
+            pin: PINS[VCC],
             net: panel.pins[VCC],
             gnd: panel.pins[GND],
             min,
@@ -189,17 +220,34 @@ pub(crate) fn pin_ratings(panel: &St77916) -> Option<PinRatings> {
     })
 }
 
-/// A 360 by 360 QSPI panel controller, an active chip with no clock of its own. It takes the
-/// `Spi` records on its `CS` and `SCLK` nets and the `Duty` records on `BLK`. It reads `RST`,
-/// `CS` and, for `glass_settings`, `BLK` through `input_threshold`, fractions of its supply, and
+/// A QSPI panel controller, an active chip with no clock of its own. It takes the `Spi` records on
+/// its `CS` and `SCLK` nets and, on an `st77916`, the `Duty` records on `BLK`. It reads `RST`, `CS`
+/// and, for `glass_settings`, `BLK` through `input_threshold`, fractions of its supply, and
 /// drives `TE` through `output` from `VCC` and into `GND`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct St77916 {
-    pub pins: [NetId; 11],
+pub struct QspiPanel<const N: usize> {
+    pub pins: [NetId; N],
     pub output: OutputStage,
     pub input_threshold: Threshold,
-    pub ratings: Option<St77916Ratings>,
+    pub ratings: Option<QspiPanelRatings>,
+    /// What its glass shows of the frame memory. All of it when `None`.
+    pub glass: Option<GlassArea>,
     pub glass_settings: Option<GlassSettings>,
+}
+
+/// A 360 by 360 controller whose glass a backlight on `BLK` lights.
+pub type St77916 = QspiPanel<11>;
+/// A 480 by 480 controller whose glass makes its own light.
+pub type Co5300 = QspiPanel<10>;
+
+/// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of a frame memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlassArea {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
 }
 
 /// The settings a panel's glass needs from its firmware.
@@ -215,24 +263,27 @@ pub struct GlassSettings {
 pub(crate) fn glass_list(netlist: &Netlist, part: Option<PartId>) -> &str {
     let part = part.expect("a panel is a part");
     match &netlist.part(part).model {
-        crate::netlist::Model::Chip(crate::netlist::Chip::St77916(panel)) => {
-            (panel.glass_settings.as_ref()).map_or("", |glass| &glass.file)
-        }
-        _ => unreachable!("only an st77916 checks its glass's settings"),
+        crate::netlist::Model::Chip(crate::netlist::Chip::St77916(panel)) => &panel.glass_settings,
+        crate::netlist::Model::Chip(crate::netlist::Chip::Co5300(panel)) => &panel.glass_settings,
+        _ => unreachable!("only a QSPI panel checks its glass's settings"),
     }
+    .as_ref()
+    .map_or("", |glass| &glass.file)
 }
 
-/// An ST77916's ratings.
+/// A QSPI panel's ratings.
 #[derive(Clone, Debug, PartialEq)]
-pub struct St77916Ratings {
+pub struct QspiPanelRatings {
     /// Volt. The least operating `VCC` may sit above `GND`.
     pub supply_min: Option<Value>,
 }
 
 impl St77916 {
-    pub const PINS: [&'static str; 11] = [
-        "VCC", "GND", "CS", "SCLK", "D0", "D1", "D2", "D3", "RST", "TE", "BLK",
-    ];
+    pub const PINS: [&'static str; 11] = PINS;
+}
+
+impl Co5300 {
+    pub const PINS: [&'static str; 10] = *PINS.first_chunk().expect("the first ten");
 }
 
 #[derive(Deserialize)]
@@ -245,19 +296,44 @@ pub(crate) struct WireSt77916 {
     #[serde(default)]
     ratings: Option<WireRatings>,
     #[serde(default)]
-    glass_settings: Option<WireGlassSettings>,
+    glass_settings: Option<WireGlassSettings<model::st77916::St77916>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WireGlassSettings {
+pub(crate) struct WireCo5300 {
+    pub(crate) name: String,
+    pins: PinMap,
+    output: WireOutputStage,
+    input_threshold: WireThreshold,
+    #[serde(default)]
+    ratings: Option<WireRatings>,
+    #[serde(default)]
+    glass: Option<GlassArea>,
+    #[serde(default)]
+    glass_settings: Option<WireGlassSettings<model::co5300::Co5300>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound = "")]
+struct WireGlassSettings<C: Sheet> {
     file: String,
-    #[serde(deserialize_with = "glass_commands")]
+    #[serde(deserialize_with = "glass_commands::<_, C>")]
     list: Vec<Vec<u8>>,
+    #[serde(skip)]
+    chip: PhantomData<C>,
+}
+
+impl<C: Sheet> From<WireGlassSettings<C>> for GlassSettings {
+    fn from(WireGlassSettings { file, list, .. }: WireGlassSettings<C>) -> GlassSettings {
+        GlassSettings { file, list }
+    }
 }
 
 /// Each command as hex bytes apart by spaces, such as `"F0 28"`.
-fn glass_commands<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<u8>>, D::Error> {
+fn glass_commands<'de, D: Deserializer<'de>, C: Sheet>(
+    deserializer: D,
+) -> Result<Vec<Vec<u8>>, D::Error> {
     let bytes = |entry: &String| -> Option<Vec<u8>> {
         let hex = |word: &str| (word.len() == 2).then(|| u8::from_str_radix(word, 16).ok())?;
         let bytes: Vec<u8> = entry.split(' ').map(hex).collect::<Option<_>>()?;
@@ -274,7 +350,7 @@ fn glass_commands<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<
             })
         })
         .collect::<Result<_, _>>()?;
-    match model::setting_bytes(&list) {
+    match model::setting_bytes::<C>(&list) {
         0 => Err(D::Error::custom(
             "the list sets no register on an open page",
         )),
@@ -293,33 +369,62 @@ struct WireRatings {
     supply_min: Option<WireValue>,
 }
 
-pub(crate) fn resolve_st77916(ctx: ParseCtx<'_>, wire: WireSt77916) -> Option<St77916> {
+pub(crate) fn resolve_st77916(mut ctx: ParseCtx<'_>, wire: WireSt77916) -> Option<St77916> {
+    let pins = resolve_pins(ctx.name, St77916::PINS, &wire.pins.0, ctx.nets, ctx.out);
+    let sides = resolve_sides(&mut ctx, wire.output, wire.input_threshold, wire.ratings);
+    let (output, input_threshold, ratings) = sides?;
+    Some(QspiPanel {
+        pins: pins?,
+        output,
+        input_threshold,
+        ratings,
+        glass: None,
+        glass_settings: wire.glass_settings.map(Into::into),
+    })
+}
+
+pub(crate) fn resolve_co5300(mut ctx: ParseCtx<'_>, wire: WireCo5300) -> Option<Co5300> {
+    let pins = resolve_pins(ctx.name, Co5300::PINS, &wire.pins.0, ctx.nets, ctx.out);
+    let sides = resolve_sides(&mut ctx, wire.output, wire.input_threshold, wire.ratings);
+    let table = model::co5300::Co5300::TABLE;
+    let fits = wire.glass.is_none_or(|glass| {
+        let area = [glass.x, glass.y, glass.width, glass.height];
+        glass_fits(ctx.part, area, (table.width, table.height), true, ctx.out)
+    });
+    let (output, input_threshold, ratings) = sides?;
+    Some(QspiPanel {
+        pins: pins?,
+        output,
+        input_threshold,
+        ratings,
+        glass: fits.then_some(wire.glass)?,
+        glass_settings: wire.glass_settings.map(Into::into),
+    })
+}
+
+/// The electrical fields both parts have.
+fn resolve_sides(
+    ctx: &mut ParseCtx<'_>,
+    output: WireOutputStage,
+    input_threshold: WireThreshold,
+    ratings: Option<WireRatings>,
+) -> Option<(OutputStage, Threshold, Option<QspiPanelRatings>)> {
     let ParseCtx {
-        name,
         part: part_ref,
-        nets,
         out,
         ..
     } = ctx;
-    let pins = resolve_pins(name, St77916::PINS, &wire.pins.0, nets, out);
-    let output = resolve_output_stage(part_ref, wire.output, out);
+    let output = resolve_output_stage(part_ref, output, out);
     let input_threshold = resolve_threshold(
         part_ref,
         ["input_threshold.low", "input_threshold.high"],
-        wire.input_threshold,
+        input_threshold,
         out,
     );
-    let ratings = match wire.ratings {
+    let ratings = match ratings {
         None => Some(None),
         Some(wire) => resolve_limit(part_ref, "ratings.supply_min", "V", wire.supply_min, out)
-            .map(|supply_min| Some(St77916Ratings { supply_min })),
+            .map(|supply_min| Some(QspiPanelRatings { supply_min })),
     };
-    Some(St77916 {
-        pins: pins?,
-        output: output?,
-        input_threshold: input_threshold?,
-        ratings: ratings?,
-        glass_settings: (wire.glass_settings)
-            .map(|WireGlassSettings { file, list }| GlassSettings { file, list }),
-    })
+    Some((output?, input_threshold?, ratings?))
 }

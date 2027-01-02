@@ -9,6 +9,7 @@ pub mod air;
 mod device;
 mod pages;
 mod pins;
+mod pixel;
 mod record;
 mod serial;
 mod sha256;
@@ -23,6 +24,7 @@ pub use device::{
 };
 pub use pages::HeapPages;
 pub use pins::{Drive, Drives, Levels, Stop};
+pub use pixel::widen;
 pub use record::{Cs, Duty, Lanes, Miso, Pulses, Spi, SpiPhase};
 pub use serial::{SerialIn, SerialOut};
 pub use sha256::Sha256;

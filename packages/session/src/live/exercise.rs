@@ -72,9 +72,8 @@ pub(super) fn role(kind: &str) -> Option<Role> {
     Some(match kind {
         "led" => Role::Light,
         "ws2812" => Role::Color,
-        "ssd1306" | "sh1106" | "st7789" | "ili9341" | "gc9a01" | "st77916" | "max7219" => {
-            Role::Screen
-        }
+        "ssd1306" | "sh1106" | "st7789" | "ili9341" | "gc9a01" | "st77916" | "co5300"
+        | "max7219" => Role::Screen,
         "hd44780" | "hd44780_i2c" => Role::Text,
         "sg90" => Role::Angle,
         "dc_motor" => Role::Speed,

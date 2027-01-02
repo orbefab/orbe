@@ -62,6 +62,18 @@ compile with --library, and its path is mapped to /arduino/OneWire.
 The sd app also links the core's SD, FS and SPI libraries, which come in its package, and ESP-IDF's
 FatFs, Copyright (C) 2022, ChaN, whose notice is in sd/LICENSE-fatfs.
 
+The co5300lcd app also links Espressif's esp_lcd_co5300 2.2.0, Copyright 2023-2025 Espressif Systems
+(Shanghai) CO LTD, under the Apache License 2.0. Its source is components/display/lcd/esp_lcd_co5300
+of https://github.com/espressif/esp-iot-solution at commit
+060685dcf82e8def96cd3e8eae62a3368fac13cd. Its .c files and headers were copied into the src folder
+of an Arduino library, and the compile sets ESP_LCD_CO5300_VER_MAJOR to 2, ESP_LCD_CO5300_VER_MINOR
+to 2 and ESP_LCD_CO5300_VER_PATCH to 0, as its CMakeLists.txt does.
+
+The co5300gfx app also links GFX Library for Arduino 1.7.0, under the BSD 2-clause license whose
+notice is in co5300gfx/LICENSE-arduino-gfx. Its source is
+https://github.com/moononournation/Arduino_GFX at commit
+e2437e3ba3cbc393f8d7b859598c0907d5fb1b69. Both compiles map the library's path to /arduino.
+
 The cst9217sensor app also links SensorLib 0.5.2, Copyright (c) 2022 lewis he, under the MIT license
 whose notice is in cst9217sensor/LICENSE-sensorlib. Its source is
 https://github.com/lewisxhe/SensorLib at commit 93d109d330a3b212b0a61236bbfcb1959df66f06.
@@ -117,7 +129,7 @@ their partition tables are kept in a hard-case pack case instead, named below, i
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf, esp32s3-stock-qmi8658accel and esp32s3-stock-axp2101 fixtures read the blink fixture's partition table. The flash32 fixture's is 3072 bytes,
+The every-board, esp32s3-pin48, two-buses, esp32s3-stock-sd, esp32s3-stock-co5300lcd, esp32s3-stock-co5300gfx, esp32s3-stock-cst9217sensor, esp32s3-stock-cst9217lcd, esp32s3-stock-qmi8658sensor, esp32s3-stock-qmi8658idf, esp32s3-stock-qmi8658accel and esp32s3-stock-axp2101 fixtures read the blink fixture's partition table. The flash32 fixture's is 3072 bytes,
 d8bdbdc14e4638b764b6b67fbe7dd2ad82592f8ee24a8615e781d7ed0dbcd0af. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
@@ -207,6 +219,10 @@ wire1        packages/scene/tests/fixtures/esp32s3-stock-wire1
              app 338480 0431bf3adb8761ff30b28887e4e4b7e3ce74a6b137b84c41909fa62bc28c8e7b
 sd           packages/scene/tests/fixtures/esp32s3-stock-sd
              app 357008 b6414ff14ff0f6d20a276948cb75e28781b6039446a53599d9d4f653c3ac3cf7
+co5300lcd    packages/scene/tests/fixtures/esp32s3-stock-co5300lcd
+             app 315376 40d11f2d773bfb30436e0c0c9ba60cc1b050c6293605b7b027ac54d81762927b
+co5300gfx    packages/scene/tests/fixtures/esp32s3-stock-co5300gfx
+             app 385488 1b73d0d28f835b34a8465e741cf76c7d369f962dcb65aa7d040777bb8ccfd99e
 cst9217sensor packages/scene/tests/fixtures/esp32s3-stock-cst9217sensor
              app 337136 d8bce5534bf8d72400b67d21599da055979d579293380a5f65c6c23a96925a4a
 cst9217lcd   packages/scene/tests/fixtures/esp32s3-stock-cst9217lcd

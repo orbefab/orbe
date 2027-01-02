@@ -629,6 +629,11 @@ pub enum ProtocolRule {
     /// A motion sensor's register was written before its start-up was over, and the write was
     /// dropped.
     InitWrite,
+    /// A screen took pixels in a window with an odd start or size, where its sheet allows even
+    /// ones only. orbe draws them where they were sent.
+    OddWindow,
+    /// A screen took pixels while its frame memory was closed to the SPI bus. It draws none.
+    MemoryClosed,
     /// An HX711 was clocked with no reading ready, or past the 27 pulses of a read.
     ReadEarly,
     /// A read of an HX711 stopped before its 25th pulse.
@@ -638,7 +643,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 27] = [
+    pub(crate) const ALL: [ProtocolRule; 29] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -663,6 +668,8 @@ impl ProtocolRule {
         ProtocolRule::MisoHeld,
         ProtocolRule::CsInTransfer,
         ProtocolRule::InitWrite,
+        ProtocolRule::OddWindow,
+        ProtocolRule::MemoryClosed,
         ProtocolRule::ReadEarly,
         ProtocolRule::ReadShort,
         ProtocolRule::CommonMode,
@@ -698,6 +705,8 @@ impl ProtocolRule {
             ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::CsInTransfer => "cs_in_transfer",
             ProtocolRule::InitWrite => "init_write",
+            ProtocolRule::OddWindow => "odd_window",
+            ProtocolRule::MemoryClosed => "memory_closed",
             ProtocolRule::ReadEarly => "read_early",
             ProtocolRule::ReadShort => "read_short",
             ProtocolRule::CommonMode => "common_mode",
@@ -718,7 +727,7 @@ impl ProtocolRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    /// Pixels while a screen's pixel format is not 16 bits.
+    /// Pixels in a format a screen does not draw here.
     PixelFormat,
     /// A `bmp280` or `bme280` took `spi3w_en`, 3-wire SPI.
     Spi3w,
@@ -728,7 +737,8 @@ pub enum Feature {
     Scroll,
     /// A read from a screen, which answers none.
     Read,
-    /// A TFT's partial or idle mode, refresh order bit or flipped gate scan.
+    /// A screen's partial or idle mode, refresh order bit, flipped gate scan, or a mode of its
+    /// light or colour.
     PanelMode,
     /// A `ds18b20` saw a bus reset with `VDD` at or below 0.1 V, parasite power.
     ParasitePower,
@@ -848,14 +858,14 @@ impl Feature {
     fn what(self) -> &'static str {
         match self {
             Feature::PixelFormat => {
-                "started a pixel write in a pixel format other than 16 bits, so it draws none of it"
+                "started a pixel write in a pixel format orbe does not draw, so it draws none of it. 16 bits a pixel works"
             }
             Feature::Spi3w => "was set to 3-wire SPI",
             Feature::Spi => "was clocked over SPI with CSB low, so it answered nothing",
             Feature::Scroll => "took a scroll command, so its picture stays still",
             Feature::Read => "took a read, so what it answers is not its own data",
             Feature::PanelMode => {
-                "took a command for a panel mode, which is partial mode, idle mode, a refresh order or a gate scan, so its picture does not show that mode"
+                "took a command for a panel mode orbe does not run, such as partial or idle mode, a scan or refresh order, or a mode of its brightness or colour, so its picture does not show that mode"
             }
             Feature::ParasitePower => {
                 "saw a 1-Wire reset with VDD at or below 0.1 V, which is parasite power, so it did not answer"
@@ -1523,7 +1533,7 @@ pub enum Diagnostic {
     ///
     /// | `rule` | What broke |
     /// | --- | --- |
-    /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. |
+    /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not one the `st77916` or the `co5300` has, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 takes its data on one lane, 0xA2 on two, and 0x32 and 0x38 on four, for a register and for pixels alike. A `co5300` takes registers under 0x02 alone, pixels under 0x02 on one lane, 0x72 and 0x52 on two, and 0x32 and 0x12 on four, and no command in deep standby. |
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
     /// | `bit` | A `ws2812` high was in neither the T0H window, 150 ns to 430 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on, 1 s for a DHT11, or within 2 s of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
@@ -1546,7 +1556,9 @@ pub enum Diagnostic {
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
-    /// | `cs_in_transfer` | The `CS` of an `st77916`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
+    /// | `cs_in_transfer` | The `CS` of an `st77916`, a `co5300`, a TFT controller or an `sd_card`, on a pin the firmware drives itself, changed while a transfer on its `SCLK` still ran. The real part takes the clocks that came while its `CS` was low. The model takes a transfer whole or not at all, so it drops this one. Its time is that change. |
+    /// | `odd_window` | A `co5300` took a pixel write in a window whose first column, first row, width or height is odd. Its sheet allows even ones only (V0.01, 7.5.21 and 7.5.22) and does not say what the glass shows otherwise. The model draws the pixels where they were sent. |
+    /// | `memory_closed` | A `co5300` took a pixel write while bit 7 of its register `C4h` was clear, as it is after a reset. That bit opens the frame memory to the SPI bus (V0.01, 7.5.57), so it draws none of those pixels. |
     /// | `read_early` | An `hx711` was clocked for 24 pulses with no reading ready, or got a 28th pulse in one read. The bits are high and no reading. |
     /// | `read_short` | An `hx711` got 1 to 24 pulses and then none for a whole conversion time. It drops the rest and starts again with its next reading. |
     /// | `common_mode` | An `hx711` converted with an input of the channel it reads under 1.2 V over `AGND` or over 1.3 V under `AVDD`, the sheet's common mode range. The reading is still the volts between the two inputs. |
@@ -1564,10 +1576,10 @@ pub enum Diagnostic {
     ///
     /// | `feature` | What the firmware did, and what the part does instead |
     /// | --- | --- |
-    /// | `pixel_format` | A TFT controller or an `st77916` started a pixel write while its pixel format is not 16 bits a pixel. It draws none of those pixels. |
+    /// | `pixel_format` | A TFT controller or an `st77916` started a pixel write while its pixel format is not 16 bits a pixel, or a `co5300` while it is not 16, 18 or 24. It draws none of those pixels. |
     /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
-    /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller or an `st77916` took a command that reads it back, which answers nothing. |
-    /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
+    /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller, an `st77916` or a `co5300` took a command that reads it back, which answers nothing. |
+    /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. Or a `co5300` took `PTLON`, `IDMON`, `ALLPOFF`, `ALLPON`, a `MADCTL` with a bit its sheet does not have, a `53h` that turns brightness control off or dimming on, or a `55h`, `58h`, `66h` or `C2h` other than 0. The picture shows without it. |
     /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
     /// | `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
     /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
@@ -1588,7 +1600,7 @@ pub enum Diagnostic {
     /// | `output_32khz` | A `ds3231` took a write that turns `EN32kHz` on while it was off. The chip starts with it on, which says nothing. The 32 kHz pin gives no pulses. |
     /// | `module_eeprom` | The firmware sent address 0x57 to a `ds3231` with `eeprom`, which stands for the 24C32 on its module. Nothing answers. |
     /// | `gps_command` | A `neo6m` took a whole UBX message or `$PUBX` line with a right checksum on `RXD`. It keeps its settings and answers nothing. |
-    /// | `tearing_lines` | An `st77916` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
+    /// | `tearing_lines` | An `st77916` or a `co5300` took a `TEON` that asks for a pulse at each line, or a `TESLWR` that asks for the pulse at a line of the firmware's. `TE` pulses once a refresh. |
     ChipUnmodeledFeature {
         part: Ref,
         at: Time,
@@ -1623,7 +1635,7 @@ pub enum Diagnostic {
     /// picture, from 1. `settings` is how many registers the glass's list leaves set, `wrong` how
     /// many of those hold another value or none was sent, and `list` the file that has the right
     /// ones. Only a part that gives a list is checked, such as the `st77916`'s
-    /// [`glass_settings`](netlist.md#st77916).
+    /// and the `co5300`'s [`glass_settings`](netlist.md#st77916).
     ChipGlassSettings {
         part: Ref,
         at: Time,
@@ -5214,6 +5226,30 @@ impl Diagnostic {
                 format!(
                     "the CS of {part} changed while a transfer still ran, so the real part takes only some of it and orbe drops it all. Wait for the transfer to end before CS changes. This breaks rule {} at {}, the first time",
                     rule_text(&ProtocolRule::CsInTransfer),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::OddWindow,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a picture that starts at an odd column or row, or is an odd number of them wide or high. Its sheet allows even ones only, so the real screen may show it wrong. Round each area out to even edges. This breaks rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::OddWindow),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::MemoryClosed,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a picture before the sketch opened its memory to SPI, so it shows none of it. Send C4h with 80h in the start-up. This breaks rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::MemoryClosed),
                     time(at.as_ps())
                 )
             }
