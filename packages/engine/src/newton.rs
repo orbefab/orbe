@@ -49,7 +49,8 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
-    /// Each chip's own diode from its ground to its supply.
+    /// Each chip's own diodes, from its ground to its supply and to its signal pins. Each is
+    /// linearised at the solution itself, so it keeps no junction voltage.
     package_diodes: Vec<PackageDiode>,
 }
 

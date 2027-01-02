@@ -220,8 +220,10 @@ fn a_moving_servo_with_its_ground_switched_stops_and_starts() {
     });
     let others = [pulses, chip];
     let [off, on, off_again, on_again] = read(Side::Low, servo, &others, "ret", 1_000 * US);
+    // While `SIGNAL` sits at 0 V, opening the low-side switch clamps `ret` about one diode drop
+    // above `SIGNAL` through the servo's ground-to-SIGNAL protection diode.
     for (off, on) in [(off, on), (off_again, on_again)] {
-        assert!((4.0..5.0).contains(&off), "{off} V let go");
+        assert!((0.5..1.0).contains(&off), "{off} V let go");
         assert!(near(on, 0.0, 0.05), "{on} V pressed");
     }
 }

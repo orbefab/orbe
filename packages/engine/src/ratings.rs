@@ -102,6 +102,8 @@ pub(crate) struct Ratings {
     contacts: Vec<Pair>,
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
+    /// Current sums leaving each chipless polarized module's supply pin, read through `Flow`.
+    module_sums: Arc<[Vec<crate::flow::Entering>]>,
     last: Option<Time>,
     /// The last sample was the restart at an edge, so the next sample holds back to it.
     restarted: bool,
@@ -205,14 +207,15 @@ pub(crate) fn least_quiet_supply(min: f64) -> f64 {
 /// inside a longer low-supply episode do not replace the voltage the rail held.
 pub(crate) const SUPPLY_HOLD_PS: u64 = 1_000_000;
 
-/// A probe to sample: its time, the row there, and the cores and chip states the row was solved
-/// with.
+/// A probe to sample: its time, the row there, the cores and chip states the row was solved
+/// with, active chips, and any currents leaving chipless modules' supply pins.
 pub(crate) type Sample<'a> = (
     Time,
     &'a [Finite],
     &'a [active::Core],
     &'a [chip::State],
     Option<&'a Actives>,
+    &'a [f64],
 );
 
 /// A chip's minimum operating supply voltage on one supply pin over its ground.
@@ -634,8 +637,11 @@ struct Window {
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
-    /// What a [`Role::Reversed`] window's supply diode carries.
+    /// What a clamped pin's ground diode (or a chipless module's supply pin) carries while under
+    /// its floor.
     diode: DiodeLoad,
+    /// How a dip under the floor is judged for charge.
+    clamp: FloorClamp,
     /// A [`Role::Reversed`] window's supply under its ground, whether past its floor or not.
     under: Under,
     /// How long the voltage stays outside before it counts, 0 to count at once.
@@ -713,15 +719,37 @@ impl Behind {
     }
 }
 
-/// What a chip's own diode carries while its supply is under its ground.
+/// What a chip's own diode (or a chipless module's supply pin) carries while under its floor.
 #[derive(Clone, Default)]
 struct DiodeLoad {
-    /// Its current at the last sample.
+    /// Its current at the last sample, positive leaving the pin into the external circuit.
     amps: f64,
-    /// What it carried since the supply went under its floor.
+    /// What it carried since the pin went under its floor.
     coulombs: f64,
-    /// It carried more than a chip takes without harm, so the supply counts as reversed.
+    /// Its currents at the samples of the present spell before the last one, the newest first.
+    before: [f64; KEPT],
+    /// How many samples `before` holds.
+    known: usize,
+    /// Whether the previous sample sat under the floor on this clamp.
+    under: bool,
+    /// Whether the present spell under the floor crossed its harm threshold.
+    spell_harmed: bool,
+    /// At least one spell crossed its harm threshold.
     harmed: bool,
+}
+
+/// How a window judges a dip under its floor.
+#[derive(Clone, Default)]
+enum FloorClamp {
+    /// Every sample below the floor counts at once.
+    #[default]
+    None,
+    /// A chip's ground-to-pin diode (supply or signal pin): counts diode charge against
+    /// [`HARMLESS_C`], or conduction at the operating point.
+    Diode { blocked: bool },
+    /// A board with no chip: index into `Step::module_currents`, which holds the current coming
+    /// back out of its supply pin from every part inside the module that touches it.
+    Module(usize),
 }
 
 /// What a window's voltage is, which its warning says.
@@ -1223,7 +1251,15 @@ fn polarized(model: &Model) -> bool {
 /// pin's own where `windows` rates one, which then leaves the floor to this window, and
 /// [`REVERSED_SUPPLY_V`] elsewhere. A module with no chip is judged by its own pins, when a part
 /// of it works one way round only. Resistors, pots and switches work either way.
-fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Window>) {
+///
+/// Returns one [`crate::flow::Entering`] sum per chipless module supply pin (current leaving the
+/// module into its supply net), indexed by [`FloorClamp::Module`].
+fn reversed_supplies(
+    netlist: &Netlist,
+    columns: &Columns,
+    windows: &mut Vec<Window>,
+) -> Vec<Vec<crate::flow::Entering>> {
+    let mut module_sums = Vec::new();
     let fed_inside = crate::topology::fed_inside(netlist);
     let feeds = |part: &str, net| -> Arc<[usize]> {
         let fed = fed_inside(part, net).into_iter();
@@ -1255,6 +1291,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let own = rated.is_some();
             let floor = rated.map_or(REVERSED_SUPPLY_V, |window| {
                 window.floor_elsewhere = true;
+                window.clamp = FloorClamp::None;
                 window.below.expect("the window has a floor")
             });
             let role = Role::Reversed {
@@ -1265,6 +1302,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
                 role,
+                clamp: FloorClamp::Diode { blocked },
                 ..Window::new(pin, [net, gnd, gnd], Some(floor), None)
             });
         }
@@ -1284,17 +1322,27 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 continue;
             }
             let gnd = columns.net(ground);
+            let net_name = netlist.net_name(*net);
+            let terms: Vec<crate::flow::Entering> = netlist
+                .parts()
+                .filter(|(_, part)| {
+                    scene_part(&part.name) == name.as_str() && part.model.pins().contains(net)
+                })
+                .map(|(_, part)| crate::flow::Entering {
+                    part: part.name.clone(),
+                    net: net_name.clone(),
+                    sign: -1.0,
+                })
+                .collect();
+            let slot = module_sums.len();
+            module_sums.push(terms);
             windows.push(Window {
                 role: Role::Reversed {
                     blocked: false,
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
                 },
-                // No chip's diode takes a dip here, so any reversal counts.
-                diode: DiodeLoad {
-                    harmed: true,
-                    ..DiodeLoad::default()
-                },
+                clamp: FloorClamp::Module(slot),
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
                     [columns.net(*net), gnd, gnd],
@@ -1306,6 +1354,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
     }
     // A window left with neither side to judge.
     windows.retain(|window| !window.floor_elsewhere || window.above.is_some());
+    module_sums
 }
 
 /// Each window with each reversed supply that takes it outside too: on the same chip or behind the
@@ -1525,8 +1574,14 @@ impl Ratings {
                     let line = lines.iter().position(|&line| line == window.net)?;
                     Some((slot, line))
                 });
+                let clamp = if window.below.is_some() {
+                    FloorClamp::Diode { blocked: false }
+                } else {
+                    FloorClamp::None
+                };
                 windows.push(Window {
                     line,
+                    clamp,
                     ..Window::new(
                         pin(window.pin),
                         [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
@@ -1832,7 +1887,7 @@ impl Ratings {
                 state: chip::h_bridge::POWER_ON,
             }));
         }
-        reversed_supplies(netlist, columns, &mut windows);
+        let module_sums = reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
         for (_, part) in netlist.parts() {
             let Model::LinearRegulator(reg) = &part.model else {
@@ -2124,6 +2179,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: temperature::watches(netlist, columns),
+            module_sums: module_sums.into(),
             last: None,
             restarted: false,
             resumed: false,
@@ -2156,6 +2212,21 @@ impl Ratings {
         }
     }
 
+    /// The current sums leaving each chipless polarized module's supply pin, to evaluate through
+    /// `Flow` whenever [`Self::reads_module_flow`] is true. Empty when the netlist has none.
+    pub(crate) fn module_supply_sums(&self) -> &[Vec<crate::flow::Entering>] {
+        &self.module_sums
+    }
+
+    /// Whether any chipless polarized module's supply pin sits below its floor at `row` (or did
+    /// on the previous sample) and therefore needs its reverse current from `Flow`.
+    pub(crate) fn reads_module_flow(&self, row: &[Finite]) -> bool {
+        self.windows.iter().any(|window| {
+            matches!(window.clamp, FloorClamp::Module(_))
+                && (window.diode.under || window.read(row, &self.contacts).below)
+        })
+    }
+
     /// The restart solve's `row` at an edge at `at`, the step sampled last, after
     /// [`Self::restarted`]. It reads the state just after the edge, which the step's own row,
     /// from before it, does not. It lasts no time, so only a rating judged on one instant reads
@@ -2170,6 +2241,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: Option<&Actives>,
+        module_currents: &[f64],
     ) {
         debug_assert!(
             self.restarted && self.last == Some(at),
@@ -2182,7 +2254,7 @@ impl Ratings {
         for contacts in &mut self.contacts {
             contacts.read(states);
         }
-        let (families, mut step) = self.families_mut(at, None);
+        let (families, mut step) = self.families_mut(at, None, module_currents);
         step.actives = actives;
         for family in families {
             family.sample_restart(&mut step, row);
@@ -2215,7 +2287,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
     ) {
-        self.take(at, row, cores, states, None, None);
+        self.take(at, row, cores, states, None, &[], None);
     }
 
     /// [`Self::sample`] of the row at the end of an accepted step, whose `rows` solve the step
@@ -2223,6 +2295,7 @@ impl Ratings {
     /// step changed at the first picosecond its own test reads the change in a row solved there,
     /// and a filter's reading at the picosecond its closed form crosses. So when it went over and
     /// for how long do not depend on the steps the solver took.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample_in(
         &mut self,
         at: Time,
@@ -2230,11 +2303,21 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: &Actives,
+        module_currents: &[f64],
         rows: &mut dyn StepRows,
     ) {
-        self.take(at, row, cores, states, Some(actives), Some(rows));
+        self.take(
+            at,
+            row,
+            cores,
+            states,
+            Some(actives),
+            module_currents,
+            Some(rows),
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn take(
         &mut self,
         at: Time,
@@ -2242,6 +2325,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
         actives: Option<&Actives>,
+        module_currents: &[f64],
         rows: Option<&mut dyn StepRows>,
     ) {
         for gauge in &mut self.chips {
@@ -2256,7 +2340,7 @@ impl Ratings {
             cores,
             states,
         });
-        let (families, mut step) = self.families_mut(at, inside);
+        let (families, mut step) = self.families_mut(at, inside, module_currents);
         step.actives = actives;
         for family in families {
             family.sample(&mut step, row);
@@ -2296,6 +2380,7 @@ impl Ratings {
         &'a mut self,
         at: Time,
         inside: Option<Inside<'a>>,
+        module_currents: &'a [f64],
     ) -> ([&'a mut dyn Family; FAMILIES], Step<'a>) {
         let Ratings {
             timing,
@@ -2310,6 +2395,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: _,
+            module_sums: _,
             rated: _,
             last,
             restarted,
@@ -2324,6 +2410,7 @@ impl Ratings {
             timing: *timing,
             chips,
             contacts,
+            module_currents,
             bend: last.map_or(Bend::default(), |last| curve.bend(last, at)),
             decays,
             actives: None,
@@ -2351,6 +2438,7 @@ impl Ratings {
             chips: _,
             contacts: _,
             temperatures: _,
+            module_sums: _,
             rated: _,
             last: _,
             restarted: _,
@@ -2626,7 +2714,7 @@ impl Ratings {
     /// they are. When [`Self::quiet_after`] says a sample there would find nothing, nothing is
     /// copied. Otherwise a copy samples it, inside `rows` when given.
     fn through(&self, probe: Option<Sample>, rows: Option<&mut dyn StepRows>) -> Through {
-        let Some((at, row, cores, states, actives)) =
+        let Some((at, row, cores, states, actives, module_currents)) =
             probe.filter(|&(at, ..)| self.last.is_none_or(|last| at > last))
         else {
             return Through::Last;
@@ -2636,7 +2724,7 @@ impl Ratings {
             return Through::Quiet;
         }
         let mut ratings = self.clone();
-        ratings.take(at, row, cores, states, actives, rows);
+        ratings.take(at, row, cores, states, actives, module_currents, rows);
         if !quiet {
             return Through::Probed(Box::new(ratings));
         }
@@ -2675,6 +2763,7 @@ impl Ratings {
             timing: self.timing,
             chips: &chips,
             contacts: &contacts,
+            module_currents: &[],
             bend: (self.last).map_or(Bend::default(), |last| self.curve.bend(last, at)),
             decays: &mut Decays::default(),
             actives: None,
@@ -2712,7 +2801,9 @@ struct Step<'a> {
     chips: &'a [Gauge],
     /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Pair],
-    /// How each filter's input bends in the step to this sample.
+    /// Current coming back out of each chipless polarized module's supply pin, from `Flow`.
+    module_currents: &'a [f64],
+    /// How each filter's input and each clamp's current bends in the step to this sample.
     bend: Bend,
     decays: &'a mut Decays,
     /// The active chips, which tell a window when its line of an I2C bus of records would be low.
@@ -3087,22 +3178,80 @@ impl Rated for Watch {
 }
 
 impl DiodeLoad {
-    /// The supply sits `volts` over its ground, `under` its floor or not, `blocked` by a series
-    /// diode or not.
-    fn sample(&mut self, step: &Step, volts: f64, under: bool, blocked: bool) {
-        let before = std::mem::replace(&mut self.amps, package_diode::amps(volts));
-        let ps = step.last.map_or(0, |last| step.at.as_ps() - last.as_ps());
-        self.coulombs = if under {
-            self.coulombs + (before + self.amps) / 2.0 * ps as f64 / 1e12
-        } else {
-            0.0
+    /// Integrates current through a pin's ground diode (or out of a chipless module's supply pin)
+    /// over this step while `under` its floor. `change` is the located crossing when `under`
+    /// flipped inside the step. Returns whether the spell under the floor crossed the harm bar.
+    fn sample(
+        &mut self,
+        step: &Step,
+        volts: f64,
+        under: bool,
+        change: Option<Time>,
+        clamp: &FloorClamp,
+    ) -> bool {
+        // Above its floor on both ends a clamp has no charge to add and none to drop.
+        if !under && !self.under && step.last.is_some() {
+            return false;
+        }
+        let amps = match clamp {
+            FloorClamp::None => return under,
+            FloorClamp::Diode { .. } => package_diode::amps(volts),
+            FloorClamp::Module(slot) => step
+                .module_currents
+                .get(*slot)
+                .copied()
+                .unwrap_or(0.0)
+                .max(0.0),
         };
-        self.harmed |= if blocked {
-            volts < -BLOCKED_REVERSED_V
-        } else {
-            // The first sample reads the operating point, whose current is steady.
-            self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
+        let was_under = self.under;
+        let before = std::mem::replace(&mut self.amps, amps);
+        let span = step.span(was_under, under, change);
+        if let Some((from, to)) = span {
+            let ps = to.as_ps().saturating_sub(from.as_ps());
+            let a = if was_under { before } else { 0.0 };
+            let b = if under { amps } else { 0.0 };
+            // The average a sustained rating's filter takes. A sample from before the spell is
+            // past the corner where the current began, so the curve reads none.
+            let bend = if was_under && under && step.bend.within(self.known) {
+                step.bend.of(&self.before, a, b)
+            } else {
+                0.0
+            };
+            self.coulombs += ((a + b) / 2.0 + bend) * ps as f64 / 1e12;
+        }
+        if !under {
+            self.known = 0;
+        } else if was_under && step.last.is_some_and(|last| step.at > last) {
+            let [first, second, _] = self.before;
+            self.before = [before, first, second];
+            self.known = (self.known + 1).min(KEPT);
+        }
+        let crossed = match clamp {
+            FloorClamp::None => under,
+            FloorClamp::Diode { blocked: true } => under && volts < -BLOCKED_REVERSED_V,
+            FloorClamp::Diode { blocked: false } => {
+                // The first sample reads the operating point, whose current is steady.
+                self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
+            }
+            FloorClamp::Module(_) => {
+                // A chipless board may block reverse current (e.g. an LED or transistor), so a
+                // reversed supply at the operating point or past `BLOCKED_REVERSED_V` counts at
+                // once; a shallower dip counts once 10 nC has come back out of its supply pin.
+                self.coulombs > HARMLESS_C
+                    || under && volts < -BLOCKED_REVERSED_V
+                    || step.last.is_none() && under
+            }
         };
+        let harmed = self.spell_harmed || crossed;
+        self.harmed |= harmed;
+        self.under = under;
+        if under {
+            self.spell_harmed = harmed;
+        } else {
+            self.coulombs = 0.0;
+            self.spell_harmed = false;
+        }
+        harmed
     }
 }
 
@@ -3130,6 +3279,7 @@ impl Window {
             ended: false,
             own_fault: false,
             diode: DiodeLoad::default(),
+            clamp: FloorClamp::None,
             under: Under {
                 now: false,
                 began: Time::ZERO,
@@ -3284,12 +3434,16 @@ impl Window {
         self.gnd == other.gnd && (same_chip || feeds)
     }
 
-    /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at`.
-    fn settle(&mut self, at: Time) {
-        let held = |spell: &Spell| {
-            at.as_ps().saturating_sub(spell.excursion.first.as_ps()) >= self.hold_ps
+    /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at` or when a
+    /// clamped spell crossed its charge limit.
+    fn settle(&mut self, at: Time, clamped_harmed: bool) {
+        let ready = |spell: &mut Spell| match self.clamp {
+            FloorClamp::None => {
+                at.as_ps().saturating_sub(spell.excursion.first.as_ps()) >= self.hold_ps
+            }
+            _ => clamped_harmed,
         };
-        let Some(spell) = self.spell.take_if(|spell| held(spell)) else {
+        let Some(spell) = self.spell.take_if(ready) else {
             return;
         };
         if let (Some(over_ps), Some(more)) = (
@@ -3398,8 +3552,14 @@ impl Rated for Window {
         if over && !was {
             self.began = first;
         }
-        if let Role::Reversed { blocked, .. } = self.role {
-            self.diode.sample(step, reading.v, over, blocked);
+        let below_clamped = !matches!(self.clamp, FloorClamp::None) && reading.below;
+        let clamped_harmed = if matches!(self.clamp, FloorClamp::None) {
+            false
+        } else {
+            self.diode
+                .sample(step, reading.v, below_clamped, change, &self.clamp)
+        };
+        if matches!(self.role, Role::Reversed { .. }) {
             self.sample_under(step, row, reading.v);
         }
         if over {
@@ -3410,9 +3570,15 @@ impl Rated for Window {
             self.until = change.unwrap_or(step.at);
         }
         if !over {
-            self.settle(change.unwrap_or(step.at));
+            self.settle(change.unwrap_or(step.at), clamped_harmed);
             self.spell = None;
             return;
+        }
+        // If a pin jumped straight from a harmless below-ground spell to above its ceiling, drop
+        // the unharmed below-ground spell before recording the positive over-voltage.
+        if !below_clamped && !matches!(self.clamp, FloorClamp::None) {
+            self.settle(change.unwrap_or(step.at), clamped_harmed);
+            self.spell = None;
         }
         let past = reading.margin();
         let found = VoltageExcursion {
@@ -3438,9 +3604,10 @@ impl Rated for Window {
                 _ => VoltageLimit::Rated,
             },
         };
-        let holds = self.hold_ps > 0 && step.timing == Timing::Run;
+        let holds =
+            self.hold_ps > 0 && step.timing == Timing::Run || below_clamped && !clamped_harmed;
         match &mut self.spell {
-            None if holds && !was => {
+            None if holds && (!was || below_clamped) => {
                 self.spell = Some(Spell {
                     excursion: found,
                     worst: past,
@@ -3453,7 +3620,7 @@ impl Rated for Window {
                 spell.excursion = kept.expect("a spell has a reading");
             }
         }
-        self.settle(step.at);
+        self.settle(step.at, clamped_harmed);
     }
 
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
@@ -5117,7 +5284,7 @@ mod tests {
         let at = Time::from_ps(at);
         ratings.sample(at, before, &[], &[]);
         ratings.restarted(&netlist(), at);
-        ratings.sample_restart(at, after, &[], &[], None);
+        ratings.sample_restart(at, after, &[], &[], None, &[]);
     }
 
     fn close(got: f64, want: f64) {
@@ -5468,6 +5635,7 @@ mod tests {
             &[][..],
             &[][..],
             None,
+            &[][..],
         ));
         assert_eq!(ratings.now(probe, None), []);
         assert_eq!(ratings.now(None, None), []);
@@ -5512,7 +5680,7 @@ mod tests {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
         ratings.restarted(&netlist(), Time::from_ps(50 * MS));
-        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[], None);
+        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[], None, &[]);
         assert!(
             over_now(&ratings).is_empty(),
             "the restart alone lasts no time"
@@ -5930,7 +6098,7 @@ mod tests {
             let at = Time::from_ps((k as u64 + 1) * 1_000_000);
             let mut copy = ratings.clone();
             copy.sample(at, row, &[], &[]);
-            let probe = Some((at, row.as_slice(), &[][..], &[][..], None));
+            let probe = Some((at, row.as_slice(), &[][..], &[][..], None, &[][..]));
             let now = ratings.now(probe, None);
             assert_eq!(now, copy.found(), "warnings at row {k}");
             assert_eq!(
@@ -6023,6 +6191,53 @@ mod tests {
         }
     }
 
+    /// What a clamp carried over `samples` of a pin that sits under its floor from the first on,
+    /// each a time in ps and the amperes, with the curve of the run or on straight lines.
+    fn clamp_charge(samples: &[(u64, f64)], curved: bool) -> f64 {
+        let clamp = FloorClamp::Module(0);
+        let mut load = DiodeLoad::default();
+        let mut curve = Curve::default();
+        let mut last = None;
+        for &(at, amps) in samples {
+            let at = Time::from_ps(at);
+            let step = Step {
+                at,
+                last,
+                restarted: false,
+                timing: Timing::Run,
+                chips: &[],
+                contacts: &[],
+                module_currents: &[amps],
+                bend: (last.filter(|_| curved))
+                    .map_or(Bend::default(), |last| curve.bend(last, at)),
+                decays: &mut Decays::default(),
+                actives: None,
+                inside: None,
+                outside: false,
+            };
+            load.sample(&step, -1.0, true, None, &clamp);
+            if let Some(last) = last {
+                curve.passed(last);
+            }
+            last = Some(at);
+        }
+        load.coulombs
+    }
+
+    /// A rail's charge that runs out through a module over 1 ms, on steps of a fifth of it.
+    #[test]
+    fn a_clamp_s_charge_reads_the_curve_through_long_steps() {
+        let amps = |at: u64| 10e-6 * libm::exp(-(at as f64) / 1e9);
+        let samples: Vec<_> = (0..=20)
+            .map(|k| k * MS / 5)
+            .map(|at| (at, amps(at)))
+            .collect();
+        let want = 10e-6 * 1e-3 * (1.0 - libm::exp(-4.0));
+        let off = |curved| (clamp_charge(&samples, curved) / want - 1.0).abs();
+        assert!(off(false) > 3e-3, "{}", off(false));
+        assert!(off(true) < 1e-3, "{}", off(true));
+    }
+
     /// `samples` of one supply pin, already in the low band: the warning's `peak_ps` and `voltage`.
     fn supply_reading(samples: &[(u64, f64)]) -> (u64, f64) {
         let mut watch = SupplyWatch {
@@ -6054,6 +6269,7 @@ mod tests {
                 timing: Timing::Run,
                 chips,
                 contacts: &[],
+                module_currents: &[],
                 bend: Bend::default(),
                 decays: &mut decays,
                 actives: None,
