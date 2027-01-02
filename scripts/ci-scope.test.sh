@@ -43,48 +43,54 @@ case_paths() {
   fi
 }
 
-all_f="rust=f engine=f wasm=f viewer=f site=f home=f speed=f"
-all_t="rust=T engine=T wasm=T viewer=T site=T home=T speed=T"
+all_f="rust=f engine=f wasm=f viewer=f site=f home=f speed=f cad=f"
+all_t="rust=T engine=T wasm=T viewer=T site=T home=T speed=T cad=T"
 case_paths "$all_f" README.md AGENTS.md docs/decisions.md .github/workflows/release.yml
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f cad=f" ruff.toml
 case_paths "$all_t" Cargo.toml
 case_paths "$all_t" .github/workflows/ci.yml
 case_paths "$all_t" .github/actions/setup/action.yml
 case_paths "$all_t" a-path-no-list-names
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=f" docs/engine/toolchains.md
-case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f" docs/registry.md
-case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f" .agents/skills/write-part/SKILL.md
-case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" apps/site/src/pages/home.tsx
-case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" .github/workflows/site.yml
-case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f" apps/home/src/server.ts scripts/check-home.sh
-case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f" .github/workflows/deploy-home.yml scripts/home-deployed.sh
-case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f" packages/brand/src/header.tsx
-case_paths "rust=T engine=f wasm=f viewer=T site=T home=T speed=T" skills/orbe/SKILL.md
-case_paths "rust=f engine=f wasm=f viewer=T site=f home=f speed=f" apps/viewer/src/main.ts
-case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f" e2e/support.ts
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=T speed=T" e2e/touch/knob.json
-case_paths "$all_f" packages/cad/cad/__init__.py
-case_paths "rust=f engine=f wasm=T viewer=T site=T home=f speed=T" scripts/model.sh
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" scripts/check.sh
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" blocks/nano-button-led/block.jsonc
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" apps/orbe/src/main.rs
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" parts/led-5mm/part.jsonc
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/engine/src/lib.rs
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=f" packages/viewer/src/protocol.ts
-case_paths "rust=f engine=f wasm=T viewer=T site=T home=T speed=f" pnpm-lock.yaml
-case_paths "rust=f engine=f wasm=f viewer=T site=T home=f speed=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" README.md apps/orbe/src/main.rs
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=f cad=f" docs/engine/toolchains.md
+case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f cad=f" docs/registry.md
+case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f cad=f" .agents/skills/write-part/SKILL.md
+case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f cad=f" apps/site/src/pages/home.tsx
+case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f cad=f" .github/workflows/site.yml
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f cad=f" apps/home/src/server.ts scripts/check-home.sh
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f cad=f" .github/workflows/deploy-home.yml scripts/home-deployed.sh
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f cad=f" packages/brand/src/header.tsx
+case_paths "rust=T engine=f wasm=f viewer=T site=T home=T speed=T cad=f" skills/orbe/SKILL.md
+case_paths "rust=f engine=f wasm=f viewer=T site=f home=f speed=f cad=f" apps/viewer/src/main.ts
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f cad=f" e2e/support.ts
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=T speed=T cad=f" e2e/touch/knob.json
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/cad/__init__.py
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/tests/test_cable.py
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/uv.lock
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/fonts/LiberationSans-Regular.ttf
+case_paths "rust=f engine=f wasm=T viewer=T site=T home=f speed=T cad=f" scripts/model.sh
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f" scripts/check.sh
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T cad=f" blocks/nano-button-led/block.jsonc
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T cad=f" apps/orbe/src/main.rs
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f" parts/led-5mm/part.jsonc
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=T" parts/usb-c-socket/model.py
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=T" parts/led-5mm/model.py
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f" packages/engine/src/lib.rs
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=f cad=f" packages/viewer/src/protocol.ts
+case_paths "rust=f engine=f wasm=T viewer=T site=T home=T speed=f cad=f" pnpm-lock.yaml
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=f speed=f cad=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T cad=f" README.md apps/orbe/src/main.rs
 # The engine circuit checks read the ROM and the stock sketches, and a pytest there runs
 # compare-runs.sh.
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/rom/esp32s3_rev0_rom.elf
-case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/tests/fixtures/esp32s3-stock-blink/app.bin
-case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" packages/scene/src/lib.rs
-case_paths "rust=f engine=T wasm=T viewer=T site=T home=f speed=T" scripts/compare-runs.sh
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f" packages/scene/rom/esp32s3_rev0_rom.elf
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f" packages/scene/tests/fixtures/esp32s3-stock-blink/app.bin
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T cad=f" packages/scene/src/lib.rs
+case_paths "rust=f engine=T wasm=T viewer=T site=T home=f speed=T cad=f" scripts/compare-runs.sh
 # A Rust test lists every SKILL.md in the repo, and cargo-machete every Cargo.toml. The engine
 # list starts from the Rust one, so a stray SKILL.md runs the engine checks too.
-case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" docs/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=T home=f speed=f" apps/site/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" packages/cad/deep/er/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" packages/cad/Cargo.toml
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f cad=f" docs/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=T home=f speed=f cad=f" apps/site/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/deep/er/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f cad=T" packages/cad/Cargo.toml
 
 # A diff with no path needs nothing. A clean worktree runs everything.
 got=$("$scratch/scripts/ci-scope.sh" "$base" "$base" | short)
@@ -170,14 +176,14 @@ got=$(with_git "no such command" "$scratch/scripts/ci-scope.sh" "$base" "$pr" | 
 
 # Merges from main, each with the lines its diff gives.
 real=(
-  "3e95a0d87053 rust=T engine=T wasm=T viewer=T site=T home=f speed=T"
-  "d16637533604 rust=T engine=f wasm=T viewer=T site=T home=f speed=T"
-  "2454b5f97381 rust=f engine=f wasm=T viewer=T site=T home=f speed=T"
-  "e813450ff873 rust=f engine=f wasm=f viewer=f site=T home=f speed=f"
-  "989718d2f10d rust=T engine=f wasm=f viewer=T site=T home=T speed=T"
-  "9013dd524aad rust=f engine=f wasm=f viewer=T site=T home=T speed=f"
+  "3e95a0d87053 rust=T engine=T wasm=T viewer=T site=T home=f speed=T cad=f"
+  "d16637533604 rust=T engine=f wasm=T viewer=T site=T home=f speed=T cad=f"
+  "2454b5f97381 rust=f engine=f wasm=T viewer=T site=T home=f speed=T cad=f"
+  "e813450ff873 rust=f engine=f wasm=f viewer=f site=T home=f speed=f cad=f"
+  "989718d2f10d rust=T engine=f wasm=f viewer=T site=T home=T speed=T cad=f"
+  "9013dd524aad rust=f engine=f wasm=f viewer=T site=T home=T speed=f cad=f"
   "982e7d88f041 $all_f"
-  "b81b5204c091 rust=T engine=f wasm=T viewer=T site=T home=T speed=f"
+  "b81b5204c091 rust=T engine=f wasm=T viewer=T site=T home=T speed=f cad=f"
 )
 checked=0
 for line in "${real[@]}"; do
@@ -241,5 +247,7 @@ reads viewer apps/viewer packages/viewer e2e scripts/{check-viewer,check-viewer-
 reads site apps/site scripts/{check-site,site,registry,site-install,site-assemble,site-port,site-deploy-pointer}.sh
 reads home apps/home packages/brand scripts/{check-home,home-deployed}.sh
 reads speed scripts/block-timing.sh
+# packages/cad builds its repo paths (`parts/<part>/model.py`, `fonts/`) from pieces, so no
+# tracked path is named literally there.
 [[ $failed -eq 0 ]] || exit 1
 echo "ci-scope.test: ok"

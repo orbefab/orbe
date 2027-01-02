@@ -49,6 +49,28 @@ test("a Block's page copies a message that starts from the Block and holds the v
   await context.close();
 });
 
+test("picking an idea or copying leaves the live view and the card as tall as they were", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  // Its project needs one more line than "As it is".
+  await page.goto(`${host.base}/orbe/blocks/nano-remote-lamp/`);
+  const card = page.locator("form", { hasText: "Make it yours" });
+  const heights = async () => [(await card.boundingBox())?.height, (await page.locator("[data-nojs-tall]").boundingBox())?.height];
+  for (const width of [1280, 416]) {
+    await page.setViewportSize({ width, height: 900 });
+    const before = await heights();
+    await card.getByRole("button", { name: "As it is" }).click();
+    await expect(card.getByLabel("I want to build")).toHaveValue("this circuit, just as it is");
+    expect(await heights()).toEqual(before);
+    await card.getByRole("button", { name: "Copy for my agent" }).click();
+    await expect(card.getByRole("status")).toHaveText("Copied. Now paste it into your agent.");
+    expect(await heights()).toEqual(before);
+    await card.getByRole("button", { name: "TV backlight" }).click();
+  }
+  await context.close();
+});
+
 test("with no script, a Block's page still shows the message to copy", async ({ browser, host }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();

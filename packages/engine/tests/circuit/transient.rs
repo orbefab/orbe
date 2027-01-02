@@ -393,12 +393,11 @@ fn rlc_closed_form(t_ps: f64, r: f64) -> f64 {
 
 /// The two series RLC controls follow the underdamped step.
 /// The row bound is the measured drift of that ring. The step count is a ceiling, ten
-/// percent above the measured run, so a later policy can take fewer steps. BDF2 damps a ring
-/// by about `(w h)^4 / 4` a step, so holding the ring to its share takes short steps.
+/// percent above the measured run, so a later policy can take fewer steps.
 #[ignore = "full tier"]
 #[test]
 fn the_rlc_controls_follow_the_underdamped_step() {
-    for (name, r, steps) in [("rlc-q31", 1.0, 11_366), ("rlc-q316", 0.1, 6_380)] {
+    for (name, r, steps) in [("rlc-q31", 1.0, 1_871), ("rlc-q316", 0.1, 928)] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/circuit/controls")
             .join(format!("{name}.json"));
@@ -821,13 +820,12 @@ fn lc_tank(level: f64) -> String {
 }
 
 /// The tank's ring takes the same steps at 0 V and at 5 V, because a store's tolerance follows
-/// its range and not its level. It decays by the same share at both, and by what BDF2 takes
-/// from a ring: about `(w h)^4 / 4` of its amplitude each step of `h`, plus the 1 uohm's share.
+/// its range and not its level. Over its 20 periods it keeps its amplitude to within 2e-4, more
+/// than the 2e-6 the 1 uohm takes, which is what the solver adds or loses.
 /// The amplitude is read from the tank's energy at every step, so it needs no peak.
 #[test]
-fn an_lc_ring_decays_by_bdf2_s_damping_whatever_its_dc_level() {
-    let (l, c, r) = (1e-3f64, 1e-6f64, 1e-6f64);
-    let w = 1.0 / (l * c).sqrt();
+fn an_lc_ring_keeps_its_amplitude_whatever_its_dc_level() {
+    let (l, c) = (1e-3f64, 1e-6f64);
     let decay = |level: f64| {
         let results = simulate_steps(&lc_tank(level));
         let trace = trace(&results);
@@ -844,27 +842,14 @@ fn an_lc_ring_decays_by_bdf2_s_damping_whatever_its_dc_level() {
         // The edge's restart and its first step, then the ring.
         let first = t.iter().position(|&at| at > 100e-6).unwrap() + 1;
         let last = t.len() - 1;
-        let damping: f64 = (first + 1..=last)
-            .map(|k| {
-                let x = w * (t[k] - t[k - 1]);
-                x * x * x * x / 4.0
-            })
-            .sum();
-        let want = damping + r / (2.0 * l) * (t[last] - t[first]);
-        (libm::log(amplitude(first) / amplitude(last)), want, t.len())
+        (libm::log(amplitude(first) / amplitude(last)), t.len())
     };
-    let (low, want, steps) = decay(0.0);
-    let (high, _, steps_high) = decay(5.0);
+    let (low, steps) = decay(0.0);
+    let (high, steps_high) = decay(5.0);
     assert_eq!(steps, steps_high, "steps at 0 V and at 5 V");
-    // The solver takes 11,035 steps today. Fewer is no loss, and more than a tenth more is a
-    // slower run.
     assert!(steps <= 12_100, "{steps}");
     assert!(
-        (high - low).abs() <= 0.01 * low,
+        low.abs() <= 2e-4 && high.abs() <= 2e-4,
         "{low:e} at 0 V, {high:e} at 5 V"
-    );
-    assert!(
-        (low - want).abs() <= 0.05 * want,
-        "{low:e} against {want:e}"
     );
 }

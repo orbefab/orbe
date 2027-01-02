@@ -67,6 +67,8 @@ export interface BuiltInstance {
   readonly error?: string;
   /** Each node that glows with an LED's light. */
   readonly glows?: readonly BuiltGlow[];
+  /** Printed label on a remote key, for the viewer's key list. */
+  readonly label?: string;
   /** The nodes each lead's hover names. */
   readonly leads?: readonly BuiltLead[];
   /** The group's transform in the frame of what it hangs under, a 4x4 matrix in column order, as

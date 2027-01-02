@@ -12,6 +12,7 @@ use crate::name::{Name, Ref};
 use crate::active::{self, SupplyGate};
 use crate::chip;
 use crate::element;
+use crate::lte::{MAX_ORDER, Past};
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
 use crate::watch::{Levels, Watch, Watches};
 
@@ -525,20 +526,25 @@ pub(crate) enum History<'h> {
     Step(Integration<'h>),
 }
 
-/// One time step's view of the past: the accepted solution it starts from, and for BDF2 the
-/// accepted point before that.
+/// One time step's view of the past: the accepted solution it starts from, and the accepted
+/// points before that which its formula reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Integration<'h> {
     pub(crate) h_ps: u64,
-    /// A store's slope at the step's end is `(c[0] * x + c[1] * x0 + c[2] * x1) / h`, with `x`
-    /// its state there, `x0` in `previous` and `x1` in `before`.
-    pub(crate) coefficients: [f64; 3],
+    /// A store's slope at the step's end is `(c[0] * x + c[1] * x0 + c[2] * x1 + ...) / h`, with
+    /// `x` its state there, `x0` in `previous` and `x1` on in `before`.
+    pub(crate) coefficients: [f64; MAX_ORDER + 1],
     pub(crate) previous: &'h Solution,
-    /// `None` for backward Euler, whose `c[2]` is 0.
-    pub(crate) before: Option<&'h Solution>,
+    /// The newest first. None for backward Euler.
+    pub(crate) before: &'h [(Time, Solution)],
 }
 
-impl Integration<'_> {
+impl<'h> Integration<'h> {
+    /// Backward Euler for a step of `h_ps` from `previous`.
+    pub(crate) fn euler(h_ps: u64, previous: &'h Solution) -> Integration<'h> {
+        Past::START.integration(Time::ZERO, previous, h_ps)
+    }
+
     /// The step in seconds.
     pub(crate) fn h(&self) -> f64 {
         self.h_ps as f64 / 1e12
@@ -548,11 +554,19 @@ impl Integration<'_> {
     /// read from a solution by `state`: its slope times `size` at the step's end is
     /// `g * x + rhs`, as `(g, rhs)`. That is a capacitor's current from its voltage, and an
     /// inductor's voltage from its current.
+    #[inline]
     pub(crate) fn companion(&self, size: f64, state: impl Fn(&Solution) -> f64) -> (f64, f64) {
-        let [c0, c1, c2] = self.coefficients;
+        let [c0, c1, c2, c3, c4] = self.coefficients;
         let k = size / self.h();
-        let older = self.before.map_or(0.0, &state);
-        (k * c0, k * (c1 * state(self.previous) + c2 * older))
+        let held = match self.before {
+            [] => c1 * state(self.previous),
+            [(_, p1)] => c1 * state(self.previous) + c2 * state(p1),
+            [(_, p1), (_, p2)] => c1 * state(self.previous) + c2 * state(p1) + c3 * state(p2),
+            [(_, p1), (_, p2), (_, p3), ..] => {
+                c1 * state(self.previous) + c2 * state(p1) + c3 * state(p2) + c4 * state(p3)
+            }
+        };
+        (k * c0, k * held)
     }
 }
 
@@ -578,6 +592,14 @@ impl Iterate {
             junctions,
         }
     }
+}
+
+/// Where a solve starts.
+enum Start {
+    /// A solution of the circuit, or a guess at one.
+    Solved(Iterate),
+    /// Where the last points of a run lead.
+    Predicted(Iterate),
 }
 
 #[derive(Clone, Debug)]
@@ -649,20 +671,44 @@ pub(crate) fn newton(
     budget: u32,
 ) -> Result<Converged, Failure> {
     crate::profile::timed(crate::profile::Part::Solve, || {
-        solve(circuit, solver, conditions, start, budget)
+        solve(circuit, solver, conditions, Start::Solved(start), budget)
     })
 }
 
-/// [`newton`], untimed.
+/// [`newton`] from `ahead`, where the last points of a run lead, with `last` the last of them,
+/// whose junction voltages the first ones are limited against.
+///
+/// How far the first solve moves `ahead` is the prediction's error and says nothing about the
+/// solve's. So that solve counts only when every device's linearisation point stayed where it
+/// was, or its laws hold at the solution to [`SETTLED`] of their tolerance and no unknown moved
+/// more than [`SETTLED_MOVE`] times its own.
+pub(crate) fn newton_from_prediction(
+    circuit: &Circuit,
+    solver: &mut Solver,
+    conditions: &Conditions,
+    ahead: Solution,
+    last: &Iterate,
+    budget: u32,
+) -> Result<Converged, Failure> {
+    crate::profile::timed(crate::profile::Part::Solve, || {
+        let start = linearised_at(circuit, conditions, ahead, &last.junctions);
+        solve(circuit, solver, conditions, Start::Predicted(start), budget)
+    })
+}
+
+/// [`newton`] and [`newton_from_prediction`], untimed.
 fn solve(
     circuit: &Circuit,
     solver: &mut Solver,
     conditions: &Conditions,
-    start: Iterate,
+    start: Start,
     budget: u32,
 ) -> Result<Converged, Failure> {
     let layout = &circuit.layout;
-    let mut iterate = start;
+    let (mut iterate, predicted) = match start {
+        Start::Solved(iterate) => (iterate, false),
+        Start::Predicted(iterate) => (iterate, true),
+    };
     let mut offender = None;
     // The junction voltages of the iterate before last, whose space the next ones reuse.
     let mut spare = Vec::new();
@@ -690,6 +736,11 @@ fn solve(
         junctions.clear();
         junctions.resize(layout.junctions(), 0.0);
         let mut worst_junction: Option<(f64, PartId)> = None;
+        // On the first solve from a prediction a part's laws may settle it where its
+        // linearisation does not. `by_law` is that some part needed its laws.
+        let first_predicted = predicted && iteration == 1;
+        let mut parts_settled = true;
+        let mut by_law = false;
         for &id in &circuit.nonlinear_parts {
             let part = circuit.netlist.part(id);
             let slots = layout.junction_slots(id);
@@ -704,8 +755,22 @@ fn solve(
                 conditions.at,
                 conditions.side(),
                 &iterate.junctions[slots.clone()],
-                &mut junctions[slots],
+                &mut junctions[slots.clone()],
             );
+            if first_predicted && parts_settled {
+                let prior = Probe {
+                    x: &iterate.solution,
+                    ..probe
+                };
+                let stamps = part.model.stamp_settled(
+                    &prior,
+                    &probe,
+                    &iterate.junctions[slots.clone()],
+                    &junctions[slots],
+                );
+                by_law |= !stamps;
+                parts_settled = stamps || update.settled;
+            }
             let score = if update.limited {
                 f64::INFINITY
             } else {
@@ -727,21 +792,20 @@ fn solve(
             .all(|diode| diode.settled(&before.solution, &iterate.solution));
         let settled = tie == 0.0
             && worst_junction.is_none()
-            && row_ratio > 1.0
+            && (row_ratio > 1.0 || first_predicted)
+            && (row_ratio <= SETTLED_MOVE || !by_law)
             && iteration < budget
             && diodes_settled
-            && (circuit.linear
-                || nonlinear_settled(
-                    circuit,
-                    conditions,
-                    &before,
-                    &iterate.solution,
-                    &iterate.junctions,
-                ));
+            && match first_predicted {
+                true => parts_settled,
+                false => stamps_settled(circuit, conditions, &before, &iterate),
+            }
+            && draws_settled(circuit, conditions, &before.solution, &iterate.solution);
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
             None if tie > 0.0 => Offender::Row(worst_row),
             None if diodes_settled
+                && !first_predicted
                 && (row_ratio <= 1.0
                     || iteration == budget
                         && only_rounding(circuit, solver, conditions, &before, &iterate)) =>
@@ -805,6 +869,16 @@ const STAMP_RELTOL: f64 = 1e-8;
 const STAMP_VNTOL: f64 = 1e-11;
 const STAMP_ABSTOL: f64 = 1e-15;
 
+/// The share of its tolerance a device equation may be off by on the first solve from a
+/// prediction for that solve to stand: `STAMP_RELTOL` of a current.
+pub(crate) const SETTLED: f64 = 1e-2;
+
+/// How many times its tolerance an unknown may move on such a solve. What is left of Newton's
+/// error is the square of the move over twice a junction's `n * VT`, so 50 uV at 5 V leaves
+/// 0.05 uV, a hundredth of the tolerance. It guards a net that so little current holds that a
+/// device's own check passes it anywhere.
+const SETTLED_MOVE: f64 = 10.0;
+
 #[inline]
 pub(crate) fn voltage_settled(old: f64, new: f64) -> bool {
     (new - old).abs() <= STAMP_RELTOL * old.abs().max(new.abs()) + STAMP_VNTOL
@@ -815,53 +889,94 @@ pub(crate) fn current_settled(old: f64, new: f64) -> bool {
     (new - old).abs() <= STAMP_RELTOL * old.abs().max(new.abs()) + STAMP_ABSTOL
 }
 
-/// Whether every nonlinear part's linearisation inputs and every active chip's [`Draw`] stayed
-/// settled from `before` to `after`, after every part's [`update`](crate::netlist::Model::update)
-/// already passed.
-fn nonlinear_settled(
+/// Whether every nonlinear part's linearisation inputs stayed settled from `before` to `after`,
+/// after every part's [`update`](crate::netlist::Model::update) already passed.
+fn stamps_settled(
     circuit: &Circuit,
     conditions: &Conditions,
     before: &Iterate,
-    after: &Solution,
-    next_junctions: &[f64],
+    after: &Iterate,
 ) -> bool {
-    let layout = &circuit.layout;
-    for &id in &circuit.nonlinear_parts {
-        let part = circuit.netlist.part(id);
-        let slots = layout.junction_slots(id);
-        let prior_probe = Probe {
-            layout,
+    circuit.nonlinear_parts.iter().all(|&id| {
+        let slots = circuit.layout.junction_slots(id);
+        let probe = |x| Probe {
+            layout: &circuit.layout,
             part: id,
-            x: &before.solution,
+            x,
             chips: conditions.chips,
         };
-        let after_probe = Probe {
-            layout,
-            part: id,
-            x: after,
-            chips: conditions.chips,
-        };
-        if !part.model.stamp_settled(
-            &prior_probe,
-            &after_probe,
+        circuit.netlist.part(id).model.stamp_settled(
+            &probe(&before.solution),
+            &probe(&after.solution),
             &before.junctions[slots.clone()],
-            &next_junctions[slots],
-        ) {
-            return false;
-        }
-    }
-    for &k in &circuit.draw_actives {
-        if !active::draw_settled(
+            &after.junctions[slots],
+        )
+    })
+}
+
+/// Whether every active chip's [`Draw`](active::Draw) stayed settled from `before` to `after`.
+fn draws_settled(
+    circuit: &Circuit,
+    conditions: &Conditions,
+    before: &Solution,
+    after: &Solution,
+) -> bool {
+    circuit.draw_actives.iter().all(|&k| {
+        active::draw_settled(
             &circuit.actives[k],
             &conditions.cores[k],
             circuit.gate(conditions.chips, k),
-            &before.solution,
+            before,
             after,
-        ) {
-            return false;
+        )
+    })
+}
+
+/// `solution` as an iterate, each junction at its voltage there, limited against `last`.
+fn linearised_at(
+    circuit: &Circuit,
+    conditions: &Conditions,
+    solution: Solution,
+    last: &[f64],
+) -> Iterate {
+    let layout = &circuit.layout;
+    let mut junctions = vec![0.0; layout.junctions()];
+    for &id in &circuit.nonlinear_parts {
+        let slots = layout.junction_slots(id);
+        if slots.is_empty() {
+            continue;
+        }
+        let probe = Probe {
+            layout,
+            part: id,
+            x: &solution,
+            chips: conditions.chips,
+        };
+        let model = &circuit.netlist.part(id).model;
+        model.linearise(&probe, &last[slots.clone()], &mut junctions[slots.clone()]);
+        #[cfg(debug_assertions)]
+        {
+            let mut exact = vec![0.0; slots.len()];
+            let _ = model.update(
+                &probe,
+                conditions.at,
+                conditions.side(),
+                &last[slots.clone()],
+                &mut exact,
+            );
+            for (&fast, &want) in junctions[slots].iter().zip(&exact) {
+                assert_eq!(
+                    fast.to_bits(),
+                    want.to_bits(),
+                    "linearise must match update's junctions"
+                );
+            }
         }
     }
-    true
+    Iterate {
+        solution,
+        junctions,
+    }
 }
 
 /// Confirms in debug builds that the skipped confirmation solve would have converged immediately

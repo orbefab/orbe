@@ -2464,6 +2464,14 @@ impl Soc {
             }
             base if uart::Uarts::index(base).is_some() => {
                 let index = uart::Uarts::index(base).expect("a uart");
+                // While `SYSTEM_UARTn_RST` holds the port in reset (TRM v1.8 §17.3.5, p. 826;
+                // Register 17.7, p. 834), stores stay ignored and the port remains at reset.
+                if self
+                    .gates
+                    .held([Block::Uart0, Block::Uart1, Block::Uart2][index])
+                {
+                    return true;
+                }
                 let apb = self.clock.source.apb();
                 if let Err(setting) =
                     self.uart
@@ -3145,7 +3153,11 @@ impl Soc {
     /// peripheral is unsupported. A deep sleep ends what the peripherals do. A chip no flash
     /// starts has no deep sleep, since nothing loads its program again.
     fn try_enter_sleep(&mut self, now: Tick) {
-        let asleep = match self.sleep.start_sleep(now, self.sleep_config(), &self.gpio) {
+        let wifi_wake = self.wifi_wake();
+        let asleep = match self
+            .sleep
+            .start_sleep(now, self.sleep_config(), &self.gpio, wifi_wake)
+        {
             Ok(sleep::Outcome::Enter(asleep)) if asleep.deep && !self.boots_again => {
                 let refused = Refused::Register("RTC_CNTL", "deep_sleep");
                 self.ending = Some(Ending::Refused(refused));
@@ -3249,24 +3261,41 @@ impl Soc {
     }
 
     /// Suspends the digital domain on entry into a sleep at `entered`.
-    pub(crate) fn enter_sleep(&mut self, entered: Tick) {
-        let ext0 = self.sleep.sources() & EXT0 != 0;
+    pub(crate) fn enter_sleep(&mut self, entered: Tick, deep: bool) {
+        if !deep {
+            self.gpio.enter_light_sleep(entered);
+        }
+        let sources = self.sleep.sources();
+        let ext0 = sources & EXT0 != 0;
+        let gpio = sources & crate::sleep::GPIO != 0;
         self.gpio
-            .watched_asleep(entered, ext0, self.sleep.ext1_pads());
+            .watched_asleep(entered, ext0, self.sleep.ext1_pads(), gpio);
         if let Some(radio) = self.radio.as_mut() {
             radio.set_sleeping(entered, true);
         }
     }
 
+    /// The next tick the Wi-Fi MAC's TBTT 0 wakes the SoC from light sleep, if armed.
+    pub(crate) fn wifi_wake(&self) -> Option<Tick> {
+        self.radio.as_deref().and_then(Radio::soc_wakeup)
+    }
+
     /// The wakeup sources up at `now`, in a sleep.
     pub(crate) fn wakes(&mut self, now: Tick) -> u32 {
-        self.sleep.wakes(now, &self.gpio)
+        let wifi_wake = self.wifi_wake();
+        self.sleep.wakes(now, &self.gpio, wifi_wake)
     }
 
     /// Resumes the digital domain when the sleep `asleep` ends at `wake` for `sources`: advances
     /// the paused CPU clock, shifts every clock-gated timer and RNG forward across the sleep,
     /// restores GPIO and radio state, and latches the RTC wakeup cause and raw interrupt flags.
-    pub(crate) fn wake_from_sleep(&mut self, asleep: &Sleeping, wake: Tick, sources: u32) {
+    pub(crate) fn wake_from_sleep(
+        &mut self,
+        asleep: &Sleeping,
+        wake: Tick,
+        sources: u32,
+        sense_now: bool,
+    ) {
         let entered = asleep.entered;
         debug_assert!(wake >= entered, "wake {wake:?} before entry {entered:?}");
         let delta = wake.0 - entered.0;
@@ -3278,7 +3307,7 @@ impl Soc {
             self.gpio.wake(wake);
             self.usb.drop_received(wake);
         } else {
-            self.gpio.wake_from_sleep();
+            self.gpio.wake_from_sleep(wake, sense_now);
         }
         self.sleep.finish_wake(sources, asleep.deep);
         if let Some(radio) = self.radio.as_mut() {

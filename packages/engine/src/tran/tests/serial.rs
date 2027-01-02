@@ -361,7 +361,7 @@ fn a_rewind_past_a_delivered_byte_delivers_it_once() {
 }
 
 /// `packages/engine/tests/circuits/atmega-analog-serial` with `RESET` through 50 nF from a node that 12.1 kohm and 50 nF
-/// filter off `vd`, and 10 kohm from `RESET` to VCC. `vd` falls from 13.608876 V to 0 V at
+/// filter off `vd`, and 10 kohm from `RESET` to VCC. `vd` falls from 13.608993 V to 0 V at
 /// `fall`, and `RESET` dips under its low threshold for a few us, about 415 us later.
 fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
     let mut json: serde_json::Value =
@@ -371,7 +371,7 @@ fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
         "name": "vd", "kind": "voltage_source", "pins": { "p": "d", "n": "gnd" },
         "voltage": {
             "kind": "steps",
-            "initial": { "value": 13.608876, "unit": "V" },
+            "initial": { "value": 13.608993, "unit": "V" },
             "events": [{ "t_ps": fall.as_ps(), "level": { "value": 0.0, "unit": "V" } }]
         }
     }));
@@ -394,7 +394,7 @@ fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
 /// bytes are the first bytes of one call on its netlist, and once it has ended they are all of
 /// them.
 ///
-/// The 13.608876 V and the 415.65 us lead came from a search over `vd`'s level near where the dip
+/// The 13.608993 V and the 415.65 us lead came from a search over `vd`'s level near where the dip
 /// first crosses 2.1 V, with 12.1 kohm and 50 nF, for a dip of a few uV that starts 2 us before
 /// the end, which leaves the reset its synchronizer's cycles.
 #[test]

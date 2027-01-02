@@ -28,6 +28,10 @@ pub struct RefMap {
     pub accepts: Vec<MapAccept>,
     /// The scene's `network`, when it has one.
     pub network: Option<crate::network::NetworkMap>,
+    /// Engine net names reached by a scene wire, `ground`, or seated/mated contact.
+    pub wired_nets: BTreeSet<String>,
+    /// Engine net names touched by an unmodeled top-level part or unsimulated pin.
+    pub unmodeled_nets: BTreeSet<String>,
 }
 
 /// A warning a part accepts about its own design, or the scene accepts on one of its parts.
@@ -79,6 +83,8 @@ pub struct MapPart {
     /// Its pins whose net has no engine part on it, as an unwired solder pad's, with a number for
     /// that net. Any other pin with no engine net leads to a part orbe leaves out.
     pub loose: BTreeMap<String, usize>,
+    /// Key name to `(code, printed_label)` on an `ir_remote` part.
+    pub keymap: BTreeMap<String, (u8, String)>,
 }
 
 /// A param as a live session sees it: whether `set` changes it while the session runs, and
@@ -283,6 +289,24 @@ impl Circuit<'_> {
                                 .collect(),
                         });
                     }
+                    if let Some(props) = file
+                        .model
+                        .as_ref()
+                        .and_then(|m| m.get("keymap"))
+                        .and_then(syntax::Node::props)
+                    {
+                        for prop in props {
+                            if let (Some(code), Some(label)) = (
+                                prop.value.get("code").and_then(syntax::Node::number),
+                                prop.value.get("label").and_then(syntax::Node::str),
+                            ) && code.fract() == 0.0
+                                && (0.0..=255.0).contains(&code)
+                            {
+                                part.keymap
+                                    .insert(prop.key.clone(), (code as u8, label.to_string()));
+                            }
+                        }
+                    }
                 }
                 // Each named LED of a multi-segment part is its own lamp, so `@disp.seg_a`
                 // reads that segment the way `@led1` reads one LED. The part file's
@@ -396,6 +420,12 @@ impl Circuit<'_> {
                 }
             }
         }
+        let (root, wired, _) = self.lint_base();
+        map.wired_nets = wired
+            .into_iter()
+            .filter_map(|r| nets.get(&r).cloned())
+            .collect();
+        map.unmodeled_nets = self.unmodeled_nets(&root, nets);
         map
     }
 

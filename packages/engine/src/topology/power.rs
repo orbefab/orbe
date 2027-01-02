@@ -441,6 +441,33 @@ pub fn open_power(
                 .any(|&(net, of)| reached.contains(&net) && of != top && grounded[of])
     });
 
+    // Every way a ground's return current could leave a net at all, the dual of `inlets`.
+    let mut outlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
+    for (_, p) in netlist
+        .parts()
+        .filter(|(_, p)| grounded[parts.number(scene_part(&p.name))])
+    {
+        let t = Through::of(&p.model);
+        for (a, b) in inlets_of(&p.model).into_iter().filter(|(a, b)| a != b) {
+            outlets[a].push((b, t));
+        }
+    }
+    for (net, down) in ways.downstream.iter().enumerate() {
+        for w in down.iter().filter(|w| w.ohm <= FEED_OHM && w.to != net) {
+            outlets[net].push((w.to, Through::of(&netlist.part(w.part).model)));
+        }
+    }
+    let sinks: BTreeSet<usize> = std::iter::once(ground)
+        .chain(
+            parts
+                .returns
+                .iter()
+                .filter(|&&(_, of)| grounded[of])
+                .map(|&(n, _)| n),
+        )
+        .chain(unknown.iter().copied())
+        .collect();
+
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
     let brings = |net: usize| {
@@ -493,8 +520,12 @@ pub fn open_power(
     }
     for top in (0..parts.tops.len()).filter(|&top| !grounded[top]) {
         let alone = !shared(top, &grounds[top]);
+        let certain = alone
+            || grounds[top]
+                .iter()
+                .all(|&net| supply_side(&outlets, net).is_disjoint(&sinks));
         if alone || !parts.supplies_of(top).any(swapped) {
-            name(top, Lack::Ground, grounds[top].clone(), alone);
+            name(top, Lack::Ground, grounds[top].clone(), certain);
         }
     }
     // The nets of each battery's ends, plus and minus.

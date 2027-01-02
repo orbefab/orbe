@@ -55,6 +55,20 @@ pub(crate) struct Update {
     pub(crate) limited: bool,
     /// Worst current mismatch over its tolerance. At most 1 passes.
     pub(crate) mismatch: f64,
+    /// The mismatch reads every law of the part that the iterate bends, and each holds at the
+    /// solution to [`SETTLED`](crate::newton::SETTLED) of its tolerance.
+    pub(crate) settled: bool,
+}
+
+impl Update {
+    /// The update of a part whose every bent law `mismatch` reads.
+    pub(crate) fn whole(limited: bool, mismatch: f64) -> Update {
+        Update {
+            limited,
+            mismatch,
+            settled: !limited && mismatch <= crate::newton::SETTLED,
+        }
+    }
 }
 
 /// The quantities a two-pin part has.

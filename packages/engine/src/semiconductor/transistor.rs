@@ -224,6 +224,24 @@ pub(crate) fn initial(bjt: &Bjt, out: &mut [f64]) {
     out[BC] = 0.0;
 }
 
+/// Limits each junction against its own `vcrit`, without checking currents.
+#[inline]
+pub(crate) fn linearise(
+    bjt: &Bjt,
+    polarity: Polarity,
+    probe: &Probe<'_>,
+    prior: &[f64],
+    next: &mut [f64],
+) {
+    let params = Params::new(bjt);
+    let s = polarity.sign();
+    let vb = probe.internal(B);
+    let vbe = s * (vb - probe.internal(E));
+    let vbc = s * (vb - probe.internal(C));
+    next[BE] = pnjlim(vbe, prior[BE], params.be.nvt, params.be.vcrit).0;
+    next[BC] = pnjlim(vbc, prior[BC], params.bc.nvt, params.bc.vcrit).0;
+}
+
 /// Limits each junction against its own `vcrit`, and checks both terminal currents.
 pub(crate) fn update(
     bjt: &Bjt,
@@ -237,6 +255,17 @@ pub(crate) fn update(
     let vb = probe.internal(B);
     let vbe = s * (vb - probe.internal(E));
     let vbc = s * (vb - probe.internal(C));
+    if vbe == prior[BE]
+        && vbc == prior[BC]
+        && vbe.is_finite()
+        && vbc.is_finite()
+        && !params.be.is_capped(vbe)
+        && !params.bc.is_capped(vbc)
+    {
+        next[BE] = vbe;
+        next[BC] = vbc;
+        return Update::whole(false, 0.0);
+    }
     let (be, be_limited) = pnjlim(vbe, prior[BE], params.be.nvt, params.be.vcrit);
     let (bc, bc_limited) = pnjlim(vbc, prior[BC], params.bc.nvt, params.bc.vcrit);
     next[BE] = be;
@@ -247,14 +276,14 @@ pub(crate) fn update(
         |at: f64, d_be: f64, d_bc: f64| at + d_be * (vbe - old.vbe) + d_bc * (vbc - old.vbc);
     let collector = mismatch(linear(old.ic, old.ic_be, old.ic_bc), new.ic);
     let base = mismatch(linear(old.ib, old.ib_be, old.ib_bc), new.ib);
-    Update {
-        limited: be_limited
+    Update::whole(
+        be_limited
             || bc_limited
             || old.capped
             || new.capped
             || !knee_holds(-old.vbe - params.breakdown, -vbe - params.breakdown),
-        mismatch: collector.max(base),
-    }
+        collector.max(base),
+    )
 }
 
 /// `ib`, `ic` and `p`. Each current enters its pin through its series resistance, so it
@@ -369,6 +398,20 @@ fn mos_capacitors(mosfet: &Mosfet) -> [OwnedCapacitor; 3] {
     ]
 }
 
+/// Writes the n-frame `vgs` and `vds` through, without checking the drain current.
+#[inline]
+pub(crate) fn mos_linearise(
+    mosfet: &Mosfet,
+    channel: Channel,
+    probe: &Probe<'_>,
+    next: &mut [f64],
+) {
+    let sign = channel.sign();
+    let vs = probe.v(mosfet.pins[2]);
+    next[VGS] = sign * (probe.v(mosfet.pins[1]) - vs);
+    next[VDS] = sign * (probe.v(mosfet.pins[0]) - vs);
+}
+
 /// Writes the n-frame `vgs` and `vds` through, and checks the n-frame drain current.
 ///
 /// A `pmos` stores `-(Vg - Vs)` and `-(Vd - Vs)`. No limiter. A pass that rebuilt `vds` as
@@ -388,13 +431,16 @@ pub(crate) fn mos_update(
     let vds = sign * (probe.v(mosfet.pins[0]) - vs);
     next[VGS] = vgs;
     next[VDS] = vds;
+    if vgs == prior[VGS] && vds == prior[VDS] && vgs.is_finite() && vds.is_finite() {
+        return Update::whole(false, 0.0);
+    }
     let (id, gm, gds) = model.id(prior[VGS], prior[VDS]);
     let linear = id + gm * (vgs - prior[VGS]) + gds * (vds - prior[VDS]);
     let (actual, _, _) = model.id(vgs, vds);
-    Update {
-        limited: !knee_holds(-prior[VDS] - model.vsd, -vds - model.vsd),
-        mismatch: mismatch(linear, actual),
-    }
+    Update::whole(
+        !knee_holds(-prior[VDS] - model.vsd, -vds - model.vsd),
+        mismatch(linear, actual),
+    )
 }
 
 #[cfg(test)]
@@ -1644,6 +1690,9 @@ macro_rules! bjt_kind {
             fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
                 update(&self.0, $polarity, probe, prior, next)
             }
+            fn linearise(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) {
+                linearise(&self.0, $polarity, probe, prior, next);
+            }
             fn stamp_settled(
                 &self,
                 _before: &Probe<'_>,
@@ -1746,6 +1795,9 @@ macro_rules! mos_kind {
             }
             fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
                 mos_update(&self.0, $channel, probe, prior, next)
+            }
+            fn linearise(&self, probe: &Probe<'_>, _prior: &[f64], next: &mut [f64]) {
+                mos_linearise(&self.0, $channel, probe, next);
             }
             fn stamp_settled(
                 &self,

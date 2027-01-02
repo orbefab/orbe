@@ -1,7 +1,9 @@
 use crate::world::World;
 use orbe_model::{Drive, Time, Value};
 
-use super::model::{CHIP_ID, REG_CHIP, REG_FINGERS};
+use super::model::{
+    CHIP_ID, DEFAULT_IRQ_PULSE_WIDTH, IRQ_PULSE_UNIT_PS, REG_CHIP, REG_FINGERS, REG_IRQ_PULSE_WIDTH,
+};
 use super::*;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::native::{Env, Hosted};
@@ -532,4 +534,109 @@ fn a_refused_address_ack_does_not_read_on() {
     assert!(!bus.sda_low(), "the ACK stays undriven");
     assert!(sda_blocked_at(&bus.core).is_some(), "the rule is recorded");
     lets_go_and_stops(&mut bus);
+}
+
+fn write_reg(bus: &mut Bus, reg: u8, value: u8) {
+    bus.start();
+    bus.byte(ADDRESS << 1);
+    bus.ack_clock();
+    bus.byte(reg);
+    bus.ack_clock();
+    bus.byte(value);
+    bus.ack_clock();
+    bus.stop();
+}
+
+/// Pulses a touch at `at` and returns `(fall_ps, rise_ps)` of `INT`.
+fn measure_int_pulse(bus: &mut Bus, at: u64) -> (u64, u64) {
+    touch(
+        &mut bus.core,
+        Time::from_ps(at),
+        Touch {
+            x: 10,
+            y: 20,
+            down: true,
+        },
+    );
+    let world = World::default();
+    let env = Env::world_only(&world);
+    let fall = bus
+        .core
+        .run_until(env, Time::from_ps(at + 10))
+        .expect("INT falls")
+        .at
+        .as_ps();
+    assert_eq!(bus.core.drive()[IMAGE_INT], Drive::Low);
+    let rise = bus
+        .core
+        .run_until(env, Time::from_ps(fall + 30_000_000_000))
+        .expect("INT rises")
+        .at
+        .as_ps();
+    assert_eq!(bus.core.drive()[IMAGE_INT], Drive::Off);
+    bus.t = rise;
+    (fall, rise)
+}
+
+#[test]
+fn irq_pulse_defaults_to_1_ms_and_follows_0xed() {
+    let mut bus = Bus::new();
+    let reg = REG_IRQ_PULSE_WIDTH as u8;
+    assert_eq!(
+        read_from(&mut bus, reg, 1, true),
+        [DEFAULT_IRQ_PULSE_WIDTH],
+        "0xED reads its sheet default of 10 (1 ms)"
+    );
+    bus.stop();
+    let at = bus.t + 1_000;
+    let (fall, rise) = measure_int_pulse(&mut bus, at);
+    assert_eq!(fall, at + 1);
+    assert_eq!(
+        rise - fall,
+        u64::from(DEFAULT_IRQ_PULSE_WIDTH) * IRQ_PULSE_UNIT_PS,
+        "default width is 1 ms"
+    );
+
+    // Host programs 35 -> 3.5 ms.
+    write_reg(&mut bus, reg, 35);
+    assert_eq!(read_from(&mut bus, reg, 1, true), [35]);
+    bus.stop();
+    let at = bus.t + 1_000;
+    let (fall, rise) = measure_int_pulse(&mut bus, at);
+    assert_eq!(
+        rise - fall,
+        35 * IRQ_PULSE_UNIT_PS,
+        "programmed width is 3.5 ms"
+    );
+
+    // Out-of-range values clamp into 1..=200 (0.1 ms ..= 20 ms).
+    for (written, expected_units) in [(0u8, 1u64), (255u8, 200u64)] {
+        write_reg(&mut bus, reg, written);
+        assert_eq!(read_from(&mut bus, reg, 1, true), [written]);
+        bus.stop();
+        let at = bus.t + 1_000;
+        let (fall, rise) = measure_int_pulse(&mut bus, at);
+        assert_eq!(
+            rise - fall,
+            expected_units * IRQ_PULSE_UNIT_PS,
+            "0xED={written}"
+        );
+    }
+
+    // RST low restores 0xED to its default of 10 (1 ms).
+    let rst_at = bus.t + 1_000;
+    bus.rst_high = false;
+    bus.set(rst_at, true, true);
+    bus.spin(rst_at + DATA_HOLD_PS);
+    bus.rst_high = true;
+    bus.set(bus.t + 1_000, true, true);
+    assert_eq!(read_from(&mut bus, reg, 1, true), [DEFAULT_IRQ_PULSE_WIDTH]);
+    bus.stop();
+    let at = bus.t + 1_000;
+    let (fall, rise) = measure_int_pulse(&mut bus, at);
+    assert_eq!(
+        rise - fall,
+        u64::from(DEFAULT_IRQ_PULSE_WIDTH) * IRQ_PULSE_UNIT_PS,
+        "reset restores 1 ms default"
+    );
 }

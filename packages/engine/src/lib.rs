@@ -25,6 +25,7 @@ pub mod trace;
 mod active;
 mod air;
 pub mod chip;
+mod curve;
 pub mod device;
 mod element;
 mod inputs;
@@ -63,7 +64,7 @@ use crate::tran::Rows;
 
 pub use crate::active::Places;
 pub use crate::flow::{Entering, Followed, Following};
-pub use crate::mcu::i2c_records::half_wired_i2c;
+pub use crate::mcu::i2c_records::{I2cLineOn, MiswiredI2c, OpenI2c, half_wired_i2c};
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use inputs::{FLOAT_HOLD_PS, banded_pins, output_pins};

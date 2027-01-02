@@ -426,6 +426,9 @@ impl Live {
                 d
             })
             .collect();
+        let (miswired, explained) = open.i2c_miswired();
+        let mut open_lines = open.open_lines.clone();
+        open_lines.extend(miswired);
         Some(crate::verdict::Seen {
             scene: open.scene.clone(),
             warnings,
@@ -462,9 +465,11 @@ impl Live {
             ran_ps: open.engine.now().as_ps(),
             not_started: open.not_started(),
             leds: open.leds_seen(),
-            unwired: open.driven_unwired(),
+            unwired: (open.driven_unwired().into_iter())
+                .filter(|pin| !explained.contains(pin))
+                .collect(),
             doubts: open.doubts.clone(),
-            open_lines: open.open_lines.clone(),
+            open_lines,
         })
     }
 
@@ -1188,6 +1193,99 @@ impl Open {
             .collect()
     }
 
+    /// Runtime I2C miswiring facts and the explained bus pins to omit from `driven_unwired`.
+    fn i2c_miswired(&self) -> (Vec<(Vec<String>, String)>, BTreeSet<String>) {
+        use orbe_engine::MiswiredI2c as M;
+        let pin = |p: &str, net: &str| {
+            let pins = &self.refs.parts.get(p)?.pins;
+            pins.iter()
+                .find_map(|(k, v)| (v.as_deref() == Some(net)).then(|| k.clone()))
+        };
+        let sp = |(p, n): &(String, String)| Some(format!("{p}.{}", pin(p, n)?));
+        let unpowered = |p: &str| {
+            let pre = format!("{p}.");
+            self.judged
+                .iter()
+                .filter(|d| d.code == "scene.unconnected")
+                .any(|d| {
+                    d.json["refs"].as_array().is_some_and(|rs| {
+                        rs.iter()
+                            .filter_map(|r| r.as_str())
+                            .any(|r| r == p || r.starts_with(&pre))
+                    })
+                })
+        };
+        let (mut items, mut explained) = (Vec::new(), BTreeSet::new());
+        for item in self.engine.i2c_miswired(&self.refs.unmodeled_nets) {
+            let (part, refs, why) = match item {
+                M::Explained(b, n) => {
+                    explained.extend(sp(&(b, n)));
+                    continue;
+                }
+                M::WrongPin(p, net, act, exp) => {
+                    let (Some(k), Some(a), Some(w)) = (pin(&p, &net), sp(&act), sp(&exp)) else {
+                        continue;
+                    };
+                    explained.insert(w.clone());
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{k}")],
+                        format!("`{p}.{k}` is wired to `{a}`, not `{w}`"),
+                    )
+                }
+                M::Swapped(p, nets) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        format!("`{p}.{sda}` and `{p}.{scl}` are swapped"),
+                    )
+                }
+                M::Neither(p, nets, pair) if !unpowered(&p) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    if let Some(pair) = pair {
+                        explained.extend(pair.iter().filter_map(sp));
+                    }
+                    let [cw, dw] = nets.each_ref().map(|n| self.refs.wired_nets.contains(n));
+                    let why = match (dw, cw) {
+                        (false, false) => format!("`{p}` has no wire on {sda} or {scl}"),
+                        (true, true) => format!(
+                            "`{p}.{sda}` and `{p}.{scl}` are wired, and neither wire reaches a board"
+                        ),
+                        (true, false) => {
+                            format!("`{p}.{sda}` reaches no board and `{p}` has no wire on {scl}")
+                        }
+                        (false, true) => {
+                            format!("`{p}.{scl}` reaches no board and `{p}` has no wire on {sda}")
+                        }
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        why,
+                    )
+                }
+                M::Neither(..) => continue,
+            };
+            let o = self
+                .refs
+                .top
+                .iter()
+                .position(|t| t == &part)
+                .unwrap_or(usize::MAX);
+            items.push((o, refs, format!("{why}, so `{part}` never answers on I2C")));
+        }
+        items.sort_by_key(|(o, ..)| *o);
+        (
+            items.into_iter().map(|(_, r, m)| (r, m)).collect(),
+            explained,
+        )
+    }
+
     /// The engine's diagnostics, the fault, and each rating and each gate nothing drives through
     /// the probe. One the engine found on an accepted step is the probe's copy, so the time it
     /// still lasts runs to now, not to the last accepted step. A rating over now is the probe's
@@ -1468,10 +1566,10 @@ impl Open {
                     Some(input)
                 };
                 let input = match command {
-                    Command::Press(r) => self.contact_input(r, true, at).ok()?.1,
+                    Command::Press(r) => self.contact_input(r, true, at).ok()?.2,
                     Command::Touch(touch) => finger(&touch.target, Some(touch))?,
                     Command::Release(r) if self.touch_part(r).is_some() => finger(r, None)?,
-                    Command::Release(r) => self.contact_input(r, false, at).ok()?.1,
+                    Command::Release(r) => self.contact_input(r, false, at).ok()?.2,
                     Command::SetParam(set) => self.param_input(set, at).ok()?.1,
                     Command::Set(set) => return Some(Planned::World(world_change(set, at))),
                     _ => return None,
@@ -1482,8 +1580,29 @@ impl Open {
         self.engine.declare(&planned);
     }
 
-    /// The input a `press` or a `release` of `r` makes at `at`, and the part's path.
-    fn contact_input(&self, r: &Ref, pressed: bool, at: Time) -> Result<(String, Input), Error> {
+    /// If `path` is a child key of an `ir_remote`, returns `(remote_engine, contact_key, code)`.
+    pub(super) fn remote_key(&self, path: &str) -> Option<(String, String, u8)> {
+        let (parent, key) = path.rsplit_once('.')?;
+        let holder = self.refs.parts.get(parent)?;
+        let &(code, _) = holder.keymap.get(key)?;
+        let engine = holder
+            .engine
+            .iter()
+            .find(|e| e.kind == "ir_remote")?
+            .name
+            .clone();
+        let contact_key = format!("{engine}::{key}");
+        Some((engine, contact_key, code))
+    }
+
+    /// The input a `press` or a `release` of `r` makes at `at`, the part's path, and its key in
+    /// `self.contacts`.
+    fn contact_input(
+        &self,
+        r: &Ref,
+        pressed: bool,
+        at: Time,
+    ) -> Result<(String, String, Input), Error> {
         let Target::Part(path) = self.resolve(r)? else {
             return Err(Error::new(
                 Code::NotSettable,
@@ -1491,6 +1610,20 @@ impl Open {
                 "press a switch by its part name, such as `@btn1`",
             ));
         };
+        if let Some((engine, contact_key, code)) = self.remote_key(&path) {
+            let input = Input {
+                part: engine_name(&engine),
+                at,
+                setting: Setting::Event(DeviceEvent {
+                    name: "key".to_string(),
+                    fields: vec![
+                        ("code".to_string(), FieldValue::Int(i64::from(code))),
+                        ("down".to_string(), FieldValue::Bool(pressed)),
+                    ],
+                }),
+            };
+            return Ok((path, contact_key, input));
+        }
         let engine = one_engine(&path, &self.refs.parts[&path], Code::NotSettable)?;
         let contact = if pressed {
             Contact::Closed
@@ -1502,7 +1635,7 @@ impl Open {
             at,
             setting: Setting::Contact(contact),
         };
-        Ok((path, input))
+        Ok((path, engine, input))
     }
 
     /// Where a page's press or release of `r` asks to land: now, or [`PAGE_PRESS`] after the
@@ -1519,7 +1652,7 @@ impl Open {
                 Some((at?.as_ps(), finger.down))
             }),
             None => (self.contact_input(r, pressed, now).ok())
-                .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last().copied()),
+                .and_then(|(_, key, _)| self.contacts.get(key.as_str())?.1.last().copied()),
         };
         let other = (self.page_released).filter(|_| pressed && self.touch_part(r).is_none());
         let from = last
@@ -1550,8 +1683,16 @@ impl Open {
                 format!("press it at a point in its coordinates, such as `press @{path} 180 90`"),
             )));
         }
-        let (path, input) = self.contact_input(r, pressed, at).map_err(fail)?;
+        let (path, contact_key, input) = self.contact_input(r, pressed, at).map_err(fail)?;
         let engine = input.part.as_str().to_string();
+        if contact_key != engine
+            && let Some((initial, edges)) = self.contacts.get(&contact_key)
+        {
+            let was = edges.last().map_or(*initial, |(_, down)| *down);
+            if was == pressed {
+                return Err(fail(rejected(Rejected::NoChange, &path)));
+            }
+        }
         let applied = self.engine.apply(&input).map_err(|e| {
             fail(match (&e, live_params(&self.refs.parts[&path]).first()) {
                 (Rejected::WrongSetting, Some(param)) => Error::new(
@@ -1563,7 +1704,7 @@ impl Open {
             })
         })?;
         self.note_moved(&engine);
-        if let Some((_, edges)) = self.contacts.get_mut(&engine) {
+        if let Some((_, edges)) = self.contacts.get_mut(&contact_key) {
             edges.push((applied.at.as_ps(), pressed));
         }
         let data = Data::Landed {
