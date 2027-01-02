@@ -277,6 +277,7 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .to_string();
         // An ESP32 board's image links the Arduino-ESP32 core, not the AVR runtime.
         let fqbn = match board.as_str() {
+            "esp32-devkit-v1" => Some("`esp32:esp32:esp32doit-devkit-v1`"),
             "esp32-devkitc-v4" => Some("`esp32:esp32:esp32`"),
             "esp32s3-devkitc-1" | "esp32s3-n16r8-board" | "jc3636k718" => {
                 Some("esp32:esp32:esp32s3")
@@ -344,6 +345,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-rtclib"
         | "LICENSE-cjson"
         | "LICENSE-dallastemperature"
+        | "LICENSE-dht"
         | "LICENSE-http-parser"
         | "LICENSE-hx711"
         | "LICENSE-irremote"

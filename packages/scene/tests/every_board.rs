@@ -43,6 +43,7 @@ const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO MI CK SDA SCL IO 5V 3V3
 const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D12 D13 A4 A5 5V 5V 3V3";
 const PRO_MINI_PINS: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D12 D13 A4 A5 VCC VCC NONE";
 const ESP32: &str = "GPIO13 GPIO16 GPIO17 GPIO32 GPIO4 GPIO18 GPIO19 GPIO25 GPIO34 GPIO26 GPIO23 GPIO33 GPIO27 GPIO21 GPIO22 3V3 5V 3V3";
+const DEVKIT_V1_PINS: &str = "GPIO13 GPIO16 GPIO17 GPIO32 GPIO4 GPIO18 GPIO19 GPIO25 GPIO34 GPIO26 GPIO23 GPIO33 GPIO27 GPIO21 GPIO22 3V3 VIN 3V3";
 const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO13 GPIO12 GPIO8 GPIO9 3V3 5V 3V3";
 const N16R8_PINS: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO13 GPIO12 GPIO8 GPIO9 3V3 5Vin 3V3";
 
@@ -50,6 +51,7 @@ const NANO: &str = "nano-board";
 const UNO: &str = "uno-board";
 const PRO_MINI: &str = "pro-mini-board";
 const CLASSIC: &str = "esp32-devkitc-v4";
+const DEVKIT_V1: &str = "esp32-devkit-v1";
 const DEVKIT: &str = "esp32s3-devkitc-1";
 const N16R8: &str = "esp32s3-n16r8-board";
 
@@ -62,6 +64,7 @@ const BOARDS: &[Board] = &[
     Board(UNO, "usb-cable-b", "usb", atmega328p, ATMEGA328P, &[]),
     Board(PRO_MINI, HOST, "", atmega328p, PRO_MINI_PINS, &[]),
     Board(CLASSIC, "usb-cable-micro-b", "j1", esp32, ESP32, &[]),
+    Board(DEVKIT_V1, "usb-cable-micro-b", "j1", esp32, DEVKIT_V1_PINS, &[]),
     Board(DEVKIT, "usb-cable-micro-b", "j2", esp32s3, ESP32S3, &[]),
     Board(N16R8, "usb-cable-c", "com", esp32s3, N16R8_PINS, &["in_out_jumper"]),
 ];
@@ -185,13 +188,13 @@ const FALSE_NOTE: &str = "notes messages it does not send";
 #[rustfmt::skip]
 const DIFFERENCES: &[Difference] = &[
     (&["neopixels", "neopixels with a pull-up to 5 V"], &[DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
-    (&["neopixels with an LED on the data line"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("the LED pulls its 3.3 V high further under the 3.5 V a pixel on 5 V guarantees to read")),
-    (&["neopixels with a pull-up to 5 V"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO4"], Real("the resistor lifts a 3.3 V pin over its supply")),
+    (&["neopixels with an LED on the data line"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("the LED pulls its 3.3 V high further under the 3.5 V a pixel on 5 V guarantees to read")),
+    (&["neopixels with a pull-up to 5 V"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO4"], Real("the resistor lifts a 3.3 V pin over its supply")),
     (&["single neopixels in a row", "single neopixels with a resistor between two", "single neopixels with a level shifter between two", "single neopixels on two supplies", "single neopixels, one without its ground"], &[DEVKIT, N16R8], &["warns chip.input_level@m1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
-    (&["spi max7219", "shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
-    (&["spi max7219 chain at 8 MHz", "spi max7219 chain at 8 MHz on a long wire"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m1__matrix.pin.CLK", "warns chip.input_level@m2__matrix.pin.CLK", "warns chip.input_level@m1__matrix.pin.DIN", "warns chip.input_level@m1__matrix.pin.LOAD", "warns chip.input_level@m2__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["spi max7219", "shiftOut max7219"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["spi max7219 chain at 8 MHz", "spi max7219 chain at 8 MHz on a long wire"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["warns chip.input_level@m1__matrix.pin.CLK", "warns chip.input_level@m2__matrix.pin.CLK", "warns chip.input_level@m1__matrix.pin.DIN", "warns chip.input_level@m1__matrix.pin.LOAD", "warns chip.input_level@m2__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["pulse of an hc-sr04"], &[DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
-    (&["pulse of an hc-sr04"], &[CLASSIC], &["warns rating.voltage@b__mod__u1.pin.GPIO18"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
+    (&["pulse of an hc-sr04"], &[CLASSIC, DEVKIT_V1], &["warns rating.voltage@b__mod__u1.pin.GPIO18"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
     (&["i2c pressure sensor"], &[UNO], &["runs as edges"], Real("nothing on the Uno loads its 3.3 V rail, so a bus over a pin's limit stays on its edges there")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
@@ -202,17 +205,17 @@ const DIFFERENCES: &[Difference] = &[
     (&["spi display", "spi display with 22 pF on its clock", "spi display with 22 pF on its data line", "spi display with 10 nF on its clock", "spi display with a slow CS", "spi display with a slow DC", "spi display with an LED on its data line", "spi display with a 74hc595 on its clock and data", "spi display behind a level shifter"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
     (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends the first pixel no message, and the note says it does")),
-    (&["neopixels with 100 pF on their line", "neopixels with 1 nF on their line", "neopixels behind a level shifter", "neopixels with an LED on the data line", "neopixels with a pull-up to 5 V", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["servo"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels with 100 pF on their line", "neopixels with 1 nF on their line", "neopixels behind a level shifter", "neopixels with an LED on the data line", "neopixels with a pull-up to 5 V", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["servo"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
-    (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
-    (&["spi max7219 behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["spi 74hc595", "spi 74hc595 after its pins rested on pull-ups"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
+    (&["spi max7219 behind a level shifter"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["spi display with a slow CS"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P sends no message past a capacitor this large on CS")),
-    (&["spi display with 10 nF on its clock"], &[CLASSIC, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32 sends the display messages alone, which this capacitor is too large for, so the run stops and names it")),
-    (&["spi display behind a level shifter"], &[CLASSIC, DEVKIT, N16R8], &["warns rating.voltage@m__display.pin.DIN", "warns rating.voltage@m__display.pin.SCLK"], Real("the shifter gives 5 V to a panel that runs on 3.3 V")),
-    (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
-    (&["shiftOut 74hc595"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
-    (&["open input beside the one read"], &[CLASSIC], &["warns chip.floating_input@b__mod__u1.pin.GPIO25"], Fault("reading one pin of a port counts as reading them all")),
+    (&["spi display with 10 nF on its clock"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32 sends the display messages alone, which this capacitor is too large for, so the run stops and names it")),
+    (&["spi display behind a level shifter"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["warns rating.voltage@m__display.pin.DIN", "warns rating.voltage@m__display.pin.SCLK"], Real("the shifter gives 5 V to a panel that runs on 3.3 V")),
+    (&["shiftOut max7219"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
+    (&["shiftOut 74hc595"], &[CLASSIC, DEVKIT_V1, DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
+    (&["open input beside the one read"], &[CLASSIC, DEVKIT_V1], &["warns chip.floating_input@b__mod__u1.pin.GPIO25"], Fault("reading one pin of a port counts as reading them all")),
     (&["open input beside the one read"], &[DEVKIT, N16R8], &["warns chip.floating_input@b__mod__u1.pin.GPIO6"], Fault("reading one pin of a port counts as reading them all")),
 ];
 
@@ -236,6 +239,7 @@ a_part_works_the_same_on! {
     uno: UNO,
     pro_mini: PRO_MINI,
     esp32: CLASSIC,
+    esp32_devkit_v1: DEVKIT_V1,
     esp32s3: DEVKIT,
     esp32s3_n16r8: N16R8,
 }

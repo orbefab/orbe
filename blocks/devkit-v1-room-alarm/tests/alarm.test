@@ -1,0 +1,34 @@
+# Until the sketch starts, only r1 holds DATA high against the chip's pull-down at reset. After that
+# the library's own pull-up holds it too, so without r1 the readings below still come.
+open
+step 20ms
+expect @s1.DATA high
+
+# The DHT11 starts at 22 C and 50 %RH, so the blue LED stays off.
+step --until serial contains "T=22.0 C H=50 %" --timeout 5s
+expect @board.3V3 > 3.1V
+expect @board.3V3 < 3.5V
+expect @s1.VDD > 3.1V
+expect @s1.VDD < 3.5V
+expect @board.led off
+
+# Warm the room above 28 C; the DHT11 reports the new reading on the read after next, and the LED blinks.
+set temperature 32
+set humidity 65
+step --until serial contains "T=32.0 C H=65 %" --timeout 6s
+step 100ms
+expect @board.led dim
+step 250ms
+expect @board.led off
+step 250ms
+expect @board.led dim
+
+# Cool the room back below 28 C, and the LED stops blinking.
+set temperature 20
+set humidity 45
+step --until serial contains "T=20.0 C H=45 %" --timeout 6s
+step 50ms
+expect @board.led off
+step 600ms
+expect @board.led off
+expect no diagnostics

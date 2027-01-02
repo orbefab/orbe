@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add devkit-v1-room-alarm` installs it into a project.
+{
+  "format": 1,
+  "block": "devkit-v1-room-alarm",
+  "version": "0.1.0",
+  "title": "Room temperature alarm on an ESP32 DevKit V1",
+  "summary": "A DHT11 prints room temperature and humidity, and the DevKit V1's blue LED blinks above 28 °C.",
+  "board": "esp32-devkit-v1",
+  "tags": ["dht11", "temperature", "humidity", "alarm", "led", "esp32", "devkit-v1", "doit"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

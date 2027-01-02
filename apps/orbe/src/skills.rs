@@ -25,6 +25,7 @@ pub const SKILLS: &[Skill] = &[
         name: "esp32",
         about: "Load for ESP32 or ESP32-S3 firmware on a board such as esp32-devkitc-v4 or esp32s3-devkitc-1, or the chip's errors.",
         boards: &[
+            "esp32-devkit-v1",
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
@@ -435,6 +436,7 @@ mod tests {
             "nano-board",
             "pro-mini-board",
             "uno-board",
+            "esp32-devkit-v1",
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
@@ -447,7 +449,15 @@ mod tests {
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if ["nano-board", "pro-mini-board", "jc3636k718", "xiao-esp32s3"].contains(&id) {
+            if [
+                "nano-board",
+                "pro-mini-board",
+                "esp32-devkit-v1",
+                "jc3636k718",
+                "xiao-esp32s3",
+            ]
+            .contains(&id)
+            {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");

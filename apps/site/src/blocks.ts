@@ -79,6 +79,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "esp32-ldr-led": note("sensors", "Stair light", "a stair light that turns on in the dark when I walk by", "hc-sr501"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),
   "devkitc-bme280": note("sensors", "Fresh air", "a small screen that tells me when to air the room", "oled-sh1106-128x64"),
+  "devkit-v1-room-alarm": note("sensors", "Room fan", "a fan that switches on when my room gets warm", "relay-module-1ch"),
   "nano-kitchen-scale": note("sensors", "Pet feeder", "a pet feeder that weighs out each meal", "servo-sg90"),
 
   "nano-oled": note("screens", "Thermometer", "a room thermometer with this screen", "ds18b20"),
@@ -201,6 +202,7 @@ const BOARDS: Readonly<Record<string, BoardName>> = {
   "nano-board": { short: "Nano", long: "Arduino Nano", kind: "arduino" },
   "pro-mini-board": { short: "Pro Mini", long: "Arduino Pro Mini", kind: "arduino" },
   "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
+  "esp32-devkit-v1": { short: "ESP32", long: "ESP32 DevKit V1", kind: "esp32" },
   "esp32-devkitc-v4": { short: "ESP32", long: "ESP32 board", kind: "esp32" },
   "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
   "esp32s3-n16r8-board": { short: "ESP32-S3", long: "ESP32-S3 N16R8 board", kind: "esp32-s3" },

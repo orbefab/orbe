@@ -175,6 +175,10 @@ const NOT_CASES: &[(&str, &str)] = &[
         "it runs firmware, which has scene.no_supply",
     ),
     (
+        "esp32-devkit-v1",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
         "esp32-devkitc-v4",
         "it runs firmware, which has scene.no_supply",
     ),

@@ -1,6 +1,6 @@
 # orbe: esp32
 
-Load this to build firmware for an ESP32 (`esp32-devkitc-v4`) or an ESP32-S3 board (`esp32s3-devkitc-1`, `esp32s3-n16r8-board`, `xiao-esp32s3`, `jc3636k718`), or for a chip error. The two chips differ in their pins, their files and what runs. orbe never compiles. Build with arduino-cli and name the files it writes in the scene.
+Load this to build firmware for an ESP32 (`esp32-devkit-v1`, `esp32-devkitc-v4`) or an ESP32-S3 board (`esp32s3-devkitc-1`, `esp32s3-n16r8-board`, `xiao-esp32s3`, `jc3636k718`), or for a chip error. The two chips differ in their pins, their files and what runs. orbe never compiles. Build with arduino-cli and name the files it writes in the scene.
 
 ## Install
 
@@ -39,6 +39,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build blink
 
 | Board | `--fqbn` | Files the scene names |
 | --- | --- | --- |
+| `esp32-devkit-v1` | `esp32:esp32:esp32doit-devkit-v1` | `bootloader`, `partitions`, `app` |
 | `esp32-devkitc-v4` | `esp32:esp32:esp32` | `bootloader`, `partitions`, `app` |
 | `esp32s3-devkitc-1` | `esp32:esp32:esp32s3` | `partitions`, `app` |
 | `esp32s3-n16r8-board` | `esp32:esp32:esp32s3` | `partitions`, `app` |
@@ -70,7 +71,7 @@ expect @led1 off
 
 ## The boards
 
-`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search esp32-devkitc` lists the Blocks for the ESP32, `orbe search devkitc-1` those for the DevKitC-1, `orbe search n16r8` those for the clone with two USB-C sockets, `orbe search xiao` those for the XIAO, and `orbe search knob` those for the JC3636K718. An image runs on its own chip only, so build a Block's sketch again for another board.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search devkit-v1` lists the Blocks for the 30-pin ESP32 DevKit V1, `orbe search esp32-devkitc` those for the DevKitC V4, `orbe search devkitc-1` those for the DevKitC-1, `orbe search n16r8` those for the clone with two USB-C sockets, `orbe search xiao` those for the XIAO, and `orbe search knob` those for the JC3636K718. An image runs on its own chip only, so build a Block's sketch again for another board.
 
 ## Both chips
 
