@@ -1348,3 +1348,140 @@ fn a_part_without_its_sda_wire_keeps_the_edges_unless_its_power_is_solid() {
         }
     }
 }
+
+/// An SH1106 OLED on a Nano's `3V3` pin (CH340G 34.8 mA less 4.8 mA internal) stays armed as
+/// records while lightly lit or dark, and switches to its pads once the panel draws enough that
+/// I2C lows push the CH340G into its current limit, warning `regulator.current_limit`. On `5V`
+/// the same full-white frame stays on records with no current-limit warning.
+#[test]
+fn a_lit_sh1106_on_nano_3v3_warns_regulator_limit_while_dark_and_5v_stay_records() {
+    let sh1106 = r#""m": { "type": "oled-sh1106-128x64" }"#;
+
+    let dark = module_on("nano", sh1106, r#"["b.3V3", "m.VCC"]"#, "i2c_scan", 100);
+    assert!(armed(&dark));
+    let (dark_run, dark_stats) = orbe_engine::simulate_stats(&dark);
+    assert!(
+        dark_run
+            .diagnostics()
+            .iter()
+            .all(|d| d.code() != "regulator.current_limit"),
+        "{:?}",
+        dark_run.diagnostics()
+    );
+    assert!(dark_stats.landings < 5_000, "{}", dark_stats.landings);
+
+    // `sh1106_frame` fills the panel once at 400 kHz and stops, reaching 98.4% lit on its last
+    // transfer; a 3.3 kohm (1 mA) load beside it keeps the steady rail under 34.8 mA while making
+    // the final I2C lows cross the CH340G's 34.8 mA limit.
+    let with_load =
+        format!(r#"{sh1106}, "rl": {{ "type": "resistor-axial", "resistance": "3.3k" }}"#);
+    let lit_3v3 = module_on(
+        "nano",
+        &with_load,
+        r#"["b.3V3", "m.VCC"], ["b.D2", "b.3V3"], ["b.3V3", "rl.a"], ["rl.b", "b.GND"]"#,
+        "sh1106_frame",
+        200,
+    );
+    assert!(armed(&lit_3v3));
+    let lit_run = orbe_engine::simulate(&lit_3v3);
+    assert!(
+        lit_run
+            .diagnostics()
+            .iter()
+            .any(|d| d.code() == "regulator.current_limit"),
+        "{:?}",
+        lit_run.diagnostics()
+    );
+
+    let lit_5v = module_on(
+        "nano",
+        sh1106,
+        r#"["b.5V", "m.VCC"], ["b.D2", "b.5V"]"#,
+        "sh1106_frame",
+        200,
+    );
+    assert!(armed(&lit_5v));
+    let (on_5v, on_5v_stats) = orbe_engine::simulate_stats(&lit_5v);
+    assert!(
+        on_5v
+            .diagnostics()
+            .iter()
+            .all(|d| d.code() != "regulator.current_limit"),
+        "{:?}",
+        on_5v.diagnostics()
+    );
+    assert!(on_5v_stats.landings < 10_000, "{}", on_5v_stats.landings);
+}
+
+/// [`a_lit_sh1106_on_nano_3v3_warns_regulator_limit_while_dark_and_5v_stay_records`]'s lit screen
+/// warns the same with a part between `3V3` and its `VCC`, and with a switch there that closes
+/// before the frame and opens after it. A frame that stays under the limit runs as records.
+#[test]
+fn a_lit_sh1106_behind_a_part_in_its_supply_warns_regulator_limit() {
+    use orbe_engine::finite::Finite;
+    use orbe_engine::{Input, Setting};
+
+    let sh1106 = r#""m": { "type": "oled-sh1106-128x64" }"#;
+    let limited = |found: &[orbe_engine::diagnostic::Diagnostic]| {
+        (found.iter()).any(|d| d.code() == "regulator.current_limit")
+    };
+
+    // The frame alone stays under the limit.
+    let switch = r#""x": { "type": "slide-switch-ss12d00", "position": 3 }"#;
+    let switch_wires = r#"["b.3V3", "x.2"], ["x.3", "m.VCC"]"#;
+    let parts = format!("{sh1106}, {switch}");
+    let under = module_on("nano", &parts, switch_wires, "sh1106_frame", 200);
+    assert!(armed(&under));
+    let (run, stats) = orbe_engine::simulate_stats(&under);
+    assert!(!limited(run.diagnostics()), "{:?}", run.diagnostics());
+    assert!(stats.landings < 60_000, "{}", stats.landings);
+
+    let lit = |part: &str, wires: &str| {
+        let parts = format!(
+            r#"{sh1106}, {part}, "rl": {{ "type": "resistor-axial", "resistance": "3.3k" }}"#
+        );
+        let wires = format!(r#"{wires}, ["b.D2", "b.3V3"], ["b.3V3", "rl.a"], ["rl.b", "b.GND"]"#);
+        let netlist = module_on("nano", &parts, &wires, "sh1106_frame", 200);
+        assert!(armed(&netlist), "{part}");
+        netlist
+    };
+    let cases = [
+        (switch, switch_wires),
+        (
+            r#""x": { "type": "resistor-axial", "resistance": "1" }"#,
+            r#"["b.3V3", "x.a"], ["x.b", "m.VCC"]"#,
+        ),
+        (
+            r#""x": { "type": "diode-bat760-sod323" }"#,
+            r#"["b.3V3", "x.anode"], ["x.cathode", "m.VCC"]"#,
+        ),
+        (
+            r#""x": { "type": "pmos-fdn340p-sot23" }"#,
+            r#"["b.3V3", "x.S"], ["x.D", "m.VCC"], ["x.G", "b.GND"]"#,
+        ),
+    ];
+    for (part, wires) in cases {
+        let run = orbe_engine::simulate(&lit(part, wires));
+        assert!(
+            limited(run.diagnostics()),
+            "{part}: {:?}",
+            run.diagnostics()
+        );
+    }
+
+    let open = r#""x": { "type": "slide-switch-ss12d00", "position": 1 }"#;
+    let mut session = Session::open(lit(open, switch_wires)).unwrap();
+    for (ms, position) in [(5, 3.0), (150, 1.0)] {
+        let at = Time::from_ps(ms * 1_000_000_000);
+        session.advance_to(at);
+        let setting = Setting::Level {
+            field: "position".into(),
+            value: Finite::new(position).unwrap(),
+        };
+        let part = Name::new("x").unwrap();
+        session.apply(&Input { part, at, setting }).unwrap();
+    }
+    session.advance_to(Time::from_ps(200_000_000_000));
+    let found = session.diagnostics();
+    assert!(limited(&found), "{found:?}");
+}
