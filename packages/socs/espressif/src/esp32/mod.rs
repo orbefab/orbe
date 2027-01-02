@@ -379,6 +379,10 @@ impl Esp32 {
         self.soc.buses.driven()
     }
 
+    pub(crate) fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.soc.buses.i2c_buses()
+    }
+
     /// What the last [`Halt::Record`] told of.
     pub fn take_record(&mut self) -> Record {
         self.recorded().expect("a record the run halted at")

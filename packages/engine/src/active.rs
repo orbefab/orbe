@@ -478,6 +478,11 @@ impl Core {
         }
     }
 
+    /// Whether an I2C target core acknowledged its address at least once in the run.
+    pub(crate) fn i2c_answered(&self) -> bool {
+        matches!(self, Core::Device(core) if core.i2c_answered())
+    }
+
     pub(crate) fn drive(&self) -> &[Drive] {
         match *self {
             Core::Device(ref core) => core.drive(),
@@ -740,7 +745,7 @@ impl Core {
     }
 
     /// Its watches' levels from `at` on.
-    fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
+    pub(crate) fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
         match *self {
             Core::Device(ref mut core) => core.input(env, at, levels),
             Core::Mcu(ref mut mcu) => mcu.input(at, levels),
@@ -983,6 +988,37 @@ impl Core {
         }
     }
 
+    /// Whether this core emits infrared light into the room.
+    fn ir_emitter(&self) -> bool {
+        match self {
+            Core::Device(dev) => dev.ir_emitter(),
+            _ => false,
+        }
+    }
+
+    /// Whether this core receives infrared light from the room.
+    pub(crate) fn ir_receiver(&self) -> bool {
+        match self {
+            Core::Device(dev) => dev.ir_receiver(),
+            _ => false,
+        }
+    }
+
+    /// Whether this infrared emitter's carrier is on now.
+    fn ir_on(&self) -> bool {
+        match self {
+            Core::Device(dev) => dev.ir_on(),
+            _ => false,
+        }
+    }
+
+    /// Delivers the room's combined infrared light state at `at` to a receiver.
+    fn ir_light(&mut self, at: Time, on: bool) {
+        if let Core::Device(dev) = self {
+            dev.ir_light(at, on);
+        }
+    }
+
     /// Whether any station acknowledged its frame that ended at `at`.
     fn acked(&mut self, at: Time, ack: Ack) {
         match self {
@@ -1025,6 +1061,8 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Axp2101(dev) => axp2101::chip(part, dev),
         Active::Ds3231(dev) => ds3231::chip(part, dev),
         Active::Hx711(dev) => hx711::chip(part, dev),
+        Active::IrReceiver(dev) => crate::device::ir_receiver::chip(part, dev),
+        Active::IrRemote(dev) => crate::device::ir_remote::chip(part, dev),
         Active::Neo6m(dev) => neo6m::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
@@ -1280,6 +1318,12 @@ pub(crate) fn stamp(
             sys.conductance(output.pin, output.vcc, 1.0 / ohm);
             sys.conductance(output.pin, output.gnd, 1.0 / ohm);
         }
+        // An IR receiver's internal pull-up is a physical resistor from OUT to VCC, present
+        // whether the chip is powered or pulling OUT low.
+        let passive_pull_up = core.ir_receiver().then_some(output.pull_up).flatten();
+        if let Some(ohm) = passive_pull_up {
+            sys.conductance(output.pin, output.vcc, 1.0 / ohm);
+        }
         if released {
             continue;
         }
@@ -1304,6 +1348,9 @@ pub(crate) fn stamp(
                 sys.current(output.gnd, output.pin, output.low.drop * g * source_scale);
             }
             Drive::PullUp => {
+                if passive_pull_up.is_some() {
+                    continue;
+                }
                 let ohm = if core.pulls_up_strong(n) {
                     output
                         .strong_pull_up
@@ -1387,6 +1434,33 @@ pub(crate) fn draw_settled(
         && (new_g - old_g).abs() <= 1e-5 * g_scale + 1e-12
 }
 
+/// The infrared remotes and receivers in one room. Absent when either side is empty, so scenes
+/// without infrared pay nothing.
+struct IrRoom {
+    remotes: Vec<usize>,
+    receivers: Vec<usize>,
+}
+
+impl IrRoom {
+    fn new(cores: &[Core]) -> Option<IrRoom> {
+        let remotes: Vec<usize> = cores
+            .iter()
+            .enumerate()
+            .filter_map(|(k, core)| core.ir_emitter().then_some(k))
+            .collect();
+        let receivers: Vec<usize> = cores
+            .iter()
+            .enumerate()
+            .filter_map(|(k, core)| core.ir_receiver().then_some(k))
+            .collect();
+        (!remotes.is_empty() && !receivers.is_empty()).then_some(IrRoom { remotes, receivers })
+    }
+
+    fn participates(&self, slot: usize) -> bool {
+        self.remotes.contains(&slot) || self.receivers.contains(&slot)
+    }
+}
+
 /// Every active chip's core in the loop. `committed` is in force: every solve stamps its image.
 /// `ahead` is each committed core run on with the same inputs, never behind the accepted time.
 pub(crate) struct Actives {
@@ -1433,6 +1507,8 @@ pub(crate) struct Actives {
     cs_moved: Vec<Option<route::CsMove>>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
+    /// The infrared emitters and receivers in the room, or `None` when either side is absent.
+    ir: Option<IrRoom>,
     /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
     /// target before any runs ahead, wherever its copy has run.
     #[cfg(test)]
@@ -2096,6 +2172,7 @@ impl Actives {
             .collect();
         let routing = route::Routing::new(circuit, !senders.is_empty());
         let air = Air::new(&committed);
+        let ir = IrRoom::new(&committed);
         let mut on_records = BTreeSet::new();
         let chain = (route::pulse_chain(&circuit.netlist, &circuit.actives).into_iter())
             .map(|link| {
@@ -2139,6 +2216,7 @@ impl Actives {
             cs_moved: routing.cs_still(),
             routing,
             air,
+            ir,
             #[cfg(test)]
             keep_every: false,
         }
@@ -2549,6 +2627,7 @@ impl Actives {
             .unwrap_or_default();
         self.keep_landed(x, after);
         let on_air = self.air.is_some() && self.air(world, at);
+        let ir_lit = self.ir.is_some() && self.ir(circuit, at);
         let mut changed = false;
         let mut stops = 0u64;
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
@@ -2559,6 +2638,7 @@ impl Actives {
                 "a device's netlist part provides one schedule per declared live input"
             );
             let heard = on_air && self.air.as_ref().is_some_and(|air| air.is_station(k));
+            let lit = ir_lit && self.ir.as_ref().is_some_and(|ir| ir.participates(k));
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
             let flipped = before.of(watched) != levels;
@@ -2575,6 +2655,7 @@ impl Actives {
                 && !handed.contains(&k)
                 && event.is_none()
                 && !heard
+                && !lit
                 && !tracks
                 && !world.changes_at(committed.reads(), at)
                 && !env.inputs.changes_at(at)
@@ -3146,6 +3227,34 @@ impl Actives {
         #[cfg(test)]
         if let Some(air) = &mut self.air {
             air.log.extend(frames);
+        }
+        true
+    }
+
+    /// The infrared room's part of a landing at `at`, before the second pass. Runs only when an
+    /// emitter stopped at `at`, ORs every emitter's carrier state at `at`, and notifies every
+    /// receiver. Never inlined so scenes without IR pay nothing.
+    #[inline(never)]
+    fn ir(&mut self, circuit: &Circuit, at: Time) -> bool {
+        let Some(ir) = &self.ir else {
+            return false;
+        };
+        let is_stopped = |ahead: &Ahead| matches!(ahead.reach, Reach::Stopped(s) if s.at == at);
+        if !ir.remotes.iter().any(|&slot| is_stopped(&self.ahead[slot])) {
+            return false;
+        }
+        let mut room_on = false;
+        for &slot in &ir.remotes {
+            if !is_stopped(&self.ahead[slot]) {
+                self.ahead[slot].rewind(env(circuit, slot), &self.committed[slot], at);
+            }
+            room_on |= self.ahead[slot].core.ir_on();
+        }
+        for &slot in &ir.receivers {
+            if !is_stopped(&self.ahead[slot]) {
+                self.ahead[slot].rewind(env(circuit, slot), &self.committed[slot], at);
+            }
+            self.ahead[slot].core.ir_light(at, room_on);
         }
         true
     }

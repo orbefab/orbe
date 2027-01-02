@@ -863,8 +863,8 @@ const TBTT_WAKE_AHEAD_BITS: u32 = 0x03ff_ffff;
 ///   while leaving bit 28 set without bit 27 (`0x9000_0000`); setting bit 27 without bit 28 is
 ///   refused as `tbtt_control`.
 /// - Bit 29 lets TBTT 0 wake the SoC (`tsf_hal_set_tbtt_soc_wakeup_enable`,
-///   `hal_set_sta_tsf_wakeup` `libpp.a` `0x8`), which `pm_start` sets unconditionally; SoC light
-///   sleep itself is refused at `RTC_CNTL_SLEEP_EN`.
+///   `hal_set_sta_tsf_wakeup` `libpp.a` `0x8`), which `pm_start` sets unconditionally; light
+///   sleep wakes at TBTT 0 when `RTC_WIFI_TRIG_EN` is set in `RTC_CNTL_WAKEUP_STATE_REG`.
 ///
 /// No function sets bits 0 to 25 or bit 30 of this word, and a store that does is refused by
 /// name, `tbtt_control`.
@@ -1765,6 +1765,14 @@ impl Radio {
     /// [`Radio::tbtt_since`], less that time, while its interrupt is enabled in [`PWR_ENABLE`].
     pub(crate) fn tbtt(&self) -> Option<Tick> {
         (self.word(PWR_ENABLE) & PWR_TBTT != 0)
+            .then(|| self.tbtt_due())
+            .flatten()
+    }
+
+    /// When TBTT 0 next wakes the SoC from light sleep, while `TBTT_SOC_WAKEUP` (bit 29 of
+    /// `0x6003_5028`), `TBTT_ON` and `TSF0_ON` are all set.
+    pub(crate) fn soc_wakeup(&self) -> Option<Tick> {
+        (self.word(TBTT_CONTROL) & TBTT_SOC_WAKEUP != 0)
             .then(|| self.tbtt_due())
             .flatten()
     }

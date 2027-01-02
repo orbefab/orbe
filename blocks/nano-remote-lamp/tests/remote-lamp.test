@@ -1,0 +1,69 @@
+# Remote-controlled RGB lamp: power-on white at level 3, pick red/green/blue,
+# hold `+` to brighten via NEC repeats, toggle off/on with `play`, and switch off with `k0`.
+open
+# Boot finishes after 66 ms fuse start-up; lamp starts white at level 3 (60%).
+step 150ms
+expect @rgb.red lit
+expect @rgb.green lit
+expect @rgb.blue lit
+
+# Pick red (`k1`) with a short press; the remote finishes its NEC frame.
+press @remote.k1
+step 30ms
+release @remote.k1
+step 100ms
+expect @rgb.red lit
+expect @rgb.green off
+expect @rgb.blue off
+expect @rgb.red.brightness > 5mA
+expect @rgb.red.brightness < 10mA
+
+# Hold `+` across two NEC repeat intervals (108 ms each): level steps 3 -> 4 -> 5 (100%).
+press @remote.plus
+step 300ms
+release @remote.plus
+step 60ms
+expect @rgb.red lit
+expect @rgb.red.brightness > 10mA
+
+# Pick green (`k2`) and blue (`k3`).
+press @remote.k2
+step 40ms
+release @remote.k2
+step 90ms
+expect @rgb.red off
+expect @rgb.green lit
+expect @rgb.blue off
+
+press @remote.k3
+step 40ms
+release @remote.k3
+step 90ms
+expect @rgb.red off
+expect @rgb.green off
+expect @rgb.blue lit
+
+# Toggle off with `play` (`>||`).
+press @remote.play
+step 40ms
+release @remote.play
+step 90ms
+expect @rgb.red off
+expect @rgb.green off
+expect @rgb.blue off
+
+# Toggle back on with `play`, then switch off with `k0`.
+press @remote.play
+step 40ms
+release @remote.play
+step 90ms
+expect @rgb.blue lit
+
+press @remote.k0
+step 40ms
+release @remote.k0
+step 90ms
+expect @rgb.red off
+expect @rgb.green off
+expect @rgb.blue off
+expect no diagnostics

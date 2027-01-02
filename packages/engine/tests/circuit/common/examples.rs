@@ -104,6 +104,8 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Axp2101(_)
             | Chip::Ds3231(_)
             | Chip::Hx711(_)
+            | Chip::IrReceiver(_)
+            | Chip::IrRemote(_)
             | Chip::Neo6m(_)
             | Chip::PulsesReplay(_)
             | Chip::Hc595(_)

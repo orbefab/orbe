@@ -8,8 +8,10 @@
 //!
 //! Writing `RTC_CNTL_SLEEP_EN` (bit 31 of `RTC_CNTL_STATE0_REG`) puts the chip to sleep on
 //! `RC_SLOW_CLK`. `RTC_CNTL_DG_WRAP_PD_EN` makes it a deep one, in which the digital core loses its
-//! power. The timer, `ext0` and `ext1` wake it. A light sleep that powers part of the chip down,
-//! other slow clocks and other wakeup sources end the run loudly with `chip.unsupported_setting`.
+//! power. The timer, `ext0` and `ext1` wake both modes, and GPIO level wakeup (`GPIO_PINn` /
+//! `RTC_GPIO_PINn`) and Wi-Fi TBTT wakeup (`RTC_WIFI_TRIG_EN`) wake light sleep (ESP32-S3 TRM v1.8
+//! Table 10.4-3, p. 580). A light sleep that powers part of the chip down, other slow clocks and
+//! other wakeup sources end the run loudly with `chip.unsupported_setting`.
 //!
 //! Hardware wakeup timing follows ESP32-S3 TRM v1.8 §10.4 and IDF v5.5.5
 //! `components/esp_hw_support/port/esp32s3/rtc_sleep.c`,
@@ -33,7 +35,7 @@ use super::Refused;
 use super::clock::{TICK_HZ, Tick};
 use super::gpio::Gpio;
 use super::sar;
-use crate::sleep::{EXT0, EXT1, Sleeping, TIMER};
+use crate::sleep::{EXT0, EXT1, GPIO, Sleeping, TIMER};
 
 /// `RC_SLOW_CLK` nominal rate in Hz (`SOC_CLK_RC_SLOW_FREQ_APPROX`).
 pub(crate) const SLOW_HZ: u64 = 136_000;
@@ -91,10 +93,10 @@ const TIMER5_RESET: u32 = 0x80 << 8;
 /// `RTC_CNTL_WAKEUP_STATE_REG`: `WAKEUP_ENA` bits `[31:15]`.
 const WAKEUP_ENA_SHIFT: u32 = 15;
 const WAKEUP_ENA_MASK: u32 = 0x1_ffff;
+/// `RTC_WIFI_TRIG_EN` (bit 5 of `WAKEUP_ENA`, ESP32-S3 TRM v1.8 Table 10.4-3, p. 580).
+const WIFI: u32 = 1 << 5;
 /// The wakeup sources the model does not run, IDF `soc/esp32s3/include/soc/rtc.h`.
-const OTHER_SOURCES: [(u32, &str); 9] = [
-    (1 << 2, "wakeup_gpio"),
-    (1 << 5, "wakeup_wifi"),
+const OTHER_SOURCES: [(u32, &str); 7] = [
     (1 << 6 | 1 << 7, "wakeup_uart"),
     (1 << 8, "wakeup_touch"),
     (1 << 9 | 1 << 11 | 1 << 13, "wakeup_ulp"),
@@ -494,13 +496,16 @@ impl RtcSleep {
     }
 
     /// The enabled sources that are up at `now`.
-    fn up(&self, now: Tick, gpio: &Gpio) -> u32 {
+    fn up(&self, now: Tick, gpio: &Gpio, wifi_wake: Option<Tick>) -> u32 {
         let timer = self.alarm_en && !(1..HALF48).contains(&self.until_alarm(now));
         let ext0 = gpio.wakes_ext0(self.ext_wakeup_conf & EXT0_HIGH != 0);
+        let wifi = wifi_wake.is_some_and(|at| at <= now);
         let up = [
             (TIMER, timer),
             (EXT0, ext0),
             (EXT1, self.ext1_up(gpio) != 0),
+            (GPIO, gpio.wakes_light_sleep()),
+            (WIFI, wifi),
         ];
         let up = up.iter().filter(|(_, up)| *up);
         up.fold(0, |bits, (source, _)| bits | source) & self.sources()
@@ -511,8 +516,8 @@ impl RtcSleep {
     }
 
     /// The sources that are up at `now`, in a sleep. The pads that `ext1` finds stay in its status.
-    pub(crate) fn wakes(&mut self, now: Tick, gpio: &Gpio) -> u32 {
-        let up = self.up(now, gpio);
+    pub(crate) fn wakes(&mut self, now: Tick, gpio: &Gpio, wifi_wake: Option<Tick>) -> u32 {
+        let up = self.up(now, gpio, wifi_wake);
         if up & EXT1 != 0 {
             self.ext1_status = self.ext1_up(gpio);
         }
@@ -532,6 +537,7 @@ impl RtcSleep {
         now: Tick,
         cfg: SleepConfig,
         gpio: &Gpio,
+        wifi_wake: Option<Tick>,
     ) -> Result<Outcome, &'static str> {
         let deep = cfg.dig_pwc & DG_WRAP_PD_EN != 0;
         // What a deep sleep turns off anyway.
@@ -560,6 +566,10 @@ impl RtcSleep {
                 sources & EXT0 != 0 && !cfg.rtc_pads_powered(),
                 "ext0_unpowered",
             ),
+            // ESP-IDF only supports GPIO wakeup (`RTC_GPIO_TRIG_EN`) in light sleep on ESP32-S3.
+            (deep && sources & GPIO != 0, "wakeup_gpio"),
+            // Wi-Fi wakeup (`RTC_WIFI_TRIG_EN`) is light-sleep only (TRM v1.8 Table 10.4-3, p. 580).
+            (deep && sources & WIFI != 0, "wakeup_wifi"),
         ];
         let others = OTHER_SOURCES.map(|(bits, name)| (sources & bits != 0, name));
         let refused = light.into_iter().filter(|_| !deep);
@@ -570,7 +580,7 @@ impl RtcSleep {
 
         let delta = self.until_alarm(now);
         let past = !(1..HALF48).contains(&delta);
-        let mut up = self.up(now, gpio);
+        let mut up = self.up(now, gpio, wifi_wake);
         if past || delta <= SLEEP_PREPARE_CYCLES {
             up |= sources & TIMER;
         }
@@ -597,19 +607,27 @@ impl RtcSleep {
         if deep {
             waits += u64::from(cfg.timer4 >> 25) + u64::from((cfg.timer4 >> 16) & 0x1ff);
         }
-        Ok(Outcome::Enter(self.asleep(now, deep, waits)))
+        Ok(Outcome::Enter(self.asleep(now, deep, waits, wifi_wake)))
     }
 
     /// The chip as it falls asleep at `now`, to run again `waits` slow-clock cycles after what
     /// wakes it.
-    pub(crate) fn asleep(&self, now: Tick, deep: bool, waits: u64) -> Sleeping {
+    pub(crate) fn asleep(
+        &self,
+        now: Tick,
+        deep: bool,
+        waits: u64,
+        wifi_wake: Option<Tick>,
+    ) -> Sleeping {
         let least = u64::from((self.timer5 >> 8) & 0xff);
         let least = self.tick_of_slow(self.elapsed_slow(now) + least);
-        let alarm = match self.until_alarm(now) {
+        let timer = match self.until_alarm(now) {
             _ if self.sources() & TIMER == 0 => None,
             cycles @ 1..HALF48 => Some(self.tick_of_slow(self.elapsed_slow(now) + cycles)),
             _ => Some(now),
         };
+        let wifi = wifi_wake.filter(|_| !deep && self.sources() & WIFI != 0);
+        let alarm = [timer, wifi].into_iter().flatten().min();
         let least = least.0.saturating_sub(now.0).max(1);
         Sleeping::new(deep, now, least, alarm, waits)
     }
@@ -658,11 +676,11 @@ mod tests {
     /// How the sleep `cfg` asks for at tick 0 ends, with no pad up.
     fn next(rtc: &mut RtcSleep, cfg: SleepConfig) -> Next {
         let gpio = Gpio::new(&[]);
-        let Outcome::Enter(mut asleep) = rtc.start_sleep(Tick(0), cfg, &gpio).unwrap() else {
+        let Outcome::Enter(mut asleep) = rtc.start_sleep(Tick(0), cfg, &gpio, None).unwrap() else {
             panic!("the chip rejects the sleep");
         };
         while let Next::Look(at) = asleep.next() {
-            asleep.look(at, rtc.wakes(at, &gpio), rtc.runs(&asleep, at));
+            asleep.look(at, rtc.wakes(at, &gpio, None), rtc.runs(&asleep, at));
         }
         asleep.next()
     }
@@ -763,7 +781,7 @@ mod tests {
         rtc.write(Tick(0), SLP_TIMER0, 4).unwrap();
         rtc.write(Tick(0), SLP_TIMER1, MAIN_TIMER_ALARM_EN).unwrap();
 
-        let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]));
+        let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]), None);
         assert!(matches!(outcome, Ok(Outcome::Rejected)));
         assert_eq!(
             rtc.read(INT_RAW).unwrap() & (INT_SLP_REJECT | INT_MAIN_TIMER),
@@ -780,7 +798,7 @@ mod tests {
         assert_eq!(next(&mut rtc, light_cfg()), Next::Never);
         rtc.write(Tick(0), WAKEUP_STATE, TIMER << WAKEUP_ENA_SHIFT)
             .unwrap();
-        let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]));
+        let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]), None);
         assert_eq!(outcome.err(), Some("timer_not_armed"));
     }
 
@@ -791,7 +809,7 @@ mod tests {
                 let mut rtc = RtcSleep::new();
                 rtc.write(Tick(0), WAKEUP_STATE, source << WAKEUP_ENA_SHIFT)
                     .unwrap();
-                let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]));
+                let outcome = rtc.start_sleep(Tick(0), light_cfg(), &Gpio::new(&[]), None);
                 assert_eq!(outcome.err(), Some(name));
             }
         }

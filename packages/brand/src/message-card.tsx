@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { AGENTS, AgentMark } from "./agents";
 import { cn, FOCUS } from "./classes";
-import type { Idea } from "./message";
+import { agentMessage, type Idea } from "./message";
 import { Picture } from "./picture";
 import { useAgentMessage } from "./use-agent-message";
 
@@ -9,6 +9,9 @@ import { useAgentMessage } from "./use-agent-message";
  * The visitor says what they want to build, and copies the whole message for their agent. The first
  * idea is in the box when the page opens. With `block` the message starts from that orbe Block, and
  * the card takes the size for its place beside the circuit. `children` go over the box.
+ *
+ * The card keeps its height when a visitor picks an idea or copies: each idea is laid out unseen
+ * behind the shown one, and the note takes the place of the agents' marks.
  */
 export function MessageCard({
   block,
@@ -23,7 +26,18 @@ export function MessageCard({
 }) {
   const { typed, message, messageRef, note, pick, formProps, inputProps } = useAgentMessage(ideas, block);
   const small = block !== undefined;
-  const words = "col-start-1 row-start-1 whitespace-pre-wrap wrap-anywhere";
+  const stacked = "col-start-1 row-start-1";
+  const words = cn(stacked, "whitespace-pre-wrap wrap-anywhere");
+  // Drawn from an attribute, so the page holds each text once.
+  const unseen = cn(words, "invisible before:content-[attr(data-words)]");
+  const caret = (
+    <i
+      className={cn(
+        "ml-1 inline-block h-[25px] w-[3px] animate-caret bg-brand align-[-5px] lg:h-8",
+        small && "h-[23px] align-[-4px] lg:h-[23px]",
+      )}
+    />
+  );
 
   return (
     <form
@@ -61,11 +75,13 @@ export function MessageCard({
           className={cn(words, "pointer-events-none text-transparent peer-focus:[&>i]:invisible")}
         >
           {typed || ideas[0].text}
-          <i className={cn(
-              "ml-1 inline-block h-[25px] w-[3px] animate-caret bg-brand align-[-5px] lg:h-8",
-              small && "h-[23px] align-[-4px] lg:h-[23px]",
-            )} />
+          {caret}
         </span>
+        {ideas.map((idea) => (
+          <span aria-hidden="true" className={unseen} data-words={idea.text} key={idea.name}>
+            {caret}
+          </span>
+        ))}
       </div>
       <div className="mt-3.5 flex flex-wrap gap-2" data-js>
         {ideas.map((idea) => (
@@ -91,32 +107,44 @@ export function MessageCard({
           </button>
         ))}
       </div>
-      <p
+      <div
         className={cn(
-          "wrap-anywhere mt-5 whitespace-pre-wrap rounded-2xl bg-screen px-[19px] py-[15px] font-mono font-medium text-[13.5px] text-screen-muted leading-[1.65]",
+          "mt-5 grid rounded-2xl bg-screen px-[19px] py-[15px] font-mono font-medium text-[13.5px] text-screen-muted leading-[1.65]",
           small && "mt-4 px-4 py-[13px] text-[13px] leading-[1.6]",
         )}
-        ref={messageRef}
       >
-        {message.before}
-        <b className="font-medium text-white">{message.idea}</b>
-        {block === undefined
-          ? message.after
-          : message.after.split(block).map((text, index) => (
-              <Fragment key={index}>
-                {index === 0 ? null : <b className="font-medium text-white">{block}</b>}
-                {text}
-              </Fragment>
-            ))}
-      </p>
+        <p className={words} ref={messageRef}>
+          {message.before}
+          <b className="font-medium text-white">{message.idea}</b>
+          {block === undefined
+            ? message.after
+            : message.after.split(block).map((text, index) => (
+                <Fragment key={index}>
+                  {index === 0 ? null : <b className="font-medium text-white">{block}</b>}
+                  {text}
+                </Fragment>
+              ))}
+        </p>
+        {ideas.map(({ name, text }) => {
+          const { before, idea, after } = agentMessage(text, text, block);
+          return (
+            <span aria-hidden="true" className={unseen} data-words={before + idea + after} key={name} />
+          );
+        })}
+      </div>
       <div className={cn(
           "mt-5 flex flex-col-reverse items-center gap-[15px] sm:flex-row sm:justify-between",
           small && "mt-4 sm:mt-auto sm:pt-4",
         )}>
-        <div className="flex gap-[11px]">
-          {AGENTS.map((agent) => (
-            <AgentMark agent={agent} alt={agent.name} className="size-[22px]" key={agent.name} />
-          ))}
+        <div className="grid items-center">
+          <div className={cn(stacked, "flex gap-[11px] max-sm:justify-center", note && "invisible")}>
+            {AGENTS.map((agent) => (
+              <AgentMark agent={agent} alt={agent.name} className="size-[22px]" key={agent.name} />
+            ))}
+          </div>
+          <p className={cn(stacked, "text-[15px] text-muted-foreground leading-[22px] max-sm:text-center")} role="status">
+            {note}
+          </p>
         </div>
         <button
           className={cn(
@@ -129,9 +157,6 @@ export function MessageCard({
           Copy for my agent
         </button>
       </div>
-      <p className="mt-3 text-[15px] text-muted-foreground empty:mt-0 sm:text-right" role="status">
-        {note}
-      </p>
     </form>
   );
 }

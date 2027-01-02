@@ -406,6 +406,35 @@ describe("poseFrame turns", () => {
     expect(landed(drawn, [20, 4.5, 3], [-1, 0, 0])).toEqual(["@knob", "pick"]);
     expect(landed(drawn, [4.3, 0, 20], [0, 0, -1])).toEqual(["@near", "pcb"]);
   });
+
+  test("clicking a parent legend sitting directly on a pressable child keycap hits the child key", () => {
+    const parentBody = new Group();
+    const legend = new Mesh(new BoxGeometry(2, 2, 0.04), new MeshStandardMaterial({ color: GLB_COLOUR }));
+    legend.position.set(0, 0, 0.6);
+    legend.name = "key-legends";
+    parentBody.add(legend);
+    const keyBody = new Group();
+    const cap = new Mesh(new BoxGeometry(6, 6, 0.55), new MeshStandardMaterial({ color: GLB_COLOUR }));
+    cap.position.set(0, 0, 0.275);
+    cap.name = "cap";
+    keyBody.add(cap);
+    const drawn = drawScene(
+      scene(
+        [instance("remote", "remote", { pressable: false }), instance("remote.k5", "key", { pressable: true })],
+        {},
+        { parts: { ...parts, remote: partData("remote.glb"), key: partData("key.glb") } }
+      ),
+      new Map([...models, ["remote.glb", parentBody], ["key.glb", keyBody]])
+    );
+    drawn.root.updateMatrixWorld(true);
+    const parent = drawn.root.getObjectByName("@remote");
+    if (parent === undefined) throw new Error("no @remote");
+    const ray = new Raycaster(parent.localToWorld(new Vector3(0, 0, 10)), new Vector3(0, 0, -1).transformDirection(parent.matrixWorld));
+    const hit = hitOn(ray.intersectObject(drawn.root, true));
+    let at = hit?.object ?? null;
+    while (at !== null && tagOf(at)?.instance === undefined) at = at.parent;
+    expect([at ? tagOf(at)?.ref : undefined, hit?.object.name]).toEqual(["@remote.k5", "cap"]);
+  });
 });
 
 describe("a printed part checked by its mesh", () => {

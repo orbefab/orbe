@@ -149,6 +149,10 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn drove_since_reset(&self, _output: usize) -> bool {
         false
     }
+    /// The latest `[scl, sda]` output pair each I2C controller started a transfer on since reset.
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        [None; 2]
+    }
     /// Its watches' levels from `at` on, in the order the engine built its watches.
     fn input(&mut self, at: Time, levels: &[bool]);
     /// The volts of each of its samples at its stop at `at`, which asked for them, in the order
