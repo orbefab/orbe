@@ -112,9 +112,9 @@ fn parts_shared_by_many_parents_are_counted_and_read_once() {
                 "part.jsonc".to_string(),
                 format!(
                     r#"{{ "format": 11, "part": "p{levels}", "version": "0.1.0", "title": "leaf", "license": "MIT",
-  "params": {{ "x": {{ "unit": "ohm" }} }}, "pins": {{ "a": [1], "b": [2] }},
-  "model": {{ "kind": "resistor", "resistance": {{ "param": "x" }},
-    "ratings": {{ "power": {{ "value": 0.25, "unit": "W", "source": "user" }} }} }} }}"#
+  "params": {{ "x": {{ "unit": "F" }} }}, "pins": {{ "a": [1], "b": [2] }},
+  "model": {{ "kind": "capacitor", "capacitance": {{ "param": "x" }},
+    "ratings": {{ "reverse_voltage": {{ "value": 1, "unit": "V", "source": "user" }} }} }} }}"#
                 )
                 .into_bytes(),
             )]),

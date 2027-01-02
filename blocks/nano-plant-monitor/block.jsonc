@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-plant-monitor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Plant monitor on a Nano",
   "summary": "Dry out the soil in the Inputs card and the LED lights until you water the plant. A capacitive soil moisture sensor feeds A0, and the Nano prints how wet the soil is.",
   "board": "nano-board",

@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "xiao-mqtt-room-sensor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Room sensor over MQTT on a XIAO ESP32S3",
   "summary": "A XIAO ESP32S3 reads a BME280 and publishes the room's temperature, humidity and pressure to an MQTT broker every 5 s, with the PubSubClient and Adafruit BME280 libraries.",
   "board": "xiao-esp32s3",

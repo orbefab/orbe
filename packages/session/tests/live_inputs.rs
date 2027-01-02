@@ -412,22 +412,11 @@ fn the_soil_sensors_take_dry_and_wet_and_settle_as_the_real_ones() {
         .to_vec(),
     )];
     files.push(("supply.jsonc".to_string(), SUPPLY_PART.as_bytes().to_vec()));
-    for id in [
-        "capacitor-0603",
-        "diode-cd1206",
-        "led-0603",
-        "lm393-soic8",
-        "resistor-0603",
-        "soil-moisture-capacitive",
-        "soil-moisture-capacitive-timer",
-        "soil-moisture-resistive",
-        "soil-moisture-resistive-probe",
-        "trimmer-3362p",
-        "xc6206-sot23",
-    ] {
-        let bytes = std::fs::read(parts.join(id).join("part.jsonc")).unwrap();
-        files.push((format!("parts/{id}/part.jsonc"), bytes));
-    }
+    copy_with_uses(
+        &parts,
+        &["soil-moisture-capacitive", "soil-moisture-resistive"],
+        &mut files,
+    );
     let mut live = Live::new("soil-sensors", Files::memory(files));
     let reply = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
     assert!(reply.ok(), "{}", reply.text());
@@ -452,6 +441,21 @@ fn the_soil_sensors_take_dry_and_wet_and_settle_as_the_real_ones() {
         }
     }
     ok(&mut live, "expect no diagnostics");
+}
+
+/// Copies `roots` and every part their `uses` graph reaches into `files`.
+fn copy_with_uses(parts: &Path, roots: &[&str], files: &mut Vec<(String, Vec<u8>)>) {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack: Vec<String> = roots.iter().map(|id| (*id).to_string()).collect();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let bytes = std::fs::read(parts.join(&id).join("part.jsonc")).unwrap();
+        files.push((format!("parts/{id}/part.jsonc"), bytes));
+        let card = orbe_scene::card(parts, &id).unwrap();
+        stack.extend(card.uses.into_keys());
+    }
 }
 
 /// Each set of these six sensors on 5 V at its two ends, with the level its card gives.
@@ -483,25 +487,8 @@ fn the_sensor_boards_answer_what_a_person_sets() {
         ("scene.jsonc".to_string(), scene.into_bytes()),
         ("supply.jsonc".to_string(), SUPPLY_PART.as_bytes().to_vec()),
     ];
-    let inner = [
-        "capacitor-0603",
-        "flame-sensor-ky026-eye",
-        "gas-sensor-mq2-element",
-        "ir-obstacle-fc51-eyes",
-        "led-0603",
-        "lm393-soic8",
-        "npn-l8050-sot23",
-        "resistor-0603",
-        "sound-sensor-ky038-mic",
-        "trimmer-3296w",
-        "trimmer-3362p",
-        "ttp223-sot23-6",
-        "water-level-sensor-comb",
-    ];
-    for id in boards.iter().map(|(_, id)| *id).chain(inner) {
-        let bytes = std::fs::read(parts.join(id).join("part.jsonc")).unwrap();
-        files.push((format!("parts/{id}/part.jsonc"), bytes));
-    }
+    let roots: Vec<&str> = boards.iter().map(|(_, id)| *id).collect();
+    copy_with_uses(&parts, &roots, &mut files);
     let mut live = Live::new("sensor-boards", Files::memory(files));
     let reply = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
     assert!(reply.ok(), "{}", reply.text());

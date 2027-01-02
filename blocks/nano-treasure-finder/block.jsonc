@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-treasure-finder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Treasure finder with GPS",
   "summary": "An Arduino Nano reads a NEO-6M GPS module and shows on a 16 x 2 LCD how far a hidden place is and which way to walk. An LED lights within 20 m of it.",
   "board": "nano-board",

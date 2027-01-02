@@ -2931,7 +2931,8 @@ fn lowest(tops: &[(String, f64)], top: &(String, f64)) -> bool {
 }
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
-/// path and the pin, a net by its scene name, and a quantity after its part's path.
+/// path and the pin, a net by its scene name, and a quantity after its engine path (keeping a
+/// multi-body model's entry name, such as `u42.rn1.a.p`, so `accept` can name one entry).
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
     if let Some(scene) = names.get(&r.to_string()) {
         return scene.clone();
@@ -2948,7 +2949,9 @@ fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
         EngineRef::Pin(name, pin) | EngineRef::Logic(name, pin) => {
             format!("{}.{}", part(name), pin.as_str())
         }
-        EngineRef::Quantity(name, quantity) => format!("{}.{}", part(name), quantity.as_str()),
+        EngineRef::Quantity(name, quantity) => {
+            format!("{}.{}", name.as_str().replace("__", "."), quantity.as_str())
+        }
         EngineRef::World(quantity) => format!("world.{}", quantity.name()),
     }
 }

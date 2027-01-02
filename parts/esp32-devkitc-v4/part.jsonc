@@ -16,7 +16,7 @@
 {
   "format": 14,
   "part": "esp32-devkitc-v4",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "ESP32-DevKitC V4",
   "summary": "ESP32-DevKitC V4 with a WROOM-32E. No LED to blink. GPIO34, GPIO35, VP and VN only read, with no pull-ups. A breadboard keeps one row of holes free, on one side.",
   "tags": ["board", "microcontroller", "esp32", "usb", "devkit", "devkitc", "wroom"],
@@ -33,8 +33,8 @@
   ],
   "uses": {
     "ams1117-3v3-sot223": "0.1.1", "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.6", "diode-bat760-sod323": "0.1.1",
-    "esp32-wroom-32e": "0.1.1", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.7",
-    "pin-header-1x19": "0.1.1", "resistor-0603": "0.2.0", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.3"
+    "esp32-wroom-32e": "0.1.2", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.7",
+    "pin-header-1x19": "0.1.1", "resistor-0603": "0.2.1", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.3"
   },
   "params": { "bootloader": {}, "partitions": {}, "app": {} },
   "ground": "mod.GND", // on the net every ground trace joins

@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-kitchen-scale",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Kitchen scale",
   "summary": "An Arduino Nano weighs up to 5 kg on a load cell with an HX711 amplifier, shows grams on a 16 x 2 LCD and zeroes with a tare button.",
   "board": "nano-board",
