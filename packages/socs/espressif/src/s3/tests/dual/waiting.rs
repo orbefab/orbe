@@ -754,3 +754,33 @@ fn a_systimer_alarm_store_wakes_a_sleeping_core() {
         [(c(256), PadDrive::Low), (c(257), PadDrive::High)]
     );
 }
+
+/// The PRO CPU waits in `WAITI` for a near SYSTIMER alarm while the APP CPU writes
+/// `RTC_CNTL_SW_PROCPU_RST`, runs past the old alarm's cycle, and then stores to GPIO. The reset
+/// leaves the PRO CPU unparked, so neither the peripheral store nor a split run rouses it past
+/// its old wake.
+#[test]
+fn resetting_a_waiting_pro_cpu_clears_its_parked_wake() {
+    let mut app = Program::at(APP, &[RTC_CNTL, GPIO, GPIO4]);
+    app.l32r(2, 0)
+        .delay(5, 20)
+        .movi(3, 1 << 5)
+        .s32i(3, 2, 0)
+        .delay(5, 70)
+        .l32r(4, 1)
+        .l32r(6, 2)
+        .s32i(6, 4, 0x24)
+        .s32i(6, 4, 0x08)
+        .raw(&LOOP);
+    let pro = pro_waits(&app);
+    let handler = pads_high(PRO_VECTORS + 0x300, GPIO21);
+    let make = || {
+        let mut chip = chip(&pro, &boot_rom(), &[&app, &handler]);
+        chip.soc.boots_again = true;
+        arm_alarm(&mut chip, CoreId::Pro, 100, 0);
+        chip
+    };
+    let seen = however_split(make, 600);
+    assert_eq!(pad(&seen, 0).len(), 2, "APP CPU raised GPIO4");
+    assert_eq!(pad(&seen, 1), [], "reset PRO CPU never took the old alarm");
+}

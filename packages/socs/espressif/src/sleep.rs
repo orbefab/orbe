@@ -16,6 +16,12 @@ pub(crate) const EXT1: u32 = 1 << 1;
 pub(crate) const GPIO: u32 = 1 << 2;
 pub(crate) const TIMER: u32 = 1 << 3;
 
+/// Whether `sources` has a wake source that can fire (`EXT1` and `GPIO` each need a pin).
+pub(crate) fn any_wake(sources: u32, ext1_pads: u32, gpio_wake: bool) -> bool {
+    let empty = (u32::from(ext1_pads == 0) * EXT1) | (u32::from(!gpio_wake) * GPIO);
+    sources & !empty != 0
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Sleeping {
     /// Whether the digital core has lost its power, so the chip starts over as it wakes.

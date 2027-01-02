@@ -268,3 +268,6 @@ serial1      packages/scene/tests/fixtures/esp32s3-stock-serial1
 seriallines  packages/scene/tests/fixtures/esp32s3-stock-seriallines
              app 306416 e47be58d409422186ad1d41dc69249385ade5a26a11e35d5cb43f3f8b8ae13eb
              esp32 276272 2201a7bc8983a681f9e8c4accce89ee4774938e271923389880f9e2d7d75c40a
+sleepnow     packages/scene/tests/fixtures/esp32s3-stock-sleepnow
+             app 289168 2eb1f9e41ad3347b0718a6b4c075297420af4d814a0fbf9d7048f1040c1973f8
+             esp32 281376 f5acb7bc1dca7d5e34d44890501deca59aae83e86693f72f4fe09d8a84725d21

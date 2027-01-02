@@ -118,7 +118,29 @@ fn a_switched_off_devkitc_v4_does_not_warn_and_does_with_another_supply_on_en() 
 #[test]
 fn espressif_s_reset_circuit_does_not_warn_and_a_larger_capacitor_does() {
     assert_eq!(chip("1u", "", ""), [""; 0]);
-    assert_eq!(chip("10u", "", ""), ["#u1.pin.CHIP_PU"]);
+    assert_eq!(chip("10u", "", ""), [""; 0]);
+    assert_eq!(chip("100u", "", ""), ["#u1.pin.CHIP_PU"]);
+}
+
+/// Makers add 1 to 10 uF on `EN` or `RST` so automatic uploads work reliably. Even on top of a
+/// board's own reset capacitor (up to 1.1 uF), it discharges through the pull-up and the chip's
+/// clamp diode when power drops, so switching the board off does not warn.
+#[test]
+fn an_auto_upload_capacitor_on_en_or_rst_does_not_warn_at_switch_off() {
+    let s3 = format!(r#""board": {{ "type": "esp32s3-devkitc-1", {APP} }}"#);
+    let classic = r#""board": { "type": "esp32-devkitc-v4", "app": "classic/blink.ino.bin",
+        "bootloader": "classic/bootloader.bin", "partitions": "classic/partitions.bin" }"#;
+    for (board, pin) in [(s3.as_str(), "RST"), (classic, "EN")] {
+        for cap in ["1u", "10u"] {
+            let parts = format!(
+                r#"{board}, "cap": {{ "type": "capacitor-ceramic-disc", "capacitance": "{cap}" }}"#
+            );
+            let wires = format!(
+                r#"["off.pos", "board.3V3"], ["off.neg", "board.GND"], ["board.{pin}", "cap.a"], ["cap.b", "board.GND"]"#
+            );
+            assert_eq!(over(&parts, &wires), [""; 0], "{pin} with {cap}");
+        }
+    }
 }
 
 /// A GPIO that shares the reset pin's net is no part of Espressif's circuit, and can drive it.

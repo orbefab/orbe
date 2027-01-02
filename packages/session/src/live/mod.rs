@@ -470,6 +470,7 @@ impl Live {
                 .collect(),
             doubts: open.doubts.clone(),
             open_lines,
+            asleep_no_wake: open.asleep_no_wake(),
         })
     }
 
@@ -1190,6 +1191,17 @@ impl Open {
         (self.unwired.iter())
             .filter(|pin| self.engine.drove(pin.signal) == Some(true))
             .map(|pin| pin.name.clone())
+            .collect()
+    }
+
+    /// Each chip still asleep with nothing set to wake it.
+    fn asleep_no_wake(&self) -> Vec<crate::verdict::SleepSeen> {
+        (self.engine.asleep_no_wake().into_iter())
+            .map(|(chip, at, deep)| crate::verdict::SleepSeen {
+                name: scene_name(&self.pin_names, &chip),
+                at_ps: at.as_ps(),
+                deep,
+            })
             .collect()
     }
 
