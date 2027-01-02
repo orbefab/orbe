@@ -1,0 +1,44 @@
+{
+  "part": "pin-jumper",
+  "source": {
+    "script": "model.py",
+    "sha256": "88df2433a86fbec7f73b172d6bf40a9d38675e40eb42da892c367611ac057b8d",
+    "bytes": 1628
+  },
+  "files": {
+    "pin-jumper.glb": {
+      "sha256": "8d6ff2271813fcae2bc9463a84db72ef17d590a9ee60fb4f956e27a21b68420e",
+      "bytes": 4744
+    },
+    "pin-jumper.anchors.json": {
+      "sha256": "25b30da3bd9f605399dd0adc2bd6bf449cf7fb92a23a32ed6182357d1b5aa1d0",
+      "bytes": 284
+    }
+  },
+  "box": {
+    "min": [-2.54, -1.27, 0],
+    "max": [2.54, 1.27, 8.54]
+  },
+  "kept_nodes": ["pins"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "base",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 3
+    }
+  }
+}

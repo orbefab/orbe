@@ -1,0 +1,21 @@
+{
+  "part": "l298",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "leads", "also": [], "at": [-8.89, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "leads", "also": [], "at": [-7.62, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 3, "node": "leads", "also": [], "at": [-6.35, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 4, "node": "leads", "also": [], "at": [-5.08, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 5, "node": "leads", "also": [], "at": [-3.81, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 6, "node": "leads", "also": [], "at": [-2.54, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 7, "node": "leads", "also": [], "at": [-1.27, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 8, "node": "leads", "also": [], "at": [0.0, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 9, "node": "leads", "also": [], "at": [1.27, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 10, "node": "leads", "also": [], "at": [2.54, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 11, "node": "leads", "also": [], "at": [3.81, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 12, "node": "leads", "also": [], "at": [5.08, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 13, "node": "leads", "also": [], "at": [6.35, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 14, "node": "leads", "also": [], "at": [7.62, 2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 15, "node": "leads", "also": [], "at": [8.89, -2.54, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

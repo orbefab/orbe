@@ -294,9 +294,7 @@ expect @motor.rpm > 3500rpm
 step 300ms
 expect @motor.rpm < -5200rpm
 expect @drv.p < 1W
-# As a drive lets go, the winding's current runs back into the pack through two diodes, which
-# puts the pack and two diode drops across a 6 V motor.
-expect warning rating.voltage @motor
+expect no diagnostics
 close
 ";
 
@@ -314,7 +312,6 @@ fn drives(scene: &str, test: &str) -> TempDir {
     ])
 }
 
-#[cfg(feature = "preview")]
 #[test]
 fn an_l298_drives_brakes_and_reverses_a_motor() {
     let test = orbe(driven().path(), &["test", "-v"]);
@@ -322,7 +319,6 @@ fn an_l298_drives_brakes_and_reverses_a_motor() {
 }
 
 /// The wire from D8 to IN1 is missing, so the motor stands still.
-#[cfg(feature = "preview")]
 #[test]
 fn a_driver_s_input_with_no_wire_fails_the_test_and_names_its_net() {
     let wire = r#"["nano.D8", "drv.IN1"], "#;
@@ -336,15 +332,6 @@ fn a_driver_s_input_with_no_wire_fails_the_test_and_names_its_net() {
         "{}",
         test.stdout
     );
-}
-
-#[cfg(not(feature = "preview"))]
-#[test]
-fn the_default_build_refuses_a_part_that_names_an_h_bridge() {
-    let check = orbe(driven().path(), &["check"]);
-    assert_eq!(check.code, 1, "{}", check.stdout);
-    let refusal = "the engine model `h_bridge` is not in this orbe yet";
-    assert!(check.stdout.contains(refusal), "{}", check.stdout);
 }
 
 /// An ESP32-S3 board and a CST9217, wired as the engine's `cst9217` tests wire theirs. `GPIO4`

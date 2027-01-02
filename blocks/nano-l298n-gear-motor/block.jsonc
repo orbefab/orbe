@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-l298n-gear-motor` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-l298n-gear-motor",
+  "version": "0.1.0",
+  "title": "L298N and TT gear motor on a Nano",
+  "summary": "An L298N module drives a yellow 1:48 TT gear motor from a 4xAA 6 V pack with a Nano: forward, half-duty PWM, brake, coast and reverse.",
+  "board": "nano-board",
+  "tags": ["motor", "gear-motor", "l298n", "h-bridge", "pwm", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

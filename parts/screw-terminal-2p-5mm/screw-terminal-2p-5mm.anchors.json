@@ -1,0 +1,8 @@
+{
+  "part": "screw-terminal-2p-5mm",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "clamp-1", "also": [], "at": [-2.5, 3.8, 3.6], "axis": [0.0, 1.0, 0.0], "kind": "socket"},
+    {"lead": 2, "node": "clamp-2", "also": [], "at": [2.5, 3.8, 3.6], "axis": [0.0, 1.0, 0.0], "kind": "socket"}
+  ]
+}

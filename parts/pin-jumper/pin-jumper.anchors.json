@@ -1,0 +1,8 @@
+{
+  "part": "pin-jumper",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pins", "also": [], "at": [-1.27, 0.0, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "pins", "also": [], "at": [1.27, 0.0, 0.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

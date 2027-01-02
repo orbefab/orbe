@@ -247,7 +247,7 @@ fn a_drive_and_a_brake_into_a_short_balance_their_energy() {
     }
 }
 
-/// The sheet's 6.0 V is the top of its operating range, not a maximum, so 7 V across the motor
+/// The sheet's 6.0 V is the top of its operating range, not a maximum, so a sustained 7 V drive
 /// warns as outside its operating voltage, not over a rating.
 #[test]
 fn a_drive_past_the_operating_range_names_the_operating_voltage() {
@@ -256,8 +256,8 @@ fn a_drive_past_the_operating_range_names_the_operating_voltage() {
         r#""ratings": { "voltage": { "value": 6.0, "unit": "V" } }, "load_torque""#,
     );
     let results = simulate(&transient(
-        2_000_000_000,
-        100_000_000,
+        500_000_000_000,
+        1_000_000_000,
         r#""gnd", "vcc""#,
         &[&crate::common::source(7.0), &rated],
     ));
@@ -270,7 +270,116 @@ fn a_drive_past_the_operating_range_names_the_operating_voltage() {
     assert_eq!(found[0]["code"], "rating.voltage", "{found:?}");
     let message = found[0]["message"].as_str().unwrap();
     assert!(
-        message.starts_with("#m1.v peaks at 7 V, outside its -6 V to 6 V operating voltage"),
+        message.contains("V RMS with a 250 ms time constant")
+            && message.contains("outside its -6 V to 6 V operating voltage"),
         "{message}"
     );
+}
+
+/// A 6 V motor on a 6 V drive with a 0.35 ms flyback spike to -7.39 V (two diode drops above the
+/// pack, as an H-bridge produces when it lets go) stays quiet under the default RMS average,
+/// while an explicit `"peak"` basis still warns on that instant.
+#[test]
+fn a_brief_flyback_spike_stays_quiet_under_sustained_voltage_and_warns_under_peak() {
+    let source = r#"{ "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+      "voltage": { "kind": "steps", "initial": { "value": 6.0, "unit": "V" },
+        "events": [
+          { "t_ps": 100000000000, "level": { "value": -7.39, "unit": "V" } },
+          { "t_ps": 100350000000, "level": { "value": 0.0, "unit": "V" } }
+        ] } }"#;
+    let sustained = motor(0.0).replace(
+        r#""load_torque""#,
+        r#""ratings": { "voltage": { "value": 6.0, "unit": "V" } }, "load_torque""#,
+    );
+    let results = simulate(&transient(
+        150_000_000_000,
+        1_000_000_000,
+        r#""gnd", "vcc""#,
+        &[source, &sustained],
+    ));
+    assert!(
+        results.diagnostics().is_empty(),
+        "brief flyback should stay quiet: {:?}",
+        results.diagnostics()
+    );
+
+    let peak = motor(0.0).replace(
+        r#""load_torque""#,
+        r#""ratings": { "voltage": { "value": 6.0, "unit": "V", "basis": "peak" } }, "load_torque""#,
+    );
+    let results = simulate(&transient(
+        150_000_000_000,
+        1_000_000_000,
+        r#""gnd", "vcc""#,
+        &[source, &peak],
+    ));
+    let found: Vec<serde_json::Value> = results
+        .diagnostics()
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "rating.voltage", "{found:?}");
+}
+
+/// Overvoltage wrong builds must still warn: 3 V motor on 6 V, 3 V motor on 9 V for 500 ms,
+/// 6 V motor on 12 V, and 6 V motor on 12 V at 50% duty across 490 Hz, 122 Hz and 20 Hz PWM.
+#[test]
+fn overvoltage_wrong_builds_still_warn_on_their_rms_average() {
+    let rated = |limit: f64| {
+        motor(0.0).replace(
+            r#""load_torque""#,
+            &format!(
+                r#""ratings": {{ "voltage": {{ "value": {limit:?}, "unit": "V" }} }}, "load_torque""#
+            ),
+        )
+    };
+    // 3 V motor on 6 V DC, 3 V motor on 9 V for 500 ms, 6 V motor on 12 V DC.
+    for (label, limit, volts, stop_ps) in [
+        ("3V on 6V", 3.0, 6.0, 500_000_000_000u64),
+        ("3V on 9V for 500ms", 3.0, 9.0, 500_000_000_000u64),
+        ("6V on 12V", 6.0, 12.0, 500_000_000_000u64),
+    ] {
+        let results = simulate(&transient(
+            stop_ps,
+            5_000_000_000,
+            r#""gnd", "vcc""#,
+            &[&crate::common::source(volts), &rated(limit)],
+        ));
+        let found: Vec<_> = results
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code() == "rating.voltage")
+            .collect();
+        assert_eq!(found.len(), 1, "{label}: {found:?}");
+    }
+    // 6 V motor on 12 V at 50% duty (0 V off): V_rms = 8.49 V > 6 V at 490 Hz, 122 Hz and 20 Hz.
+    for (label, period_ps) in [
+        ("490 Hz", 2_040_000_000u64),
+        ("122 Hz", 8_160_000_000u64),
+        ("20 Hz", 50_000_000_000u64),
+    ] {
+        let width_ps = period_ps / 2;
+        let pulse = format!(
+            r#"{{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }},
+              "voltage": {{ "kind": "pulse",
+                "initial": {{ "value": 0.0, "unit": "V" }},
+                "pulsed": {{ "value": 12.0, "unit": "V" }},
+                "delay_ps": 1000000000,
+                "width_ps": {width_ps},
+                "period_ps": {period_ps} }} }}"#
+        );
+        let results = simulate(&transient(
+            500_000_000_000,
+            5_000_000_000,
+            r#""gnd", "vcc""#,
+            &[&pulse, &rated(6.0)],
+        ));
+        let found: Vec<_> = results
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code() == "rating.voltage")
+            .collect();
+        assert_eq!(found.len(), 1, "12 V 50% at {label}: {found:?}");
+    }
 }

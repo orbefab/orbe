@@ -149,3 +149,37 @@ fn a_missing_or_unknown_key_is_a_syntax_error() {
         assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
     }
 }
+
+#[test]
+fn ratings_voltage_accepts_a_basis() {
+    let peak = motor(None).replace(
+        r#""voltage": { "value": 6.0, "unit": "V" }"#,
+        r#""voltage": { "value": 6.0, "unit": "V", "basis": "peak" }"#,
+    );
+    let parsed = netlist::parse(peak.as_bytes()).unwrap();
+    let (_, part) = parsed.parts().next().unwrap();
+    let Model::DcMotor(m) = &part.model else {
+        panic!();
+    };
+    assert_eq!(
+        m.max_voltage.as_ref().unwrap().basis,
+        Some(netlist::Basis::Peak)
+    );
+
+    let sustained = motor(None).replace(
+        r#""voltage": { "value": 6.0, "unit": "V" }"#,
+        r#""voltage": { "value": 6.0, "unit": "V", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.1, "unit": "s" } } } }"#,
+    );
+    let parsed = netlist::parse(sustained.as_bytes()).unwrap();
+    let (_, part) = parsed.parts().next().unwrap();
+    let Model::DcMotor(m) = &part.model else {
+        panic!();
+    };
+    assert_eq!(
+        m.max_voltage.as_ref().unwrap().basis,
+        Some(netlist::Basis::Sustained {
+            tau_ps: 100_000_000_000,
+            average: netlist::Average::Rms,
+        })
+    );
+}

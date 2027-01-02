@@ -3133,9 +3133,11 @@ pub enum Diagnostic {
     /// A resistor with a single-value `ratings.voltage` checks `#<part>.v` against `-limit` to
     /// `+limit` on every accepted step.
     ///
-    /// A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every
-    /// accepted step. The limit is the top of the sheet's operating range, not a maximum, and the
-    /// warning names it an operating voltage.
+    /// A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` as a
+    /// [sustained rating](#sustained-ratings), RMS with a 250 ms time constant unless it names a
+    /// `basis`, because a motor's operating voltage protects winding heat and brush wear while
+    /// brief H-bridge flyback spikes pass harmlessly through its diodes. The limit is the top of
+    /// the sheet's operating range, not a maximum, and the warning names it an operating voltage.
     ///
     /// A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The floor is that
     /// rating below pin `b`, and there is no ceiling. The message calls pin `b` the chip's ground.
@@ -3675,6 +3677,14 @@ pub enum VoltageLimit {
     Rated,
     /// The part's operating window. The peak is the drive across the part, or a supply.
     Operating,
+    /// A sustained operating voltage checked through a filter with its `basis` (a `dc_motor`'s
+    /// operating voltage). `sample` is the magnitude at `peak_at`, and `held_ps` is `Some` when
+    /// it is over now before the filter crosses.
+    OperatingSustained {
+        basis: Basis,
+        sample: f64,
+        held_ps: Option<NonZeroU64>,
+    },
     /// The top of a supply's operating range, under the absolute maximum the part also rates.
     OperatingSupply,
     /// An absolute maximum on a module's own supply, or on a pin that follows it, that only
@@ -4172,6 +4182,7 @@ impl Diagnostic {
                     VoltageLimit::InputRange { with } => with.as_ref(),
                     VoltageLimit::Rated
                     | VoltageLimit::Operating
+                    | VoltageLimit::OperatingSustained { .. }
                     | VoltageLimit::OperatingSupply
                     | VoltageLimit::PulledUp => None,
                 })
@@ -4223,6 +4234,13 @@ impl Diagnostic {
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 excursion.held_ps.is_some()
             }
+            Diagnostic::RatingVoltage(excursion) => matches!(
+                excursion.limit,
+                VoltageLimit::OperatingSustained {
+                    held_ps: Some(_),
+                    ..
+                }
+            ),
             _ => false,
         }
     }
@@ -4234,6 +4252,7 @@ impl Diagnostic {
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 excursion.basis == Basis::Peak
             }
+            Diagnostic::RatingVoltage(excursion) => excursion.limit == VoltageLimit::Operating,
             _ => false,
         }
     }
@@ -4357,15 +4376,21 @@ impl Diagnostic {
                 };
                 (Cow::Borrowed(""), mode)
             }
-            Diagnostic::RatingVoltage(excursion) => {
-                let detail = match excursion.limit {
-                    VoltageLimit::InputRange { .. } => "input_range",
-                    VoltageLimit::OperatingSupply => "operating_supply",
-                    VoltageLimit::PulledUp => "pulled_up",
-                    VoltageLimit::Rated | VoltageLimit::Operating => "",
-                };
-                (Cow::Borrowed(detail), RatingMode::None)
-            }
+            Diagnostic::RatingVoltage(excursion) => match excursion.limit {
+                VoltageLimit::InputRange { .. } => (Cow::Borrowed("input_range"), RatingMode::None),
+                VoltageLimit::OperatingSupply => {
+                    (Cow::Borrowed("operating_supply"), RatingMode::None)
+                }
+                VoltageLimit::PulledUp => (Cow::Borrowed("pulled_up"), RatingMode::None),
+                VoltageLimit::OperatingSustained {
+                    held_ps: Some(_), ..
+                } => (Cow::Borrowed(""), RatingMode::OverNow),
+                VoltageLimit::OperatingSustained { .. } => {
+                    (Cow::Borrowed(""), RatingMode::Sustained)
+                }
+                VoltageLimit::Operating => (Cow::Borrowed(""), RatingMode::Peak),
+                VoltageLimit::Rated => (Cow::Borrowed(""), RatingMode::None),
+            },
             Diagnostic::NetworkHttp {
                 method, host, path, ..
             } => (
@@ -6301,6 +6326,24 @@ impl Diagnostic {
                 if self.pulled_up() {
                     data["pulled_up"] = serde_json::json!(true);
                 }
+                if let VoltageLimit::OperatingSustained {
+                    basis,
+                    sample,
+                    held_ps,
+                } = excursion.limit
+                {
+                    let (tau_ps, average) = match basis {
+                        Basis::Peak => (None, None),
+                        Basis::Sustained { tau_ps, average } => {
+                            (Some(tau_ps), Some(average.as_str()))
+                        }
+                    };
+                    data["average"] = serde_json::json!(average);
+                    data["held_ps"] = serde_json::json!(held_ps);
+                    data["now"] = serde_json::json!(held_ps.is_some());
+                    data["sample"] = serde_json::json!(sample);
+                    data["tau_ps"] = serde_json::json!(tau_ps);
+                }
                 data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
@@ -6610,6 +6653,42 @@ fn outside_window(
             ),
             None => format!(
                 "{pin} reaches {peak} V over the chip's ground{held}, above its {high} V input range, where the output is undefined"
+            ),
+        };
+    }
+    if let (
+        VoltageLimit::OperatingSustained {
+            basis,
+            sample,
+            held_ps,
+        },
+        Some(low),
+        Some(high),
+    ) = (limit, low, high)
+    {
+        let range = format!(
+            "outside its {} V to {} V operating voltage",
+            significant_text(*low),
+            significant_text(*high)
+        );
+        let volts = |v: f64| format!("{} V", significant_text(v));
+        return match (basis, held_ps) {
+            (_, Some(held)) => format!(
+                "{pin} is {} now, {range}; it warns if held about {}",
+                volts(*sample),
+                time(significant_ps(held.get()))
+            ),
+            (Basis::Sustained { tau_ps, average }, None) => format!(
+                "{pin} {} with a {} ms time constant{}, {range}{}",
+                sustained_text(*average, volts(*peak)),
+                significant_text(*tau_ps as f64 / 1e9),
+                while_it_is(volts(*sample), volts(*peak)),
+                for_time(time, *over_ps)
+            ),
+            (Basis::Peak, None) => format!(
+                "{pin} peaks at {}, {range}{}",
+                volts(*peak),
+                for_time(time, *over_ps)
             ),
         };
     }

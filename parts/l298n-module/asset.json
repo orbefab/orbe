@@ -1,0 +1,46 @@
+{
+  "part": "l298n-module",
+  "source": {
+    "script": "model.py",
+    "sha256": "18ab95029a9c673c5d8f34a38b5e8ea659bad46e1bb48506e3664bddf110c5cf",
+    "bytes": 5687
+  },
+  "files": {
+    "l298n-module.glb": {
+      "sha256": "48817b5fa51426d028d76af125e3b609c8169354f8eff7f65e8cc89a3ac0cca7",
+      "bytes": 98076
+    }
+  },
+  "box": {
+    "min": [-21.500001, -21.500001, 2.52],
+    "max": [21.500001, 23.499999, 26.140001]
+  },
+  "kept_nodes": [],
+  "draw_calls": 7,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "rings",
+      "z_mm": 2.52
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 7
+    },
+    "composition": {
+      "children": 23,
+      "lowest_node": "rings",
+      "z_mm": 2.52,
+      "draw_calls": 84
+    }
+  }
+}

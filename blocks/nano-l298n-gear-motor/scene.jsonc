@@ -1,0 +1,52 @@
+// A yellow 1:48 TT gear motor driven by an L298N module and an Arduino Nano from a 4xAA 6 V pack.
+// The Nano straddles the center channel over columns 1 to 15: D9 is j4, D8 is j5, D7 is j6,
+// 5V is a12, and GND is a14 / j12. Because 6 V is below the onboard 78M05's 7 V minimum input,
+// en_5v_jumper is off and the Nano's 5V pin feeds the L298N's logic rail. ena_jumper is off so
+// D9 drives ENA with 490 Hz PWM; enb_jumper is off and unused channel B inputs tie to GND.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/motor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "bat": { "type": "battery-aa-4x" },
+    "drv": {
+      "type": "l298n-module",
+      "ena_jumper": "off",
+      "enb_jumper": "off",
+      "en_5v_jumper": "off",
+    },
+    "motor": { "type": "gear-motor-tt" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "drv": { "at": [62, 82, 0] },
+    "bat": { "at": [112, 24, 0] },
+    "motor": { "at": [-48, 91.5, 0], "rotate": [0, 0, 180] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    // Common ground rail on Y/Z side (top of breadboard) so wires run cleanly to the module and pack
+    ["bb.j12", "bb.Z11", { "color": "#161616" }],     // Nano GND to - rail
+    ["bat.neg", "bb.Z29", { "color": "#161616" }],    // 6 V pack - to - rail
+    ["drv.GND", "bb.Z22", { "color": "#161616" }],    // L298N GND to - rail
+    // 5 V logic supply from Nano (en_5v_jumper is off for the 6 V pack)
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }],     // Nano 5V to bottom + rail
+    ["bb.W28", "drv.5V", { "color": "#d12b2b" }],     // 5V rail to L298N 5V logic input
+    // 6 V motor supply from 4xAA pack
+    ["bat.pos", "drv.12V", { "color": "#d12b2b" }],   // 6 V pack + to L298N +12V motor power
+    // Motor A control from Nano (D9 PWM -> ENA, D8 -> IN1, D7 -> IN2)
+    ["bb.j4", "drv.ENA", { "color": "#f28c1c" }],     // D9 (490 Hz PWM) to ENA
+    ["bb.j5", "drv.IN1", { "color": "#e5c100" }],     // D8 to IN1
+    ["bb.j6", "drv.IN2", { "color": "#2ca02c" }],     // D7 to IN2
+    // Unused Channel B inputs tied to GND so no input floats
+    ["drv.IN3", "bb.Z23", { "color": "#161616" }],    // IN3 to GND
+    ["drv.IN4", "bb.Z25", { "color": "#161616" }],    // IN4 to GND
+    ["drv.ENB", "bb.Z26", { "color": "#161616" }],    // ENB to GND
+    // Motor A outputs to the TT gear motor
+    ["drv.OUT1", "motor.+", { "color": "#d12b2b" }],  // OUT1 to motor + (red)
+    ["drv.OUT2", "motor.-", { "color": "#2e6fd1" }],  // OUT2 to motor - (black)
+  ],
+}

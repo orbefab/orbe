@@ -1,0 +1,44 @@
+{
+  "part": "gear-motor-tt",
+  "source": {
+    "script": "model.py",
+    "sha256": "5e2ba1e120ea3998c6b43b6130aafbf08a938cbe270fcd5d2abf821f3ca46ef8",
+    "bytes": 7423
+  },
+  "files": {
+    "gear-motor-tt.glb": {
+      "sha256": "d8e1176cf431a8408bc7cbf862963e082e0bbb01f225224e50b9e99e20d58237",
+      "bytes": 177540
+    },
+    "gear-motor-tt.anchors.json": {
+      "sha256": "c3d18cd1a1452dbe2bab5611e2be74b23375fa54e2dc1f2645f3a9f241e6c5c8",
+      "bytes": 295
+    }
+  },
+  "box": {
+    "min": [-76.5, -18.4, 0],
+    "max": [32.400001, 38.400002, 64.900003]
+  },
+  "kept_nodes": ["lead-1", "lead-2"],
+  "draw_calls": 11,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0.004118
+    },
+    "seating": {
+      "lowest_node": "wire-2",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 11
+    }
+  }
+}

@@ -914,6 +914,7 @@ pub struct IntValue {
 pub enum RatingKind {
     Current,
     Power,
+    Voltage,
 }
 
 impl RatingKind {
@@ -921,6 +922,7 @@ impl RatingKind {
         match self {
             RatingKind::Current => "A",
             RatingKind::Power => "W",
+            RatingKind::Voltage => "V",
         }
     }
 }

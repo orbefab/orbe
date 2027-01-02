@@ -1,0 +1,240 @@
+// Classic red 43 x 43 mm L298N dual H-bridge motor driver module.
+// No open-licence manufacturer schematic exists for the generic red board; this circuit follows
+// the HandsOn Tech, SunFounder, LastMinuteEngineers and ProtoSupplies schematics and board photos:
+// ST L298N in Multiwatt15 with heatsink, eight M7 flyback diodes across OUT1-OUT4 to +12V and GND,
+// DPAK 78M05 regulator fed from +12V through the 5V-EN jumper, two 220 uF electrolytic bulk caps,
+// two 100 nF decoupling caps, red power LED with 1 kohm resistor on +5V, SENSE_A and SENSE_B tied
+// directly to GND, and ENA / ENB jumpers tying each enable pin to +5V (all three jumpers on as shipped).
+// Values that vary across sellers without a published BOM (diode part number M7 vs SS34, LED resistor
+// 1k vs 2k, bulk capacitor ESR/voltage rating) are marked as estimates.
+{
+  "format": 14,
+  "part": "l298n-module",
+  "version": "0.1.0",
+  "title": "L298N dual H-bridge motor driver module",
+  "summary": "Red L298N dual H-bridge module, 5 to 35 V on +12V, 2 A per channel, 78M05 5 V regulator. Jumpers ena_jumper, enb_jumper and en_5v_jumper start on.",
+  "tags": ["l298n", "l298", "h-bridge", "motor-driver", "motor", "module", "pwm", "dc-motor"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ST L298 datasheet, DS0218 Rev 5, October 2023": "https://www.st.com/resource/en/datasheet/l298.pdf",
+    "ST L78Mxx datasheet, DS0425 Rev 18": "https://www.st.com/resource/en/datasheet/l78m.pdf",
+    "HandsOn Tech L298N Dual H-Bridge Motor Driver guide": "https://www.handsontec.com/index.php/product/l298n-motor-driver/",
+    "ProtoSupplies L298N Dual H-Bridge Motor Control Module": "https://protosupplies.com/product/l298n-dual-h-bridge-motor-control-module/",
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "L298N red module",
+    "datasheet": "ST L298 datasheet, DS0218 Rev 5, October 2023",
+  },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/l298n-dual-h-bridge-motor-control-module/", "checked": "2026-12-30" },
+    { "seller": "HandsOn Tech", "url": "https://www.handsontec.com/index.php/product/l298n-motor-driver/", "checked": "2026-12-30" },
+  ],
+  "uses": {
+    "l298": "0.1.0",
+    "lm78m05-dpak": "0.1.0",
+    "diode-m7-sma": "0.2.3",
+    "capacitor-electrolytic-smd": "0.2.4",
+    "capacitor-0603": "0.2.0",
+    "resistor-0603": "0.2.0",
+    "led-0603": "0.2.4",
+    "screw-terminal-3p-5mm": "0.1.1",
+    "screw-terminal-2p-5mm": "0.1.0",
+    "pin-header-1x6": "0.1.2",
+    "pin-jumper": "0.1.0",
+  },
+  "params": {
+    "ena_jumper": { "default": "on" },   // shunt tying ENA to +5V; set "off" to drive ENA with PWM
+    "enb_jumper": { "default": "on" },   // shunt tying ENB to +5V; set "off" to drive ENB with PWM
+    "en_5v_jumper": { "default": "on" }, // shunt feeding 78M05 from +12V; set "off" under 7 V or over 12 V
+  },
+  "ground": "u1.GND",
+  "parts": {
+    "u1": { "type": "l298" },
+    "reg": { "type": "lm78m05-dpak" },
+    "d1": { "type": "diode-m7-sma" },
+    "d2": { "type": "diode-m7-sma" },
+    "d3": { "type": "diode-m7-sma" },
+    "d4": { "type": "diode-m7-sma" },
+    "d5": { "type": "diode-m7-sma" },
+    "d6": { "type": "diode-m7-sma" },
+    "d7": { "type": "diode-m7-sma" },
+    "d8": { "type": "diode-m7-sma" },
+    "c_vs": {
+      "type": "capacitor-electrolytic-smd",
+      "capacitance": {
+        "value": 0.00022,
+        "unit": "F",
+        "source": { "estimate": { "note": "Common red L298N modules fit a 220 uF 35 V SMD electrolytic across +12V and GND (seller photos; no official BOM)." } },
+      },
+    },
+    "c_5v": {
+      "type": "capacitor-electrolytic-smd",
+      "capacitance": {
+        "value": 0.00022,
+        "unit": "F",
+        "source": { "estimate": { "note": "Common red L298N modules fit a 220 uF 35 V SMD electrolytic across +5V and GND (seller photos; no official BOM)." } },
+      },
+    },
+    "c_vs_hf": {
+      "type": "capacitor-0603",
+      "capacitance": {
+        "value": 1e-7,
+        "unit": "F",
+        "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Figure 6, 100 nF non-inductive decoupling capacitor on VS", "basis": "nominal" } },
+      },
+    },
+    "c_5v_hf": {
+      "type": "capacitor-0603",
+      "capacitance": {
+        "value": 1e-7,
+        "unit": "F",
+        "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Figure 6, 100 nF non-inductive decoupling capacitor on VSS", "basis": "nominal" } },
+      },
+    },
+    "r_led": {
+      "type": "resistor-0603",
+      "resistance": {
+        "value": 1000,
+        "unit": "ohm",
+        "source": { "estimate": { "note": "Red power LED series resistor on generic L298N boards is typically 1 kohm (marked 102) or 2 kohm (202); no official BOM." } },
+      },
+    },
+    "led": { "type": "led-0603", "color": "red" },
+    "t_pwr": { "type": "screw-terminal-3p-5mm" },
+    "t_a": { "type": "screw-terminal-2p-5mm" },
+    "t_b": { "type": "screw-terminal-2p-5mm" },
+    "hdr": { "type": "pin-header-1x6" },
+    "j_ena": { "type": "pin-jumper", "jumper": { "param": "ena_jumper" } },
+    "j_enb": { "type": "pin-jumper", "jumper": { "param": "enb_jumper" } },
+    "j_5v": { "type": "pin-jumper", "jumper": { "param": "en_5v_jumper" } },
+  },
+  "wires": [
+    // Ground and current sense (tied directly to GND on the red module)
+    ["t_pwr.2", "u1.GND", { "kind": "trace" }],
+    ["u1.SENSE_A", "u1.GND", { "kind": "trace" }],
+    ["u1.SENSE_B", "u1.GND", { "kind": "trace" }],
+    ["reg.GND", "u1.GND", { "kind": "trace" }],
+    ["c_vs.neg", "u1.GND", { "kind": "trace" }],
+    ["c_5v.neg", "u1.GND", { "kind": "trace" }],
+    ["c_vs_hf.b", "u1.GND", { "kind": "trace" }],
+    ["c_5v_hf.b", "u1.GND", { "kind": "trace" }],
+    ["led.cathode", "u1.GND", { "kind": "trace" }],
+
+    // Motor supply (+12V terminal -> VS, bulk/decoupling caps, 5V-EN jumper -> 78M05 IN)
+    ["t_pwr.3", "u1.VS", { "kind": "trace" }],
+    ["t_pwr.3", "c_vs.pos", { "kind": "trace" }],
+    ["t_pwr.3", "c_vs_hf.a", { "kind": "trace" }],
+    ["t_pwr.3", "j_5v.a", { "kind": "trace" }],
+    ["j_5v.b", "reg.IN", { "kind": "trace" }],
+
+    // Logic 5 V (+5V terminal, 78M05 OUT, L298 VSS, caps, power LED, ENA/ENB jumper rails)
+    ["t_pwr.1", "reg.OUT", { "kind": "trace" }],
+    ["t_pwr.1", "u1.VSS", { "kind": "trace" }],
+    ["t_pwr.1", "c_5v.pos", { "kind": "trace" }],
+    ["t_pwr.1", "c_5v_hf.a", { "kind": "trace" }],
+    ["t_pwr.1", "r_led.a", { "kind": "trace" }],
+    ["r_led.b", "led.anode", { "kind": "trace" }],
+    ["t_pwr.1", "j_ena.a", { "kind": "trace" }],
+    ["t_pwr.1", "j_enb.a", { "kind": "trace" }],
+
+    // Control header and enable jumpers
+    ["hdr.1", "u1.ENA", { "kind": "trace" }],
+    ["j_ena.b", "u1.ENA", { "kind": "trace" }],
+    ["hdr.2", "u1.IN1", { "kind": "trace" }],
+    ["hdr.3", "u1.IN2", { "kind": "trace" }],
+    ["hdr.4", "u1.IN3", { "kind": "trace" }],
+    ["hdr.5", "u1.IN4", { "kind": "trace" }],
+    ["hdr.6", "u1.ENB", { "kind": "trace" }],
+    ["j_enb.b", "u1.ENB", { "kind": "trace" }],
+
+    // Motor A outputs and four flyback diodes (OUT1 top, OUT2 bottom on t_a)
+    ["u1.OUT1", "t_a.2", { "kind": "trace" }],
+    ["u1.OUT2", "t_a.1", { "kind": "trace" }],
+    ["d1.anode", "u1.OUT1", { "kind": "trace" }],
+    ["d1.cathode", "u1.VS", { "kind": "trace" }],
+    ["d2.anode", "u1.GND", { "kind": "trace" }],
+    ["d2.cathode", "u1.OUT1", { "kind": "trace" }],
+    ["d3.anode", "u1.OUT2", { "kind": "trace" }],
+    ["d3.cathode", "u1.VS", { "kind": "trace" }],
+    ["d4.anode", "u1.GND", { "kind": "trace" }],
+    ["d4.cathode", "u1.OUT2", { "kind": "trace" }],
+
+    // Motor B outputs and four flyback diodes (OUT3 bottom, OUT4 top on t_b)
+    ["u1.OUT3", "t_b.2", { "kind": "trace" }],
+    ["u1.OUT4", "t_b.1", { "kind": "trace" }],
+    ["d5.anode", "u1.OUT3", { "kind": "trace" }],
+    ["d5.cathode", "u1.VS", { "kind": "trace" }],
+    ["d6.anode", "u1.GND", { "kind": "trace" }],
+    ["d6.cathode", "u1.OUT3", { "kind": "trace" }],
+    ["d7.anode", "u1.OUT4", { "kind": "trace" }],
+    ["d7.cathode", "u1.VS", { "kind": "trace" }],
+    ["d8.anode", "u1.GND", { "kind": "trace" }],
+    ["d8.cathode", "u1.OUT4", { "kind": "trace" }],
+  ],
+  // 43 x 43 mm red PCB at z = 2.54..4.14. L298N stands near +Y facing -Y against the heatsink.
+  // Power terminal at front-left (-Y), control header at front-right (-Y), motor terminals at -X/+X.
+  "layout": {
+    "u1": { "at": [0.0, 9.5, 4.14] },
+    "reg": { "at": [-7.5, -4.5, 4.14] },
+    "j_5v": { "at": [-1.5, -7.0, 4.14], "rotate": [0, 0, 90] },
+    "c_vs": { "at": [-16.2, -8.3, 4.14] },
+    "c_5v": { "at": [-16.2, -1.2, 4.14] },
+    "c_vs_hf": { "at": [-10.0, 0.5, 4.14] },
+    "c_5v_hf": { "at": [-7.0, 0.5, 4.14] },
+    "r_led": { "at": [4.5, -3.5, 4.14] },
+    "led": { "at": [7.5, -3.5, 4.14] },
+    "d1": { "at": [-10.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d2": { "at": [-7.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d3": { "at": [-4.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d4": { "at": [-1.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d5": { "at": [1.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d6": { "at": [4.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d7": { "at": [7.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "d8": { "at": [10.5, 3.8, 4.14], "rotate": [0, 0, 90] },
+    "t_pwr": { "at": [-8.0, -17.7, 4.14], "rotate": [0, 0, 180] },
+    "t_a": { "at": [-17.7, 9.5, 4.14], "rotate": [0, 0, 90] },
+    "t_b": { "at": [17.7, 9.5, 4.14], "rotate": [0, 0, -90] },
+    "hdr": { "at": [8.5, -16.5, 6.68], "rotate": [180, 0, 0] },
+    "j_ena": { "at": [2.15, -12.7, 4.14], "rotate": [0, 0, 90] },
+    "j_enb": { "at": [14.85, -12.7, 4.14], "rotate": [0, 0, 90] },
+  },
+  "pins": {
+    "12V": "t_pwr.3",
+    "GND": "t_pwr.2",
+    "5V": "t_pwr.1",
+    "OUT1": "t_a.2",
+    "OUT2": "t_a.1",
+    "OUT3": "t_b.2",
+    "OUT4": "t_b.1",
+    "ENA": "hdr.1",
+    "IN1": "hdr.2",
+    "IN2": "hdr.3",
+    "IN3": "hdr.4",
+    "IN4": "hdr.5",
+    "ENB": "hdr.6",
+  },
+  "not_simulated": [
+    {
+      "what": "5V-EN jumper voltage limits",
+      "pins": ["12V", "5V"],
+      "look": true,
+      "why": "12V (printed +12V) takes 5 to 35 V. With 5V-EN on, keep 12V at 7 to 12 V; under 7 V the 78M05 drops out, over 12 V it heats under load.",
+    },
+    {
+      "what": "ENA and ENB jumpers",
+      "pins": ["ENA", "ENB"],
+      "look": true,
+      "why": "Boards ship with ENA and ENB tied to +5V by jumpers. Pull a jumper off before wiring a PWM pin to it, or the pin shorts +5V.",
+    },
+    {
+      "what": "diode and resistor substitutions",
+      "why": "Sellers fit M7 or SS34 diodes and 1k or 2k LED resistors without a published BOM; this model uses M7 diodes and 1 kohm.",
+    },
+    {
+      "what": "current sensing",
+      "why": "The red module ties SENSE_A and SENSE_B straight to GND on the PCB, so external sense resistors cannot be added.",
+    },
+  ],
+}

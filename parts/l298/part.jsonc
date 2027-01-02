@@ -1,0 +1,297 @@
+// STMicroelectronics L298N, dual full-bridge driver in Multiwatt15 vertical package.
+// Every electrical value and switching delay is from ST DS0218 Rev 5 (October 2023), Tables 1 and 4.
+// The chip holds two full bridges sharing VS, VSS and GND, so whole-chip quiescent currents from
+// Table 4 are split evenly across the four half-bridges.
+{
+  "format": 14,
+  "part": "l298",
+  "version": "0.1.0",
+  "title": "L298N dual H-bridge driver, Multiwatt15",
+  "summary": "Dual bipolar full-bridge driver, 4.8 to 46 V, 2 A DC per bridge, Multiwatt15. Drops about 2.5 V at 1 A. Needs external flyback diodes.",
+  "tags": ["h-bridge", "motor-driver", "l298", "l298n", "bridge", "driver", "ic", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ST L298 datasheet, DS0218 Rev 5, October 2023": "https://www.st.com/resource/en/datasheet/l298.pdf",
+  },
+  "real": {
+    "maker": "STMicroelectronics",
+    "number": "L298N",
+    "datasheet": "ST L298 datasheet, DS0218 Rev 5, October 2023",
+  },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C12329.html", "checked": "2026-12-30" },
+  ],
+  "pins": {
+    "SENSE_A": [1],
+    "OUT1": [2],
+    "OUT2": [3],
+    "VS": [4],
+    "IN1": [5],
+    "ENA": [6],
+    "IN2": [7],
+    "GND": [8],
+    "VSS": [9],
+    "IN3": [10],
+    "ENB": [11],
+    "IN4": [12],
+    "OUT3": [13],
+    "OUT4": [14],
+    "SENSE_B": [15],
+  },
+  "model": {
+    "a": {
+      "kind": "h_bridge",
+      "control": "half_bridges",
+      "pins": {
+        "vs": "VS", "vcc": "VSS", "gnd": "GND",
+        "enable": "ENA", "in1": "IN1", "in2": "IN2", "standby": "ENA",
+        "out1": "OUT1", "out2": "OUT2", "sense": "SENSE_A",
+      },
+      "source": {
+        "drop": {
+          "value": 0.70,
+          "unit": "V",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VCEsat(H) typical 1.35 V at 1 A and 2.0 V at 2 A; intercept 1.35 - 0.65 * 1 = 0.70 V." } },
+        },
+        "resistance": {
+          "value": 0.65,
+          "unit": "ohm",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: slope of VCEsat(H) from 1.35 V at 1 A to 2.0 V at 2 A is (2.0 - 1.35) / 1 = 0.65 ohm." } },
+        },
+      },
+      "sink": {
+        "drop": {
+          "value": 0.70,
+          "unit": "V",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VCEsat(L) typical 1.2 V at 1 A and 1.7 V at 2 A; intercept 1.2 - 0.50 * 1 = 0.70 V." } },
+        },
+        "resistance": {
+          "value": 0.50,
+          "unit": "ohm",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: slope of VCEsat(L) from 1.2 V at 1 A to 1.7 V at 2 A is (1.7 - 1.2) / 1 = 0.50 ohm." } },
+        },
+      },
+      "input_threshold": {
+        "low": {
+          "value": 1.5,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, ViL and VenL maximum 1.5 V", "basis": "max" } },
+          "typical": { "value": 1.9, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no typical input switch point, so orbe takes the midpoint of guaranteed VIL (1.5 V) and VIH (2.3 V)." } } },
+        },
+        "high": {
+          "value": 2.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, ViH and VenH minimum 2.3 V", "basis": "min" } },
+          "typical": { "value": 1.9, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no typical input switch point, so orbe takes the midpoint of guaranteed VIL (1.5 V) and VIH (2.3 V)." } } },
+        },
+      },
+      "input_resistance": {
+        "value": 166667.0,
+        "unit": "ohm",
+        "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IiH typical 30 uA at 5 V logic high gives 5 V / 30 uA = 166.7 kohm." } },
+      },
+      "input_delays": {
+        "source_on": { "value": 2000000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T3 source turn-on delay from Vi, 2 us typical", "basis": "typical" } } },
+        "source_off": { "value": 1500000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T1 source turn-off delay from Vi, 1.5 us typical", "basis": "typical" } } },
+        "sink_on": { "value": 1600000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T7 sink turn-on delay from Vi, 1.6 us typical", "basis": "typical" } } },
+        "sink_off": { "value": 700000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T5 sink turn-off delay from Vi, 0.7 us typical", "basis": "typical" } } },
+      },
+      "enable_delays": {
+        "source_on": { "value": 300000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T3 source turn-on delay from Ven, 0.3 us typical", "basis": "typical" } } },
+        "source_off": { "value": 3000000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T1 source turn-off delay from Ven, 3 us typical", "basis": "typical" } } },
+        "sink_on": { "value": 250000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T7 sink turn-on delay from Ven, 0.25 us typical", "basis": "typical" } } },
+        "sink_off": { "value": 2200000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T5 sink turn-off delay from Ven, 2.2 us typical", "basis": "typical" } } },
+      },
+      "vs": {
+        "min": { "value": 4.8, "unit": "V", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VS minimum is VIH + 2.5 V = 2.3 + 2.5 = 4.8 V." } } },
+        "release": { "value": 2.5, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no undervoltage lockout; outputs release below 2.5 V where bipolar drive collapses." } } },
+        "max": { "value": 46.0, "unit": "V", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, VS operating supply voltage maximum 46 V", "basis": "max" } } },
+        "off_current": { "value": 0.001, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=L) 4 mA max across 4 half-bridges, 1 mA per half-bridge." } } },
+        "low_current": { "value": 0.00325, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=H, Vi=L) 13 mA typical across 4 half-bridges, 3.25 mA per half-bridge." } } },
+        "high_current": { "value": 0.0125, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=H, Vi=H) 50 mA typical across 4 half-bridges, 12.5 mA per half-bridge." } } },
+      },
+      "vcc": {
+        "min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, VSS logic supply voltage minimum 4.5 V", "basis": "min" } } },
+        "release": { "value": 2.5, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no undervoltage lockout; logic releases below 2.5 V." } } },
+        "off_current": { "value": 0.0015, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=L) 6 mA typical across 4 half-bridges, 1.5 mA per half-bridge." } } },
+        "low_current": { "value": 0.006, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=H, Vi=L) 24 mA typical across 4 half-bridges, 6 mA per half-bridge." } } },
+        "high_current": { "value": 0.00175, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=H, Vi=H) 7 mA typical across 4 half-bridges, 1.75 mA per half-bridge." } } },
+      },
+      "ratings": {
+        "output_current": {
+          "value": 2.0,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": { "value": 0.01, "unit": "s", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO repetitive peak (80% on, 20% off; ton = 10 ms)", "basis": "max" } } },
+              "peak": { "value": 3.0, "unit": "A", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO peak output current non-repetitive (t = 100 us), 3 A", "basis": "absolute_max" } } },
+            },
+          },
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO DC operation maximum 2 A per channel", "basis": "absolute_max" } },
+        },
+        "power": {
+          "value": 25.0,
+          "unit": "W",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Ptot total power dissipation at Tcase = 75 C, 25 W", "basis": "absolute_max" } },
+        },
+        "vs_voltage": {
+          "value": 50.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, VS power supply absolute maximum 50 V", "basis": "absolute_max" } },
+        },
+        "vcc_voltage": {
+          "value": 7.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, VSS logic supply absolute maximum 7 V", "basis": "absolute_max" } },
+        },
+        "input_voltage": {
+          "value": 7.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vi and Ven input and enable voltage maximum 7 V", "basis": "absolute_max" } },
+        },
+        "input_below_gnd": {
+          "value": 0.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vi and Ven minimum -0.3 V", "basis": "absolute_max" } },
+        },
+        "sense_voltage": {
+          "value": 2.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vsens sensing voltage maximum 2.3 V", "basis": "absolute_max" } },
+        },
+        "sense_below_gnd": {
+          "value": 1.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vsens sensing voltage minimum -1 V", "basis": "absolute_max" } },
+        },
+      },
+    },
+    "b": {
+      "kind": "h_bridge",
+      "control": "half_bridges",
+      "pins": {
+        "vs": "VS", "vcc": "VSS", "gnd": "GND",
+        "enable": "ENB", "in1": "IN3", "in2": "IN4", "standby": "ENB",
+        "out1": "OUT3", "out2": "OUT4", "sense": "SENSE_B",
+      },
+      "source": {
+        "drop": {
+          "value": 0.70,
+          "unit": "V",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VCEsat(H) typical 1.35 V at 1 A and 2.0 V at 2 A; intercept 1.35 - 0.65 * 1 = 0.70 V." } },
+        },
+        "resistance": {
+          "value": 0.65,
+          "unit": "ohm",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: slope of VCEsat(H) from 1.35 V at 1 A to 2.0 V at 2 A is (2.0 - 1.35) / 1 = 0.65 ohm." } },
+        },
+      },
+      "sink": {
+        "drop": {
+          "value": 0.70,
+          "unit": "V",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VCEsat(L) typical 1.2 V at 1 A and 1.7 V at 2 A; intercept 1.2 - 0.50 * 1 = 0.70 V." } },
+        },
+        "resistance": {
+          "value": 0.50,
+          "unit": "ohm",
+          "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: slope of VCEsat(L) from 1.2 V at 1 A to 1.7 V at 2 A is (1.7 - 1.2) / 1 = 0.50 ohm." } },
+        },
+      },
+      "input_threshold": {
+        "low": {
+          "value": 1.5,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, ViL and VenL maximum 1.5 V", "basis": "max" } },
+          "typical": { "value": 1.9, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no typical input switch point, so orbe takes the midpoint of guaranteed VIL (1.5 V) and VIH (2.3 V)." } } },
+        },
+        "high": {
+          "value": 2.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, ViH and VenH minimum 2.3 V", "basis": "min" } },
+          "typical": { "value": 1.9, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no typical input switch point, so orbe takes the midpoint of guaranteed VIL (1.5 V) and VIH (2.3 V)." } } },
+        },
+      },
+      "input_resistance": {
+        "value": 166667.0,
+        "unit": "ohm",
+        "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IiH typical 30 uA at 5 V logic high gives 5 V / 30 uA = 166.7 kohm." } },
+      },
+      "input_delays": {
+        "source_on": { "value": 2000000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T3 source turn-on delay from Vi, 2 us typical", "basis": "typical" } } },
+        "source_off": { "value": 1500000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T1 source turn-off delay from Vi, 1.5 us typical", "basis": "typical" } } },
+        "sink_on": { "value": 1600000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T7 sink turn-on delay from Vi, 1.6 us typical", "basis": "typical" } } },
+        "sink_off": { "value": 700000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T5 sink turn-off delay from Vi, 0.7 us typical", "basis": "typical" } } },
+      },
+      "enable_delays": {
+        "source_on": { "value": 300000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T3 source turn-on delay from Ven, 0.3 us typical", "basis": "typical" } } },
+        "source_off": { "value": 3000000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T1 source turn-off delay from Ven, 3 us typical", "basis": "typical" } } },
+        "sink_on": { "value": 250000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T7 sink turn-on delay from Ven, 0.25 us typical", "basis": "typical" } } },
+        "sink_off": { "value": 2200000, "unit": "ps", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, T5 sink turn-off delay from Ven, 2.2 us typical", "basis": "typical" } } },
+      },
+      "vs": {
+        "min": { "value": 4.8, "unit": "V", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: VS minimum is VIH + 2.5 V = 2.3 + 2.5 = 4.8 V." } } },
+        "release": { "value": 2.5, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no undervoltage lockout; outputs release below 2.5 V where bipolar drive collapses." } } },
+        "off_current": { "value": 0.001, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=L) 4 mA max across 4 half-bridges, 1 mA per half-bridge." } } },
+        "low_current": { "value": 0.00325, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=H, Vi=L) 13 mA typical across 4 half-bridges, 3.25 mA per half-bridge." } } },
+        "high_current": { "value": 0.0125, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: IS(Ven=H, Vi=H) 50 mA typical across 4 half-bridges, 12.5 mA per half-bridge." } } },
+      },
+      "vcc": {
+        "min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 4, VSS logic supply voltage minimum 4.5 V", "basis": "min" } } },
+        "release": { "value": 2.5, "unit": "V", "source": { "estimate": { "note": "DS0218 gives no undervoltage lockout; logic releases below 2.5 V." } } },
+        "off_current": { "value": 0.0015, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=L) 6 mA typical across 4 half-bridges, 1.5 mA per half-bridge." } } },
+        "low_current": { "value": 0.006, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=H, Vi=L) 24 mA typical across 4 half-bridges, 6 mA per half-bridge." } } },
+        "high_current": { "value": 0.00175, "unit": "A", "source": { "closed_form": { "note": "ST DS0218 Rev 5 Table 4: ISS(Ven=H, Vi=H) 7 mA typical across 4 half-bridges, 1.75 mA per half-bridge." } } },
+      },
+      "ratings": {
+        "output_current": {
+          "value": 2.0,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": { "value": 0.01, "unit": "s", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO repetitive peak (80% on, 20% off; ton = 10 ms)", "basis": "max" } } },
+              "peak": { "value": 3.0, "unit": "A", "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO peak output current non-repetitive (t = 100 us), 3 A", "basis": "absolute_max" } } },
+            },
+          },
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, IO DC operation maximum 2 A per channel", "basis": "absolute_max" } },
+        },
+        "power": {
+          "value": 25.0,
+          "unit": "W",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Ptot total power dissipation at Tcase = 75 C, 25 W", "basis": "absolute_max" } },
+        },
+        "input_voltage": {
+          "value": 7.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vi and Ven input and enable voltage maximum 7 V", "basis": "absolute_max" } },
+        },
+        "input_below_gnd": {
+          "value": 0.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vi and Ven minimum -0.3 V", "basis": "absolute_max" } },
+        },
+        "sense_voltage": {
+          "value": 2.3,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vsens sensing voltage maximum 2.3 V", "basis": "absolute_max" } },
+        },
+        "sense_below_gnd": {
+          "value": 1.0,
+          "unit": "V",
+          "source": { "datasheet": { "doc": "ST L298 datasheet, DS0218 Rev 5, October 2023", "at": "Table 1, Vsens sensing voltage minimum -1 V", "basis": "absolute_max" } },
+        },
+      },
+    },
+  },
+  "marks": [{ "what": "printed face", "toward": [0, -1, 0] }],
+  "margin": [
+    { "warning": "chip.input_level", "fix": "Drive inputs below 1.5 V for low and at least 2.3 V for high; 3.3 V and 5 V logic both clear those levels.", "size": "free", "first_sign": "The bridge ignores commands or chatters when an input sits near 1.9 V." },
+  ],
+  "not_simulated": [
+    { "what": "thermal shutdown", "why": "A real L298 shuts down on overtemperature, and the simulated chip keeps driving while its power rating warns." },
+    { "what": "edge slopes", "why": "A real L298's outputs slew in 0.1 to 1 us, and the simulated outputs flip in one instant after the sheet's delay." },
+    { "what": "ambient heatsink thermal limit", "why": "The 25 W power rating assumes a heatsink holding the case at 75 C; without one the bare package overheats around 3 W." },
+  ],
+}

@@ -1,0 +1,32 @@
+// Two-pin 2.54 mm jumper header with a removable plastic shunt cap. A module places one for each
+// physical jumper and exposes a param that sets `jumper` to "on" or "off".
+{
+  "format": 14,
+  "part": "pin-jumper",
+  "version": "0.1.0",
+  "title": "Pin jumper, 2-pin 2.54 mm shunt",
+  "summary": "Two 2.54 mm pins with a removable shunt cap. Fitted as shipped (`on`); set `jumper` to `off` to open the link.",
+  "tags": ["jumper", "shunt", "header"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {},
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": null },
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "jumper": {
+      "default": "on",
+      "choices": {
+        "on": { "sets": {} },
+        "off": { "model": null },
+      },
+    },
+  },
+  "model": {
+    "kind": "resistor",
+    "resistance": {
+      "value": 0.02,
+      "unit": "ohm",
+      "source": { "estimate": { "note": "Typical contact resistance of a 2.54 mm pin header shunt (20 mohm)." } },
+    },
+    "ratings": { "power": null },
+  },
+}

@@ -29,8 +29,8 @@ use crate::finite::Finite;
 use crate::mna::{Node, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::netlist::json::{
-    AMPERE, ParseCtx, PinMap, WireRating, WireValue, bounded, resolve_limit, resolve_pins,
-    resolve_rating, resolve_value,
+    AMPERE, ParseCtx, PinMap, WireRating, WireValue, bounded, resolve_pins, resolve_rating,
+    resolve_value,
 };
 use crate::netlist::{Conduction, Kind, NetId, Rating, Value};
 use crate::passive::capacitor::stamp_capacitor;
@@ -91,9 +91,9 @@ pub struct DcMotor {
     pub gear_ratio: Value,
     /// Ampere on the winding. `None` when the part states no current rating.
     pub max_current: Option<Rating>,
-    /// Volt, greater than 0. `|V(a) - V(b)|` above it warns `rating.voltage`. `None` when the
-    /// part states none.
-    pub max_voltage: Option<Value>,
+    /// Volt, greater than 0. The top of the operating range, checked on its RMS average unless
+    /// `basis` says otherwise. `None` when the part states none.
+    pub max_voltage: Option<Rating>,
 }
 
 impl DcMotor {
@@ -161,7 +161,7 @@ struct WireDcMotorRatings {
     #[serde(default)]
     current: Option<WireRating>,
     #[serde(default)]
-    voltage: Option<WireValue>,
+    voltage: Option<WireRating>,
 }
 
 const NEWTON_METRE: &str = "N*m";
@@ -212,7 +212,7 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
         wire.ratings.current,
         out,
     );
-    let max_voltage = resolve_limit(part_ref, "ratings.voltage", "V", wire.ratings.voltage, out);
+    let max_voltage = resolve_rating(part_ref, "ratings.voltage", "V", wire.ratings.voltage, out);
     Some(DcMotor {
         pins: pins?,
         resistance: resistance?,

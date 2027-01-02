@@ -90,6 +90,8 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
 
   "buzzer-12mm": "Motors, sound and power",
   "dc-motor-rf300fa": "Motors, sound and power",
+  "gear-motor-tt": "Motors, sound and power",
+  "l298n-module": "Motors, sound and power",
   "relay-module-1ch": "Motors, sound and power",
   "relay-srd-05vdc-sl-c": "Motors, sound and power",
   "servo-sg90": "Motors, sound and power",
@@ -117,6 +119,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "bss138-level-shifter": "Small parts",
   "diode-1n4007": "Small parts",
   "hc595-dip16": "Small parts",
+  "l298": "Small parts",
   "lm358-dip8": "Small parts",
   "nmos-irf520-to220": "Small parts",
   "nmos-irlz44n-to220": "Small parts",

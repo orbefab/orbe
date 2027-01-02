@@ -1083,7 +1083,7 @@ A peak inside the window is quiet. A part that never leaves the low level, inclu
 
 A resistor with a single-value `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step.
 
-A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step. The limit is the top of the sheet's operating range, not a maximum, and the warning names it an operating voltage.
+A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` as a [sustained rating](#sustained-ratings), RMS with a 250 ms time constant unless it names a `basis`, because a motor's operating voltage protects winding heat and brush wear while brief H-bridge flyback spikes pass harmlessly through its diodes. The limit is the top of the sheet's operating range, not a maximum, and the warning names it an operating voltage.
 
 A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The floor is that rating below pin `b`, and there is no ceiling. The message calls pin `b` the chip's ground. A capacitor with no `ratings` object, or with `reverse_voltage` null, is not checked. A forward voltage is not checked. A voltage exactly on the floor is inside. A reverse rating of 0 warns on any reverse voltage, and 0 V is inside.
 

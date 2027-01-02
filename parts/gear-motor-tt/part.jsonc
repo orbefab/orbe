@@ -1,0 +1,130 @@
+// Yellow 1:48 plastic-geared TT DC motor with 65 mm robot wheel (Adafruit product 3777 / DG01D class).
+// Speed, no-load current and stall current are from Adafruit's bench measurements of product 3777
+// at 3 V (120 rpm, 150 mA, 1.1 A), 4.5 V (185 rpm, 155 mA, 1.2 A) and 6 V (250 rpm, 160 mA, 1.5 A).
+// Inductance, rotor inertia and iron loss are not on the sheet and are marked as estimates.
+{
+  "format": 14,
+  "part": "gear-motor-tt",
+  "version": "0.1.0",
+  "title": "TT geared DC motor, 1:48, 3 to 6 V, with wheel",
+  "summary": "Yellow 1:48 hobby gear motor with 65 mm wheel, 3 to 6 V. About 250 rpm and 160 mA unloaded at 6 V, 1.5 A stall. Reads output rpm.",
+  "tags": ["motor", "dc-motor", "gear-motor", "tt-motor", "brushed", "robot", "wheel", "actuator", "pwm", "rpm"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Adafruit product 3777, DC Gearbox Motor TT Motor 200RPM 3 to 6VDC": "https://www.adafruit.com/product/3777",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Adafruit",
+    "number": "3777",
+    "datasheet": "Adafruit product 3777, DC Gearbox Motor TT Motor 200RPM 3 to 6VDC",
+  },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3777", "checked": "2026-12-30" },
+  ],
+  "pins": { "+": [1], "-": [2] },
+  "model": {
+    "kind": "dc_motor",
+    "pins": { "a": "+", "b": "-" },
+    "gear_ratio": {
+      "value": 48.0,
+      "unit": "1",
+      "source": {
+        "datasheet": {
+          "doc": "Adafruit product 3777, DC Gearbox Motor TT Motor 200RPM 3 to 6VDC",
+          "at": "Technical Details, 1:48 gear ratio",
+          "basis": "nominal",
+        },
+      },
+    },
+    "resistance": {
+      "value": 4.0,
+      "unit": "ohm",
+      "source": {
+        "closed_form": {
+          "note": "Adafruit 3777 bench measurement at 6.0 V: 6.0 V / 1.5 A stall current = 4.0 ohm, brushes included.",
+        },
+      },
+    },
+    "inductance": {
+      "value": 0.001,
+      "unit": "H",
+      "source": {
+        "estimate": {
+          "note": "L / R = 0.25 ms, typical of a 130-size three-pole iron-core motor inside a TT gearbox. An LCR measurement would replace it.",
+        },
+      },
+    },
+    "loss_resistance": {
+      "value": 1000.0,
+      "unit": "ohm",
+      "source": {
+        "estimate": {
+          "note": "Iron and eddy damping at 160 kHz corner across 1 mH, leaving PWM alone and damping switch ringing, matching dc-motor-rf300fa.",
+        },
+      },
+    },
+    "motor_constant": {
+      "value": 0.004172,
+      "unit": "V*s/rad",
+      "source": {
+        "closed_form": {
+          "note": "Fit at Adafruit 3777 midpoint 4.5 V (185 rpm output = 929.9 rad/s rotor, 155 mA): (4.5 - 0.155 * 4.0) / 929.9 = 0.004172 V*s/rad. Predicts 115 rpm at 3 V (meas 120) and 256 rpm at 6 V (meas 250).",
+        },
+      },
+    },
+    "inertia": {
+      "value": 1.5e-7,
+      "unit": "kg*m^2",
+      "source": {
+        "estimate": {
+          "note": "130-size armature (~7 g, 6 mm radius, 1.3e-7 kg*m^2) plus 65 mm plastic wheel reflected through 48^2 (~0.07e-7) and gears; mechanical time constant 34 ms.",
+        },
+      },
+    },
+    "friction_torque": {
+      "value": 0.000587,
+      "unit": "N*m",
+      "source": {
+        "closed_form": {
+          "note": "Linear fit to Adafruit 3777 no-load currents (150 mA at 3 V, 160 mA at 6 V) times K = 0.004172 N*m/A at the rotor.",
+        },
+      },
+    },
+    "viscous_friction": {
+      "value": 6.38e-8,
+      "unit": "N*m*s/rad",
+      "source": {
+        "closed_form": {
+          "note": "Slope of no-load torque from 150 mA at 120 rpm to 160 mA at 250 rpm: K * 0.010 A / (48 * 130 * 2*pi/60) = 6.38e-8 N*m*s/rad.",
+        },
+      },
+    },
+    "ratings": {
+      "current": null,
+      "voltage": {
+        "value": 6.0,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Adafruit product 3777, DC Gearbox Motor TT Motor 200RPM 3 to 6VDC",
+            "at": "Rated Voltage, 3 to 6 V DC",
+            "basis": "max",
+          },
+        },
+      },
+    },
+  },
+  "marks": [
+    { "what": "red wire", "pin": "+" },
+    { "what": "black wire", "pin": "-" },
+  ],
+  "not_simulated": [
+    { "what": "gearbox torque loss", "why": "The plastic 1:48 gearbox loses most torque to tooth friction under load, so real stall torque is 0.08 N*m while this lossless model gives 0.27 N*m." },
+    { "what": "heat", "why": "A real winding warms and its resistance rises, so a held stall draws less over time, and the simulated one stays at 4 ohm." },
+    { "what": "commutation", "why": "A real motor's current ripples as its brushes cross the commutator, and the simulated current is smooth." },
+    { "what": "starting torque", "why": "A real TT gearbox sticks below about 1.5 V until static friction breaks; the simulated motor creeps down to lower voltages." },
+    { "what": "estimates", "why": "Inductance, rotor inertia and iron loss are estimates, so coast stop time and flyback pulses lean on them." },
+    { "what": "wheel in 3D", "why": "The wheel does not spin in the 3D view; read @<id>.rpm for output shaft speed and direction." },
+  ],
+}

@@ -96,6 +96,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
 
   "nano-servo-sweep": note("motors", "Needle thermometer", "a thermometer with a needle that moves", "tmp36"),
   "nano-dc-motor-mosfet": note("motors", "Desk fan", "a desk fan with a knob for the speed", "potentiometer-wh148"),
+  "nano-l298n-gear-motor": note("motors", "Robot car", "a small rover that stops before a wall", "hc-sr04"),
   "nano-buzzer": note("motors", "Music box", "a music box that plays when I open the lid", "ldr-5mm"),
   "nano-relay-led": note("motors", "Bathroom fan", "a bathroom fan that turns itself off after ten minutes", "dc-motor-rf300fa"),
   "nano-plant-light": note("motors", "Fish feeder", "a feeder that feeds my fish at eight every morning", "servo-sg90"),
@@ -154,6 +155,7 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "nano-aa-pack": "four AA cells for the holder",
   "promini-cupboard-light": "four AA cells for the holder, a 5 V USB serial adapter to load the sketch, and a soldering iron to put the pins on the Pro Mini",
   "nano-dc-motor-mosfet": "four AA cells for the holder, and a soldering iron to put the two wires on the motor",
+  "nano-l298n-gear-motor": "four AA cells for the holder, and a soldering iron to put the two wires on the motor",
   "nano-neopixel-stick": "a soldering iron and a 3 pin header, to put a pin on the stick’s GND, 5V and DIN pads",
   "nano-neopixel-ring": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
   "nano-lcd-st7789": "a soldering iron and an 8 pin header, to put pins on the display",
