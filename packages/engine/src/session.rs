@@ -1703,6 +1703,24 @@ impl Session {
             .collect()
     }
 
+    /// Each chip still in a sleep its program entered with no wake source set, with when it
+    /// entered that sleep and whether it is deep.
+    pub fn asleep_no_wake(&self) -> Vec<(Ref, Time, bool)> {
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .filter_map(|(chip, core)| match core {
+                active::Core::Mcu(mcu) => {
+                    let asleep = mcu.asleep_no_wake()?;
+                    Some((
+                        Ref::Part(active::name(&self.circuit, chip)),
+                        asleep.at,
+                        asleep.deep,
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether an ATmega328P runs a bit-banged bus as records now: one the build armed whose
     /// clock and data pins its port drives, not a peripheral such as its SPI master.
     pub fn bang_records_now(&self) -> bool {

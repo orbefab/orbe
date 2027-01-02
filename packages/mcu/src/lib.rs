@@ -134,6 +134,12 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn started(&self) -> bool {
         true
     }
+    /// When this chip is still in a sleep its program entered with no wake source set and no
+    /// watchdog left to reset it, when it entered that sleep and whether it is deep. `None` once
+    /// it wakes, resets or loses power, and before its program starts.
+    fn asleep_no_wake(&self) -> Option<AsleepNoWake> {
+        None
+    }
     /// Whether the maker's program has driven output `output`'s pin high or low at any stop so
     /// far, however briefly. A pull is no drive, and neither is what the bootloader or the
     /// system start-up did. A pin the chip's hardware makes a program hold at one level does not
@@ -246,6 +252,16 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn notes(&self, _through: Time) -> Vec<(Time, Note)> {
         Vec::new()
     }
+}
+
+/// A sleep a chip is still in with no wake source set, so only its reset pin or its supply
+/// starts it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsleepNoWake {
+    /// When the chip entered the sleep.
+    pub at: Time,
+    /// Whether the sleep is deep rather than light.
+    pub deep: bool,
 }
 
 /// A byte one of a chip's USARTs sent, its start bit and the end of its stop bit on the run's
