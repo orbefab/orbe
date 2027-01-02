@@ -398,7 +398,7 @@ fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
         assert_eq!(build(dips, &[]), [""; 0], "{dips} dips");
     }
     let within = |k: u64, level: f64| (k * MS + DIP / 4, k * MS + DIP / 2, level);
-    for level in [-0.53, -0.57, -1.05] {
+    for level in [-0.53, -0.70, -1.05] {
         let pin = [within(1, level), within(3, level)];
         assert_eq!(build(3, &pin), [""; 0], "{level} V");
     }
@@ -406,11 +406,11 @@ fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
     for (what, pin) in [
         (
             "between two dips",
-            (2 * MS + 5 * DIP, 2 * MS + 6 * DIP, -0.53),
+            (2 * MS + 5 * DIP, 2 * MS + 6 * DIP, -0.70),
         ),
-        ("before a dip", (2 * MS - DIP, 2 * MS + DIP / 2, -0.53)),
-        ("after a dip", (2 * MS + DIP / 2, 2 * MS + 2 * DIP, -0.53)),
-        ("over two dips", (MS + DIP / 2, 2 * MS + DIP / 2, -0.53)),
+        ("before a dip", (2 * MS - DIP, 2 * MS + DIP / 2, -0.70)),
+        ("after a dip", (2 * MS + DIP / 2, 2 * MS + 2 * DIP, -0.70)),
+        ("over two dips", (MS + DIP / 2, 2 * MS + DIP / 2, -0.70)),
         ("further past a dip than its margin", within(2, -1.07)),
     ] {
         assert_eq!(build(3, &[pin]), named, "{what}");

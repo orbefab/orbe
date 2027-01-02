@@ -91,6 +91,8 @@ const CASES: &[Case] = &[
     case("hx711-module", 5.0, VCC, GND),
     case("hx711-regulator", 5.0, &["IN"], GND),
     case("ir-obstacle-fc51", 5.0, VCC, GND),
+    case("ir-receiver-1838", 5.0, VCC, GND),
+    case("ir-receiver-ky022", 5.0, VCC, GND),
     either_way(case("joystick-ky023", 5.0, VCC, GND)),
     either_way(case("ky-040", 5.0, VCC, GND)),
     case("lcd-st7789-240x240", 3.3, VCC, GND),
@@ -221,7 +223,9 @@ const BARE: [&str; 16] = [
 /// Each of `id`'s pins by name, from its file.
 fn pins(project: &Path, id: &str) -> Vec<String> {
     let text = fs::read_to_string(project.join("parts").join(id).join("part.jsonc")).unwrap();
-    let start = text.find("\n  \"pins\"").expect("a part has pins");
+    let Some(start) = text.find("\n  \"pins\"") else {
+        return Vec::new();
+    };
     let body = &text[start..];
     let open = body.find('{').unwrap();
     let mut depth = 0;
@@ -461,4 +465,39 @@ fn a_reversed_part_warns_once() {
     .flatten()
     .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A part with an internal regulator whose output pin is wired to a load still names its missing
+/// supply input pin (`VCC` or `IN`), never its own regulated output (`E_PLUS` or `OUT`).
+#[test]
+fn a_forgotten_supply_with_a_wired_regulator_output_names_the_input_pin() {
+    let project = common::project("nano-button");
+    let dir = project.path();
+    fs::create_dir_all(dir.join("supply")).unwrap();
+    fs::write(dir.join("supply/part.jsonc"), SUPPLY).unwrap();
+    let cases = [
+        ("hx711-module", "E_PLUS", "GND", "`u` has no wire on VCC"),
+        ("lm7805-to220", "OUT", "GND", "`u` has no wire on IN"),
+    ];
+    for (part, output, gnd, want) in cases {
+        let scene = format!(
+            r#"{{
+              "format": 1,
+              "parts": {{
+                "v1": {{ "type": "./supply/part.jsonc", "voltage": "5" }},
+                "u": {{ "type": "{part}" }},
+                "r": {{ "type": "resistor-axial", "resistance": "1k" }}
+              }},
+              "wires": [
+                ["v1.neg", "u.{gnd}"],
+                ["u.{output}", "r.a"],
+                ["r.b", "v1.neg"]
+              ],
+              "ground": "v1.neg"
+            }}"#
+        );
+        let path = dir.join(format!("{part}-missing-supply.jsonc"));
+        fs::write(&path, scene).unwrap();
+        assert_eq!(unconnected(&path), vec![want], "{part}");
+    }
 }

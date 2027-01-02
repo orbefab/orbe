@@ -384,6 +384,10 @@ impl Esp32 {
         self.soc.spi_clock_pads()
     }
 
+    pub(crate) fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.soc.buses.i2c_buses()
+    }
+
     /// What the last [`Halt::Record`] told of.
     pub fn take_record(&mut self) -> Record {
         self.recorded().expect("a record the run halted at")
@@ -450,6 +454,20 @@ impl Esp32 {
     /// Whether FreeRTOS has run its tick on a core.
     pub(crate) fn os_ticks(&self) -> bool {
         self.cores.os_ticks()
+    }
+
+    /// When the chip is in a sleep with no wake source set and no RTC watchdog left to reset it:
+    /// the tick it entered the sleep and whether it is deep.
+    pub(crate) fn asleep_no_wake(&self) -> Option<(Tick, bool)> {
+        let asleep = self.sleeping?;
+        let sources = self.soc.rtc.wake_sources().ok()?;
+        let wakes = crate::sleep::any_wake(
+            sources,
+            self.soc.rtc.ext1_pads(),
+            self.soc.pins.has_light_sleep_wake(),
+        );
+        (self.fault.is_none() && !wakes && self.soc.rtc.resets_asleep().is_none())
+            .then_some((asleep.entered, asleep.deep))
     }
 
     /// How its program stands, for a [`Drove`] that counts from `boot`.

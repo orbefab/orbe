@@ -664,6 +664,20 @@ impl Mcu for Bridge {
         self.ran || self.chip.os_ticks()
     }
 
+    fn asleep_no_wake(&self) -> Option<mcu::AsleepNoWake> {
+        if !matches!(self.power, Power::Init | Power::On { .. })
+            || self.fault.is_some()
+            || !self.started()
+        {
+            return None;
+        }
+        let (entered, deep) = self.chip.asleep_no_wake()?;
+        let at = self.time(entered);
+        self.served
+            .is_none_or(|served| at <= served)
+            .then_some(mcu::AsleepNoWake { at, deep })
+    }
+
     fn drove(&self, output: usize) -> bool {
         self.drove_by_now().run >> output & 1 == 1
     }
@@ -671,6 +685,12 @@ impl Mcu for Bridge {
     fn drove_since_reset(&self, output: usize) -> bool {
         let program = self.chip.program(self.drove.boot);
         self.drove.since_reset(output, &self.image, program)
+    }
+
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        self.chip
+            .i2c_buses()
+            .map(|p| p.and_then(|(c, d)| Some([self.output(c)?, self.output(d)?])))
     }
 
     fn sampling(&self) -> u32 {

@@ -34,6 +34,7 @@ mod mate;
 mod mosfet;
 mod nesting;
 mod outside;
+mod pin_diode;
 mod power_wires;
 mod rail_circuits;
 mod read;

@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "relay-srd-05vdc-sl-c",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "title": "Relay, Songle SRD-05VDC-SL-C",
   "summary": "Songle SRD-05VDC-SL-C, a 5 V SPDT relay with a 70 ohm coil. Its form C contacts are rated 7 A at 28 V DC.",
   "tags": ["relay", "songle", "coil", "spdt", "5v"],
@@ -244,5 +244,10 @@
       "what": "contact arcs",
       "why": "A real contact arcs as it opens on a coil or a motor, and the simulated one opens at once, so the kick there is left out of the 28 V check."
     },
+    {
+      "what": "wall power",
+      "why": "orbe checks low voltage only. Before wall power goes on the contacts, remove every board wire from them, and have someone qualified wire it.",
+      "look": true
+    }
   ]
 }

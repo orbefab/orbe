@@ -127,7 +127,7 @@ pub(crate) struct Soc {
     /// The chip's readings of itself, which its radio's PHY makes too.
     sensors: Option<Sensors>,
     timers: [Group; 2],
-    pins: Pins,
+    pub(crate) pins: Pins,
     matrix: Matrix,
     pub(crate) uarts: [Uart; 3],
     /// The tick of the UARTs' next step.

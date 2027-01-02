@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-plant-light",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Plant light on a clock",
   "summary": "An Arduino Nano reads the time from a DS3231 clock module, shows it on a 16 x 2 LCD and switches a lamp through a relay from 07:00 to 21:00. The clock keeps its time through a power cut.",
   "board": "nano-board",

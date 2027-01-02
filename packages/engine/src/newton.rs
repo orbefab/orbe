@@ -49,7 +49,8 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
-    /// Each chip's own diode from its ground to its supply.
+    /// Each chip's own diodes, from its ground to its supply and to its signal pins. Each is
+    /// linearised at the solution itself, so it keeps no junction voltage.
     package_diodes: Vec<PackageDiode>,
 }
 
@@ -98,10 +99,18 @@ impl Circuit {
             }
         }
         actives.extend(extra);
+        let layout = Layout::new(&netlist, passives);
+        if layout.size() > crate::sparse::MAX_UNKNOWNS {
+            return Err(Diagnostic::SolverTooLarge {
+                at: Time::ZERO,
+                unknowns: layout.size(),
+                limit: crate::sparse::MAX_UNKNOWNS,
+            });
+        }
         crate::mcu::atmega328p::hold_spi(&netlist, &mut actives);
         crate::mcu::i2c_records::take_i2c(&netlist, &mut actives);
         if records {
-            crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
+            crate::mcu::i2c_records::hold_i2c(&netlist, &layout, &mut actives);
         }
         crate::mcu::espressif::tell(&netlist, &mut actives);
         let pulses = active::route::pulse_chain(&netlist, &actives);
@@ -112,14 +121,6 @@ impl Circuit {
                 .network()
                 .map(|config| crate::air::chip(config, link)),
         );
-        let layout = Layout::new(&netlist, passives);
-        if layout.size() > crate::sparse::MAX_UNKNOWNS {
-            return Err(Diagnostic::SolverTooLarge {
-                at: Time::ZERO,
-                unknowns: layout.size(),
-                limit: crate::sparse::MAX_UNKNOWNS,
-            });
-        }
         let mut logic: Vec<(PartId, Slot)> = layout
             .chips()
             .iter()

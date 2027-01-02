@@ -81,9 +81,17 @@ pub struct SplitGround {
 /// One supply of a part.
 struct Supply {
     top: usize,
-    /// The nets that feed it, any one of them: its pins', and a regulator's output, which
-    /// another supply may feed in its place.
+    /// The nets of its own supply pins.
     nets: Vec<usize>,
+    /// Nets another supply may feed in its place, as a regulator's output behind its own input.
+    /// These satisfy the supply when fed, but are never named as missing inputs when unfed.
+    others: Vec<usize>,
+}
+
+impl Supply {
+    fn all_nets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.nets.iter().chain(&self.others).copied()
+    }
 }
 
 /// The netlist by scene part, each numbered by its place in `tops`.
@@ -136,11 +144,15 @@ impl<'a> Parts<'a> {
             let Some(power) = power else { continue };
             grounds[top].insert(power.ground.index());
             supplies.extend(power.supplies.into_iter().map(|(_, net, _)| {
-                let mut nets = vec![net.index()];
-                if let Model::LinearRegulator(reg) = &part.model {
-                    nets.push(reg.pins[1].index());
+                let others = match &part.model {
+                    Model::LinearRegulator(reg) => vec![reg.pins[1].index()],
+                    _ => Vec::new(),
+                };
+                Supply {
+                    top,
+                    nets: vec![net.index()],
+                    others,
                 }
-                Supply { top, nets }
             }));
         }
         for (name, module) in netlist.modules() {
@@ -149,20 +161,17 @@ impl<'a> Parts<'a> {
             supplies.extend(module.supplies.iter().map(|rails| Supply {
                 top,
                 nets: rails.iter().map(|(_, net)| net.index()).collect(),
+                others: Vec::new(),
             }));
         }
         // A part's own rails and grounds hold no signal of its own.
         signals.retain(|&(net, top)| {
             let mut own = supplies.iter().filter(|supply| supply.top == top);
-            !grounds[top].contains(&net) && !own.any(|supply| supply.nets.contains(&net))
+            !grounds[top].contains(&net) && !own.any(|supply| supply.all_nets().any(|n| n == net))
         });
         let mut rail = vec![false; netlist.nets().len()];
         let sources = ways.sources.iter().map(|&(net, _)| net);
-        for net in (supplies
-            .iter()
-            .flat_map(|supply| supply.nets.iter().copied()))
-        .chain(sources)
-        {
+        for net in (supplies.iter().flat_map(Supply::all_nets)).chain(sources) {
             rail[net] = true;
         }
         rail[NetId::GROUND.index()] = false;
@@ -209,30 +218,49 @@ impl<'a> Parts<'a> {
         seen
     }
 
-    /// The nets upstream of `supply`, but for ground: inside its part through up to `ohm`, and
-    /// outside through [`FEED_OHM`] in each part `outside` allows.
+    /// The nets upstream of `starts` in `top`, but for ground: inside `top` through up to `ohm`,
+    /// and outside through [`FEED_OHM`] in each part `outside` allows.
+    fn upstream_from(
+        &self,
+        starts: impl Iterator<Item = usize>,
+        top: usize,
+        ohm: f64,
+        outside: impl Fn(usize) -> bool,
+    ) -> BTreeSet<usize> {
+        let mut nets = Self::walk(&self.ways.upstream, starts, |_, way| match way.top == top {
+            true => way.ohm <= ohm,
+            false => way.ohm <= FEED_OHM && outside(way.top),
+        });
+        nets.remove(&NetId::GROUND.index());
+        nets
+    }
+
+    /// The nets upstream of `supply`'s own input pins.
     fn upstream(
         &self,
         supply: &Supply,
         ohm: f64,
         outside: impl Fn(usize) -> bool,
     ) -> BTreeSet<usize> {
-        let starts = supply.nets.iter().copied();
-        let mut nets = Self::walk(&self.ways.upstream, starts, |_, way| {
-            match way.top == supply.top {
-                true => way.ohm <= ohm,
-                false => way.ohm <= FEED_OHM && outside(way.top),
-            }
-        });
-        nets.remove(&NetId::GROUND.index());
-        nets
+        self.upstream_from(supply.nets.iter().copied(), supply.top, ohm, outside)
+    }
+
+    /// The nets upstream of `supply`'s input pins and any alternate rails (`others`) that can feed
+    /// it in their place.
+    fn upstream_all(
+        &self,
+        supply: &Supply,
+        ohm: f64,
+        outside: impl Fn(usize) -> bool,
+    ) -> BTreeSet<usize> {
+        self.upstream_from(supply.all_nets(), supply.top, ohm, outside)
     }
 
     /// The part's own source feeds every supply it has, as a board's own charger does.
     fn feeds_itself(&self, top: usize) -> bool {
         self.supplies_of(top).next().is_some()
             && self.supplies_of(top).all(|supply| {
-                let reached = self.upstream(supply, INPUT_OHM, |_| false);
+                let reached = self.upstream_all(supply, INPUT_OHM, |_| false);
                 let mut sources = self.ways.sources.iter();
                 sources.any(|&(net, of)| of == top && reached.contains(&net))
             })
@@ -309,7 +337,7 @@ pub fn open_power(
         .collect();
     let mut sources = ways.sources.clone();
     for supply in (parts.supplies.iter()).filter(|supply| idle.contains(&supply.top)) {
-        sources.extend(supply.nets.iter().map(|&net| (net, supply.top)));
+        sources.extend(supply.all_nets().map(|net| (net, supply.top)));
     }
     let ends = |ends: &[(usize, usize)], net: usize| ends.iter().any(|&(end, _)| end == net);
     // A supply pin on the far end of a source, which `rating.supply_reversed` judges.
@@ -324,13 +352,16 @@ pub fn open_power(
 
     let fed = |supply: &Supply, powered: &[bool]| {
         let pins = inputs(supply, INPUT_OHM);
+        let alt_pins = &parts.upstream_all(supply, INPUT_OHM, |_| false) & &own[supply.top];
         if swapped(supply)
             || pins.is_empty()
-            || !parts.gpios(&ways.upstream, supply.top, &pins).is_empty()
+            || !parts
+                .gpios(&ways.upstream, supply.top, &alt_pins)
+                .is_empty()
         {
             return true;
         }
-        let reached = parts.upstream(supply, INPUT_OHM, |top| powered[top]);
+        let reached = parts.upstream_all(supply, INPUT_OHM, |top| powered[top]);
         !reached.is_disjoint(&unknown)
             || (sources.iter())
                 .any(|&(net, top)| reached.contains(&net) && (top == supply.top || powered[top]))
@@ -410,6 +441,33 @@ pub fn open_power(
                 .any(|&(net, of)| reached.contains(&net) && of != top && grounded[of])
     });
 
+    // Every way a ground's return current could leave a net at all, the dual of `inlets`.
+    let mut outlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
+    for (_, p) in netlist
+        .parts()
+        .filter(|(_, p)| grounded[parts.number(scene_part(&p.name))])
+    {
+        let t = Through::of(&p.model);
+        for (a, b) in inlets_of(&p.model).into_iter().filter(|(a, b)| a != b) {
+            outlets[a].push((b, t));
+        }
+    }
+    for (net, down) in ways.downstream.iter().enumerate() {
+        for w in down.iter().filter(|w| w.ohm <= FEED_OHM && w.to != net) {
+            outlets[net].push((w.to, Through::of(&netlist.part(w.part).model)));
+        }
+    }
+    let sinks: BTreeSet<usize> = std::iter::once(ground)
+        .chain(
+            parts
+                .returns
+                .iter()
+                .filter(|&&(_, of)| grounded[of])
+                .map(|&(n, _)| n),
+        )
+        .chain(unknown.iter().copied())
+        .collect();
+
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
     let brings = |net: usize| {
@@ -462,8 +520,12 @@ pub fn open_power(
     }
     for top in (0..parts.tops.len()).filter(|&top| !grounded[top]) {
         let alone = !shared(top, &grounds[top]);
+        let certain = alone
+            || grounds[top]
+                .iter()
+                .all(|&net| supply_side(&outlets, net).is_disjoint(&sinks));
         if alone || !parts.supplies_of(top).any(swapped) {
-            name(top, Lack::Ground, grounds[top].clone(), alone);
+            name(top, Lack::Ground, grounds[top].clone(), certain);
         }
     }
     // The nets of each battery's ends, plus and minus.

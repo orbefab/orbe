@@ -554,8 +554,8 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
         Axp2101, Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Ds3231, Hc595, HcSr04, Hd44780,
-        Hd44780I2c, Hx711, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658, QuadratureEncoder, Sg90,
-        SpiReplay, Ssd1306, St7789, St77916, Ws2812,
+        Hd44780I2c, Hx711, IrReceiver, IrRemote, Max7219, Mpu6050, Neo6m, PulsesReplay, Qmi8658,
+        QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916, Ws2812,
     };
 
     match chip {
@@ -578,6 +578,8 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Axp2101(_) => &Axp2101::PINS,
         Chip::Ds3231(_) => &Ds3231::PINS,
         Chip::Hx711(_) => &Hx711::PINS,
+        Chip::IrReceiver(_) => &IrReceiver::PINS,
+        Chip::IrRemote(_) => &IrRemote::PINS,
         Chip::Neo6m(_) => &Neo6m::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
@@ -616,6 +618,8 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Axp2101(part) => &part.pins,
         Chip::Ds3231(part) => &part.pins,
         Chip::Hx711(part) => &part.pins,
+        Chip::IrReceiver(part) => &part.pins,
+        Chip::IrRemote(part) => &part.pins,
         Chip::Neo6m(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::Ahct125(part) => &part.pins,
@@ -798,6 +802,14 @@ define_kinds! {
         Hx711, "hx711",
             crate::device::hx711::WireHx711, crate::device::hx711::resolve_hx711,
             &crate::device::Hx711::PINS;
+        IrReceiver, "ir_receiver",
+            crate::device::ir_receiver::WireIrReceiver,
+            crate::device::ir_receiver::resolve_ir_receiver,
+            &crate::device::IrReceiver::PINS;
+        IrRemote, "ir_remote",
+            crate::device::ir_remote::WireIrRemote,
+            crate::device::ir_remote::resolve_ir_remote,
+            &crate::device::IrRemote::PINS;
         Neo6m, "neo6m",
             crate::device::neo6m::WireNeo6m, crate::device::neo6m::resolve_neo6m,
             &crate::device::Neo6m::PINS;
@@ -870,7 +882,10 @@ mod tests {
         let mut names = BTreeSet::new();
         for (name, pins, required) in KINDS {
             assert!(names.insert(name), "`{name}` is two rows");
-            assert!(!pins.is_empty(), "`{name}` has no pins");
+            assert!(
+                !pins.is_empty() || *name == "ir_remote",
+                "`{name}` has no pins"
+            );
             assert!(
                 *required <= pins.len(),
                 "`{name}` requires more pins than it has"

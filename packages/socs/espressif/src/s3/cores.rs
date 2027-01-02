@@ -631,7 +631,11 @@ impl Cores {
         let free = (!soc.stalled(CoreId::Pro)).then_some(at);
         match (&mut self.pro_reset, moved) {
             (Some(pro), Move::Run { .. }) => pro.free = free,
-            (_, Move::Reset) => self.pro_reset = Some(ProReset { free, app: false }),
+            (_, Move::Reset) => {
+                self.pro.rouse(Cycle(at.0 + bias(CoreId::Pro)));
+                self.pro.run = Run::Ready;
+                self.pro_reset = Some(ProReset { free, app: false });
+            }
             (None, Move::Run { .. }) => {
                 let at = Cycle(at.0 + bias(CoreId::Pro));
                 self.pro.rouse(at);
