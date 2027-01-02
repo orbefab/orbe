@@ -3,7 +3,7 @@
 {
   "format": 14,
   "part": "ahct125-dip14",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "74AHCT125 quad buffer, 5 V with TTL inputs (DIP-14)",
   "summary": "Quad buffer with TTL inputs for a 5 V supply. It lifts 3.3 V logic to 5 V in about 4 ns. Each output drives while its OE is low.",
   "tags": ["74ahct125", "ahct125", "buffer", "level-shifter", "3v3-to-5v", "ttl", "3-state", "through-hole", "dip"],

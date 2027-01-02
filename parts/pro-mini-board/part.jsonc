@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "pro-mini-board",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Pro Mini 5 V, 16 MHz (ATmega328P)",
   "summary": "Pro Mini: a bare ATmega328P board with no USB. Power it with 5.5 to 16 V on RAW or 5 V on VCC. The green LED is on D13.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "arduino", "pro mini", "promini", "battery", "small"],
@@ -21,7 +21,7 @@
     { "seller": "SparkFun", "url": "https://www.sparkfun.com/arduino-pro-mini-328-5v-16mhz.html", "checked": "2026-12-26" }
   ],
   "uses": {
-    "atmega328p-tqfp32": "0.2.9", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.6", "led-0603": "0.2.4",
+    "atmega328p-tqfp32": "0.2.10", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.6", "led-0603": "0.2.4",
     "mic5205-sot23-5": "0.1.1", "pin-header-1x12": "0.1.1", "pin-header-1x2": "0.1.1", "pin-header-1x6": "0.1.2",
     "resistor-0603": "0.2.1", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2",
   },

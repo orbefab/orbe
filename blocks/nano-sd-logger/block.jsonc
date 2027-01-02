@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-sd-logger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Temperature logger on a microSD card",
   "summary": "The Nano reads a TMP36 once a second and adds a line to log.csv on a microSD card. It keeps trying while the card is out. Read the file with `orbe get @sd.card log.csv`.",
   "board": "nano-board",

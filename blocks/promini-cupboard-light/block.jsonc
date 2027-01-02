@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "promini-cupboard-light",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Cupboard light with a motion sensor on a Pro Mini",
   "summary": "Four AA cells run a Pro Mini and an HC-SR501 motion sensor. Three white LEDs fade up when it sees motion and fade out after it, and the Pro Mini sleeps in between.",
   "board": "pro-mini-board",

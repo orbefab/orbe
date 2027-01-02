@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "gas-sensor-mq2",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Gas and smoke sensor (MQ-2)",
   "summary": "Gas and smoke board for 5 V, 150 mA. AO rises with gas, DO goes low past the trimmer. Needs minutes to warm up. Set @<id>.gas from 0 to 1.",
   "tags": ["gas", "smoke", "gas sensor", "smoke sensor", "lpg", "propane", "butane", "methane", "mq-2", "mq2", "flying-fish", "lm393", "analog", "digital", "sensor", "module"],

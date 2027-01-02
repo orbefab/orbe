@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "ir-obstacle-fc51",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Infrared obstacle sensor (FC-51)",
   "summary": "Infrared board for things 2 to 30 cm away, 3 to 5 V. OUT is low while an obstacle is near, high when the way is clear. Set @<id>.obstacle.",
   "tags": ["infrared", "ir", "obstacle", "proximity", "line follower", "robot", "distance", "fc-51", "hw-201", "mh-b", "lm393", "digital", "sensor", "module"],

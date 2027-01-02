@@ -3,7 +3,7 @@
 {
   "format": 14,
   "part": "microsd-module-3v3",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "microSD module, small, 3.3 V only",
   "summary": "Small 3.3 V microSD module, FAT32 from a project folder. For 3.3 V boards such as an ESP32-S3. It has no level shifter, so 5 V pins harm the card.",
   "tags": ["microsd", "micro-sd", "sd-card", "sd", "tf", "storage", "logger", "data-logger", "file", "fat32", "spi", "3v3", "module"],

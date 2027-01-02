@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "water-level-sensor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Water level sensor (red, S + -)",
   "summary": "Red board with ten traces, 3 to 5 V. S is 0 V dry and rises with depth, to 3.1 V on 5 V. Set @<id>.water from 0 to 1.",
   "tags": ["water", "water level", "water sensor", "rain", "leak", "flood", "tank", "liquid", "depth", "alarm", "hw-038", "analog", "sensor", "module"],

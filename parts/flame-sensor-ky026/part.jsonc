@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "flame-sensor-ky026",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Flame sensor (KY-026)",
   "summary": "Infrared flame board, 3.3 to 5 V. AO falls from VCC as the flame gets stronger, DO goes high past the trimmer. Set @<id>.flame from 0 to 1.",
   "tags": ["flame", "fire", "flame sensor", "fire sensor", "infrared", "candle", "ky-026", "lm393", "analog", "digital", "sensor", "module"],

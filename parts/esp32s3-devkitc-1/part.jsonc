@@ -37,7 +37,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1, N16R8 module. RGB LED on GPIO38, not LED_BUILTIN's GPIO48. CP2102N on GPIO43/GPIO44. sw_boot grounds GPIO0. USB Serial/JTAG only with a cable in j4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -54,7 +54,7 @@
     { "seller": "Zaitronics", "url": "https://zaitronics.com.au/products/esp32-s3-devkitc-1-n16r8", "checked": "2026-12-17" }
   ],
   "uses": {
-    "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.6", "esp32s3-wroom-1-n16r8": "0.2.11",
+    "auto-program-hold": "0.1.2", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.6", "esp32s3-wroom-1-n16r8": "0.2.12",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.7", "pin-header-1x22": "0.2.2",
     "resistor-0603": "0.2.1", "sgm2212-sot223": "0.2.5", "sk68xxmini-hs": "0.2.9",
     "tactile-switch-ntc013": "0.2.3", "usb-micro-b": "0.3.3"

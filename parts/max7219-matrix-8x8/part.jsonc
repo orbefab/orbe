@@ -9,7 +9,7 @@
 {
   "format": 7,
   "part": "max7219-matrix-8x8",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "title": "MAX7219 8 x 8 LED dot matrix module (FC-16)",
   "summary": "8 x 8 red LED dot matrix module with MAX7219 driver, 10 kΩ RSET and 5-pin IN/OUT headers (FC-16). Works with LedControl and MD_MAX72XX.",
   "tags": ["max7219", "led", "matrix", "dot", "dot-matrix", "8x8", "fc-16", "1088as", "display", "screen", "spi", "ledcontrol"],

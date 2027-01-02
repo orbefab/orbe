@@ -15,7 +15,7 @@
 {
   "format": 14,
   "part": "soil-moisture-capacitive",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Soil moisture sensor, capacitive (v1.2)",
   "summary": "Black soil blade with a 3-wire cable. AOUT falls from about 2.8 V dry to 1.3 V wet, right from 1 s after power-on. Set @<id>.moisture from 0 to 1.",
   "tags": ["soil", "moisture", "soil moisture", "capacitive", "plant", "garden", "water", "humidity", "v1.2", "v2.0", "sen0193", "tlc555", "analog", "sensor", "module"],

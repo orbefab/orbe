@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "ds3231-module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "DS3231 clock module (ZS-042)",
   "summary": "Clock that keeps time on a coin cell, with two alarms on SQW and a thermometer. I2C 0x68, 3.3 or 5 V. Without `time` it starts as new.",
   "tags": ["ds3231", "rtc", "real-time clock", "clock", "alarm clock", "timer", "logger", "calendar", "time", "date", "zs-042", "i2c", "temperature", "module", "breakout"],

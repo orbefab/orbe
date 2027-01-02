@@ -8,7 +8,7 @@
 {
   "format": 14,
   "part": "soil-moisture-resistive",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Soil moisture sensor, resistive (FC-28, YL-69)",
   "summary": "Two-prong soil fork with an LM393 board. AO falls from VCC as the soil gets wetter, DO goes low past the trimmer's level. Set @<id>.moisture.",
   "tags": ["soil", "moisture", "soil moisture", "resistive", "hygrometer", "plant", "garden", "water", "humidity", "fc-28", "yl-69", "yl-38", "hl-69", "lm393", "analog", "digital", "sensor", "module"],
