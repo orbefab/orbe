@@ -170,7 +170,7 @@ fn a_negative_drive_below_ground_on_an_esp32s3_gpio_warns() {
       "pins": { "pos": [1], "neg": [2] },
       "model": {
         "kind": "voltage_source",
-        "voltage": { "value": -1.0, "unit": "V", "source": "user" },
+        "voltage": { "value": -0.5, "unit": "V", "source": "user" },
         "pins": { "p": "pos", "n": "neg" }
       }
     }"#;
@@ -213,7 +213,7 @@ fn a_negative_drive_below_ground_on_an_esp32s3_gpio_warns() {
     assert_eq!(voltage.len(), 1, "{snap_text}\n{diagnostics:#?}");
     let d = voltage[0];
     let peak = d["data"]["peak"].as_f64().unwrap();
-    assert!((-0.65..=-0.60).contains(&peak), "peak={peak}");
+    assert!((-0.51..=-0.49).contains(&peak), "peak={peak}");
     assert_eq!(d["data"]["low"].as_f64(), Some(-0.3));
 }
 
