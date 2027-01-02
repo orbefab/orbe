@@ -426,6 +426,9 @@ impl Live {
                 d
             })
             .collect();
+        let (miswired, explained) = open.i2c_miswired();
+        let mut open_lines = open.open_lines.clone();
+        open_lines.extend(miswired);
         Some(crate::verdict::Seen {
             scene: open.scene.clone(),
             warnings,
@@ -462,9 +465,11 @@ impl Live {
             ran_ps: open.engine.now().as_ps(),
             not_started: open.not_started(),
             leds: open.leds_seen(),
-            unwired: open.driven_unwired(),
+            unwired: (open.driven_unwired().into_iter())
+                .filter(|pin| !explained.contains(pin))
+                .collect(),
             doubts: open.doubts.clone(),
-            open_lines: open.open_lines.clone(),
+            open_lines,
         })
     }
 
@@ -1186,6 +1191,99 @@ impl Open {
             .filter(|pin| self.engine.drove(pin.signal) == Some(true))
             .map(|pin| pin.name.clone())
             .collect()
+    }
+
+    /// Runtime I2C miswiring facts and the explained bus pins to omit from `driven_unwired`.
+    fn i2c_miswired(&self) -> (Vec<(Vec<String>, String)>, BTreeSet<String>) {
+        use orbe_engine::MiswiredI2c as M;
+        let pin = |p: &str, net: &str| {
+            let pins = &self.refs.parts.get(p)?.pins;
+            pins.iter()
+                .find_map(|(k, v)| (v.as_deref() == Some(net)).then(|| k.clone()))
+        };
+        let sp = |(p, n): &(String, String)| Some(format!("{p}.{}", pin(p, n)?));
+        let unpowered = |p: &str| {
+            let pre = format!("{p}.");
+            self.judged
+                .iter()
+                .filter(|d| d.code == "scene.unconnected")
+                .any(|d| {
+                    d.json["refs"].as_array().is_some_and(|rs| {
+                        rs.iter()
+                            .filter_map(|r| r.as_str())
+                            .any(|r| r == p || r.starts_with(&pre))
+                    })
+                })
+        };
+        let (mut items, mut explained) = (Vec::new(), BTreeSet::new());
+        for item in self.engine.i2c_miswired(&self.refs.unmodeled_nets) {
+            let (part, refs, why) = match item {
+                M::Explained(b, n) => {
+                    explained.extend(sp(&(b, n)));
+                    continue;
+                }
+                M::WrongPin(p, net, act, exp) => {
+                    let (Some(k), Some(a), Some(w)) = (pin(&p, &net), sp(&act), sp(&exp)) else {
+                        continue;
+                    };
+                    explained.insert(w.clone());
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{k}")],
+                        format!("`{p}.{k}` is wired to `{a}`, not `{w}`"),
+                    )
+                }
+                M::Swapped(p, nets) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        format!("`{p}.{sda}` and `{p}.{scl}` are swapped"),
+                    )
+                }
+                M::Neither(p, nets, pair) if !unpowered(&p) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    if let Some(pair) = pair {
+                        explained.extend(pair.iter().filter_map(sp));
+                    }
+                    let [cw, dw] = nets.each_ref().map(|n| self.refs.wired_nets.contains(n));
+                    let why = match (dw, cw) {
+                        (false, false) => format!("`{p}` has no wire on {sda} or {scl}"),
+                        (true, true) => format!(
+                            "`{p}.{sda}` and `{p}.{scl}` are wired, and neither wire reaches a board"
+                        ),
+                        (true, false) => {
+                            format!("`{p}.{sda}` reaches no board and `{p}` has no wire on {scl}")
+                        }
+                        (false, true) => {
+                            format!("`{p}.{scl}` reaches no board and `{p}` has no wire on {sda}")
+                        }
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        why,
+                    )
+                }
+                M::Neither(..) => continue,
+            };
+            let o = self
+                .refs
+                .top
+                .iter()
+                .position(|t| t == &part)
+                .unwrap_or(usize::MAX);
+            items.push((o, refs, format!("{why}, so `{part}` never answers on I2C")));
+        }
+        items.sort_by_key(|(o, ..)| *o);
+        (
+            items.into_iter().map(|(_, r, m)| (r, m)).collect(),
+            explained,
+        )
     }
 
     /// The engine's diagnostics, the fault, and each rating and each gate nothing drives through

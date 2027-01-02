@@ -617,6 +617,12 @@ impl I2c {
         }
     }
 
+    pub(crate) fn bus(&self) -> Option<(u8, u8)> {
+        self.started
+            .then(|| self.pads[0].zip(self.pads[1]))
+            .flatten()
+    }
+
     /// Puts port `port` at its reset values at `now`, as its reset bit does, which ends what runs
     /// and releases both lines. On a bus of records the targets keep where they stand, and see
     /// the release.
