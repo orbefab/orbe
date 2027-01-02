@@ -1027,6 +1027,8 @@ impl Inputs {
             }
             let watched = &mut self.bands[idx];
             let mut kind = InputKind::Held;
+            let mut under_high = false;
+            let falls_short = |line: &Line| line.drives_up_to(actives, cores, x) - v_gnd <= high;
             if let (Some(one), Some(line)) = (watched.band.one, watched.line)
                 && !watched.warned
                 && found.is_none()
@@ -1043,6 +1045,7 @@ impl Inputs {
                 .filter(|&(peak, _)| peak < high - BAND_MARGIN_V);
                 if found.is_some() {
                     kind = InputKind::Train;
+                    under_high = falls_short(line);
                 }
             }
             if let Some(paced) = &mut watched.paced
@@ -1051,6 +1054,7 @@ impl Inputs {
                     paced.sample(at, row, cores, v, [v_gnd, fall, rise])
             {
                 kind = missed;
+                under_high = falls_short(&paced.line);
                 found = Some((volts, when));
             }
             if inside && !self.bands[idx].warned {
@@ -1119,6 +1123,7 @@ impl Inputs {
                         at: when,
                         volts,
                         kind,
+                        under_high,
                         low,
                         high,
                         fall,

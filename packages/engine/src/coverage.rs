@@ -16,7 +16,7 @@
 //! own LED, is the board's design, which its card lists.
 
 use crate::active::Core;
-use crate::active::route::{NetLines, led_loads};
+use crate::active::route::{NetLines, led_loads, pulse_chain};
 use crate::edges::Edges;
 use crate::mcu::Mcu;
 use crate::name::Ref;
@@ -157,23 +157,58 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             });
         }
     };
-    // The clock nets of each bus an ATmega328P runs as records: its SPI hardware's, and each
-    // bus its firmware shifts bits out on.
+    // The clock and pulse nets of each bus a chip is armed to run as records.
     let mut spi_clocks = Vec::new();
     let mut bang_clocks = Vec::new();
-    for chip in &circuit.actives {
-        if let Core::Mcu(Mcu::Atmega328p(host)) = &chip.core {
-            let [sck, _, _] = orbe_microchip::Bridge::spi_outputs();
-            if host.mcu.holds_spi() {
-                spi_clocks.push(chip.outputs[sck].pin);
+    let mut pulse_senders = Vec::new();
+    let push_bits = |nets: &mut Vec<NetId>, outputs: &[crate::active::Output], bits: u64| {
+        for (k, out) in outputs.iter().enumerate() {
+            if bits >> k & 1 != 0 {
+                nets.push(out.pin);
             }
-            bang_clocks
-                .extend((host.mcu.holds_bang().iter()).map(|&[clock, _]| chip.outputs[clock].pin));
+        }
+    };
+    for chip in &circuit.actives {
+        match &chip.core {
+            Core::Mcu(Mcu::Atmega328p(host)) => {
+                let [sck, _, _] = orbe_microchip::Bridge::spi_outputs();
+                if host.mcu.holds_spi() {
+                    spi_clocks.push(chip.outputs[sck].pin);
+                }
+                bang_clocks.extend(
+                    (host.mcu.holds_bang().iter()).map(|&[clock, _]| chip.outputs[clock].pin),
+                );
+            }
+            Core::Mcu(Mcu::Esp32(host)) => {
+                let [spi, pulses] = host.mcu.armed();
+                push_bits(&mut spi_clocks, &chip.outputs, spi);
+                push_bits(&mut pulse_senders, &chip.outputs, pulses);
+            }
+            Core::Mcu(Mcu::Esp32s3(host)) => {
+                let [spi, pulses] = host.mcu.armed();
+                push_bits(&mut spi_clocks, &chip.outputs, spi);
+                push_bits(&mut pulse_senders, &chip.outputs, pulses);
+            }
+            _ if chip.sends
+                && !matches!(&chip.core, Core::Mcu(_))
+                && !matches!(&chip.core, Core::Device(core) if core.relay().is_some()) =>
+            {
+                for out in &chip.outputs {
+                    spi_clocks.push(out.pin);
+                    pulse_senders.push(out.pin);
+                }
+            }
+            _ => {}
         }
     }
+    let linked_pulses: Vec<usize> = pulse_chain(netlist, &circuit.actives)
+        .into_iter()
+        .filter(|link| link.linked)
+        .map(|link| link.slot)
+        .collect();
     let on_clock = |clocks: &[NetId], sclk: NetId| clocks.iter().any(|&net| lines.same(net, sclk));
     let mut records: Vec<NetId> = Vec::new();
-    for chip in &circuit.actives {
+    for (slot, chip) in circuit.actives.iter().enumerate() {
         let Some(part) = chip.part else {
             continue;
         };
@@ -190,28 +225,33 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
                 );
             }
             let nets = on_lines(&pins);
-            records.extend(&nets);
+            let hard = on_clock(&spi_clocks, spi.sclk);
             let bang = on_clock(&bang_clocks, spi.sclk);
-            if !bang || on_clock(&spi_clocks, spi.sclk) {
+            if hard || bang {
+                records.extend(&nets);
+            }
+            if hard {
                 push(Covering::SpiRecords, name.clone(), Vec::new(), nets.clone());
+                let held = capacitors(&pins);
+                let sender = circuit.actives.iter().find(|sender| {
+                    matches!(&sender.core, Core::Mcu(Mcu::Esp32(_) | Mcu::Esp32s3(_)))
+                        && (sender.outputs.iter()).any(|out| lines.same(out.pin, spi.sclk))
+                });
+                if let Some(sender) = sender.and_then(|sender| sender.part)
+                    && !held.is_empty()
+                {
+                    let name = |id: PartId| Ref::Part(netlist.part(id).name.clone());
+                    let held = held.into_iter().map(name).collect();
+                    push(Covering::IdleLoads, name(sender), held, on_lines(&pins));
+                }
             }
             if bang {
                 push(Covering::BangRecords, name.clone(), Vec::new(), nets);
             }
-            let held = capacitors(&pins);
-            let sender = circuit.actives.iter().find(|sender| {
-                matches!(&sender.core, Core::Mcu(Mcu::Esp32(_) | Mcu::Esp32s3(_)))
-                    && (sender.outputs.iter()).any(|out| lines.same(out.pin, spi.sclk))
-            });
-            if let Some(sender) = sender.and_then(|sender| sender.part)
-                && !held.is_empty()
-            {
-                let name = |id: PartId| Ref::Part(netlist.part(id).name.clone());
-                let held = held.into_iter().map(name).collect();
-                push(Covering::IdleLoads, name(sender), held, on_lines(&pins));
-            }
         }
-        if let Some(pulses) = chip.takes.pulses {
+        if let Some(pulses) = chip.takes.pulses
+            && (linked_pulses.contains(&slot) || on_clock(&pulse_senders, pulses))
+        {
             let nets = on_lines(&[pulses]);
             records.extend(&nets);
             push(Covering::PulseRecords, name.clone(), Vec::new(), nets);

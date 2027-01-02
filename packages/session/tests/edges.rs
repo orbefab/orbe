@@ -402,3 +402,191 @@ fn a_parallel_lcd_s_d0_is_not_listed_as_a_clocked_line() {
     let (_, opened) = open("nano-lcd1602", wired);
     assert!(!opened.contains("not checked"), "{opened}");
 }
+
+/// A `chip.input_level` warning for a slow line names a smaller resistor or capacitor (and a
+/// slower clock for a clocked line) in its `fix:` line, not a buffer or level shifter.
+#[test]
+fn a_slow_input_level_warning_names_a_slow_line_fix() {
+    let slow_clock = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r#""wires": ["#,
+            r#""wires": [["lcd.CLK", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-lcd-st7789", slow_clock);
+    let reply = run(&mut live, "step 600ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] lcd.CLK rose only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(
+            "fix: Use a smaller resistor or capacitor on the line, or run the clock slower"
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+
+    let slow_cs = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "r1": { "type": "resistor-axial", "resistance": "4.7k" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r##"["bb.h3", "bb.h27", { "color": "#f1c40f" }], // D10 to CS"##,
+            r#"["bb.h3", "r1.a"], ["r1.b", "bb.h27"], ["r1.b", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-lcd-st7789", slow_cs);
+    let reply = run(&mut live, "step 600ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] lcd.CS fell only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(
+            "fix: Use a smaller resistor or capacitor on the line, or run the clock slower"
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+
+    let slow_pixels = |text: String| {
+        text.replacen(
+            r#""stick": { "type": "neopixel-stick-8" },"#,
+            r#""stick": { "type": "neopixel-stick-8" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(
+            r#""wires": ["#,
+            r#""wires": [["stick.DIN", "c1.a"], ["nano.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("nano-neopixel-stick", slow_pixels);
+    let reply = run(&mut live, "step 100ms").text();
+    assert!(
+        reply.contains("warning[chip.input_level] stick.DIN rose only to"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains("fix: Use a smaller resistor or capacitor on the line so each pulse rises"),
+        "{reply}"
+    );
+    assert!(!reply.contains("level shifter"), "{reply}");
+}
+
+/// A line that runs as edges, such as a servo, a NeoPixel stick driven by an ATmega328P or a
+/// display whose sketch never starts SPI, is never noted as running as whole records.
+#[test]
+fn a_line_that_runs_as_edges_is_not_noted_as_whole_records() {
+    let (mut live, opened) = open("nano-servo-sweep", |text| text);
+    assert!(!opened.contains("not checked"), "{opened}");
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(seen.not_checked.is_empty(), "{:?}", seen.not_checked);
+    let signal = run(&mut live, "get @servo.SIGNAL").text();
+    assert!(!signal.contains("note:"), "{signal}");
+
+    let (mut live, _) = open("nano-neopixel-stick", |text| text);
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(
+        seen.not_checked
+            .iter()
+            .all(|note| !note.contains("as whole records")),
+        "{:?}",
+        seen.not_checked
+    );
+    let din = run(&mut live, "get @stick.DIN").text();
+    assert!(!din.contains("note:"), "{din}");
+
+    let blink =
+        std::fs::read(repo().join("blocks/devkitc-button-led/build/button.ino.bin")).unwrap();
+    let (mut live, _) = open_with(
+        "devkitc-lcd-st7789",
+        |text| text,
+        &[("build/hello.ino.bin", &blink)],
+    );
+    assert!(run(&mut live, "step 100ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(
+        seen.not_checked
+            .iter()
+            .all(|note| !note.contains("as whole records")),
+        "{:?}",
+        seen.not_checked
+    );
+    let clk = run(&mut live, "get @lcd.CLK").text();
+    assert!(!clk.contains("note:"), "{clk}");
+}
+
+/// A 3.3 V ESP32-S3 on a slow line into a part on 5 V never reaches the part's 3.5 V high, so the
+/// fix names the level shifter, for a pulse train and for a line a clock paces.
+#[test]
+fn a_slow_line_from_a_pin_whose_supply_is_too_low_names_the_level_shifter() {
+    let too_low = |reply: &str, warning: &str| {
+        assert!(reply.contains(warning), "{reply}");
+        assert!(
+            reply.contains("fix: Drive the pin at a level the part's sheet guarantees")
+                && reply.contains("level shifter on the part's own supply"),
+            "{reply}"
+        );
+        assert!(!reply.contains("fix: Use a smaller resistor"), "{reply}");
+    };
+
+    let pixels = |_| {
+        r#"{
+          "format": 4,
+          "parts": {
+            "board": { "type": "esp32s3-devkitc-1", "app": "build/hello.ino.bin", "partitions": "build/hello.ino.partitions.bin" },
+            "usb": { "type": "usb-cable-micro-b" },
+            "stick": { "type": "neopixel-stick-8" },
+            "r1": { "type": "resistor-axial", "resistance": "470" },
+            "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1n" },
+          },
+          "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
+          "ground": "board.GND",
+          "wires": [
+            ["board.5V", "stick.5V"], ["board.GND", "stick.GND"],
+            ["board.GPIO4", "r1.a"], ["r1.b", "stick.DIN"],
+            ["stick.DIN", "c1.a"], ["c1.b", "board.GND"],
+          ],
+        }"#
+        .to_string()
+    };
+    let sketch = repo().join("packages/scene/tests/fixtures/every-board/app.bin");
+    let sketch = orbe_scratch::program(&sketch);
+    let (mut live, _) = open_with(
+        "devkitc-lcd-st7789",
+        pixels,
+        &[("build/hello.ino.bin", &sketch)],
+    );
+    let reply = run(&mut live, "step 600ms").text();
+    too_low(&reply, "warning[chip.input_level] stick.DIN rose only to");
+
+    let slow_cs = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "r1": { "type": "resistor-axial", "resistance": "4.7k" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(r#"["bb.i22", "bb.i23","#, r#"["board.5V", "lcd.VCC","#, 1)
+        .replacen(
+            r##"["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS"##,
+            r#"["bb.j7", "r1.a"], ["r1.b", "bb.h27"], ["r1.b", "c1.a"], ["board.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("devkitc-lcd-st7789", slow_cs);
+    let reply = run(&mut live, "step 600ms").text();
+    too_low(&reply, "warning[chip.input_level] lcd.CS fell only to");
+}

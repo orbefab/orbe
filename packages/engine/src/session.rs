@@ -411,12 +411,8 @@ pub struct Session {
     /// Records that ended at or before the last accepted step, ordered by end, then by sender
     /// name, then by sequence. Only a recorded session keeps them, for `link.csv`.
     link: Vec<LinkRow>,
-    /// A chip has sent an SPI record, recorded or not.
-    spi_sent: bool,
-    /// Whether a chip has sent a bit-banged bus's record so far.
-    bang_sent: bool,
-    /// Whether a chip has sent an I2C record so far.
-    i2c_sent: bool,
+    /// Nets that have carried hardware SPI, bit-banged SPI, I2C or pulse records so far.
+    record_nets: [BTreeSet<crate::netlist::NetId>; 4],
     /// How many of the records staged since the last delivery gave the edge check their clock's
     /// gap.
     records_noted: usize,
@@ -813,9 +809,7 @@ impl Session {
             serial_forgotten: 0,
             i2c: Vec::new(),
             link: Vec::new(),
-            spi_sent: false,
-            bang_sent: false,
-            i2c_sent: false,
+            record_nets: std::array::from_fn(|_| BTreeSet::new()),
             records_noted: 0,
             display: Vec::new(),
             network: Vec::new(),
@@ -1154,13 +1148,22 @@ impl Session {
             self.passed.extend(row.record.kind.still());
             match &row.record.kind {
                 crate::link::RecordKind::Pulses { net, .. } => {
-                    self.passed.extend(self.actives.line_nets(*net));
+                    for id in self.actives.line_nets(*net) {
+                        self.passed.insert(id);
+                        self.record_nets[3].insert(id);
+                    }
                 }
-                crate::link::RecordKind::Spi { bang, .. } => {
-                    self.spi_sent |= bang.is_none();
-                    self.bang_sent |= bang.is_some();
+                crate::link::RecordKind::Spi { bang, nets, .. } => {
+                    let seen = &mut self.record_nets[usize::from(bang.is_some())];
+                    for net in std::iter::once(nets.sclk).chain(nets.data).flatten() {
+                        seen.extend(self.actives.line_nets(net));
+                    }
                 }
-                crate::link::RecordKind::I2c { .. } => self.i2c_sent = true,
+                crate::link::RecordKind::I2c { scl, sda, .. } => {
+                    for net in [*scl, *sda] {
+                        self.record_nets[2].extend(self.actives.line_nets(net));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1673,8 +1676,39 @@ impl Session {
             active::Core::Mcu(crate::mcu::Mcu::Atmega328p(_)) => {
                 crate::mcu::atmega328p::runs_spi_records(core)
             }
-            _ => chip.sends,
+            active::Core::Mcu(crate::mcu::Mcu::Esp32(host)) => host.mcu.runs_spi_records(),
+            active::Core::Mcu(crate::mcu::Mcu::Esp32s3(host)) => host.mcu.runs_spi_records(),
+            _ => chip.sends && !self.record_nets[0].is_empty(),
         })
+    }
+
+    /// Whether `covered` actually simplified this run so far: always true for an unjudged line,
+    /// and true for a record simplification only once a matching record has run on one of its
+    /// nets.
+    pub fn covered_ran(&self, covered: &crate::coverage::Covered) -> bool {
+        use crate::coverage::Covering;
+        let slot = match covered.kind {
+            Covering::UnjudgedEdges => return true,
+            Covering::SpiRecords | Covering::IdleLoads => 0,
+            Covering::BangRecords | Covering::BangIdleLoads => 1,
+            Covering::I2cRecords => 2,
+            Covering::PulseRecords => 3,
+        };
+        covered.nets.iter().any(|net| {
+            let Ref::Net(name) = net else { return false };
+            self.record_nets[slot]
+                .iter()
+                .any(|&id| self.circuit.netlist.net_name(id) == name)
+        })
+    }
+
+    /// Whether any SPI, bit-banged, I2C or pulse record has run on `net` so far.
+    pub fn sent_records_on(&self, net: &Ref) -> bool {
+        let Ref::Net(name) = net else { return false };
+        self.record_nets
+            .iter()
+            .flatten()
+            .any(|&id| self.circuit.netlist.net_name(id) == name)
     }
 
     /// Gives the edge check what the records staged since it last looked tell of their lines, before
@@ -1732,7 +1766,7 @@ impl Session {
 
     /// Whether a chip has sent an SPI record from its SPI hardware so far.
     pub fn sent_spi_records(&self) -> bool {
-        self.spi_sent
+        !self.record_nets[0].is_empty()
     }
 
     /// Each chip that runs firmware whose program has not run so far, since the run ended inside
@@ -1773,12 +1807,12 @@ impl Session {
 
     /// Whether a chip has sent the bits its firmware shifts out on port pins as a record so far.
     pub fn sent_bang_records(&self) -> bool {
-        self.bang_sent
+        !self.record_nets[1].is_empty()
     }
 
     /// Whether a chip has sent an I2C record so far.
     pub fn sent_i2c_records(&self) -> bool {
-        self.i2c_sent
+        !self.record_nets[2].is_empty()
     }
 
     /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C

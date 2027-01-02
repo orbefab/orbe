@@ -390,6 +390,23 @@ impl Line {
     pub(crate) fn driven(&self, cores: &[Core], drive: Drive) -> bool {
         (self.outputs.iter()).any(|on| cores[on.chip].drive()[on.output] == drive)
     }
+
+    /// The highest level, in volts, that the outputs on it can drive high off their supplies in
+    /// `x`. Only the ones that drive a level count, or each one while none does.
+    pub(crate) fn drives_up_to(&self, chips: &[Chip], cores: &[Core], x: &Solution) -> f64 {
+        let highest = |counts: &dyn Fn(Drive) -> bool| {
+            (self.outputs.iter())
+                .filter(|on| counts(cores[on.chip].drive()[on.output]))
+                .map(|on| {
+                    let output = &chips[on.chip].outputs[on.output];
+                    x.voltage(output.vcc) - output.high.drop
+                })
+                .reduce(f64::max)
+        };
+        highest(&|drive| matches!(drive, Drive::High | Drive::Low))
+            .or_else(|| highest(&|_| true))
+            .expect("a line that was driven has an output")
+    }
 }
 
 /// A watched net: one a chip reads a logic signal on.

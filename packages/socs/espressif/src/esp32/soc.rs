@@ -606,6 +606,10 @@ impl Soc {
         self.pins.off_read(pad)
     }
 
+    pub(crate) fn spi_clock_pads(&self) -> u64 {
+        self.pins.routed(super::spi::OUTPUTS[0][0]) | self.pins.routed(super::spi::OUTPUTS[1][0])
+    }
+
     /// The parts at power-on, with the ROM, the flash's bytes and what the host set as they are.
     pub(crate) fn cold(&self) -> Soc {
         let flash = Flash::new(self.flash.image().into()).expect("a flash the chip started from");

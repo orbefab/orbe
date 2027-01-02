@@ -305,6 +305,10 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             takers.clocks(output, false) && takers.feeds(chip, output, whole.data)
         });
         let clocks = only | clocks & whole.clock;
+        let whole = Whole {
+            clock: clocks & whole.clock,
+            ..whole
+        };
         sends.extend((0..64).filter(|k| clocks >> k & 1 != 0).map(|k| (slot, k)));
         match &mut chip.core {
             Core::Mcu(Esp32(esp32)) if clocks | pulses != 0 => {

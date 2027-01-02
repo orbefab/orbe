@@ -379,6 +379,11 @@ impl Esp32 {
         self.soc.buses.driven()
     }
 
+    /// The pads currently routed to HSPI or VSPI clock outputs, one bit per pad.
+    pub(crate) fn spi_clock_pads(&self) -> u64 {
+        self.soc.spi_clock_pads()
+    }
+
     pub(crate) fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
         self.soc.buses.i2c_buses()
     }

@@ -1096,6 +1096,11 @@ impl Pins {
         }
     }
 
+    /// The pads currently routed to peripheral output `signal`, one bit per pad.
+    pub(crate) fn routed(&self, signal: u8) -> u64 {
+        self.routes[usize::from(signal)]
+    }
+
     /// When the program first read `pad` since the pad last stopped driving and pulling.
     pub(crate) fn off_read(&self, pad: u8) -> Option<Tick> {
         self.off_reads[usize::from(pad)]

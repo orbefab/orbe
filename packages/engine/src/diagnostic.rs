@@ -3484,6 +3484,9 @@ pub struct InputLevel {
     /// Volt over the chip's ground.
     pub volts: f64,
     pub kind: InputKind,
+    /// On a line that was too slow, whether the supply of the pin that drives it keeps it at or
+    /// under `high` however fast it is. `false` for a level that held.
+    pub under_high: bool,
     /// The guaranteed `VIL`, in volts there.
     pub low: f64,
     /// The guaranteed `VIH`, in volts there.
@@ -7072,6 +7075,7 @@ mod tests {
                     at: Time::from_ps(1),
                     volts: 2.6,
                     kind: InputKind::Held,
+                    under_high: false,
                     low: 1.0,
                     high: 3.0,
                     fall: 2.0,
@@ -7082,6 +7086,7 @@ mod tests {
                     at: Time::from_ps(2),
                     volts: 1.8,
                     kind: InputKind::Held,
+                    under_high: false,
                     low: 1.0,
                     high: 3.0,
                     fall: 2.0,

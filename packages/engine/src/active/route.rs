@@ -910,6 +910,7 @@ impl Routing {
                             at: sent.at,
                             volts,
                             kind: InputKind::Held,
+                            under_high: false,
                             low: input.at(vil, span),
                             high: input.at(vih, span),
                             fall: input.low_at(span),
