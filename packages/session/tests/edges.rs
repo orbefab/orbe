@@ -528,3 +528,65 @@ fn a_line_that_runs_as_edges_is_not_noted_as_whole_records() {
     let clk = run(&mut live, "get @lcd.CLK").text();
     assert!(!clk.contains("note:"), "{clk}");
 }
+
+/// A 3.3 V ESP32-S3 on a slow line into a part on 5 V never reaches the part's 3.5 V high, so the
+/// fix names the level shifter, for a pulse train and for a line a clock paces.
+#[test]
+fn a_slow_line_from_a_pin_whose_supply_is_too_low_names_the_level_shifter() {
+    let too_low = |reply: &str, warning: &str| {
+        assert!(reply.contains(warning), "{reply}");
+        assert!(
+            reply.contains("fix: Drive the pin at a level the part's sheet guarantees")
+                && reply.contains("level shifter on the part's own supply"),
+            "{reply}"
+        );
+        assert!(!reply.contains("fix: Use a smaller resistor"), "{reply}");
+    };
+
+    let pixels = |_| {
+        r#"{
+          "format": 4,
+          "parts": {
+            "board": { "type": "esp32s3-devkitc-1", "app": "build/hello.ino.bin", "partitions": "build/hello.ino.partitions.bin" },
+            "usb": { "type": "usb-cable-micro-b" },
+            "stick": { "type": "neopixel-stick-8" },
+            "r1": { "type": "resistor-axial", "resistance": "470" },
+            "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1n" },
+          },
+          "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
+          "ground": "board.GND",
+          "wires": [
+            ["board.5V", "stick.5V"], ["board.GND", "stick.GND"],
+            ["board.GPIO4", "r1.a"], ["r1.b", "stick.DIN"],
+            ["stick.DIN", "c1.a"], ["c1.b", "board.GND"],
+          ],
+        }"#
+        .to_string()
+    };
+    let sketch = repo().join("packages/scene/tests/fixtures/every-board/app.bin");
+    let sketch = orbe_scratch::program(&sketch);
+    let (mut live, _) = open_with(
+        "devkitc-lcd-st7789",
+        pixels,
+        &[("build/hello.ino.bin", &sketch)],
+    );
+    let reply = run(&mut live, "step 600ms").text();
+    too_low(&reply, "warning[chip.input_level] stick.DIN rose only to");
+
+    let slow_cs = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "r1": { "type": "resistor-axial", "resistance": "4.7k" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" },"#,
+            1,
+        )
+        .replacen(r#"["bb.i22", "bb.i23","#, r#"["board.5V", "lcd.VCC","#, 1)
+        .replacen(
+            r##"["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS"##,
+            r#"["bb.j7", "r1.a"], ["r1.b", "bb.h27"], ["r1.b", "c1.a"], ["board.GND", "c1.b"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("devkitc-lcd-st7789", slow_cs);
+    let reply = run(&mut live, "step 600ms").text();
+    too_low(&reply, "warning[chip.input_level] lcd.CS fell only to");
+}

@@ -973,9 +973,13 @@ pub(crate) fn slow_edge_margin(edge: &orbe_engine::diagnostic::SlowEdge) -> Valu
 }
 
 /// The margin text for `chip.input_level` when the line was too slow rather than held between
-/// `VIL` and `VIH`. `None` for a held level, which takes the part's card or [`MARGIN_DEFAULTS`].
+/// `VIL` and `VIH`. `None` for a held level and for a line whose driver's supply is too low for
+/// the guaranteed high, which take the part's card or [`MARGIN_DEFAULTS`].
 pub(crate) fn input_level_margin(level: &orbe_engine::diagnostic::InputLevel) -> Option<Value> {
     use orbe_engine::diagnostic::InputKind;
+    if level.under_high {
+        return None;
+    }
     let fix = match level.kind {
         InputKind::Held => return None,
         InputKind::Train => {
