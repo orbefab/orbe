@@ -1158,13 +1158,18 @@ impl Open {
     fn not_started(&self) -> Vec<String> {
         let mut boards = Vec::new();
         for chip in self.engine.never_started() {
-            let name = scene_name(&self.pin_names, &chip);
-            let top = name.split('.').next().unwrap_or(&name).to_string();
+            let top = self.top_name(&chip);
             if !boards.contains(&top) {
                 boards.push(top);
             }
         }
         boards
+    }
+
+    /// The name in the scene of the part that holds `chip`.
+    fn top_name(&self, chip: &EngineRef) -> String {
+        let name = scene_name(&self.pin_names, chip);
+        name.split('.').next().unwrap_or(&name).to_string()
     }
 
     /// What each LED saw, but for a catalog board's own, which a maker does not wire, and for
@@ -1190,11 +1195,11 @@ impl Open {
             .collect()
     }
 
-    /// Each chip still asleep with nothing set to wake it.
+    /// Each board whose chip is still asleep with nothing set to wake it.
     fn asleep_no_wake(&self) -> Vec<crate::verdict::SleepSeen> {
         (self.engine.asleep_no_wake().into_iter())
             .map(|(chip, at, deep)| crate::verdict::SleepSeen {
-                name: scene_name(&self.pin_names, &chip),
+                name: self.top_name(&chip),
                 at_ps: at.as_ps(),
                 deep,
             })
