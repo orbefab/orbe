@@ -84,6 +84,11 @@ impl Bend {
         }
     }
 
+    /// Whether each point it reads is one of the newest `known`.
+    pub(crate) fn within(&self, known: usize) -> bool {
+        self.straight() || self.points.iter().all(|&k| k < known)
+    }
+
     /// It reads no point, so the step is a straight line.
     fn straight(&self) -> bool {
         self.weights[0] == 0.0

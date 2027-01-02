@@ -53,10 +53,15 @@ pub(crate) fn chip_pu(pins: &[NetId], names: &[&str]) -> Option<NetId> {
     (names.last() == Some(&"CHIP_PU")).then(|| *pins.last().expect("as many nets as names"))
 }
 
-/// Farad. The capacitor Espressif puts on `CHIP_PU`, with 10 kohm to the 3.3 V supply (ESP32-S3
-/// Hardware Design Guidelines and ESP32 Hardware Design Guidelines, Schematic Checklist, "Chip
-/// Power-up and Reset Timing"). Its own ESP32-S3-DevKitC-1 has both.
-const RESET_DELAY_F: f64 = 1e-6;
+/// Farad. The reset delay capacitance on `CHIP_PU`, with 10 kohm to the 3.3 V supply. Espressif's
+/// ESP32 and ESP32-S3 Hardware Design Guidelines (Schematic Checklist, "Chip Power-up and Reset
+/// Timing") specify 0.1 to 1 uF (`esp32s3-devkitc-1` places 1 uF, `esp32s3-n16r8-board` 1.1 uF),
+/// and makers commonly add 1 to 10 uF across `EN`/`RST` and `GND` so automatic uploads start on
+/// their own (up to 11.1 uF total). Charged only from the chip's own `VCC`, this capacitance
+/// discharges back through the pull-up and the unmodeled ESD clamp diode into the falling 3.3 V
+/// rail without stressing the pin, whereas a much larger capacitor or an external source still
+/// warns.
+const RESET_DELAY_F: f64 = 12e-6;
 
 /// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors or a diode
 /// that points at the pin, into at most [`RESET_DELAY_F`]. The transistor that resets a board for
@@ -300,6 +305,10 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             takers.clocks(output, false) && takers.feeds(chip, output, whole.data)
         });
         let clocks = only | clocks & whole.clock;
+        let whole = Whole {
+            clock: clocks & whole.clock,
+            ..whole
+        };
         sends.extend((0..64).filter(|k| clocks >> k & 1 != 0).map(|k| (slot, k)));
         match &mut chip.core {
             Core::Mcu(Esp32(esp32)) if clocks | pulses != 0 => {

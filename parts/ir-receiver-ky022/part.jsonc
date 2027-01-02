@@ -26,7 +26,7 @@
   "uses": {
     "ir-receiver-1838": "0.1.0",
     "led-0603": "0.2.4",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "pins": { "S": [1], "VCC": [2], "GND": [3] },
   "marks": [
@@ -36,6 +36,8 @@
   ],
   "parts": {
     "u1": { "type": "ir-receiver-1838" },
+    // On Joy-IT's photo of the board R1 is 0.75 mm wide against the 2.54 mm pitch of the holes, an
+    // 0603 (0.8 mm) and not an 0805 (1.25 mm).
     "r1": {
       "type": "resistor-0603",
       "resistance": {

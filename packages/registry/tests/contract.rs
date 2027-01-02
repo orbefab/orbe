@@ -104,7 +104,7 @@ fn the_schemas_refuse_what_the_contract_forbids_and_allow_new_fields(registry: &
     let items = validator(&registry.output, ITEM_SCHEMA);
     let index = validator(&registry.output, INDEX_SCHEMA);
     let led = record(&registry.output, "led-5mm@0.3.5");
-    let block = record(&registry.output, "nano-button-led@0.4.7");
+    let block = record(&registry.output, "nano-button-led@0.4.8");
     let row: Value = serde_json::from_slice::<Value>(&registry.output["index.json"]).unwrap();
 
     let mutated = |base: &Value, pointer: &str, value: Value| {
@@ -387,7 +387,9 @@ const HIDDEN: &[&str] = &[
     "pmos-fdn340p-sot23",
     "ptc-fuse-1812",
     "resistor-0603",
+    "resistor-0805",
     "resistor-array-4x0603",
+    "resistor-internal",
     "resonator-cstce",
     "screw-terminal-3p-5mm",
     "sgm2212-sot223",
@@ -738,7 +740,7 @@ fn every_url_holds_the_bytes_its_hash_names(registry: &Registry) {
             "{url}: the folder hash is over the files it lists"
         );
     }
-    let block = record(&registry.output, "nano-button-led@0.4.7");
+    let block = record(&registry.output, "nano-button-led@0.4.8");
     assert_eq!(
         block["license"],
         "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1"
@@ -760,7 +762,7 @@ fn the_repo_names_the_official_registry(registry: &Registry) {
 }
 
 fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(registry: &Registry) {
-    let block = record(&registry.output, "nano-button-led@0.4.7");
+    let block = record(&registry.output, "nano-button-led@0.4.8");
     let deps: Vec<&str> = block["registryDependencies"]
         .as_array()
         .unwrap()
@@ -768,7 +770,7 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(regis
         .map(|dep| dep.as_str().unwrap())
         .collect();
     for direct in [
-        "nano-board@0.3.7",
+        "nano-board@0.3.8",
         "usb-cable-mini-b@0.1.4",
         "tactile-switch-6mm@0.2.4",
         "resistor-axial@0.2.4",
@@ -776,12 +778,12 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(regis
     ] {
         assert!(deps.contains(&direct), "{direct} in {deps:?}");
     }
-    let board = record(&registry.output, "nano-board@0.3.7");
+    let board = record(&registry.output, "nano-board@0.3.8");
     for through_the_board in board["registryDependencies"].as_array().unwrap() {
         assert!(deps.contains(&through_the_board.as_str().unwrap()));
     }
     assert_eq!(block["board"], "nano-board");
-    assert_eq!(block["version"], "0.4.7");
+    assert_eq!(block["version"], "0.4.8");
 }
 
 fn the_item_schema_has_the_part_and_block_types(registry: &Registry) {

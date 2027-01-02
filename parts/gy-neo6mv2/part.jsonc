@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "gy-neo6mv2",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "NEO-6M GPS module (GY-NEO6MV2)",
   "summary": "GPS module with antenna. TX sends place, speed and UTC once a second at 9600 baud. VCC takes 3.3 or 5 V, RX 3.3 V. First fix after 27 s.",
   "tags": ["neo-6m", "gps", "gy-neo6mv2", "gy-gps6mv2", "neo6m", "ublox", "gnss", "nmea", "location", "position", "tracker", "speedometer", "geocaching", "serial", "uart", "antenna", "module", "breakout"],
@@ -28,7 +28,7 @@
     "led-0603": "0.2.4",
     "lp2985-sot23-5": "0.2.5",
     "neo-6m": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
   },
   "pins": { "VCC": [1], "RX": [2], "TX": [3], "GND": [4] },
   "params": {

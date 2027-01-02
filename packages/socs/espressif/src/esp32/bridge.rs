@@ -116,6 +116,8 @@ pub struct Bridge {
     drove: Drove,
     /// The outputs whose drive takes the armed I2C buses to their pads for good, one bit each.
     i2c_inputs: u64,
+    /// Outputs armed by [`Bridge::tell`] to send `[spi, pulses]` as records.
+    armed: [u64; 2],
 }
 
 impl Clone for Bridge {
@@ -158,6 +160,7 @@ impl Clone for Bridge {
             ran,
             drove,
             i2c_inputs,
+            armed,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -179,6 +182,7 @@ impl Clone for Bridge {
         *ran = source.ran;
         *drove = source.drove;
         *i2c_inputs = source.i2c_inputs;
+        *armed = source.armed;
     }
 }
 
@@ -212,6 +216,7 @@ impl Bridge {
             ran: false,
             drove: Drove::default(),
             i2c_inputs: 0,
+            armed: [0; 2],
         };
         bridge.take_pads();
         bridge.load = bridge.drawn().index();
@@ -356,11 +361,36 @@ impl Bridge {
     /// Has what a peripheral sends to parts that take it whole told as records, by the outputs
     /// whose nets those parts are on, as [`Esp32::tell_transfers`] and [`Esp32::tell_pulses`] say.
     pub fn tell(&mut self, [clocks, frames, answers]: [&[usize]; 3], pulses: &[usize]) {
+        let mask = |outputs: &[usize]| -> u64 {
+            outputs.iter().fold(0, |bits, &output| bits | 1 << output)
+        };
+        self.armed = [mask(clocks), mask(pulses)];
         let pads = |outputs: &[usize]| -> Vec<u8> {
             outputs.iter().map(|&output| self.gpios[output]).collect()
         };
         (self.chip).tell_transfers(&pads(clocks), &pads(frames), &pads(answers));
         self.chip.tell_pulses(&pads(pulses));
+    }
+
+    /// The outputs [`Bridge::tell`] armed to send `[spi clocks, RMT pulses]` as records.
+    pub fn armed(&self) -> [u64; 2] {
+        self.armed
+    }
+
+    /// Whether HSPI or VSPI is currently routed to an armed SPI clock output.
+    pub fn runs_spi_records(&self) -> bool {
+        let mut pads = self.chip.spi_clock_pads();
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as u8;
+            pads &= pads - 1;
+            if self
+                .output(pad)
+                .is_some_and(|out| self.armed[0] >> out & 1 != 0)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
@@ -634,6 +664,20 @@ impl Mcu for Bridge {
         self.ran || self.chip.os_ticks()
     }
 
+    fn asleep_no_wake(&self) -> Option<mcu::AsleepNoWake> {
+        if !matches!(self.power, Power::Init | Power::On { .. })
+            || self.fault.is_some()
+            || !self.started()
+        {
+            return None;
+        }
+        let (entered, deep) = self.chip.asleep_no_wake()?;
+        let at = self.time(entered);
+        self.served
+            .is_none_or(|served| at <= served)
+            .then_some(mcu::AsleepNoWake { at, deep })
+    }
+
     fn drove(&self, output: usize) -> bool {
         self.drove_by_now().run >> output & 1 == 1
     }
@@ -641,6 +685,12 @@ impl Mcu for Bridge {
     fn drove_since_reset(&self, output: usize) -> bool {
         let program = self.chip.program(self.drove.boot);
         self.drove.since_reset(output, &self.image, program)
+    }
+
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        self.chip
+            .i2c_buses()
+            .map(|p| p.and_then(|(c, d)| Some([self.output(c)?, self.output(d)?])))
     }
 
     fn sampling(&self) -> u32 {

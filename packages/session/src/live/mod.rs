@@ -426,6 +426,9 @@ impl Live {
                 d
             })
             .collect();
+        let (miswired, explained) = open.i2c_miswired();
+        let mut open_lines = open.open_lines.clone();
+        open_lines.extend(miswired);
         Some(crate::verdict::Seen {
             scene: open.scene.clone(),
             warnings,
@@ -449,22 +452,21 @@ impl Live {
             module_lights,
             read,
             near: open.near(),
-            // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
-            // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
-            // A bit-banged bus runs as records only once the firmware shifts bits out on it, and
-            // an I2C bus only once its I2C hardware drives the pins.
+            // A record simplification counts only once matching records have actually run on one
+            // of its nets. An unjudged line is always listed.
             not_checked: (open.not_checked.iter())
-                .filter(|n| !n.i2c || open.engine.sent_i2c_records())
-                .filter(|n| !n.spi || open.engine.sent_spi_records())
-                .filter(|n| !n.bang || open.engine.sent_bang_records())
+                .filter(|n| open.engine.covered_ran(&n.covered))
                 .map(|n| n.message.clone())
                 .collect(),
             ran_ps: open.engine.now().as_ps(),
             not_started: open.not_started(),
             leds: open.leds_seen(),
-            unwired: open.driven_unwired(),
+            unwired: (open.driven_unwired().into_iter())
+                .filter(|pin| !explained.contains(pin))
+                .collect(),
             doubts: open.doubts.clone(),
-            open_lines: open.open_lines.clone(),
+            open_lines,
+            asleep_no_wake: open.asleep_no_wake(),
         })
     }
 
@@ -1188,6 +1190,110 @@ impl Open {
             .collect()
     }
 
+    /// Each chip still asleep with nothing set to wake it.
+    fn asleep_no_wake(&self) -> Vec<crate::verdict::SleepSeen> {
+        (self.engine.asleep_no_wake().into_iter())
+            .map(|(chip, at, deep)| crate::verdict::SleepSeen {
+                name: scene_name(&self.pin_names, &chip),
+                at_ps: at.as_ps(),
+                deep,
+            })
+            .collect()
+    }
+
+    /// Runtime I2C miswiring facts and the explained bus pins to omit from `driven_unwired`.
+    fn i2c_miswired(&self) -> (Vec<(Vec<String>, String)>, BTreeSet<String>) {
+        use orbe_engine::MiswiredI2c as M;
+        let pin = |p: &str, net: &str| {
+            let pins = &self.refs.parts.get(p)?.pins;
+            pins.iter()
+                .find_map(|(k, v)| (v.as_deref() == Some(net)).then(|| k.clone()))
+        };
+        let sp = |(p, n): &(String, String)| Some(format!("{p}.{}", pin(p, n)?));
+        let unpowered = |p: &str| {
+            let pre = format!("{p}.");
+            self.judged
+                .iter()
+                .filter(|d| d.code == "scene.unconnected")
+                .any(|d| {
+                    d.json["refs"].as_array().is_some_and(|rs| {
+                        rs.iter()
+                            .filter_map(|r| r.as_str())
+                            .any(|r| r == p || r.starts_with(&pre))
+                    })
+                })
+        };
+        let (mut items, mut explained) = (Vec::new(), BTreeSet::new());
+        for item in self.engine.i2c_miswired(&self.refs.unmodeled_nets) {
+            let (part, refs, why) = match item {
+                M::Explained(b, n) => {
+                    explained.extend(sp(&(b, n)));
+                    continue;
+                }
+                M::WrongPin(p, net, act, exp) => {
+                    let (Some(k), Some(a), Some(w)) = (pin(&p, &net), sp(&act), sp(&exp)) else {
+                        continue;
+                    };
+                    explained.insert(w.clone());
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{k}")],
+                        format!("`{p}.{k}` is wired to `{a}`, not `{w}`"),
+                    )
+                }
+                M::Swapped(p, nets) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        format!("`{p}.{sda}` and `{p}.{scl}` are swapped"),
+                    )
+                }
+                M::Neither(p, nets, pair) if !unpowered(&p) => {
+                    let (Some(scl), Some(sda)) = (pin(&p, &nets[0]), pin(&p, &nets[1])) else {
+                        continue;
+                    };
+                    if let Some(pair) = pair {
+                        explained.extend(pair.iter().filter_map(sp));
+                    }
+                    let [cw, dw] = nets.each_ref().map(|n| self.refs.wired_nets.contains(n));
+                    let why = match (dw, cw) {
+                        (false, false) => format!("`{p}` has no wire on {sda} or {scl}"),
+                        (true, true) => format!(
+                            "`{p}.{sda}` and `{p}.{scl}` are wired, and neither wire reaches a board"
+                        ),
+                        (true, false) => {
+                            format!("`{p}.{sda}` reaches no board and `{p}` has no wire on {scl}")
+                        }
+                        (false, true) => {
+                            format!("`{p}.{scl}` reaches no board and `{p}` has no wire on {sda}")
+                        }
+                    };
+                    (
+                        p.clone(),
+                        vec![format!("{p}.{sda}"), format!("{p}.{scl}")],
+                        why,
+                    )
+                }
+                M::Neither(..) => continue,
+            };
+            let o = self
+                .refs
+                .top
+                .iter()
+                .position(|t| t == &part)
+                .unwrap_or(usize::MAX);
+            items.push((o, refs, format!("{why}, so `{part}` never answers on I2C")));
+        }
+        items.sort_by_key(|(o, ..)| *o);
+        (
+            items.into_iter().map(|(_, r, m)| (r, m)).collect(),
+            explained,
+        )
+    }
+
     /// The engine's diagnostics, the fault, and each rating and each gate nothing drives through
     /// the probe. One the engine found on an accepted step is the probe's copy, so the time it
     /// still lasts runs to now, not to the last accepted step. A rating over now is the probe's
@@ -1249,7 +1355,12 @@ impl Open {
         }
         // A part's accept of its own design names no fix the maker can make.
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
-        let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
+        let margin = match d {
+            EngineDiagnostic::ChipInputLevel(level) => crate::reply::input_level_margin(level),
+            _ => None,
+        }
+        .or_else(|| crate::reply::margin_json(d.code(), self.card_margin(d)))
+        .or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
@@ -2219,24 +2330,32 @@ impl Open {
             Target::Part(path) | Target::Brightness { path } => parts(path),
             _ => Vec::new(),
         };
-        // An I2C bus runs as records only while its I2C hardware drives the pins, so its note
-        // goes beside a reading only then.
-        let i2c: Vec<String> = if self.not_checked.iter().any(|n| n.i2c) {
+        // An I2C bus runs as records only while its I2C hardware drives the pins, an SPI bus while
+        // its SPI hardware drives `SCK` and `MOSI`, a bit-banged bus while its port drives its
+        // clock and data pins, and a pulse line once pulse records run on it.
+        use orbe_engine::coverage::Covering;
+        let i2c: Vec<String> = if self
+            .not_checked
+            .iter()
+            .any(|n| n.covered.kind == Covering::I2cRecords)
+        {
             (self.engine.i2c_records_nets().iter())
                 .map(ToString::to_string)
                 .collect()
         } else {
             Vec::new()
         };
-        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`, and a bit-banged
-        // bus while its port drives its clock and data pins.
         let spi = self.engine.spi_records_now();
         let bang = self.engine.bang_records_now();
         (self.not_checked.iter())
             .filter(|n| read.iter().any(|r| n.affects.contains(r)))
-            .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
-            .filter(|n| !n.spi || spi)
-            .filter(|n| !n.bang || bang)
+            .filter(|n| match n.covered.kind {
+                Covering::I2cRecords => read.iter().any(|r| i2c.contains(r)),
+                Covering::SpiRecords | Covering::IdleLoads => spi,
+                Covering::BangRecords | Covering::BangIdleLoads => bang,
+                Covering::PulseRecords => self.engine.covered_ran(&n.covered),
+                Covering::UnjudgedEdges => true,
+            })
             .map(|n| n.message.clone())
             .collect()
     }
@@ -2784,17 +2903,7 @@ fn not_checked_of(
         .map(|covered| NotChecked {
             message: covered.message_in(&|r| scene_name(names, r)),
             affects: covered.refs().map(ToString::to_string).collect(),
-            i2c: covered.kind == orbe_engine::coverage::Covering::I2cRecords,
-            spi: matches!(
-                covered.kind,
-                orbe_engine::coverage::Covering::SpiRecords
-                    | orbe_engine::coverage::Covering::IdleLoads
-            ),
-            bang: matches!(
-                covered.kind,
-                orbe_engine::coverage::Covering::BangRecords
-                    | orbe_engine::coverage::Covering::BangIdleLoads
-            ),
+            covered: covered.clone(),
         })
         .collect()
 }
@@ -2805,21 +2914,14 @@ struct NotChecked {
     message: String,
     /// The engine refs, as text, whose readings it affects: nets and parts.
     affects: BTreeSet<String>,
-    /// An I2C bus that runs as records, which affects a reading only while its I2C hardware
-    /// drives the pins.
-    i2c: bool,
-    /// An SPI bus that runs as records, or a load on one, which affects a reading only while
-    /// an SPI master's hardware drives the pins.
-    spi: bool,
-    /// A bit-banged bus that runs as records, or a load on one, which affects a reading only
-    /// while its port drives its clock and data pins.
-    bang: bool,
+    /// The underlying engine coverage entry, for checking what actually ran.
+    covered: orbe_engine::coverage::Covered,
 }
 
 impl NotChecked {
     /// Whether it applies only once a bus runs as records.
     fn records(&self) -> bool {
-        self.i2c || self.spi || self.bang
+        self.covered.kind != orbe_engine::coverage::Covering::UnjudgedEdges
     }
 }
 
@@ -2829,7 +2931,8 @@ fn lowest(tops: &[(String, f64)], top: &(String, f64)) -> bool {
 }
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
-/// path and the pin, a net by its scene name, and a quantity after its part's path.
+/// path and the pin, a net by its scene name, and a quantity after its engine path (keeping a
+/// multi-body model's entry name, such as `u42.rn1.a.p`, so `accept` can name one entry).
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
     if let Some(scene) = names.get(&r.to_string()) {
         return scene.clone();
@@ -2846,7 +2949,9 @@ fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
         EngineRef::Pin(name, pin) | EngineRef::Logic(name, pin) => {
             format!("{}.{}", part(name), pin.as_str())
         }
-        EngineRef::Quantity(name, quantity) => format!("{}.{}", part(name), quantity.as_str()),
+        EngineRef::Quantity(name, quantity) => {
+            format!("{}.{}", name.as_str().replace("__", "."), quantity.as_str())
+        }
         EngineRef::World(quantity) => format!("world.{}", quantity.name()),
     }
 }

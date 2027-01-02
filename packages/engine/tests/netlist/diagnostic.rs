@@ -185,6 +185,7 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(4_500),
             volts: 3.3,
             kind: InputKind::Held,
+            under_high: false,
             low: 0.8,
             high: 3.5,
             fall: 1.65,

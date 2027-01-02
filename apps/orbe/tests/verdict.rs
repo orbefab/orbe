@@ -1152,3 +1152,293 @@ fn a_setting_that_drives_an_inner_part_drives_it() {
     .unwrap();
     assert_eq!(record(&dir)["undriven"], serde_json::json!([]));
 }
+
+/// An ESP32-DevKitC V4 (`s3 = false`) or ESP32-S3-DevKitC-1 (`s3 = true`) running `sleepnow`,
+/// whose strap pins on GPIO13, GPIO14 and GPIO18 pick deep sleep with nothing, light sleep with
+/// nothing, deep sleep with a timer, deep sleep with ext0 on GPIO4, or staying awake in `delay()`.
+fn esp32_sleep_project(s3: bool, parts: &str, wires: &str, tests: &[(&str, &str)]) -> TempDir {
+    let repo = crate::common::repo();
+    let sleepnow = repo.join("packages/scene/tests/fixtures/esp32s3-stock-sleepnow");
+    let (board_part, usb_socket, boot_fields) = if s3 {
+        (
+            "esp32s3-devkitc-1",
+            "board.j2",
+            r#""partitions": "build/partitions.bin", "app": "build/app.bin""#,
+        )
+    } else {
+        (
+            "esp32-devkitc-v4",
+            "board.j1",
+            r#""bootloader": "build/bootloader.bin", "partitions": "build/partitions.bin", "app": "build/app.bin""#,
+        )
+    };
+    let scene = format!(
+        r#"{{
+  "format": 4,
+  "parts": {{
+    "board": {{ "type": "{board_part}", {boot_fields} }},
+    "usb": {{ "type": "usb-cable-micro-b" }}{parts}
+  }},
+  "wires": [{wires}],
+  "nets": {{ "GND": "board.GND" }},
+  "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "{usb_socket}" }} }}
+}}
+"#
+    );
+    let mut files: Vec<(String, Vec<u8>)> = vec![("scene.jsonc".to_string(), scene.into_bytes())];
+    if s3 {
+        let blink = repo.join("packages/scene/tests/fixtures/esp32s3-stock-blink");
+        files.push((
+            "build/partitions.bin".to_string(),
+            fs::read(blink.join("partitions.bin")).unwrap(),
+        ));
+        files.push((
+            "build/app.bin".to_string(),
+            orbe_scratch::program(&sleepnow.join("app.bin")),
+        ));
+    } else {
+        let esp32 = repo.join("packages/socs/espressif/tests/fixtures/esp32");
+        files.push((
+            "build/bootloader.bin".to_string(),
+            orbe_scratch::program(&esp32.join("bootloader.bin")),
+        ));
+        files.push((
+            "build/partitions.bin".to_string(),
+            orbe_scratch::program(&esp32.join("partitions.bin")),
+        ));
+        files.push((
+            "build/app.bin".to_string(),
+            orbe_scratch::program(&sleepnow.join("esp32.bin")),
+        ));
+    }
+    for &(name, text) in tests {
+        files.push((format!("tests/{name}"), text.as_bytes().to_vec()));
+    }
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    crate::files::project(&refs)
+}
+
+fn check_esp32_sleep_seen(s3: bool) {
+    let reset = if s3 { "board.sw_reset" } else { "board.sw_en" };
+    let boot = "open\nstep 250ms\nexpect no diagnostics\n";
+
+    // 1. Deep sleep with nothing set to wake it: one seen line even across two tests, clean build.
+    let deep = esp32_sleep_project(s3, "", "", &[("a.test", boot), ("b.test", boot)]);
+    let text = orbe(deep.path(), &["test"]);
+    assert_eq!(text.code, 0, "{}{}", text.stdout, text.stderr);
+    let seen_lines: Vec<&str> = text
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("  seen "))
+        .collect();
+    assert_eq!(seen_lines.len(), 1, "{}", text.stdout);
+    let verdict = record(&deep);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    assert_eq!(facts[0]["refs"], serde_json::json!(["board.mod.u1"]));
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into deep sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // 2. Light sleep with nothing set to wake it: one seen line naming light sleep, clean build.
+    let light = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&light);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into light sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // 3. Deep sleep with a timer: quiet.
+    let timer = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO14", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&timer);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+
+    // 4. Deep sleep with a pin (ext0 on GPIO4, held low by a 10 kohm pull-down): quiet.
+    let pin = esp32_sleep_project(
+        s3,
+        r#", "r1": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO14", "board.GND"], ["board.GPIO4", "r1.a"], ["r1.b", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&pin);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+
+    // 5. Waiting in delay() / FreeRTOS idle: quiet.
+    let idle = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&idle);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+
+    // 6. Deep sleep with nothing set, then reset by the board's reset button into staying awake:
+    // quiet, because something reset the chip later in the run.
+    let reset_test = format!(
+        "open\nstep 250ms\npress @btn\npress @{reset}\nstep 10ms\nrelease @{reset}\nstep 250ms\nexpect @board.serial contains \"mode 4\"\nexpect no diagnostics\n"
+    );
+    let reset_dir = esp32_sleep_project(
+        s3,
+        r#", "btn": { "type": "tactile-switch-6mm" }"#,
+        r#"["board.GPIO18", "btn.a"], ["btn.b", "board.GND"]"#,
+        &[("a.test", &reset_test)],
+    );
+    let verdict = record(&reset_dir);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+}
+
+/// Classic ESP32: deep and light sleep with nothing set to wake it each give one `seen` line while
+/// the build stays clean; a timer, an ext0 pin, `delay()`, and a later reset all stay quiet.
+#[test]
+fn esp32_sleep_with_no_wake_is_seen_once() {
+    check_esp32_sleep_seen(false);
+}
+
+/// ESP32-S3: deep and light sleep with nothing set to wake it each give one `seen` line while the
+/// build stays clean; a timer, an ext0 pin, `delay()`, and a later reset all stay quiet.
+#[test]
+fn esp32s3_sleep_with_no_wake_is_seen_once() {
+    check_esp32_sleep_seen(true);
+}
+
+fn check_ext1_empty_mask(s3: bool) {
+    let boot = "open\nstep 250ms\nexpect no diagnostics\n";
+
+    // Mode 5: `esp_sleep_enable_ext1_wakeup(0, ...)` alone — empty mask cannot fire, so seen once.
+    let empty = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&empty);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into deep sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // Mode 7: empty ext1 mask plus a timer wake source stays quiet.
+    let with_timer = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO14", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_timer);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+}
+
+fn check_gpio_wake_no_pin(s3: bool) {
+    let boot = "open\nstep 250ms\nexpect no diagnostics\n";
+
+    // Mode 6: `esp_sleep_enable_gpio_wakeup()` with no pin configured, then light sleep — seen.
+    let empty = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO14", "board.GND"], ["board.GPIO18", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&empty);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
+    let msg = facts[0]["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("board.mod.u1 went into light sleep at ")
+            && msg.ends_with(
+                " with nothing set to wake it, so only its reset pin or its supply starts it again"
+            ),
+        "{msg}"
+    );
+
+    // Mode 8: GPIO wake with GPIO4 configured (held low by a 10 kohm pull-down) stays quiet.
+    let with_pin = esp32_sleep_project(
+        s3,
+        r#", "r1": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["board.GPIO21", "board.GND"], ["board.GPIO4", "r1.a"], ["r1.b", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_pin);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+
+    // Mode 9: GPIO wake with no pin plus a timer wake source stays quiet.
+    let with_timer = esp32_sleep_project(
+        s3,
+        "",
+        r#"["board.GPIO13", "board.GND"], ["board.GPIO21", "board.GND"]"#,
+        &[("a.test", boot)],
+    );
+    let verdict = record(&with_timer);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+}
+
+/// Classic ESP32: `esp_sleep_enable_ext1_wakeup(0, ...)` sleeps with nothing able to wake it.
+#[test]
+fn esp32_ext1_empty_mask_is_seen_unless_another_source_is_on() {
+    check_ext1_empty_mask(false);
+}
+
+/// ESP32-S3: `esp_sleep_enable_ext1_wakeup(0, ...)` sleeps with nothing able to wake it.
+#[test]
+fn esp32s3_ext1_empty_mask_is_seen_unless_another_source_is_on() {
+    check_ext1_empty_mask(true);
+}
+
+/// Classic ESP32: `esp_sleep_enable_gpio_wakeup()` with no pin configured sleeps in light sleep
+/// with nothing able to wake it.
+#[test]
+fn esp32_gpio_wake_with_no_pin_is_seen_unless_a_pin_or_other_source_is_on() {
+    check_gpio_wake_no_pin(false);
+}
+
+/// ESP32-S3: `esp_sleep_enable_gpio_wakeup()` with no pin configured sleeps in light sleep with
+/// nothing able to wake it.
+#[test]
+fn esp32s3_gpio_wake_with_no_pin_is_seen_unless_a_pin_or_other_source_is_on() {
+    check_gpio_wake_no_pin(true);
+}

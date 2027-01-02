@@ -1,0 +1,44 @@
+{
+  "part": "resistor-0805",
+  "source": {
+    "script": "model.py",
+    "sha256": "3149bb845db1a64be635962f533f75bc70dd0eb70b95aa605a77ac61ba782f27",
+    "bytes": 944
+  },
+  "files": {
+    "resistor-0805.glb": {
+      "sha256": "4f78d8018ee8f8fd63595048d83d14da65e26b21b3e6322fe9115cfc2a18b50d",
+      "bytes": 3892
+    },
+    "resistor-0805.anchors.json": {
+      "sha256": "83243cf7724206ea1709af3593e8c31e407a2f9a21fb01741ae4570d9b44b5d7",
+      "bytes": 291
+    }
+  },
+  "box": {
+    "min": [-1, -0.625, 0],
+    "max": [1, 0.625, 0.53]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}

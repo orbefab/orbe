@@ -478,6 +478,11 @@ impl Core {
         }
     }
 
+    /// Whether an I2C target core acknowledged its address at least once in the run.
+    pub(crate) fn i2c_answered(&self) -> bool {
+        matches!(self, Core::Device(core) if core.i2c_answered())
+    }
+
     pub(crate) fn drive(&self) -> &[Drive] {
         match *self {
             Core::Device(ref core) => core.drive(),
@@ -740,7 +745,7 @@ impl Core {
     }
 
     /// Its watches' levels from `at` on.
-    fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
+    pub(crate) fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
         match *self {
             Core::Device(ref mut core) => core.input(env, at, levels),
             Core::Mcu(ref mut mcu) => mcu.input(at, levels),

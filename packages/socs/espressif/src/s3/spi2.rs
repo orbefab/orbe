@@ -161,6 +161,9 @@ struct Signals {
     lanes: [u16; 4],
 }
 
+/// Output signal numbers for SPI2 (`FSPICLK`) and SPI3 (`SPI3_CLK`).
+pub(crate) const CLOCKS: [u16; 2] = [SIGNALS[0].clk, SIGNALS[1].clk];
+
 const SIGNALS: [Signals; 2] = [
     // SPI2 (FSPI): FSPICS0, FSPICLK, FSPID, FSPIQ, FSPIWP, FSPIHD.
     Signals {

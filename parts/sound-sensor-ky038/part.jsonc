@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "sound-sensor-ky038",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Sound sensor (KY-038, KY-037)",
   "summary": "Microphone board, 3.3 to 5 V. A loud sound swings AO a little and makes DO pulse high. Set @<id>.loud. It tells noise from silence, nothing more.",
   "tags": ["sound", "noise", "microphone", "clap", "sound sensor", "ky-038", "ky-037", "lm393", "analog", "digital", "sensor", "module"],
@@ -20,7 +20,7 @@
   "uses": {
     "led-0603": "0.2.4",
     "lm393-soic8": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
     "sound-sensor-ky038-mic": "0.1.0",
     "trimmer-3296w": "0.1.0",
   },

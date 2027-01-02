@@ -664,6 +664,24 @@ impl Esp32s3 {
         self.sleeping.is_some_and(|asleep| asleep.deep)
     }
 
+    /// When the chip is in a sleep with no wake source set and no RTC watchdog left to reset it:
+    /// the tick it entered the sleep and whether it is deep.
+    pub(crate) fn asleep_no_wake(&self) -> Option<(Tick, bool)> {
+        let asleep = self.sleeping?;
+        let dog = if asleep.deep {
+            self.dog
+        } else {
+            self.soc.watchdogs.rtc_sleep_deadline()
+        };
+        let has_wake = crate::sleep::any_wake(
+            self.soc.sleep.sources(),
+            self.soc.sleep.ext1_pads(),
+            self.soc.gpio.has_light_sleep_wake(),
+        );
+        (self.fault.is_none() && !has_wake && dog.is_none())
+            .then_some((asleep.entered, asleep.deep))
+    }
+
     /// Starts the chip over with its flash and what is wired to it.
     fn start_over(&mut self, after: After) {
         let mut flash = self.soc.take_flash();
@@ -1816,6 +1834,10 @@ impl Esp32s3 {
         (self.i2c_armed().iter().copied())
             .filter(|&pads| (self.soc.i2c.iter()).any(|port| port.drives(&self.soc.gpio, pads)))
             .collect()
+    }
+
+    pub fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.soc.i2c.each_ref().map(i2c::I2c::bus)
     }
 
     /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's

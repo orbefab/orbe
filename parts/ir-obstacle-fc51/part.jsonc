@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "ir-obstacle-fc51",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Infrared obstacle sensor (FC-51)",
   "summary": "Infrared board for things 2 to 30 cm away, 3 to 5 V. OUT is low while an obstacle is near, high when the way is clear. Set @<id>.obstacle.",
   "tags": ["infrared", "ir", "obstacle", "proximity", "line follower", "robot", "distance", "fc-51", "hw-201", "mh-b", "lm393", "digital", "sensor", "module"],
@@ -21,7 +21,8 @@
     "ir-obstacle-fc51-eyes": "0.1.0",
     "led-0603": "0.2.4",
     "lm393-soic8": "0.1.0",
-    "resistor-0603": "0.2.0",
+    "resistor-0603": "0.2.1",
+    "resistor-internal": "0.1.0",
     "trimmer-3362p": "0.2.5",
   },
   "pins": { "VCC": [1], "GND": [2], "OUT": [3] },
@@ -40,7 +41,9 @@
     "rv1": { "type": "trimmer-3362p", "resistance": 10000, "position": 0.5 },
     "c1": { "type": "capacitor-0603", "capacitance": "100nF" },
     "c2": { "type": "capacitor-0603", "capacitance": "100nF" },
-    "r1": { "type": "resistor-0603", "resistance": 100 },
+    // R1 is 100 ohm on SunFounder's and HandsOn Tech's schematics, with no package size or power
+    // rating published (at 5 V it takes 0.14 W), so it stays unrated rather than guessing a size.
+    "r1": { "type": "resistor-internal", "resistance": 100 },
     "r2": { "type": "resistor-0603", "resistance": 10000 },
     "r3": { "type": "resistor-0603", "resistance": 10000 },
     "r4": { "type": "resistor-0603", "resistance": 1000 },

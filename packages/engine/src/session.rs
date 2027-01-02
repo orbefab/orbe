@@ -418,12 +418,8 @@ pub struct Session {
     /// Records that ended at or before the last accepted step, ordered by end, then by sender
     /// name, then by sequence. Only a recorded session keeps them, for `link.csv`.
     link: Vec<LinkRow>,
-    /// A chip has sent an SPI record, recorded or not.
-    spi_sent: bool,
-    /// Whether a chip has sent a bit-banged bus's record so far.
-    bang_sent: bool,
-    /// Whether a chip has sent an I2C record so far.
-    i2c_sent: bool,
+    /// Nets that have carried hardware SPI, bit-banged SPI, I2C or pulse records so far.
+    record_nets: [BTreeSet<crate::netlist::NetId>; 4],
     /// How many of the records staged since the last delivery gave the edge check their clock's
     /// gap.
     records_noted: usize,
@@ -478,6 +474,9 @@ pub struct Session {
     pub(crate) state: State,
     /// The currents a reader follows. `None` until one asks.
     flow: Option<Flow>,
+    /// Current leaving each chipless polarized module's supply pin, for `Ratings`. `None` when
+    /// the netlist has no such module.
+    module_flow: Option<Flow>,
     /// Each net a record named so far whose pins held still while it passed, each net of a
     /// `Pulses` record's line, and from the start each net between two pixels whose edges go on
     /// as records.
@@ -593,6 +592,9 @@ pub struct Probe<'s> {
     interpolated: bool,
     /// Integral of each column from t = 0 to `at`, in the column's unit times picoseconds.
     integrals: Vec<f64>,
+    /// Current leaving each chipless polarized module's supply pin at `at`, when needed by
+    /// `Ratings`. Empty when the netlist has no such module or none is below its floor.
+    module_currents: Vec<f64>,
 }
 
 impl std::fmt::Debug for Probe<'_> {
@@ -743,6 +745,10 @@ impl Session {
         );
         ratings.seed_supplies(&row);
         ratings.seed_temperatures(&row, circuit.netlist.world());
+        let module_flow = match ratings.module_supply_sums() {
+            [] => None,
+            sums => Flow::new(&circuit, Time::ZERO, sums),
+        };
         let inputs = Inputs::new(
             &circuit.netlist,
             &circuit.actives,
@@ -810,9 +816,7 @@ impl Session {
             serial_forgotten: 0,
             i2c: Vec::new(),
             link: Vec::new(),
-            spi_sent: false,
-            bang_sent: false,
-            i2c_sent: false,
+            record_nets: std::array::from_fn(|_| BTreeSet::new()),
             records_noted: 0,
             display: Vec::new(),
             network: Vec::new(),
@@ -835,6 +839,7 @@ impl Session {
             declared: BTreeMap::new(),
             state: State::TAKEN,
             flow: None,
+            module_flow,
             passed: BTreeSet::new(),
             delivered: Time::ZERO,
         };
@@ -1034,6 +1039,7 @@ impl Session {
                     cores,
                     &accepted.chips,
                     Some(&self.actives),
+                    &probe.module_currents,
                 )),
                 false,
                 (probe.at() <= next.at).then(|| self.span(accepted, next)),
@@ -1045,6 +1051,7 @@ impl Session {
                     cores,
                     &accepted.chips,
                     Some(&self.actives),
+                    &[],
                 )),
                 true,
                 Some(self.span(accepted, next)),
@@ -1148,13 +1155,22 @@ impl Session {
             self.passed.extend(row.record.kind.still());
             match &row.record.kind {
                 crate::link::RecordKind::Pulses { net, .. } => {
-                    self.passed.extend(self.actives.line_nets(*net));
+                    for id in self.actives.line_nets(*net) {
+                        self.passed.insert(id);
+                        self.record_nets[3].insert(id);
+                    }
                 }
-                crate::link::RecordKind::Spi { bang, .. } => {
-                    self.spi_sent |= bang.is_none();
-                    self.bang_sent |= bang.is_some();
+                crate::link::RecordKind::Spi { bang, nets, .. } => {
+                    let seen = &mut self.record_nets[usize::from(bang.is_some())];
+                    for net in std::iter::once(nets.sclk).chain(nets.data).flatten() {
+                        seen.extend(self.actives.line_nets(net));
+                    }
                 }
-                crate::link::RecordKind::I2c { .. } => self.i2c_sent = true,
+                crate::link::RecordKind::I2c { scl, sda, .. } => {
+                    for net in [*scl, *sda] {
+                        self.record_nets[2].extend(self.actives.line_nets(net));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1481,35 +1497,62 @@ impl Session {
     /// accepted step to these values, on the curve through the steps before it, and that piece is
     /// not stored.
     pub fn probe(&self) -> Result<Probe<'_>, Diagnostic> {
-        let (at, values, interpolated, integrals) = match &self.state {
+        let (at, values, interpolated, integrals, module_currents) = match &self.state {
             State::Running {
                 accepted,
                 now,
                 next,
             } if *now > accepted.at => {
-                let (values, interpolated) = if *now == next.at {
+                let (values, interpolated, module_currents) = if *now == next.at {
                     // A step held at `now` for a declared input is the probe's solve, done once.
-                    (next.row.clone(), false)
+                    let currents = match &self.module_flow {
+                        Some(flow) if self.ratings.reads_module_flow(&next.row) => {
+                            let conditions = step_conditions(accepted, next, self.actives.cores());
+                            flow.read_once(&self.circuit, &conditions, &next.converged.iterate)
+                        }
+                        _ => Vec::new(),
+                    };
+                    (next.row.clone(), false, currents)
                 } else {
                     debug_assert!(*now < next.at, "no call stands past its landing");
-                    match self.span(accepted, next).probe(*now) {
-                        Probed::Solved(values) => (values, false),
-                        Probed::Interpolated(values) => (values, true),
+                    let span = self.span(accepted, next);
+                    match &self.module_flow {
+                        Some(flow) => match span.probe_with_iterate(*now) {
+                            (values, Some(iterate), false) => {
+                                let currents = if self.ratings.reads_module_flow(&values) {
+                                    let h = now.as_ps() - accepted.at.as_ps();
+                                    let conditions =
+                                        conditions_of(accepted, self.actives.cores(), h, false);
+                                    flow.read_once(&self.circuit, &conditions, &iterate)
+                                } else {
+                                    Vec::new()
+                                };
+                                (values, false, currents)
+                            }
+                            (values, _, interpolated) => (values, interpolated, Vec::new()),
+                        },
+                        None => match span.probe(*now) {
+                            Probed::Solved(values) => (values, false, Vec::new()),
+                            Probed::Interpolated(values) => (values, true, Vec::new()),
+                        },
                     }
                 };
                 let mut integrals = self.integrals.clone();
                 let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
                 let from = (accepted.at, &left[..]);
                 integrate(&mut integrals, &self.averaged, from, (*now, &values));
-                (*now, values, interpolated, integrals)
+                (*now, values, interpolated, integrals, module_currents)
             }
             State::Running { accepted, .. } => (
                 accepted.at,
                 accepted.row.clone(),
                 false,
                 self.integrals.clone(),
+                Vec::new(),
             ),
-            State::Ended { at, row, .. } => (*at, row.clone(), false, self.integrals.clone()),
+            State::Ended { at, row, .. } => {
+                (*at, row.clone(), false, self.integrals.clone(), Vec::new())
+            }
         };
         Ok(Probe {
             at,
@@ -1517,6 +1560,7 @@ impl Session {
             values,
             interpolated,
             integrals,
+            module_currents,
         })
     }
 
@@ -1616,6 +1660,20 @@ impl Session {
         Some(mcu.drove(output))
     }
 
+    /// Miswired I2C targets found from what the firmware's chips drove.
+    pub fn i2c_miswired(
+        &self,
+        unmodeled: &BTreeSet<String>,
+    ) -> Vec<crate::mcu::i2c_records::MiswiredI2c> {
+        let c = &self.circuit;
+        crate::mcu::i2c_records::miswired_i2c(
+            &c.netlist,
+            &c.actives,
+            self.actives.cores(),
+            unmodeled,
+        )
+    }
+
     /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
     /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
     /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a
@@ -1625,8 +1683,39 @@ impl Session {
             active::Core::Mcu(crate::mcu::Mcu::Atmega328p(_)) => {
                 crate::mcu::atmega328p::runs_spi_records(core)
             }
-            _ => chip.sends,
+            active::Core::Mcu(crate::mcu::Mcu::Esp32(host)) => host.mcu.runs_spi_records(),
+            active::Core::Mcu(crate::mcu::Mcu::Esp32s3(host)) => host.mcu.runs_spi_records(),
+            _ => chip.sends && !self.record_nets[0].is_empty(),
         })
+    }
+
+    /// Whether `covered` actually simplified this run so far: always true for an unjudged line,
+    /// and true for a record simplification only once a matching record has run on one of its
+    /// nets.
+    pub fn covered_ran(&self, covered: &crate::coverage::Covered) -> bool {
+        use crate::coverage::Covering;
+        let slot = match covered.kind {
+            Covering::UnjudgedEdges => return true,
+            Covering::SpiRecords | Covering::IdleLoads => 0,
+            Covering::BangRecords | Covering::BangIdleLoads => 1,
+            Covering::I2cRecords => 2,
+            Covering::PulseRecords => 3,
+        };
+        covered.nets.iter().any(|net| {
+            let Ref::Net(name) = net else { return false };
+            self.record_nets[slot]
+                .iter()
+                .any(|&id| self.circuit.netlist.net_name(id) == name)
+        })
+    }
+
+    /// Whether any SPI, bit-banged, I2C or pulse record has run on `net` so far.
+    pub fn sent_records_on(&self, net: &Ref) -> bool {
+        let Ref::Net(name) = net else { return false };
+        self.record_nets
+            .iter()
+            .flatten()
+            .any(|&id| self.circuit.netlist.net_name(id) == name)
     }
 
     /// Gives the edge check what the records staged since it last looked tell of their lines, before
@@ -1684,7 +1773,7 @@ impl Session {
 
     /// Whether a chip has sent an SPI record from its SPI hardware so far.
     pub fn sent_spi_records(&self) -> bool {
-        self.spi_sent
+        !self.record_nets[0].is_empty()
     }
 
     /// Each chip that runs firmware whose program has not run so far, since the run ended inside
@@ -1693,6 +1782,24 @@ impl Session {
         (self.circuit.actives.iter().zip(self.actives.cores()))
             .filter(|(_, core)| matches!(core, active::Core::Mcu(mcu) if !mcu.started()))
             .map(|(chip, _)| Ref::Part(active::name(&self.circuit, chip)))
+            .collect()
+    }
+
+    /// Each chip still in a sleep its program entered with no wake source set, with when it
+    /// entered that sleep and whether it is deep.
+    pub fn asleep_no_wake(&self) -> Vec<(Ref, Time, bool)> {
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .filter_map(|(chip, core)| match core {
+                active::Core::Mcu(mcu) => {
+                    let asleep = mcu.asleep_no_wake()?;
+                    Some((
+                        Ref::Part(active::name(&self.circuit, chip)),
+                        asleep.at,
+                        asleep.deep,
+                    ))
+                }
+                _ => None,
+            })
             .collect()
     }
 
@@ -1707,12 +1814,12 @@ impl Session {
 
     /// Whether a chip has sent the bits its firmware shifts out on port pins as a record so far.
     pub fn sent_bang_records(&self) -> bool {
-        self.bang_sent
+        !self.record_nets[1].is_empty()
     }
 
     /// Whether a chip has sent an I2C record so far.
     pub fn sent_i2c_records(&self) -> bool {
-        self.i2c_sent
+        !self.record_nets[2].is_empty()
     }
 
     /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C
@@ -2287,6 +2394,13 @@ impl Session {
         // accepted chip states. A rating that turned inside the step finds where in rows solved
         // there.
         let mut rows = SpanRows::new(&span);
+        let module_currents = match &mut self.module_flow {
+            Some(flow) if self.ratings.reads_module_flow(&landing.row) => {
+                let conditions = step_conditions(&accepted, &landing, self.actives.cores());
+                flow.read(&self.circuit, &conditions, &landing.converged.iterate)
+            }
+            _ => Vec::new(),
+        };
         crate::profile::timed(crate::profile::Part::Ratings, || {
             self.ratings.sample_temperatures(
                 landing.at,
@@ -2300,6 +2414,7 @@ impl Session {
                 self.actives.cores(),
                 &accepted.chips,
                 &self.actives,
+                &module_currents,
                 &mut rows,
             );
         });
@@ -2633,12 +2748,28 @@ impl Session {
         self.averaged.restarted();
         self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
+            let module_currents = match &mut self.module_flow {
+                Some(flow) if self.ratings.reads_module_flow(&restart_row) => {
+                    let conditions = Conditions {
+                        at,
+                        history: History::Restart {
+                            previous: &converged.iterate.solution,
+                        },
+                        chips: &held.chips,
+                        cores: self.actives.cores(),
+                        ..Conditions::NOMINAL
+                    };
+                    flow.read(&self.circuit, &conditions, &held.iterate)
+                }
+                _ => Vec::new(),
+            };
             self.ratings.sample_restart(
                 at,
                 &restart_row,
                 self.actives.cores(),
                 &held.chips,
                 Some(&self.actives),
+                &module_currents,
             );
             if let Some(record) = &mut self.record {
                 record.restarted(at, &restart_row);
@@ -2858,6 +2989,44 @@ impl Span<'_> {
         }
     }
 
+    /// [`Self::probe`], returning the converged iterate alongside the solved row when a solve
+    /// succeeded, for evaluating module reverse currents at an immutable probe.
+    fn probe_with_iterate(&self, at: Time) -> (Vec<Finite>, Option<Iterate>, bool) {
+        let probes = self.probes.get();
+        self.probes.set(Probes {
+            rows: probes.rows + 1,
+            ..probes
+        });
+        let solved = self
+            .solve_with_iterate(at, None)
+            .or_else(|_| self.solve_with_iterate(at, Some(&self.to.converged.iterate)));
+        match solved {
+            Ok((row, iterate)) => (row, Some(iterate), false),
+            Err(_) => {
+                let from = self.from.restart_row.as_ref().unwrap_or(&self.from.row);
+                (
+                    line((self.from.at, from), (self.to.at, &self.to.row), at),
+                    None,
+                    true,
+                )
+            }
+        }
+    }
+
+    fn solve_with_iterate(
+        &self,
+        at: Time,
+        start: Option<&Iterate>,
+    ) -> Result<(Vec<Finite>, Iterate), Ref> {
+        let (out, iterations) = self.solve_iterate_alone(at, start);
+        let probes = self.probes.get();
+        self.probes.set(Probes {
+            iterations: probes.iterations + iterations,
+            ..probes
+        });
+        out
+    }
+
     /// The row at `at` solved the way the landing was, from `start` as [`attempt`] takes it. An
     /// error names the unknown or the part the solve failed at.
     pub(crate) fn solve(&self, at: Time, start: Option<&Iterate>) -> Result<Vec<Finite>, Ref> {
@@ -2872,6 +3041,15 @@ impl Span<'_> {
 
     /// [`Self::solve`], and the iterations it took, which it does not count.
     fn solve_alone(&self, at: Time, start: Option<&Iterate>) -> (Result<Vec<Finite>, Ref>, u64) {
+        let (out, iterations) = self.solve_iterate_alone(at, start);
+        (out.map(|(row, _)| row), iterations)
+    }
+
+    fn solve_iterate_alone(
+        &self,
+        at: Time,
+        start: Option<&Iterate>,
+    ) -> (Result<(Vec<Finite>, Iterate), Ref>, u64) {
         debug_assert!(
             self.from.at < at && at < self.to.at,
             "a row at {at:?} is not inside the span"
@@ -2888,7 +3066,7 @@ impl Span<'_> {
             false,
             self.budget,
         );
-        let row = converged
+        let out = converged
             .map_err(|failure| match failure {
                 Failure::Singular { row } | Failure::NonFinite { row } => {
                     self.circuit.layout.describe(&self.circuit.netlist, row)
@@ -2896,16 +3074,17 @@ impl Span<'_> {
                 Failure::Stalled(stall) => stall.offender.describe(self.circuit),
             })
             .and_then(|converged| {
-                observe::row(
+                let row = observe::row(
                     self.circuit,
                     self.columns,
                     &converged.iterate.solution,
                     &self.from.chips,
                     at,
                     Side::Before,
-                )
+                )?;
+                Ok((row, converged.iterate))
             });
-        (row, solver.solves.total())
+        (out, solver.solves.total())
     }
 }
 

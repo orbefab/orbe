@@ -127,7 +127,7 @@ pub(crate) struct Soc {
     /// The chip's readings of itself, which its radio's PHY makes too.
     sensors: Option<Sensors>,
     timers: [Group; 2],
-    pins: Pins,
+    pub(crate) pins: Pins,
     matrix: Matrix,
     pub(crate) uarts: [Uart; 3],
     /// The tick of the UARTs' next step.
@@ -604,6 +604,10 @@ impl Soc {
     /// When the program first read `pad` since the pad last stopped driving and pulling.
     pub(crate) fn off_read(&self, pad: u8) -> Option<Tick> {
         self.pins.off_read(pad)
+    }
+
+    pub(crate) fn spi_clock_pads(&self) -> u64 {
+        self.pins.routed(super::spi::OUTPUTS[0][0]) | self.pins.routed(super::spi::OUTPUTS[1][0])
     }
 
     /// The parts at power-on, with the ROM, the flash's bytes and what the host set as they are.

@@ -972,6 +972,12 @@ impl Pins {
                 .any(|(rtc, word)| stands(word, rtc.pad, on(rtc.pad)))
     }
 
+    /// Whether any pad is configured to wake from light sleep.
+    pub(crate) fn has_light_sleep_wake(&self) -> bool {
+        let mut all = self.pin.iter().chain(&self.rtc_pin);
+        all.any(|&w| w & WAKEUP != 0 && matches!(w >> INT_TYPE_SHIFT & 0x7, 4 | 5))
+    }
+
     /// The chip falls asleep at `now` and wakes by the pads of `select`, as `ext1` takes them, and
     /// with `ext0` by its pad, which reads each of them from there on.
     pub(crate) fn watched_asleep(&mut self, now: Tick, ext0: bool, select: u32) {
@@ -1088,6 +1094,11 @@ impl Pins {
                 self.off_reads[pad] = Some(now);
             }
         }
+    }
+
+    /// The pads currently routed to peripheral output `signal`, one bit per pad.
+    pub(crate) fn routed(&self, signal: u8) -> u64 {
+        self.routes[usize::from(signal)]
     }
 
     /// When the program first read `pad` since the pad last stopped driving and pulling.

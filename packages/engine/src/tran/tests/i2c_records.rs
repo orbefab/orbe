@@ -214,3 +214,93 @@ fn the_coverage_list_names_the_bus_and_a_level_wait_follows_the_twi() {
         assert_eq!(session.i2c_records_nets().len(), if on { 2 } else { 0 });
     }
 }
+
+/// A target wired on a pin sharing SCL with an active I2C bus is reported as miswired until it
+/// acknowledges its own address; once it answers, `miswired_i2c` stays quiet and suppresses no
+/// bus pin.
+#[test]
+fn a_target_that_answered_its_address_is_not_miswired() {
+    use crate::active::native::Env;
+    use crate::mcu::i2c_records::{MiswiredI2c, miswired_i2c};
+    use crate::world::World;
+    use std::collections::BTreeSet;
+
+    // `ldi r16, 0xA4 (TWINT|TWSTA|TWEN); sts TWCR, r16; 1: rjmp 1b` — starts a TWI transfer.
+    const TWI_START: &str = ":0800000004EA0093BC00FFCFED\n:00000001FF\n";
+    let netlist = bus_on(
+        "vcc",
+        "vcc",
+        2200.0,
+        &[CST816
+            .replace("\"u2\"", "\"u3\"")
+            .replace("\"pc4\"", "\"pd2\"")],
+        TWI_START,
+    );
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(100_000_000));
+    let before = session.i2c_miswired(&BTreeSet::new());
+    assert!(
+        before.iter().any(|m| matches!(
+            m,
+            MiswiredI2c::WrongPin(p, net, (_, act), (_, exp))
+                if p == "u3" && net == "pd2" && act == "pd2" && exp == "pc4"
+        )),
+        "expected u3 wrong pin before ACK, got {before:?}"
+    );
+
+    // Clone the live cores (with u1's TWI already started) and feed u3 a START + address 0x15.
+    let mut cores: Vec<_> = session.actives.cores().to_vec();
+    let u3 = session
+        .circuit
+        .actives
+        .iter()
+        .position(|c| {
+            c.part
+                .is_some_and(|p| netlist.part(p).name.as_str() == "u3")
+        })
+        .unwrap();
+    let bus = cores[u3].i2c_bus().unwrap();
+    let world = World::default();
+    let env = Env::world_only(&world);
+    let mut levels = vec![true; session.circuit.actives[u3].watches.len()];
+    let mut t = 1_000u64;
+    let mut feed = |scl: bool, sda: bool| {
+        levels[bus.scl] = scl;
+        levels[bus.sda] = sda;
+        cores[u3].input(env, Time::from_ps(t), &levels);
+        t += 1_000_000;
+    };
+    feed(true, true);
+    feed(true, false); // START
+    feed(false, false);
+    for bit in (0..8).rev() {
+        let high = ((0x15u8 << 1) >> bit) & 1 == 1;
+        feed(false, high);
+        feed(true, high);
+        feed(false, high);
+    }
+    assert!(cores[u3].i2c_answered(), "u3 should have ACKed 0x15");
+    assert!(
+        miswired_i2c(&netlist, &session.circuit.actives, &cores, &BTreeSet::new()).is_empty(),
+        "answered target must stay quiet and explain no bus pin"
+    );
+
+    // When a controller ran on more than one pair (`I2cBus::Moved`), wrong-pin and swapped are
+    // suppressed on that chip while `Neither` (which needs no fixed pair) still fires.
+    let mut moved_cores: Vec<_> = session.actives.cores().to_vec();
+    for core in &mut moved_cores {
+        if let crate::active::Core::Mcu(crate::mcu::Mcu::Atmega328p(host)) = core {
+            host.i2c[0] = crate::mcu::I2cBus::Moved;
+        }
+    }
+    assert!(
+        miswired_i2c(
+            &netlist,
+            &session.circuit.actives,
+            &moved_cores,
+            &BTreeSet::new()
+        )
+        .is_empty(),
+        "moved bus must silence wrong-pin on that chip"
+    );
+}

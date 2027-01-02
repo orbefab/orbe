@@ -97,6 +97,8 @@ pub struct Bridge {
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
     drove: Drove,
+    /// Outputs armed by [`Bridge::tell`] to send `[spi, pulses]` as records.
+    armed: [u64; 2],
 }
 
 /// How long after its reset the chip counts as past its system start-up without a FreeRTOS tick
@@ -130,6 +132,7 @@ impl Clone for Bridge {
             flash_free: self.flash_free,
             ran: self.ran,
             drove: self.drove,
+            armed: self.armed,
         }
     }
 
@@ -160,6 +163,7 @@ impl Clone for Bridge {
             flash_free,
             ran,
             drove,
+            armed,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -186,6 +190,7 @@ impl Clone for Bridge {
         *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
+        *armed = source.armed;
     }
 }
 
@@ -271,6 +276,7 @@ impl Bridge {
             flash_free: None,
             ran: false,
             drove: Drove::default(),
+            armed: [0; 2],
         };
         bridge.refresh();
         bridge.redraw();
@@ -586,6 +592,7 @@ impl Bridge {
 
     /// Has what SPI and RMT send go whole to the outputs in `takes`, and by its edges to any other.
     pub fn tell(&mut self, takes: Whole) {
+        self.armed = [takes.only | takes.clock, takes.pulses];
         let pads = |takes: u64| {
             let others = self.gpios.iter().enumerate();
             let others = others.filter(|(output, _)| takes >> output & 1 == 0);
@@ -599,6 +606,23 @@ impl Bridge {
             pulses: pads(takes.pulses),
             only: !pads(!takes.only),
         };
+    }
+
+    /// The outputs [`Bridge::tell`] armed to send `[spi clocks, RMT pulses]` as records.
+    pub fn armed(&self) -> [u64; 2] {
+        self.armed
+    }
+
+    /// Whether SPI2 or SPI3 is currently routed to an armed SPI clock output.
+    pub fn runs_spi_records(&self) -> bool {
+        super::spi2::CLOCKS.iter().any(|&signal| {
+            self.chip
+                .soc
+                .gpio
+                .routed(signal)
+                .and_then(|pad| self.output(pad))
+                .is_some_and(|out| self.armed[0] >> out & 1 != 0)
+        })
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
@@ -988,12 +1012,32 @@ impl Mcu for Bridge {
         self.ran || up || self.chip.os_ticks()
     }
 
+    fn asleep_no_wake(&self) -> Option<mcu::AsleepNoWake> {
+        if !matches!(self.power, Power::Init | Power::On { .. })
+            || self.fault.is_some()
+            || !self.started()
+        {
+            return None;
+        }
+        let (entered, deep) = self.chip.asleep_no_wake()?;
+        let at = self.tick_time(entered);
+        self.served
+            .is_none_or(|served| at <= served)
+            .then_some(mcu::AsleepNoWake { at, deep })
+    }
+
     fn drove(&self, output: usize) -> bool {
         self.drove_by_now().run >> output & 1 == 1
     }
 
     fn drove_since_reset(&self, output: usize) -> bool {
         self.drove.since_reset(output, &self.image, self.program())
+    }
+
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        self.chip
+            .i2c_buses()
+            .map(|p| p.and_then(|(c, d)| Some([self.output(c)?, self.output(d)?])))
     }
 
     fn sampling(&self) -> u32 {

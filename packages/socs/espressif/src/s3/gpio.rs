@@ -492,6 +492,12 @@ impl Gpio {
         })
     }
 
+    /// Whether any pad has `GPIO_PINn_REG` or `RTC_GPIO_PINn_REG` configured to wake from light sleep.
+    pub(crate) fn has_light_sleep_wake(&self) -> bool {
+        let armed = |w: u32| w & WAKEUP_ENABLE != 0 && matches!(w >> INT_TYPE_SHIFT & 0x7, 4 | 5);
+        (0..PADS).any(|pad| armed(self.pin[pad]) || (pad < 22 && armed(self.rtc.pin(pad))))
+    }
+
     /// The pads configured for level-triggered light-sleep GPIO wakeup, one bit each.
     fn gpio_wakeup_pads(&self) -> u64 {
         let armed =

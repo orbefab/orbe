@@ -62,6 +62,19 @@ pub struct Seen {
     /// Each open line of an I2C part, the same way.
     #[serde(default)]
     pub open_lines: Vec<(Vec<String>, String)>,
+    /// Each chip that ended the run asleep with nothing set to wake it.
+    #[serde(default)]
+    pub asleep_no_wake: Vec<SleepSeen>,
+}
+
+/// A chip that ended a run in a sleep with nothing set to wake it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SleepSeen {
+    pub name: String,
+    /// When it entered that sleep, in simulated ps.
+    pub at_ps: u64,
+    /// Whether the sleep is deep rather than light.
+    pub deep: bool,
 }
 
 /// What one of the scene's LEDs saw over a run.
@@ -94,7 +107,7 @@ pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
 /// cause.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fact {
-    /// `led_reversed`, `pin_unwired`, `power_doubt` or `line_open`.
+    /// `led_reversed`, `pin_unwired`, `power_doubt`, `line_open` or `sleep_no_wake`.
     pub kind: &'static str,
     pub refs: Vec<String>,
     pub message: String,
@@ -153,6 +166,24 @@ pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
                 message: message.clone(),
             });
         }
+    }
+    let mut asleep: Vec<&SleepSeen> = Vec::new();
+    for sleep in runs.iter().flat_map(|seen| &seen.asleep_no_wake) {
+        if !asleep.iter().any(|seen| seen.name == sleep.name) {
+            asleep.push(sleep);
+        }
+    }
+    for sleep in asleep {
+        let mode = if sleep.deep { "deep" } else { "light" };
+        let at = crate::duration::shown(sleep.at_ps);
+        found.push(Fact {
+            kind: "sleep_no_wake",
+            refs: vec![sleep.name.clone()],
+            message: format!(
+                "{} went into {mode} sleep at {at} with nothing set to wake it, so only its reset pin or its supply starts it again",
+                sleep.name
+            ),
+        });
     }
     found
 }
