@@ -1871,7 +1871,7 @@ impl Soc {
         }
         let (base, offset) = (addr & !(BLOCK - 1), addr & (BLOCK - 1));
         let value = match base {
-            GPIO => self.gpio.read(offset),
+            GPIO => self.gpio.read_at(now, offset),
             IO_MUX => self.gpio.read_io_mux(offset),
             RTC_CNTL if offset == sar::SENS + tsens::CTRL || offset == sar::SENS + tsens::CTRL2 => {
                 self.tsens.read(offset - sar::SENS)
@@ -4301,26 +4301,5 @@ impl Bus for CoreBus<'_> {
     #[inline]
     fn take_wait_cycles(&mut self) -> u64 {
         std::mem::take(&mut self.soc.wait_cycles)
-    }
-
-    #[inline]
-    fn tracks_load(&self, addr: u32) -> bool {
-        let w = addr & !3;
-        (w == GPIO + 0x3c || w == GPIO + 0x40)
-            && self.soc.gpio.has_unread(usize::from(w == GPIO + 0x40))
-    }
-
-    fn note_kept(&mut self, now: Cycle, addr: u32, kept: u32) {
-        let tick = self.soc.stamp(now);
-        self.soc
-            .gpio
-            .note_in_read(tick, usize::from((addr & !3) == GPIO + 0x40), kept);
-    }
-
-    fn peek_word(&self, addr: u32) -> Option<u32> {
-        Soc::sram_offset(addr, true)
-            .or_else(|| Soc::sram_offset(addr, false))
-            .map(|offset| self.soc.sram.read(offset, Width::Word))
-            .or_else(|| self.soc.memory_word(addr))
     }
 }

@@ -1069,19 +1069,13 @@ impl Pins {
         Ok(strap)
     }
 
-    /// Whether any off, listening pad in `GPIO_IN` (or with `high` `GPIO_IN1`) is unread.
-    pub(crate) fn has_unread(&self, high: bool) -> bool {
+    /// The program reads `GPIO_IN` at `now`, or with `high` `GPIO_IN1`.
+    pub(crate) fn looked(&mut self, now: Tick, high: bool) {
         let bank = if high {
             ALL & !0xffff_ffff
         } else {
             0xffff_ffff
         };
-        pads(self.unread & bank).any(|pad| self.listens(pad)[0])
-    }
-
-    /// The program reads `GPIO_IN` at `now`, or with `high` `GPIO_IN1`, keeping the bits in `kept`.
-    pub(crate) fn looked(&mut self, now: Tick, high: bool, kept: u32) {
-        let bank = (u64::from(kept) << if high { 32 } else { 0 }) & ALL;
         self.read_off(now, self.unread & bank);
     }
 

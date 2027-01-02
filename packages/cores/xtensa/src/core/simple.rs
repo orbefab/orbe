@@ -106,8 +106,7 @@ impl<C: Config> Core<C> {
                     Op::L16UI | Op::L16SI => Width::Half,
                     _ => Width::Word,
                 };
-                let addr = a(self, f[1]).wrapping_add(f[2]);
-                let value = match self.load(bus, insn.op, addr, width) {
+                let value = match self.load(bus, insn.op, a(self, f[1]).wrapping_add(f[2]), width) {
                     Ok(value) => value,
                     Err(trap) => {
                         let _ = bus.take_wait_cycles();
@@ -121,7 +120,6 @@ impl<C: Config> Core<C> {
                     value
                 };
                 write(self, value);
-                self.note_load(bus, addr, width, insn.op == Op::L16SI, f[0], seq);
             }
             Op::L32R => {
                 if self.sr[Sr::Litbase as usize] & 1 != 0 {
