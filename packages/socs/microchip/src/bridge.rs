@@ -610,6 +610,10 @@ impl Mcu for Bridge {
         self.since_reset.has(output, self.cpu().spi_drives_pins())
     }
 
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        [self.cpu().twi().ran().then(Self::twi_outputs), None]
+    }
+
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
         let [spi, bang] = [self.timeline.shares(), self.timeline.bang_shares()]
             .map(|(level, changes)| self.mean_share(level, changes, from, to));

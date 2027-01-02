@@ -147,6 +147,9 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     }
     /// Delivers the room's combined infrared light state at `at` to a receiver.
     fn ir_light(&mut self, _at: Time, _on: bool) {}
+    fn i2c_answered(&self) -> bool {
+        false
+    }
     fn boxed(&self) -> Box<dyn Hosted>;
     /// Becomes a copy of `source`, a core of the same device.
     fn copy_from(&mut self, source: &dyn Hosted);
@@ -545,6 +548,9 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn i2c_bus(&self) -> Option<super::i2c::Bus> {
         None
     }
+    fn i2c_answered(&self) -> bool {
+        false
+    }
 }
 
 /// Two host engines on one device, such as an SPI bus and a PWM pin. The first one's pins come
@@ -649,6 +655,9 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
 
     fn i2c_bus(&self) -> Option<super::i2c::Bus> {
         self.0.i2c_bus().or(self.1.i2c_bus())
+    }
+    fn i2c_answered(&self) -> bool {
+        self.0.i2c_answered() || self.1.i2c_answered()
     }
 }
 
@@ -977,6 +986,9 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn i2c_bus(&self) -> Option<super::i2c::Bus> {
         self.port.i2c_bus()
+    }
+    fn i2c_answered(&self) -> bool {
+        self.port.i2c_answered()
     }
 
     fn ir_emitter(&self) -> bool {

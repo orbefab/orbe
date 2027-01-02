@@ -1836,6 +1836,10 @@ impl Esp32s3 {
             .collect()
     }
 
+    pub fn i2c_buses(&self) -> [Option<(u8, u8)>; 2] {
+        self.soc.i2c.each_ref().map(i2c::I2c::bus)
+    }
+
     /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's
     /// `SCL` and `SDA` pads.
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {

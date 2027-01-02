@@ -268,6 +268,8 @@ pub(crate) struct Engine {
     /// The address of a chip on the target's module that nothing models. The target hears of a
     /// call to it, and nothing acknowledges it.
     beside: Option<u8>,
+    /// Whether this target acknowledged its address at least once in the run.
+    answered: bool,
 }
 
 impl Engine {
@@ -298,6 +300,7 @@ impl Engine {
                 addressed: false,
             },
             beside: None,
+            answered: false,
         }
     }
 
@@ -485,11 +488,13 @@ impl Engine {
     }
 
     /// Whether the target answers the `address` the master sent.
-    fn matches(&self, at: Time, address: u8, dev: &mut impl Target) -> bool {
+    fn matches(&mut self, at: Time, address: u8, dev: &mut impl Target) -> bool {
         if self.beside == Some(address) {
             dev.talked_beside(at);
         }
-        address == self.address && dev.awake()
+        let ok = address == self.address && dev.awake();
+        self.answered |= ok;
+        ok
     }
 
     /// Whether it came up after the START in `sent`, so it has not heard it, as on its pins.
@@ -764,6 +769,10 @@ impl<D: I2cTarget> Port<D> for Engine {
 
     fn i2c_bus(&self) -> Option<Bus> {
         Some(self.bus)
+    }
+
+    fn i2c_answered(&self) -> bool {
+        self.answered
     }
 
     fn drive(&self, image: &mut [Drive]) {
@@ -1410,5 +1419,39 @@ mod tests {
         step.pump(&mut dev);
         assert!(!step.driven, "the target is not driving after the fall");
         assert_eq!(dev.events, held, "no read ack and no further byte");
+    }
+
+    #[test]
+    fn answered_tracks_address_ack_on_both_edges_and_records() {
+        let mut dev = Dev::new();
+        let mut step = Step::power(&mut dev);
+        assert!(!step.engine.answered);
+        step.start(&mut dev);
+        step.byte(&mut dev, 0x16 << 1);
+        step.ack_clock(&mut dev);
+        step.stop(&mut dev);
+        assert!(!step.engine.answered, "other address does not count");
+        step.start(&mut dev);
+        step.byte(&mut dev, 0x15 << 1);
+        step.ack_clock(&mut dev);
+        step.stop(&mut dev);
+        assert!(step.engine.answered, "edge ACK marks target answered");
+
+        let mut rec_dev = Dev::new();
+        let mut rec = Engine::new(Bus {
+            address: 0x15,
+            scl: 0,
+            sda: 1,
+            reset: None,
+            address_high: None,
+            power: &[],
+        });
+        assert!(!rec.answered);
+        let ops = [I2cOp::Start, I2cOp::Write(0x16 << 1), I2cOp::Stop];
+        assert_eq!(rec.take_ops(Time::from_ps(1), &ops, &mut rec_dev), None);
+        assert!(!rec.answered);
+        let ops = [I2cOp::Start, I2cOp::Write(0x15 << 1), I2cOp::Stop];
+        assert_eq!(rec.take_ops(Time::from_ps(2), &ops, &mut rec_dev), Some(0));
+        assert!(rec.answered, "record ACK marks target answered");
     }
 }

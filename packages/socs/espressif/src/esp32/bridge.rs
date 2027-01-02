@@ -657,6 +657,12 @@ impl Mcu for Bridge {
         self.drove.since_reset(output, &self.image, program)
     }
 
+    fn i2c_buses(&self) -> [Option<[usize; 2]>; 2] {
+        self.chip
+            .i2c_buses()
+            .map(|p| p.and_then(|(c, d)| Some([self.output(c)?, self.output(d)?])))
+    }
+
     fn sampling(&self) -> u32 {
         let waits = self.chip.samples();
         let sample = waits.and_then(|pad| self.sampled.iter().position(|&gpio| gpio == pad));

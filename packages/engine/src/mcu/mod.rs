@@ -77,6 +77,17 @@ pub(crate) struct Host<M> {
     /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
     /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
     peek: Option<Box<M>>,
+    /// What `[scl, sda]` output pair each I2C controller ran on during this run, across resets.
+    pub(crate) i2c: [I2cBus; 2],
+}
+
+/// The `[scl, sda]` output pair history of one I2C controller during a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum I2cBus {
+    #[default]
+    Unused,
+    One([usize; 2]),
+    Moved,
 }
 
 /// What a chip's supply draws for the lines it holds as records, from the commit at the stop
@@ -139,6 +150,7 @@ impl<M: Clone> Clone for Host<M> {
             held: self.held,
             lows: self.lows,
             peek: None,
+            i2c: self.i2c,
         }
     }
 
@@ -158,6 +170,7 @@ impl<M: Clone> Clone for Host<M> {
         self.changes.clone_from(&source.changes);
         self.held = source.held;
         self.lows = source.lows;
+        self.i2c = source.i2c;
     }
 }
 
@@ -180,9 +193,10 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 held,
                 lows,
                 peek: _,
+                i2c,
             } = host;
             orbe_mcu::digest(&(
-                nets, pins, records, made, aired, ramp, load, changes, held, lows,
+                nets, pins, records, made, aired, ramp, load, changes, held, lows, i2c,
             ))
         };
         self.mcu.same_run(&other.mcu) && rest(self) == rest(other)
@@ -192,7 +206,17 @@ impl<M: orbe_mcu::Mcu> Host<M> {
     /// the frame it put on the air that ended there.
     #[inline]
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
-        let stop = self.mcu.run_until(limit)?;
+        let stop = self.mcu.run_until(limit);
+        for (slot, pair) in self.i2c.iter_mut().zip(self.mcu.i2c_buses()) {
+            if let Some(p) = pair {
+                *slot = match *slot {
+                    I2cBus::Unused => I2cBus::One(p),
+                    I2cBus::One(old) if old == p => I2cBus::One(old),
+                    _ => I2cBus::Moved,
+                };
+            }
+        }
+        let stop = stop?;
         if M::SENDS && stop.record {
             let Host {
                 mcu,
@@ -488,6 +512,7 @@ where
         held: None,
         lows: [0.0; 2],
         peek: None,
+        i2c: [I2cBus::Unused; 2],
     };
     Chip {
         part: Some(part),
@@ -638,6 +663,10 @@ impl Mcu {
 
     pub(crate) fn drove_since_reset(&self, output: usize) -> bool {
         each!(self, host => host.mcu.drove_since_reset(output))
+    }
+
+    pub(crate) fn i2c_buses(&self) -> [I2cBus; 2] {
+        each!(self, host => host.i2c)
     }
 
     #[inline]
