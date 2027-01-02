@@ -465,6 +465,7 @@ impl Esp32 {
             sources,
             self.soc.rtc.ext1_pads(),
             self.soc.pins.has_light_sleep_wake(),
+            false,
         );
         (self.fault.is_none() && !wakes && self.soc.rtc.resets_asleep().is_none())
             .then_some((asleep.entered, asleep.deep))

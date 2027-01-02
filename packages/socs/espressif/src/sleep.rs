@@ -15,10 +15,14 @@ pub(crate) const EXT0: u32 = 1 << 0;
 pub(crate) const EXT1: u32 = 1 << 1;
 pub(crate) const GPIO: u32 = 1 << 2;
 pub(crate) const TIMER: u32 = 1 << 3;
+pub(crate) const WIFI: u32 = 1 << 5;
 
-/// Whether `sources` has a wake source that can fire (`EXT1` and `GPIO` each need a pin).
-pub(crate) fn any_wake(sources: u32, ext1_pads: u32, gpio_wake: bool) -> bool {
-    let empty = (u32::from(ext1_pads == 0) * EXT1) | (u32::from(!gpio_wake) * GPIO);
+/// Whether `sources` has a wake source that can fire (`EXT1` and `GPIO` each need a pin, and
+/// `WIFI` a station that listens for beacons).
+pub(crate) fn any_wake(sources: u32, ext1_pads: u32, gpio_wake: bool, wifi_wake: bool) -> bool {
+    let empty = (u32::from(ext1_pads == 0) * EXT1)
+        | (u32::from(!gpio_wake) * GPIO)
+        | (u32::from(!wifi_wake) * WIFI);
     sources & !empty != 0
 }
 
