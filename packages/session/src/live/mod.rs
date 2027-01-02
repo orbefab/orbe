@@ -1642,7 +1642,15 @@ impl Open {
             };
             return Ok((path, contact_key, input));
         }
-        let engine = one_engine(&path, &self.refs.parts[&path], Code::NotSettable)?;
+        let part = &self.refs.parts[&path];
+        if let Some(key) = part.keymap.keys().next() {
+            return Err(Error::new(
+                Code::NotSettable,
+                format!("`{path}` takes no input"),
+                format!("press one of its keys, such as `@{path}.{key}`"),
+            ));
+        }
+        let engine = one_engine(&path, part, Code::NotSettable)?;
         let contact = if pressed {
             Contact::Closed
         } else {

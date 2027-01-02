@@ -177,6 +177,19 @@ fn hold_across_step_boundary_and_quick_double_press_work_through_cli() {
     );
     run(&mut live, "step 150ms");
 
+    // The remote is no switch itself, and the hint names a key of it.
+    for line in ["press @remote", "release @remote"] {
+        let reply = live.run(&Command::parse(line, Path::new(".")).unwrap().unwrap());
+        assert!(!reply.ok(), "{line}: {}", reply.text());
+        assert!(
+            reply
+                .text()
+                .contains("press one of its keys, such as `@remote."),
+            "{line}: {}",
+            reply.text()
+        );
+    }
+
     // Hold `plus` across several `step` boundaries: level steps 3 -> 4 -> 5 via NEC repeats.
     run(&mut live, "press @remote.plus");
     run(&mut live, "step 90ms");
