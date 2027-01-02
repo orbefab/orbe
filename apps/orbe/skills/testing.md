@@ -105,4 +105,4 @@ With no `layout`, the page puts the parts in a row.
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `stopped` | The run reached something orbe does not run, such as an instruction or a setting. The build may be right. Say what orbe could not check. |
 | `session_crashed` | The session's process died, with exit code 4. Run `orbe open` again. The message names its `.crashed` log when it left one. |
-| `not_settable`, `wrong_setting` | `press` and `release` work only on a switch or a touch controller, and `set` only on a world quantity or a live param. The hint names the live ones. |
+| `not_settable`, `wrong_setting` | `press` and `release` take only a switch, touch controller or remote key, and `set` only a world quantity or live param. The hint names live ones. |
