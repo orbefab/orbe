@@ -62,12 +62,12 @@ pub struct Seen {
     /// Each open line of an I2C part, the same way.
     #[serde(default)]
     pub open_lines: Vec<(Vec<String>, String)>,
-    /// Each chip that ended the run asleep with nothing set to wake it.
+    /// Each board whose chip ended the run asleep with nothing set to wake it.
     #[serde(default)]
     pub asleep_no_wake: Vec<SleepSeen>,
 }
 
-/// A chip that ended a run in a sleep with nothing set to wake it.
+/// A board whose chip ended a run in a sleep with nothing set to wake it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SleepSeen {
     pub name: String,

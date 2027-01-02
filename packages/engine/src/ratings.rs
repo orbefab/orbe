@@ -27,7 +27,7 @@ use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
 use crate::newton::Side;
-use crate::package_diode::{self, HARMLESS_C};
+use crate::package_diode::{self, HARMLESS_C, HARMLESS_PS};
 use crate::passive::voltage_source::supply_load;
 use crate::passive::{ChangeoverSwitch, DRIVE_REST_PS};
 
@@ -601,9 +601,6 @@ struct SupplyCeiling {
     near: Approach,
 }
 
-/// The least current at an operating point, or as a run starts from one, that counts, in ampere.
-const DIODE_STEADY_A: f64 = 1e-6;
-
 /// Assumed: how far a supply behind a series diode goes under its ground before it counts as
 /// reversed. A transistor that lets go of a module leaves such a supply up to 1.8 V under, and a
 /// module wired backwards on the lowest common rail sits at 3.3 V.
@@ -640,7 +637,7 @@ struct Window {
     /// What a clamped pin's ground diode (or a chipless module's supply pin) carries while under
     /// its floor.
     diode: DiodeLoad,
-    /// How a dip under the floor is judged for charge.
+    /// How a dip under the floor is judged for charge and time.
     clamp: FloorClamp,
     /// A [`Role::Reversed`] window's supply under its ground, whether past its floor or not.
     under: Under,
@@ -726,6 +723,8 @@ struct DiodeLoad {
     amps: f64,
     /// What it carried since the pin went under its floor.
     coulombs: f64,
+    /// How long the pin has been under its floor, in picoseconds.
+    under_ps: u64,
     /// Its currents at the samples of the present spell before the last one, the newest first.
     before: [f64; KEPT],
     /// How many samples `before` holds.
@@ -745,7 +744,7 @@ enum FloorClamp {
     #[default]
     None,
     /// A chip's ground-to-pin diode (supply or signal pin): counts diode charge against
-    /// [`HARMLESS_C`], or conduction at the operating point.
+    /// [`HARMLESS_C`], time under the floor against [`HARMLESS_PS`], or an operating point there.
     Diode { blocked: bool },
     /// A board with no chip: index into `Step::module_currents`, which holds the current coming
     /// back out of its supply pin from every part inside the module that touches it.
@@ -3208,6 +3207,7 @@ impl DiodeLoad {
         let span = step.span(was_under, under, change);
         if let Some((from, to)) = span {
             let ps = to.as_ps().saturating_sub(from.as_ps());
+            self.under_ps += ps;
             let a = if was_under { before } else { 0.0 };
             let b = if under { amps } else { 0.0 };
             // The average a sustained rating's filter takes. A sample from before the spell is
@@ -3229,17 +3229,16 @@ impl DiodeLoad {
         let crossed = match clamp {
             FloorClamp::None => under,
             FloorClamp::Diode { blocked: true } => under && volts < -BLOCKED_REVERSED_V,
-            FloorClamp::Diode { blocked: false } => {
-                // The first sample reads the operating point, whose current is steady.
-                self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
-            }
-            FloorClamp::Module(_) => {
-                // A chipless board may block reverse current (e.g. an LED or transistor), so a
-                // reversed supply at the operating point or past `BLOCKED_REVERSED_V` counts at
-                // once; a shallower dip counts once 10 nC has come back out of its supply pin.
+            FloorClamp::Diode { blocked: false } | FloorClamp::Module(_) => {
+                // A chipless board may block reverse current (e.g. an LED or transistor), so its
+                // supply past `BLOCKED_REVERSED_V` counts at once. The first sample reads the
+                // operating point, whose voltage is steady.
                 self.coulombs > HARMLESS_C
-                    || under && volts < -BLOCKED_REVERSED_V
-                    || step.last.is_none() && under
+                    || self.under_ps > HARMLESS_PS
+                    || under && step.last.is_none()
+                    || under
+                        && matches!(clamp, FloorClamp::Module(_))
+                        && volts < -BLOCKED_REVERSED_V
             }
         };
         let harmed = self.spell_harmed || crossed;
@@ -3249,6 +3248,7 @@ impl DiodeLoad {
             self.spell_harmed = harmed;
         } else {
             self.coulombs = 0.0;
+            self.under_ps = 0;
             self.spell_harmed = false;
         }
         harmed
@@ -5986,18 +5986,14 @@ mod tests {
         assert_eq!(json["data"]["peak"], 3.606);
         assert_eq!(json["data"]["high"], 3.600019);
 
-        // -0.301 V rounds to -0.301 V < -0.3 V: under the floor, where the supply's own diode
-        // passes nothing yet and harms nothing. It conducts at -0.7 V, and then the floor warns.
+        // -0.301 V rounds to -0.301 V < -0.3 V: warns below floor.
         let mut under = Ratings::new(&netlist, &[], &[], &columns, Timing::Point);
         under.sample(Time::ZERO, &row_vin(-0.301), &[], &[]);
-        assert_eq!(under.findings(), []);
-        let mut under = Ratings::new(&netlist, &[], &[], &columns, Timing::Point);
-        under.sample(Time::ZERO, &row_vin(-0.7), &[], &[]);
         let found = under.findings();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             serde_json::to_value(&found[0]).unwrap()["message"],
-            "#u1.pin.in supply is reversed, at -0.7 V over its ground, below its -0.3 V floor"
+            "#u1.pin.in supply is reversed, at -0.301 V over its ground, below its -0.3 V floor"
         );
     }
 

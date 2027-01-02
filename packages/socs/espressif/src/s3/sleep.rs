@@ -35,7 +35,7 @@ use super::Refused;
 use super::clock::{TICK_HZ, Tick};
 use super::gpio::Gpio;
 use super::sar;
-use crate::sleep::{EXT0, EXT1, GPIO, Sleeping, TIMER};
+use crate::sleep::{EXT0, EXT1, GPIO, Sleeping, TIMER, WIFI};
 
 /// `RC_SLOW_CLK` nominal rate in Hz (`SOC_CLK_RC_SLOW_FREQ_APPROX`).
 pub(crate) const SLOW_HZ: u64 = 136_000;
@@ -93,8 +93,6 @@ const TIMER5_RESET: u32 = 0x80 << 8;
 /// `RTC_CNTL_WAKEUP_STATE_REG`: `WAKEUP_ENA` bits `[31:15]`.
 const WAKEUP_ENA_SHIFT: u32 = 15;
 const WAKEUP_ENA_MASK: u32 = 0x1_ffff;
-/// `RTC_WIFI_TRIG_EN` (bit 5 of `WAKEUP_ENA`, ESP32-S3 TRM v1.8 Table 10.4-3, p. 580).
-const WIFI: u32 = 1 << 5;
 /// The wakeup sources the model does not run, IDF `soc/esp32s3/include/soc/rtc.h`.
 const OTHER_SOURCES: [(u32, &str); 7] = [
     (1 << 6 | 1 << 7, "wakeup_uart"),

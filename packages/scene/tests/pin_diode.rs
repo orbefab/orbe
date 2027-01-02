@@ -265,6 +265,86 @@ fn steady_negative_voltage_on_pin_warns() {
     );
 }
 
+/// A voltage between the sheet's floor and the diode's drop, which carries no charge, warns on a
+/// pin, a supply pin and a module without a chip once it lasts, with its value and its time. A
+/// dip of 50 us to it stays quiet.
+#[test]
+fn a_voltage_just_under_the_floor_warns_once_it_lasts() {
+    const US: u64 = 1_000_000;
+    let board = esp32_board();
+    let cases = [
+        (
+            format!(r#""v3": {{ "type": "./supply", "voltage": "3.3" }}, {board}"#),
+            r#"["v3.pos", "board.3V3"], ["v3.neg", "board.GND"], ["low.neg", "board.GND"],
+               ["low.pos", "board.GPIO4"]"#,
+            "board.GND",
+            ("rating.voltage", "peak", ".pin.GPIO4"),
+        ),
+        (
+            r#""x": { "type": "ds18b20" }"#.to_string(),
+            r#"["low.pos", "x.VDD"], ["low.neg", "x.GND"]"#,
+            "low.neg",
+            ("rating.supply_reversed", "voltage", ".pin.VDD"),
+        ),
+        (
+            r#""m": { "type": "water-level-sensor" }"#.to_string(),
+            r#"["low.pos", "m.VCC"], ["low.neg", "m.GND"]"#,
+            "low.neg",
+            ("rating.supply_reversed", "voltage", "#m.pin.VCC"),
+        ),
+    ];
+    for (parts, wires, ground, (code, value, pin)) in cases {
+        for lasts in [50 * US, 4 * MS] {
+            let project = common::project("nano-button");
+            let dir = project.path();
+            write_helpers(dir, None);
+            let level =
+                |volts: f64| serde_json::json!({ "value": volts, "unit": "V", "source": "user" });
+            let low = serde_json::json!({
+                "format": 1,
+                "pins": { "pos": [1], "neg": [2] },
+                "model": {
+                    "kind": "voltage_source",
+                    "pins": { "p": "pos", "n": "neg" },
+                    "voltage": {
+                        "kind": "steps",
+                        "initial": level(0.0),
+                        "events": [
+                            { "t_ps": MS, "level": level(-0.55) },
+                            { "t_ps": MS + lasts, "level": level(0.0) },
+                        ],
+                    },
+                },
+            });
+            fs::create_dir_all(dir.join("low")).unwrap();
+            fs::write(dir.join("low/part.jsonc"), low.to_string()).unwrap();
+            let scene = format!(
+                r#"{{ "format": 4, "parts": {{ "low": {{ "type": "./low" }}, {parts} }},
+                      "wires": [{wires}], "ground": "{ground}" }}"#
+            );
+            let path = dir.join("scene.jsonc");
+            fs::write(&path, scene).unwrap();
+            let netlist = orbe_scene::read(&Files::disk(), &path)
+                .unwrap_or_else(|found| panic!("scene read failed: {found:#?}"));
+            let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
+            session.advance_to(Time::from_ps(10 * MS));
+            assert!(session.fault().is_none(), "{:?}", session.fault());
+            let found = session.diagnostics().to_vec();
+            if lasts < MS {
+                assert!(!has_warning(&found, code, pin), "{pin}: {found:?}");
+                continue;
+            }
+            assert!(has_warning(&found, code, pin), "{pin}: {found:?}");
+            let warned = found.iter().find(|d| d.code() == code).unwrap();
+            let warned = serde_json::to_value(warned).unwrap();
+            let volts = warned["data"][value].as_f64().unwrap();
+            assert!((volts + 0.55).abs() < 1e-3, "{pin}: {volts}");
+            let over_ps = warned["data"]["over_ps"].as_u64().unwrap();
+            assert!(over_ps.abs_diff(lasts) < US, "{pin}: {over_ps}");
+        }
+    }
+}
+
 /// A swapped supply on a Nano, an ESP32 and a module without a chip (water-level-sensor) must warn
 /// `rating.supply_reversed`.
 #[test]

@@ -677,6 +677,7 @@ impl Esp32s3 {
             self.soc.sleep.sources(),
             self.soc.sleep.ext1_pads(),
             self.soc.gpio.has_light_sleep_wake(),
+            self.soc.wifi_wake().is_some(),
         );
         (self.fault.is_none() && !has_wake && dog.is_none())
             .then_some((asleep.entered, asleep.deep))
@@ -5464,6 +5465,38 @@ mod tests {
             chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
             Ok(crate::sleep::TIMER)
         );
+
+        // With no timer beside it only an armed TBTT 0 can wake the chip.
+        for armed in [false, true] {
+            let tbtt = [
+                0x6003_5020,
+                0,
+                0x6003_500c,
+                1 << 8,
+                0x6003_5030,
+                1 | (24 << 16),
+                0x6003_5028,
+                1 << 31 | 1 << 29 | 3 << 27 | 1 << 26,
+            ];
+            let asleep = [
+                RTC_CNTL + sleep::WAKEUP_STATE,
+                WIFI_WAKE << 15,
+                RTC_CNTL + sleep::STATE0,
+                1 << 31,
+            ];
+            let words = [if armed { &tbtt[..] } else { &[] }, &asleep].concat();
+            let mut program = Program::new(&words);
+            for k in (0..words.len()).step_by(2) {
+                program.l32r(2, k).l32r(3, k + 1).rri8(6, 3, 2, 0);
+            }
+            program.raw(&LOOP);
+            let mut chip = program.chip();
+            chip.use_radio();
+            chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+            assert_eq!(chip.run_until(Tick(240_000)), None); // 0.5 ms
+            assert!(chip.sleeping.is_some());
+            assert_eq!(chip.asleep_no_wake().is_none(), armed);
+        }
 
         // 2. Armed TBTT 0 with TBTT_SOC_WAKEUP wakes light sleep before a distant timer.
         let mut tbtt_prog = Program::new(&[

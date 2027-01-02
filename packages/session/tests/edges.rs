@@ -530,7 +530,8 @@ fn a_line_that_runs_as_edges_is_not_noted_as_whole_records() {
 }
 
 /// A 3.3 V ESP32-S3 on a slow line into a part on 5 V never reaches the part's 3.5 V high, so the
-/// fix names the level shifter, for a pulse train and for a line a clock paces.
+/// fix names the level shifter, for a pulse train and for a slow rise that a clock paces. Its low
+/// reaches ground all the same, so a slow fall keeps the slow line's fix.
 #[test]
 fn a_slow_line_from_a_pin_whose_supply_is_too_low_names_the_level_shifter() {
     let too_low = |reply: &str, warning: &str| {
@@ -573,6 +574,24 @@ fn a_slow_line_from_a_pin_whose_supply_is_too_low_names_the_level_shifter() {
     let reply = run(&mut live, "step 600ms").text();
     too_low(&reply, "warning[chip.input_level] stick.DIN rose only to");
 
+    // The diode empties the capacitor at once, so only the rise is slow.
+    let slow_dc = |text: String| {
+        text.replacen(
+            r#""lcd": { "type": "lcd-st7789-240x240" },"#,
+            r#""lcd": { "type": "lcd-st7789-240x240" }, "r1": { "type": "resistor-axial", "resistance": "4.7k" }, "c1": { "type": "capacitor-ceramic-disc", "capacitance": "10n" }, "d1": { "type": "diode-1n4007" },"#,
+            1,
+        )
+        .replacen(r#"["bb.i22", "bb.i23","#, r#"["board.5V", "lcd.VCC","#, 1)
+        .replacen(
+            r##"["bb.j19", "bb.g28", { "color": "#8e44ad" }], // GPIO4 to DC"##,
+            r#"["bb.j19", "r1.a"], ["r1.b", "bb.g28"], ["r1.b", "c1.a"], ["board.GND", "c1.b"], ["r1.b", "d1.anode"], ["r1.a", "d1.cathode"],"#,
+            1,
+        )
+    };
+    let (mut live, _) = open("devkitc-lcd-st7789", slow_dc);
+    let reply = run(&mut live, "step 600ms").text();
+    too_low(&reply, "warning[chip.input_level] lcd.DC rose only to");
+
     let slow_cs = |text: String| {
         text.replacen(
             r#""lcd": { "type": "lcd-st7789-240x240" },"#,
@@ -588,5 +607,11 @@ fn a_slow_line_from_a_pin_whose_supply_is_too_low_names_the_level_shifter() {
     };
     let (mut live, _) = open("devkitc-lcd-st7789", slow_cs);
     let reply = run(&mut live, "step 600ms").text();
-    too_low(&reply, "warning[chip.input_level] lcd.CS fell only to");
+    let (_, fell) = (reply.split_once("warning[chip.input_level] lcd.CS fell only to"))
+        .unwrap_or_else(|| panic!("{reply}"));
+    let fix = fell.lines().nth(1).unwrap();
+    assert!(
+        fix.contains("fix: Use a smaller resistor or capacitor on the line, or run the clock"),
+        "{reply}"
+    );
 }

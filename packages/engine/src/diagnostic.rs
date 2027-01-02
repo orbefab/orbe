@@ -3050,10 +3050,10 @@ pub enum Diagnostic {
     /// own `VCC`, so it follows the supply. `VCC`'s ceiling is `ratings.supply_voltage`, and
     /// `PC6`'s is `ratings.reset_voltage` while it is `RESET`. A pin exactly on the edge is inside.
     /// Every chip signal pin has a protection diode from its ground (assumed 0.6 V and 1 ohm),
-    /// which holds a pin pulled under ground near -0.6 V; a dip under ground warns once that diode
-    /// has carried 10 nC in one go, or conducts at an operating point, as supply pins do. There is
-    /// no clamp diode to the supply, so a pin above its ceiling draws no clamp current and holds
-    /// what the circuit drives.
+    /// which holds a pin pulled under ground near -0.6 V; a dip under the floor warns once that
+    /// diode has carried 10 nC in one go or the dip has lasted more than 0.1 ms (assumed too), or
+    /// at an operating point, as supply pins do. There is no clamp diode to the supply, so a pin
+    /// above its ceiling draws no clamp current and holds what the circuit drives.
     ///
     /// A `bmp280` checks Table 3 the same way, and a `bme280` the same windows from its Table 5.
     /// `VDD` and `VDDIO` warn below -0.3 V or above 4.25 V over `GND`. `CSB`, `SDI`, `SCK` and
@@ -3246,12 +3246,13 @@ pub enum Diagnostic {
     /// Each chip but one behind a series diode has a diode from its ground to its supply, part of
     /// its protection, which holds a supply pulled under its ground near -0.6 V. It takes a short
     /// dip without harm, such as the one a transistor's own charge gives a module's supply as it
-    /// switches off. So a reversal warns once that diode has carried 10 nC in one go, or conducts at
-    /// an operating point, the one a run starts from too. No sheet of a catalog part gives the
-    /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. A module with no chip counts the
-    /// charge that comes back out of its supply pin against the same 10 nC, or warns at an
-    /// operating point or once its supply is more than 2.5 V under its ground. An `hc_sr501` has
-    /// the series diode, and its supply warns once it is more than 2.5 V under its ground, a
+    /// switches off. So a reversal warns once that diode has carried 10 nC in one go or the supply
+    /// has been under its floor for more than 0.1 ms, or at an operating point, the one a run
+    /// starts from too. No sheet of a catalog part gives the diode's figures, so orbe assumes
+    /// 0.6 V, 1 ohm, 10 nC and 0.1 ms. A module with no chip counts the charge that comes back out
+    /// of its supply pin against the same 10 nC and its time against the same 0.1 ms, or warns at
+    /// an operating point or once its supply is more than 2.5 V under its ground. An `hc_sr501`
+    /// has the series diode, and its supply warns once it is more than 2.5 V under its ground, a
     /// figure orbe assumes too.
     ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one

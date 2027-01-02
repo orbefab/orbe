@@ -389,7 +389,7 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
         serde_json::json!([
             source("vhi", "v5", "gnd", 5.0),
             resistor("rhi", "v5", "gpio4", 1000.0),
-            source("vlo", "vm1", "gnd", -0.8),
+            source("vlo", "vm1", "gnd", -0.6),
             resistor("rlo", "vm1", "gpio5", 1000.0),
         ]),
     );
@@ -417,7 +417,7 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
     assert!((high.peak - 5.0).abs() < 1e-3, "{}", high.peak);
     assert_eq!(low.low, Some(-0.3));
     assert!((low.high.unwrap() - 3.6).abs() < 1e-12, "{:?}", low.high);
-    assert!((-0.65..-0.60).contains(&low.peak), "{}", low.peak);
+    assert!((low.peak + 0.6).abs() < 1e-3, "{}", low.peak);
 
     // Supply above 3.6 V warns on VCC only when GPIOs sit within VCC + 0.3 V.
     part(&mut netlist, "v1")["voltage"]["value"] = 3.8.into();

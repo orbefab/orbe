@@ -3,7 +3,7 @@
 //!
 //! Each holds a pin that something pulls under its ground, such as the charge of a transistor
 //! that lets go of a module's rail or a switched emitter follower, near one diode drop. No sheet
-//! of a catalog part gives its figures, so the three here are assumed.
+//! of a catalog part gives its figures, so the four here are assumed.
 
 use std::collections::BTreeSet;
 
@@ -21,6 +21,12 @@ const SLOPE_S: f64 = 1.0;
 /// Assumed: the charge the diode takes in one go without harm. A 100 pF body at 100 V holds it,
 /// a twentieth of the 2 kV human body model test most sheets state for a pin.
 pub(crate) const HARMLESS_C: f64 = 10e-9;
+
+/// Assumed: how long a dip under the sheet's floor may last without harm, in picoseconds. Above
+/// `-DROP_V` the diode carries no charge, so only its length tells a dip from a voltage that
+/// stays. A pin or a transistor that lets go of a small board leaves it under for 40 ns at most in
+/// orbe's runs, a thousandth of this and less.
+pub(crate) const HARMLESS_PS: u64 = 100_000_000;
 
 /// One chip's diode, from its ground net to a supply or signal pin's net.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -1240,10 +1240,10 @@ fn check_esp32_sleep_seen(s3: bool) {
     let facts = verdict["facts"].as_array().unwrap();
     assert_eq!(facts.len(), 1, "{verdict}");
     assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
-    assert_eq!(facts[0]["refs"], serde_json::json!(["board.mod.u1"]));
+    assert_eq!(facts[0]["refs"], serde_json::json!(["board"]));
     let msg = facts[0]["message"].as_str().unwrap();
     assert!(
-        msg.starts_with("board.mod.u1 went into deep sleep at ")
+        msg.starts_with("board went into deep sleep at ")
             && msg.ends_with(
                 " with nothing set to wake it, so only its reset pin or its supply starts it again"
             ),
@@ -1264,7 +1264,7 @@ fn check_esp32_sleep_seen(s3: bool) {
     assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
     let msg = facts[0]["message"].as_str().unwrap();
     assert!(
-        msg.starts_with("board.mod.u1 went into light sleep at ")
+        msg.starts_with("board went into light sleep at ")
             && msg.ends_with(
                 " with nothing set to wake it, so only its reset pin or its supply starts it again"
             ),
@@ -1351,7 +1351,7 @@ fn check_ext1_empty_mask(s3: bool) {
     assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
     let msg = facts[0]["message"].as_str().unwrap();
     assert!(
-        msg.starts_with("board.mod.u1 went into deep sleep at ")
+        msg.starts_with("board went into deep sleep at ")
             && msg.ends_with(
                 " with nothing set to wake it, so only its reset pin or its supply starts it again"
             ),
@@ -1387,7 +1387,7 @@ fn check_gpio_wake_no_pin(s3: bool) {
     assert_eq!(facts[0]["kind"], "sleep_no_wake", "{verdict}");
     let msg = facts[0]["message"].as_str().unwrap();
     assert!(
-        msg.starts_with("board.mod.u1 went into light sleep at ")
+        msg.starts_with("board went into light sleep at ")
             && msg.ends_with(
                 " with nothing set to wake it, so only its reset pin or its supply starts it again"
             ),
